@@ -1,0 +1,154 @@
+package job
+
+import (
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/steading-ai/thresh/internal/pipeline"
+)
+
+// Org is the organization configuration every payload carries.
+type Org struct {
+	Slug string
+	// ChunksMaxSizeBytes must be positive: 0 strands a started job
+	// (docs/specs/008-job-logs.md).
+	ChunksMaxSizeBytes    uint64
+	ChunksIntervalSeconds int
+	LogMaxSizeBytes       uint64
+}
+
+// ChunksMaxSizeBytes is the log chunk size docs/adr/0008-log-storage.md
+// chooses.
+const ChunksMaxSizeBytes = 1 << 20
+
+// DefaultQueue is the queue a step names when its agents name none.
+const DefaultQueue = "default"
+
+// Payload is the job payload acquire answers, an `api.Job`
+// (docs/specs/006-job-acquisition.md "Wire format").
+type Payload struct {
+	ID                    string            `json:"id"`
+	Env                   map[string]string `json:"env"`
+	Step                  map[string]any    `json:"step"`
+	Token                 string            `json:"token"`
+	ChunksMaxSizeBytes    uint64            `json:"chunks_max_size_bytes"`
+	ChunksIntervalSeconds int               `json:"chunks_interval_seconds"`
+	LogMaxSizeBytes       uint64            `json:"log_max_size_bytes"`
+	Priority              int32             `json:"priority"`
+}
+
+// required are the variables the bootstrap exits 1 without
+// (docs/specs/006-job-acquisition.md "Variables the bootstrap requires").
+var required = []string{
+	"BUILDKITE_JOB_ID", "BUILDKITE_REPO", "BUILDKITE_COMMIT", "BUILDKITE_BRANCH", "BUILDKITE_AGENT_NAME",
+	"BUILDKITE_ORGANIZATION_SLUG", "BUILDKITE_PIPELINE_SLUG", "BUILDKITE_PIPELINE_PROVIDER",
+}
+
+// NewPayload builds j's payload. The step's env comes first, so the
+// variables Thresh sets win over a step's. It fails when a variable the
+// bootstrap requires would be empty.
+func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
+	step := c.Step
+	env := map[string]string{}
+	for k, v := range step.Env {
+		env[k] = v
+	}
+	commit := c.Build.Commit
+	if commit == "" {
+		commit = "HEAD"
+	}
+	branch := c.Build.Branch
+	if branch == "" {
+		branch = c.Pipeline.DefaultBranch
+	}
+	provider := c.Pipeline.Provider
+	if provider == "" {
+		provider = "git"
+	}
+	queue := step.Agents["queue"]
+	if queue == "" {
+		queue = DefaultQueue
+	}
+	retries := uint64(0)
+	if j.Attempt > 1 {
+		retries = j.Attempt - 1
+	}
+	command := ""
+	if step.Command != nil {
+		command = step.Command.Command
+	}
+	for k, v := range map[string]string{
+		"BUILDKITE_JOB_ID":                  j.ID,
+		"BUILDKITE_BUILD_ID":                c.Build.ID,
+		"BUILDKITE_BUILD_NUMBER":            strconv.FormatUint(c.Build.Number, 10),
+		"BUILDKITE_STEP_ID":                 j.StepID,
+		"BUILDKITE_STEP_KEY":                step.Key,
+		"BUILDKITE_LABEL":                   step.Label,
+		"BUILDKITE_COMMAND":                 command,
+		"BUILDKITE_REPO":                    c.Pipeline.Repository,
+		"BUILDKITE_COMMIT":                  commit,
+		"BUILDKITE_BRANCH":                  branch,
+		"BUILDKITE_MESSAGE":                 c.Build.Message,
+		"BUILDKITE_PIPELINE_ID":             c.Pipeline.ID,
+		"BUILDKITE_PIPELINE_SLUG":           c.Pipeline.Slug,
+		"BUILDKITE_PIPELINE_PROVIDER":       provider,
+		"BUILDKITE_PIPELINE_DEFAULT_BRANCH": c.Pipeline.DefaultBranch,
+		"BUILDKITE_ORGANIZATION_SLUG":       org.Slug,
+		"BUILDKITE_AGENT_NAME":              c.AgentName,
+		"BUILDKITE_AGENT_META_DATA_QUEUE":   queue,
+		"BUILDKITE_RETRY_COUNT":             strconv.FormatUint(retries, 10),
+	} {
+		env[k] = v
+	}
+	if len(step.ArtifactPaths) > 0 {
+		env["BUILDKITE_ARTIFACT_PATHS"] = strings.Join(step.ArtifactPaths, ";")
+	}
+	if len(step.Plugins) > 0 {
+		plugins, err := json.Marshal(step.Plugins)
+		if err != nil {
+			return Payload{}, fmt.Errorf("job %s: plugins: %w", j.ID, err)
+		}
+		env["BUILDKITE_PLUGINS"] = string(plugins)
+	}
+	for _, k := range required {
+		if env[k] == "" {
+			return Payload{}, fmt.Errorf("job %s: %s would be empty", j.ID, k)
+		}
+	}
+	return Payload{
+		ID: j.ID, Env: env, Step: commandStep(step), Token: token,
+		ChunksMaxSizeBytes: org.ChunksMaxSizeBytes, ChunksIntervalSeconds: org.ChunksIntervalSeconds,
+		LogMaxSizeBytes: org.LogMaxSizeBytes, Priority: j.Priority,
+	}, nil
+}
+
+// commandStep is the step as a go-pipeline CommandStep decodes it
+// (docs/specs/006-job-acquisition.md "step"). It never carries secrets,
+// whose null fails the decode.
+func commandStep(s pipeline.Step) map[string]any {
+	out := map[string]any{}
+	if s.Key != "" {
+		out["key"] = s.Key
+	}
+	if s.Label != "" {
+		out["label"] = s.Label
+	}
+	if s.Command != nil {
+		out["command"] = s.Command.Command
+		if s.Command.Signature != nil {
+			out["signature"] = s.Command.Signature
+		}
+	}
+	if len(s.Env) > 0 {
+		out["env"] = s.Env
+	}
+	if len(s.Plugins) > 0 {
+		out["plugins"] = s.Plugins
+	}
+	if len(s.ArtifactPaths) > 0 {
+		out["artifact_paths"] = s.ArtifactPaths
+	}
+	return out
+}

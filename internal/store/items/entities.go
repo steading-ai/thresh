@@ -20,6 +20,40 @@ type Build struct {
 	CreatedAt string `dynamodbav:"created_at,omitempty"`
 }
 
+// Pipeline is a pipeline: `PIPELINE#<pipelineID>` / `PIPELINE`.
+type Pipeline struct {
+	ID            string        `dynamodbav:"id"`
+	Slug          string        `dynamodbav:"slug"`
+	Repository    string        `dynamodbav:"repository"`
+	Provider      string        `dynamodbav:"provider,omitempty"`
+	DefaultBranch string        `dynamodbav:"default_branch,omitempty"`
+	Version       state.Version `dynamodbav:"version"`
+	// NextBuildNumber is the number the pipeline's next build takes.
+	NextBuildNumber uint64 `dynamodbav:"next_build_number"`
+}
+
+// PipelineKey is the key of the pipeline id.
+func PipelineKey(id string) store.Key { return store.Key{PK: "PIPELINE#" + id, SK: "PIPELINE"} }
+
+// Key implements Keyed.
+func (p Pipeline) Key() store.Key { return PipelineKey(p.ID) }
+
+// Step is a build's step: `BUILD#<buildID>` / `STEP#<stepID>`.
+type Step struct {
+	ID      string `dynamodbav:"id"`
+	BuildID string `dynamodbav:"build_id"`
+	// Definition is the step as internal/pipeline's Step encodes to JSON.
+	Definition string `dynamodbav:"definition"`
+}
+
+// StepKey is the key of buildID's step stepID.
+func StepKey(buildID, stepID string) store.Key {
+	return store.Key{PK: "BUILD#" + buildID, SK: "STEP#" + stepID}
+}
+
+// Key implements Keyed.
+func (s Step) Key() store.Key { return StepKey(s.BuildID, s.ID) }
+
 // BuildKey is the key of the build id.
 func BuildKey(id string) store.Key { return store.Key{PK: "BUILD#" + id, SK: "BUILD"} }
 
@@ -46,6 +80,24 @@ type Job struct {
 	// RetryOf is the job this attempt retries.
 	RetryOf     string `dynamodbav:"retry_of,omitempty"`
 	ScheduledAt string `dynamodbav:"scheduled_at,omitempty"`
+	// AcquiredAt, StartReceivedAt and FinishReceivedAt are the server's
+	// receive times of the accepted acquire, start and finish.
+	AcquiredAt       string `dynamodbav:"acquired_at,omitempty"`
+	StartReceivedAt  string `dynamodbav:"start_received_at,omitempty"`
+	FinishReceivedAt string `dynamodbav:"finish_received_at,omitempty"`
+	// StartedAt is the started_at the agent reported.
+	StartedAt string `dynamodbav:"started_at,omitempty"`
+	// Finish is the accepted finish, as the agent reported it.
+	Finish *JobFinish `dynamodbav:"finish,omitempty"`
+}
+
+// JobFinish is a job's accepted job.finish request.
+type JobFinish struct {
+	ExitStatus        string `dynamodbav:"exit_status"`
+	Signal            string `dynamodbav:"signal,omitempty"`
+	SignalReason      string `dynamodbav:"signal_reason,omitempty"`
+	FinishedAt        string `dynamodbav:"finished_at,omitempty"`
+	ChunksFailedCount int    `dynamodbav:"chunks_failed_count"`
 }
 
 // JobKey is the key of the job id.

@@ -1,0 +1,191 @@
+package job
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+)
+
+// Service runs the use cases.
+type Service struct {
+	Store  Store
+	Tokens Tokens
+	Org    Org
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+func (s *Service) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Acquire gives envID's agent jobID and its payload. A repeat by the
+// owner after its job is acquired answers the same job with a new job
+// token (R9, Q-014-09); the token of an earlier answer, which its agent
+// may never have seen, stays valid until the job's outcome. Acquire spends
+// the environment's acquisition token (docs/security.md "Acquisition
+// token").
+func (s *Service) Acquire(ctx context.Context, envID, jobID string) (Payload, error) {
+	for range attempts {
+		j, err := s.Store.Job(ctx, jobID)
+		if errors.Is(err, ErrNotFound) {
+			return Payload{}, ErrNotAcquirable
+		}
+		if err != nil {
+			return Payload{}, err
+		}
+		env, err := s.Store.Env(ctx, envID)
+		if err != nil {
+			return Payload{}, err
+		}
+		if j.EnvID != env.ID || env.JobID != j.ID {
+			return Payload{}, ErrNotAcquirable
+		}
+		switch j.State {
+		case state.JobPending, state.JobWaiting, state.JobBlocked, state.JobLimiting, state.JobLimited, state.JobRunnable:
+			return Payload{}, ErrLocked
+		case state.JobAcquired, state.JobRunning, state.JobCanceling, state.JobTimingOut:
+			return s.payload(ctx, j, env)
+		case state.JobProvisioning:
+		default:
+			return Payload{}, ErrNotAcquirable
+		}
+		if env.State != state.EnvBound {
+			return Payload{}, ErrNotAcquirable
+		}
+		// Read what the payload needs before acquiring, so a job missing
+		// its context isn't left acquired.
+		c, err := s.Store.Context(ctx, j, env)
+		if err != nil {
+			return Payload{}, err
+		}
+		err = s.Store.Acquire(ctx, j, Fields{AcquiredAt: s.now()})
+		if errors.Is(err, ErrStale) {
+			continue
+		}
+		if err != nil {
+			return Payload{}, err
+		}
+		return s.issue(ctx, j, env, c)
+	}
+	return Payload{}, fmt.Errorf("job: acquire %s: %w", jobID, ErrStale)
+}
+
+func (s *Service) payload(ctx context.Context, j Job, env Env) (Payload, error) {
+	c, err := s.Store.Context(ctx, j, env)
+	if err != nil {
+		return Payload{}, err
+	}
+	return s.issue(ctx, j, env, c)
+}
+
+func (s *Service) issue(ctx context.Context, j Job, env Env, c Context) (Payload, error) {
+	if err := s.Tokens.SpendAcquisitions(ctx, env.ID); err != nil {
+		return Payload{}, err
+	}
+	token, err := s.Tokens.IssueJob(ctx, env.ID, j.ID)
+	if err != nil {
+		return Payload{}, err
+	}
+	return NewPayload(s.Org, j, c, token)
+}
+
+// owned reads jobID and checks envID owns it.
+func (s *Service) owned(ctx context.Context, envID, jobID string) (Job, error) {
+	j, err := s.Store.Job(ctx, jobID)
+	if errors.Is(err, ErrNotFound) {
+		return Job{}, ErrNotOwner
+	}
+	if err != nil {
+		return Job{}, err
+	}
+	if j.EnvID == "" || j.EnvID != envID {
+		return Job{}, ErrNotOwner
+	}
+	return j, nil
+}
+
+// Start records that the agent started jobID at startedAt. A repeat with
+// the same startedAt is accepted again (R8). A start for a canceling job
+// is refused and ends the job canceled, since the agent then abandons it
+// without finishing.
+func (s *Service) Start(ctx context.Context, envID, jobID, startedAt string) error {
+	for range attempts {
+		j, err := s.owned(ctx, envID, jobID)
+		if err != nil {
+			return err
+		}
+		switch j.State {
+		case state.JobAcquired:
+			to, _, _ := state.Job.Next(j.State, state.JobStart)
+			err = s.Store.Transition(ctx, j, to, Fields{StartedAt: startedAt, StartReceivedAt: s.now()})
+		case state.JobRunning, state.JobTimingOut:
+			if j.StartedAt == startedAt {
+				return nil
+			}
+			return ErrRefused
+		case state.JobCanceling:
+			to, _, _ := state.Job.Next(j.State, state.JobStartRefused)
+			err = s.Store.Transition(ctx, j, to, Fields{})
+			if err == nil {
+				return ErrRefused
+			}
+		default:
+			return ErrRefused
+		}
+		if !errors.Is(err, ErrStale) {
+			return err
+		}
+	}
+	return fmt.Errorf("job: start %s: %w", jobID, ErrStale)
+}
+
+// State is the job's state as the agent reads it: the four states it acts
+// on, and running for every other (docs/specs/007-job-execution-lifecycle.md
+// "Job state response").
+func (s *Service) State(ctx context.Context, envID, jobID string) (state.JobState, error) {
+	j, err := s.owned(ctx, envID, jobID)
+	if err != nil {
+		return "", err
+	}
+	switch j.State {
+	case state.JobCanceling, state.JobCanceled, state.JobTimingOut, state.JobTimedOut:
+		return j.State, nil
+	}
+	return state.JobRunning, nil
+}
+
+// Finish accepts the agent's finish, the only thing that completes a job
+// (R2). A repeat identical to the accepted finish is accepted again (R8);
+// any other finish of an ended job is refused.
+func (s *Service) Finish(ctx context.Context, envID, jobID string, f Finish) error {
+	for range attempts {
+		j, err := s.owned(ctx, envID, jobID)
+		if err != nil {
+			return err
+		}
+		switch j.State {
+		case state.JobRunning, state.JobCanceling, state.JobTimingOut:
+		default:
+			if j.Finish != nil && *j.Finish == f {
+				return nil
+			}
+			return ErrRefused
+		}
+		to, _, err := state.Job.Next(j.State, state.JobFinish)
+		if err != nil {
+			return err
+		}
+		err = s.Store.Transition(ctx, j, to, Fields{Finish: &f, FinishReceivedAt: s.now()})
+		if !errors.Is(err, ErrStale) {
+			return err
+		}
+	}
+	return fmt.Errorf("job: finish %s: %w", jobID, ErrStale)
+}

@@ -41,7 +41,7 @@ A second table would need a second stream and a second event-source mapping.
 | organization config | `ORG` | `CONFIG` | singleton: interval knobs (ADR 0006), default timeouts, the monthly spending limit; created with the global counter by `threshctl` at installation |
 | cluster | `CLUSTER#<clusterID>` | `CLUSTER` | |
 | queue | `QUEUE#<queueID>` | `QUEUE` | carries its cluster ID and environment template |
-| pipeline | `PIPELINE#<pipelineID>` | `PIPELINE` | carries `next_build_number`, incremented by a conditional update |
+| pipeline | `PIPELINE#<pipelineID>` | `PIPELINE` | carries its slug, repository, provider and default branch, which every job payload reads, and `next_build_number`, incremented by a conditional update |
 | limit | `CAPACITY#<scope>` | `COUNTER` | not an item: a limit is the `limit` attribute of its scope's capacity counter, so one condition can compare the two |
 | capacity counter | `CAPACITY#<scope>` | `COUNTER` | `<scope>` is `GLOBAL`, `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts environments from reservation until they end (R11); created with `in_use = 0` in the transaction that creates its queue or pipeline |
 | fair share | `SHARE#<queueID>` | `PIPELINE#<pipelineID>` | the pipeline's environments in the queue (`envs`), its runnable jobs in the queue (`runnable`), `since` and `eligible` (ADR 0005, "Fairness"); `runnable + 1`, with the job's `runnable_ppk` set, in every transition into `runnable` (`dependencies_met` from `pending` or `waiting`, `slot_acquired`, and `requeue` from `provisioning`), and `runnable - 1`, with `runnable_ppk` removed, in every transition out (`reserve`, `cancel` and `expire`), each in the job's own transaction; `capacity.Audit` recomputes it from the jobs; created by the first update that touches it, and deleted by the pass, conditioned on `runnable = 0 AND envs = 0`, once both reach zero |
@@ -49,8 +49,8 @@ A second table would need a second stream and a second event-source mapping.
 | concurrency group | `CONCURRENCY#<group>` | `COUNTER` | Buildkite `concurrency_group`; `in_use` and `limit` as for capacity (R15) |
 | activity shard | `ACTIVITY#<0-15>` | `COUNTER` | the 16 shards counting non-terminal builds and environments (ADR 0003) |
 | build | `BUILD#<buildID>` | `BUILD` | `jobs_open` counts its non-terminal jobs; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
-| step | `BUILD#<buildID>` | `STEP#<stepID>` | |
-| job | `JOB#<jobID>` | `JOB` | one item per attempt: a retry is a new job with a new ID and `retry_of` set, as in Buildkite |
+| step | `BUILD#<buildID>` | `STEP#<stepID>` | `definition` holds the step as `internal/pipeline` encodes it to JSON, from which acquire builds the job payload |
+| job | `JOB#<jobID>` | `JOB` | one item per attempt: a retry is a new job with a new ID and `retry_of` set, as in Buildkite; the server's receive times of its accepted acquire, start and finish, and the `started_at` and `finish` the agent reported, against which a replayed start or finish is compared (R8) |
 | environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1); carries its agent's ID once registered and its agent's last heartbeat, which changes no version |
 | agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID and what the agent registered with; created by `register` in one transaction with the environment's move to bound, and rewritten by a repeat registration; connect and disconnect set its connection without changing its version |
 | credential | `CRED#<sha256 of token>` | `CRED` | maps a token hash to its subject, scope and expiry, and `revoked_at` once revoked; tokens are stored only as hashes (R27) |

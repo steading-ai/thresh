@@ -48,9 +48,9 @@ A second table would need a second stream and a second event-source mapping.
 | executing counter | `EXECUTING#<scope>` | `COUNTER` | `<scope>` is `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts jobs from `acquired` until terminal (R11), updated in the acquire transaction and in every transition from `acquired`, `running`, `canceling` or `timing_out` into `finished`, `lost`, `canceled` or `timed_out`; it limits nothing |
 | concurrency group | `CONCURRENCY#<group>` | `COUNTER` | Buildkite `concurrency_group`; `in_use` and `limit` as for capacity (R15) |
 | activity shard | `ACTIVITY#<0-15>` | `COUNTER` | the 16 shards counting non-terminal builds and environments (ADR 0003) |
-| build | `BUILD#<buildID>` | `BUILD` | `jobs_open` counts its non-terminal jobs; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
+| build | `BUILD#<buildID>` | `BUILD` | `blocked_state` holds a blocked build's severity; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
 | step | `BUILD#<buildID>` | `STEP#<stepID>` | `definition` holds the step as `internal/pipeline` encodes it to JSON, from which acquire builds the job payload |
-| build graph | `BUILD#<buildID>` | `GRAPH` | the build's `dag.Graph` as JSON, built once at creation or upload, and for each node the IDs of its jobs' latest attempts, each job's `soft_fail` and whether the step has a concurrency group; apart from the build item, whose frequent writes would otherwise each pay for its size |
+| build graph | `BUILD#<buildID>` | `GRAPH` | the build's `dag.Graph` as JSON, built once at creation or upload, and for each node the IDs of its jobs' latest attempts, each job's `soft_fail` and whether the step has a concurrency group. It is an item of its own so that the build item's frequent writes don't each pay for the graph's size. Every evaluation conditions its writes on the graph's `version`, so a change to the graph, such as a retry naming a new latest attempt, bumps it. The graph has no spill to S3 yet, so a build is bounded by DynamoDB's 400 KB item limit |
 | job | `JOB#<jobID>` | `JOB` | one item per attempt: a retry is a new job with a new ID and `retry_of` set, as in Buildkite; the server's receive times of its accepted acquire, start and finish, and the `started_at` and `finish` the agent reported, against which a replayed start or finish is compared (R8) |
 | environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1); carries its agent's ID once registered and its agent's last heartbeat, which changes no version |
 | agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID and what the agent registered with; created by `register` in one transaction with the environment's move to bound, and rewritten by a repeat registration; connect and disconnect set its connection without changing its version |
@@ -101,7 +101,7 @@ Some items never change, or change only one way, and carry no version:
 - receipts, chunk index entries and pipeline uploads are created with `attribute_not_exists(pk)`, so a replay finds the original;
 - a credential's revocation sets `revocation` and `revoked_at` under `attribute_not_exists(revocation)`, or over an `outcome` revocation, which leaves a job token accepted for `finish` until its environment's termination replaces it (`docs/security.md`, "Credentials").
 
-Counters (`in_use`, `estimate`, `count`, `jobs_open`) aren't versioned either. They change by `ADD`, guarded by their own conditions.
+Counters (`in_use`, `estimate`, `count`) aren't versioned either. They change by `ADD`, guarded by their own conditions.
 
 ## Reservation transaction
 

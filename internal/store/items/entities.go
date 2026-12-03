@@ -12,8 +12,6 @@ type Build struct {
 	Number     uint64           `dynamodbav:"number"`
 	State      state.BuildState `dynamodbav:"state"`
 	Version    state.Version    `dynamodbav:"version"`
-	// JobsOpen counts the build's non-terminal jobs.
-	JobsOpen int `dynamodbav:"jobs_open"`
 	// BlockedState is a blocked build's blocked_state: failed, running or
 	// passed (step_types/block_step.md).
 	BlockedState string `dynamodbav:"blocked_state,omitempty"`

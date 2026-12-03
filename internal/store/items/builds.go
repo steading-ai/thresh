@@ -53,6 +53,20 @@ func BuildGraphKey(buildID string) store.Key {
 // Key implements Keyed.
 func (g BuildGraph) Key() store.Key { return BuildGraphKey(g.BuildID) }
 
+// buildGet reads the item at key strongly, mapping a missing item to
+// build.ErrNotFound.
+func buildGet[T any](ctx context.Context, t *store.Table, key store.Key) (T, error) {
+	var zero T
+	it, err := t.Get(ctx, key, true)
+	if errors.Is(err, store.ErrNotFound) {
+		return zero, fmt.Errorf("%s: %w", key, build.ErrNotFound)
+	}
+	if err != nil {
+		return zero, err
+	}
+	return Decode[T](it)
+}
+
 // maxActions is the most actions one transaction may hold
 // (https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html).
 const maxActions = 100
@@ -76,11 +90,11 @@ func (s Builds) now() time.Time {
 // Snapshot implements build.Store, reading the build, its graph and every
 // job it names strongly consistent.
 func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, error) {
-	b, err := provisionGet[Build](ctx, s.Table, BuildKey(buildID))
+	b, err := buildGet[Build](ctx, s.Table, BuildKey(buildID))
 	if err != nil {
 		return build.Snapshot{}, err
 	}
-	gi, err := provisionGet[BuildGraph](ctx, s.Table, BuildGraphKey(buildID))
+	gi, err := buildGet[BuildGraph](ctx, s.Table, BuildGraphKey(buildID))
 	if err != nil {
 		return build.Snapshot{}, err
 	}
@@ -92,7 +106,7 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 		return build.Snapshot{}, fmt.Errorf("build %s: the graph has %d nodes and its jobs %d", buildID, len(g.Nodes), len(gi.Nodes))
 	}
 	snap := build.Snapshot{
-		BuildID: buildID, State: b.State, Version: b.Version, BlockedState: b.BlockedState, Graph: &g,
+		BuildID: buildID, State: b.State, Version: b.Version, BlockedState: b.BlockedState, Graph: &g, GraphVersion: gi.Version,
 		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{},
 	}
 	for i, n := range gi.Nodes {
@@ -101,7 +115,7 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 			snap.Limited[id] = true
 		}
 		for _, gj := range n.Jobs {
-			j, err := provisionGet[Job](ctx, s.Table, JobKey(gj.ID))
+			j, err := buildGet[Job](ctx, s.Table, JobKey(gj.ID))
 			if err != nil {
 				return build.Snapshot{}, err
 			}
@@ -122,8 +136,10 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 }
 
 // Write implements build.Store. Each job transition is conditioned on the
-// version the plan read, and the build's update on its version, which
-// every write moves on, so two evaluations of one build never both land.
+// version the plan read, the build's update on its version, which every
+// write moves on, so two evaluations of one build never both land, and
+// each transaction on the graph's version, so a plan from a graph a retry
+// has since changed doesn't land either.
 // A plan with more job transitions than a transaction holds goes in
 // several, the build's state in the last: each is a consistent step, and
 // an evaluation interrupted between them is finished by the next one.
@@ -132,7 +148,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 	version := p.Build.Version
 	jobs := p.Jobs
 	for {
-		n := min(len(jobs), maxActions-1)
+		n := min(len(jobs), maxActions-2)
 		chunk, rest := jobs[:n], jobs[n:]
 		last := len(rest) == 0
 		tx := new(store.Tx)
@@ -144,7 +160,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 				upd = runnableRemove(upd)
 			}
 			if c.BecameReady {
-				j, err := provisionGet[Job](ctx, s.Table, JobKey(c.ID))
+				j, err := buildGet[Job](ctx, s.Table, JobKey(c.ID))
 				if err != nil {
 					return err
 				}
@@ -163,6 +179,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 				bupd = bupd.Remove(expression.Name("blocked_state"))
 			}
 		}
+		tx.ConditionCheck(BuildGraphKey(p.BuildID), expression.Name("version").Equal(expression.Value(p.GraphVersion)))
 		tx.Update(BuildKey(p.BuildID), bupd, expression.Name("version").Equal(expression.Value(version)))
 		if err := s.Table.Write(ctx, tx); err != nil {
 			if store.Refused(err) {

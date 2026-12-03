@@ -11,9 +11,14 @@ import (
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
 )
 
-// ErrStale reports a plan computed from versions that are no longer the
-// items'.
-var ErrStale = errors.New("build: stale versions")
+var (
+	// ErrStale reports a plan computed from versions that are no longer
+	// the items'.
+	ErrStale = errors.New("build: stale versions")
+	// ErrNotFound reports a build, or its graph or a job it names, that
+	// doesn't exist.
+	ErrNotFound = errors.New("build: not found")
+)
 
 // Job is what the evaluation reads of a job's latest attempt.
 type Job struct {
@@ -36,6 +41,9 @@ type Snapshot struct {
 	// BlockedState is the build's stored blocked_state.
 	BlockedState string
 	Graph        *dag.Graph
+	// GraphVersion is the version of the stored graph, which a retry
+	// moves on when it names a new latest attempt.
+	GraphVersion state.Version
 	// Jobs are each node's jobs' latest attempts.
 	Jobs map[dag.ID][]Job
 	// Limited holds the nodes whose steps have a concurrency group, whose
@@ -54,8 +62,9 @@ type JobChange struct {
 // Plan is what one evaluation writes: its job transitions and the build's
 // new state, each conditioned on the version the snapshot read.
 type Plan struct {
-	BuildID string
-	Build   state.Versioned[state.BuildState]
+	BuildID      string
+	Build        state.Versioned[state.BuildState]
+	GraphVersion state.Version
 	// State and BlockedState are the build's state after the plan, and
 	// WasBlockedState its blocked_state before.
 	State           state.BuildState
@@ -134,7 +143,7 @@ func live(s state.BuildState) bool {
 // CancelJobs effect, and an ended build is left as it is.
 func Decide(s Snapshot) (Plan, error) {
 	p := Plan{
-		BuildID: s.BuildID, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version}, State: s.State,
+		BuildID: s.BuildID, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version}, GraphVersion: s.GraphVersion, State: s.State,
 		BlockedState: s.BlockedState, WasBlockedState: s.BlockedState,
 	}
 	if !live(s.State) && s.State != state.BuildCanceling {
@@ -146,6 +155,8 @@ func Decide(s Snapshot) (Plan, error) {
 			states[id] = append(states[id], status(j))
 		}
 	}
+	// A canceling build is evaluated too, though its decisions are
+	// ignored: Build derives the state from the evaluation.
 	ev, err := dag.Evaluate(s.Graph, states)
 	if err != nil {
 		return Plan{}, err

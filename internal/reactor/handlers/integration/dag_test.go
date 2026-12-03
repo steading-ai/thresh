@@ -41,9 +41,24 @@ type recording struct {
 	build.Store
 	gate    chan struct{}
 	mu      sync.Mutex
+	reads   int
 	arrived int
 	written []build.Plan
 	stale   int
+}
+
+func (r *recording) Snapshot(ctx context.Context, buildID string) (build.Snapshot, error) {
+	r.mu.Lock()
+	r.reads++
+	r.mu.Unlock()
+	return r.Store.Snapshot(ctx, buildID)
+}
+
+// evaluations returns how many times a build was read.
+func (r *recording) evaluations() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.reads
 }
 
 // waiting returns how many Writes have been called.
@@ -135,10 +150,11 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 			return f
 		}
 
-		// create writes a running build of yaml, its graph and one job per
-		// step with jobs, named after the step's key, in the state jobs
-		// gives it or waiting.
-		create := func(ctx context.Context, t *store.Table, yaml string, jobs map[string]state.JobState) {
+		// createWith writes a build of yaml in buildState, its graph and one
+		// job per step with jobs, named after the step's key, in the state
+		// jobs gives it or waiting. nodes sets a step's concurrency group
+		// and its job's soft_fail.
+		createWith := func(ctx context.Context, t *store.Table, yaml string, buildState state.BuildState, jobs map[string]state.JobState, nodes map[string]items.GraphNode) {
 			GinkgoHelper()
 			p, err := pipeline.Parse(strings.NewReader(yaml))
 			Expect(err).NotTo(HaveOccurred())
@@ -152,7 +168,13 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 				if !n.Kind.HasJobs() {
 					continue
 				}
-				gi.Nodes[i].Jobs = []items.GraphJob{{ID: n.Key}}
+				gi.Nodes[i] = items.GraphNode{Jobs: []items.GraphJob{{ID: n.Key}}}
+				if o, ok := nodes[n.Key]; ok {
+					gi.Nodes[i].ConcurrencyGroup = o.ConcurrencyGroup
+					if len(o.Jobs) > 0 {
+						gi.Nodes[i].Jobs[0].SoftFail = o.Jobs[0].SoftFail
+					}
+				}
 				s, ok := jobs[n.Key]
 				if !ok {
 					s = state.JobWaiting
@@ -168,11 +190,17 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 				Expect(err).NotTo(HaveOccurred())
 				Expect(t.Create(ctx, it)).To(Succeed())
 			}
-			for _, v := range []items.Keyed{gi, items.Build{ID: "b", PipelineID: "p", Number: 1, State: state.BuildRunning, Version: state.First}} {
+			for _, v := range []items.Keyed{gi, items.Build{ID: "b", PipelineID: "p", Number: 1, State: buildState, Version: state.First}} {
 				it, err := items.Encode(v)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(t.Create(ctx, it)).To(Succeed())
 			}
+		}
+
+		// create writes a running build of yaml.
+		create := func(ctx context.Context, t *store.Table, yaml string, jobs map[string]state.JobState) {
+			GinkgoHelper()
+			createWith(ctx, t, yaml, state.BuildRunning, jobs, nil)
 		}
 
 		job := func(ctx context.Context, t *store.Table, id string) items.Job {
@@ -274,9 +302,63 @@ steps:
 		})
 
 		It("ends at the same job and build states and versions when every record is delivered twice", func(ctx SpecContext) {
-			once := runChain(ctx, newFixture(ctx, false))
-			twice := runChain(ctx, newFixture(ctx, true))
+			single, double := newFixture(ctx, false), newFixture(ctx, true)
+			once := runChain(ctx, single)
+			twice := runChain(ctx, double)
 			Expect(twice).To(Equal(once))
+			Expect(double.rec.writes()).To(HaveLen(len(single.rec.writes())))
+			Expect(double.rec.evaluations()).To(BeNumerically(">", single.rec.evaluations()), "the redelivered records were evaluated again, and wrote nothing")
+		})
+
+		It("releases the steps after an unblocked block step and runs the build again", func(ctx SpecContext) {
+			f := newFixture(ctx, false)
+			createWith(ctx, f.table, `
+steps:
+  - {key: gate, block: "Release?"}
+  - {key: after, command: "true"}
+`, state.BuildBlocked, map[string]state.JobState{"gate": state.JobBlocked}, nil)
+			j := job(ctx, f.table, "gate")
+			_, err := f.table.Transition(ctx, items.JobKey("gate"), j.Version, func(m *store.Mutation) {
+				m.Update = expression.Set(expression.Name("state"), expression.Value(state.JobUnblocked))
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(stateOf(ctx, f.table, "after")).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
+			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning))
+		})
+
+		It("limits a released step with a concurrency group, after a dependency soft fails as its own soft_fail allows", func(ctx SpecContext) {
+			f := newFixture(ctx, false)
+			createWith(ctx, f.table, `
+steps:
+  - {key: a, command: "exit 3"}
+  - wait
+  - {key: deploy, command: "true"}
+`, state.BuildRunning, map[string]state.JobState{"a": state.JobRunning}, map[string]items.GraphNode{
+				"a":      {Jobs: []items.GraphJob{{SoftFail: `{"exit_statuses":[{"codes":[3]}]}`}}},
+				"deploy": {ConcurrencyGroup: "prod"},
+			})
+			finish(ctx, f.table, "a", "3")
+			Eventually(stateOf(ctx, f.table, "deploy")).WithTimeout(30 * time.Second).Should(Equal(state.JobLimiting))
+			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning))
+		})
+
+		It("writes a plan larger than one transaction in several, the build's state in the last", func(ctx SpecContext) {
+			f := newFixture(ctx, false)
+			const n = 150
+			var yaml strings.Builder
+			yaml.WriteString("steps:\n  - {key: a, command: \"true\"}\n  - wait\n")
+			for i := range n {
+				fmt.Fprintf(&yaml, "  - {key: s%03d, command: \"true\"}\n", i)
+			}
+			create(ctx, f.table, yaml.String(), map[string]state.JobState{"a": state.JobRunning})
+			finish(ctx, f.table, "a", "0")
+			Eventually(func() int { return len(f.rec.writes()) }).WithTimeout(60 * time.Second).Should(Equal(1))
+			for i := range n {
+				Expect(job(ctx, f.table, fmt.Sprintf("s%03d", i)).State).To(Equal(state.JobRunnable))
+			}
+			b := buildOf(ctx, f.table)
+			Expect(b.State).To(Equal(state.BuildRunning))
+			Expect(b.Version).To(Equal(state.First.Next().Next()), "one build update per transaction")
 		})
 
 		It("lets exactly one of two concurrent evaluations of a build write, and ends as one would", func(ctx SpecContext) {

@@ -2,11 +2,12 @@
 // (docs/adr/0007-local-emulation.md, shim 2). It serves the schedule
 // operations the Timers adapter calls over Scheduler's REST-JSON protocol,
 // so the real AWS SDK client reaches it through an endpoint override, and
-// it fires one-time at() schedules to SQS targets.
+// it fires one-time at() and recurring rate() schedules to SQS targets.
 //
 // It serves CreateSchedule, UpdateSchedule, DeleteSchedule and
-// GetSchedule in the default schedule group, with at() expressions and
-// SQS targets only; anything else is refused with ValidationException. It
+// GetSchedule in the default schedule group, with at() and rate()
+// expressions and SQS targets only; anything else is refused with
+// ValidationException. It
 // fires a schedule when it is due, plus the configured firing delay, and
 // keeps retrying a send SQS refuses.
 package timers
@@ -14,6 +15,7 @@ package timers
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -39,8 +41,10 @@ type Schedule struct {
 	ClientToken                string `json:",omitempty"`
 	CreationDate               time.Time
 	LastModificationDate       time.Time
-	// Due is when the expression says to fire.
+	// Due is when the expression says to fire next.
 	Due time.Time
+	// Every is a rate() schedule's interval, zero for an at() one.
+	Every time.Duration `json:",omitempty"`
 	// Fired records a schedule that fired and stays, as one whose
 	// ActionAfterCompletion is NONE does.
 	Fired bool `json:",omitempty"`
@@ -78,12 +82,34 @@ var name = regexp.MustCompile(`^[0-9a-zA-Z_.-]{1,64}$`)
 // (https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html#one-time).
 var at = regexp.MustCompile(`^at\((\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\)$`)
 
+// rate is a recurring expression
+// (https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html#rate-based).
+var rate = regexp.MustCompile(`^rate\((\d+) (minute|minutes|hour|hours|day|days)\)$`)
+
+// every returns a rate() expression's interval, counting minute for a
+// minute, or false for any other expression.
+func every(expr string, minute time.Duration) (time.Duration, bool, error) {
+	m := rate.FindStringSubmatch(expr)
+	if m == nil {
+		return 0, false, nil
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || n < 1 {
+		return 0, true, fmt.Errorf("invalid rate in %q", expr)
+	}
+	if minute <= 0 {
+		minute = time.Minute
+	}
+	unit := map[string]time.Duration{"minute": minute, "hour": 60 * minute, "day": 24 * 60 * minute}[strings.TrimSuffix(m[2], "s")]
+	return time.Duration(n) * unit, true, nil
+}
+
 // due returns when an at() expression fires, in its time zone, which is
 // UTC when none is given.
 func due(expr, zone string) (time.Time, error) {
 	m := at.FindStringSubmatch(expr)
 	if m == nil {
-		return time.Time{}, fmt.Errorf("the shim supports only at(yyyy-mm-ddThh:mm:ss) expressions, not %q", expr)
+		return time.Time{}, fmt.Errorf("the shim supports only at(yyyy-mm-ddThh:mm:ss) and rate() expressions, not %q", expr)
 	}
 	loc := time.UTC
 	if zone != "" {

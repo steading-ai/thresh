@@ -136,9 +136,15 @@ func (s *Shim) parse(r *http.Request) (*Schedule, error) {
 	if _, _, err := queue(in.Target.Arn); err != nil {
 		return nil, validation("%v", err)
 	}
-	when, err := due(in.ScheduleExpression, in.ScheduleExpressionTimezone)
+	interval, recurring, err := every(in.ScheduleExpression, s.cfg.Minute)
 	if err != nil {
 		return nil, validation("%v", err)
+	}
+	when := time.Now().Add(interval)
+	if !recurring {
+		if when, err = due(in.ScheduleExpression, in.ScheduleExpressionTimezone); err != nil {
+			return nil, validation("%v", err)
+		}
 	}
 	state := in.State
 	if state == "" {
@@ -166,6 +172,7 @@ func (s *Shim) parse(r *http.Request) (*Schedule, error) {
 		Target:                     *in.Target,
 		ClientToken:                in.ClientToken,
 		Due:                        when,
+		Every:                      interval,
 	}, nil
 }
 
@@ -176,6 +183,10 @@ func same(a, b *Schedule) bool {
 	x, y := *a, *b
 	x.CreationDate, x.LastModificationDate, x.Fired = time.Time{}, time.Time{}, false
 	y.CreationDate, y.LastModificationDate, y.Fired = time.Time{}, time.Time{}, false
+	// A rate() schedule's first time follows its request's arrival.
+	if x.Every > 0 {
+		x.Due, y.Due = time.Time{}, time.Time{}
+	}
 	return reflect.DeepEqual(x, y)
 }
 

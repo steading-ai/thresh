@@ -110,6 +110,32 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		Expect(errorCode(err)).To(Equal("ConflictException"))
 	})
 
+	It("fires a rate() schedule every interval and keeps it until it is deleted", func(ctx SpecContext) {
+		cfg.Minute = 100 * time.Millisecond
+		start()
+		in := oneTime("thresh-reconciler", queueArn, `{"kind":"reconcile"}`, time.Now())
+		in.ScheduleExpression = aws.String("rate(2 minutes)")
+		in.ActionAfterCompletion = types.ActionAfterCompletionNone
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		Consistently(fake.Sent).WithTimeout(120*time.Millisecond).Should(BeEmpty(), "a rate() schedule first fires an interval after it is made")
+		Eventually(fake.Sent).WithTimeout(2 * time.Second).Should(HaveLen(3))
+		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("thresh-reconciler")})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String("thresh-reconciler")})
+		Expect(err).NotTo(HaveOccurred())
+		n := len(fake.Sent())
+		Consistently(fake.Sent).WithTimeout(500 * time.Millisecond).Should(HaveLen(n))
+	})
+
+	It("refuses a rate() of no time", func(ctx SpecContext) {
+		start()
+		in := oneTime("zero", queueArn, "x", time.Now())
+		in.ScheduleExpression = aws.String("rate(0 minutes)")
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(errorCode(err)).To(Equal("ValidationException"))
+	})
+
 	It("never fires a disabled schedule", func(ctx SpecContext) {
 		start()
 		in := oneTime("off", queueArn, "x", time.Now())
@@ -260,7 +286,7 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 			Expect(errorCode(err)).To(Equal("ValidationException"))
 			Expect(fake.Sent()).To(BeEmpty())
 		},
-		Entry("a rate expression", func(in *scheduler.CreateScheduleInput) { in.ScheduleExpression = aws.String("rate(5 minutes)") }),
+		Entry("a cron expression", func(in *scheduler.CreateScheduleInput) { in.ScheduleExpression = aws.String("cron(0 12 * * ? *)") }),
 		Entry("a target that isn't an SQS queue", func(in *scheduler.CreateScheduleInput) {
 			in.Target.Arn = aws.String("arn:aws:lambda:us-east-1:000000000000:function:f")
 		}),

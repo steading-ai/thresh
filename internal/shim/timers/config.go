@@ -11,6 +11,7 @@ const (
 	EnvStateFile     = "SHIM_STATE_FILE"
 	EnvFiringDelay   = "SHIM_FIRING_DELAY"
 	EnvRetryInterval = "SHIM_RETRY_INTERVAL"
+	EnvMinute        = "SHIM_MINUTE"
 	EnvRegion        = "AWS_REGION"
 )
 
@@ -31,6 +32,10 @@ type Config struct {
 	RetryInterval time.Duration
 	// Region goes into the ARNs the shim returns.
 	Region string
+	// Minute is how long a minute of a rate() expression lasts, a real
+	// minute when zero, so a spec can watch a recurring schedule fire
+	// without waiting for one.
+	Minute time.Duration
 }
 
 // FromEnv reads the configuration from getenv.
@@ -50,7 +55,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	for _, d := range []struct {
 		env string
 		to  *time.Duration
-	}{{EnvFiringDelay, &c.FiringDelay}, {EnvRetryInterval, &c.RetryInterval}} {
+	}{{EnvFiringDelay, &c.FiringDelay}, {EnvRetryInterval, &c.RetryInterval}, {EnvMinute, &c.Minute}} {
 		v := getenv(d.env)
 		if v == "" {
 			continue

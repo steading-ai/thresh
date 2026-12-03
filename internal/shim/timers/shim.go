@@ -201,8 +201,9 @@ func (s *Shim) when(name string, sc *Schedule) time.Time {
 	return sc.Due.Add(s.cfg.FiringDelay)
 }
 
-// fire sends a due schedule's input to its queue, then deletes the
-// schedule or marks it fired. A send that fails is tried again later,
+// fire sends a due schedule's input to its queue, then moves a rate()
+// schedule to its next time, and deletes any other schedule or marks it
+// fired. A send that fails is tried again later,
 // backing off up to maxRetryInterval. A schedule changed since Run chose
 // it so that it isn't due is left for the next pass.
 func (s *Shim) fire(ctx context.Context, name string) {
@@ -242,9 +243,15 @@ func (s *Shim) fire(ctx context.Context, name string) {
 		if !ok || cur.LastModificationDate != snapshot.LastModificationDate {
 			return nil
 		}
-		if cur.ActionAfterCompletion == "DELETE" {
+		switch {
+		case cur.Every > 0:
+			cur.Due = cur.Due.Add(cur.Every)
+			if now := time.Now(); cur.Due.Before(now) {
+				cur.Due = now
+			}
+		case cur.ActionAfterCompletion == "DELETE":
 			delete(m, name)
-		} else {
+		default:
 			cur.Fired = true
 		}
 		return nil

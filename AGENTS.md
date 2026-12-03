@@ -16,10 +16,13 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 
 ## Layout
 
+`docs/development.md` covers the toolchain, the one-time fetch, the offline rule, how to run each label and how to add a package.
+
 | Package | Purpose |
 |---|---|
 | `internal/domain` | domain logic |
 | `internal/store` | only DynamoDB caller |
+| `internal/adapters` | clients for AWS services other than DynamoDB |
 | `internal/edge` | `/v3` agent API |
 | `internal/api` | native Connect handlers |
 | `internal/exec` | execution contract and backends |
@@ -29,7 +32,11 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 | `internal/scheduler` | scheduling passes and selection policy |
 | `internal/creds` | credentials |
 | `internal/infra/defs` | AWS resource definitions shared by Compose and future IaC |
-| `cmd/thresh` | binary |
+| `internal/testsupport` | test labels and helpers shared by every suite |
+| `internal/tools` | development commands run with `go run` |
+| `cmd/edge`, `cmd/api`, `cmd/reactor`, `cmd/scheduler`, `cmd/timers` | Lambda entry points |
+| `cmd/threshctl` | operator and development command line |
+| `cmd/thresh` | the native CLI and MCP server |
 
 ## Tests
 

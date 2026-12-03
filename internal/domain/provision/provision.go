@@ -1,0 +1,344 @@
+// Package provision holds the use cases that give each runnable job an
+// environment and take it away again (docs/adr/0002-execution-model.md,
+// docs/adr/0003-events-and-deadlines.md). The reactor calls them from the
+// table's stream; none of them polls (R17, R23).
+//
+// A job becomes runnable: Reserve takes a slot under the global limit,
+// moves the job to provisioning and creates its environment requested, in
+// one transaction (R11, R12), or leaves the job runnable when the limit is
+// reached (R14). The environment is requested: Launch provisions it. The
+// job ends, or the backend reports the environment exited or lost: the
+// environment drains, and Teardown terminates it. The backend reports it
+// terminated or failed: Observe ends it, which releases its slot in the
+// same transaction (R1), and the end lets Fill reserve for the next
+// runnable job of its queue.
+//
+// Every use case reads what it changes and conditions its write on the
+// version it read, so a record delivered twice changes nothing the second
+// time (R20).
+package provision
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/exec"
+)
+
+// Job is what the use cases read of a job attempt.
+type Job struct {
+	ID      string
+	QueueID string
+	State   state.JobState
+	Version state.Version
+	EnvID   string
+}
+
+// Env is what the use cases read of an environment.
+type Env struct {
+	ID      string
+	JobID   string
+	QueueID string
+	State   state.EnvState
+	Version state.Version
+}
+
+// Store keeps jobs and environments.
+type Store interface {
+	// Job and Env return an error wrapping ErrNotFound when there is none.
+	Job(ctx context.Context, id string) (Job, error)
+	Env(ctx context.Context, id string) (Env, error)
+	// Runnable returns up to n of queue's runnable jobs, first to be
+	// served first.
+	Runnable(ctx context.Context, queue string, n int) ([]Job, error)
+	// Reserve takes a slot under the global limit, moves j from runnable
+	// to provisioning with env's ID, and creates env requested, in one
+	// write. It fails with ErrLimit when the limit is reached, and with
+	// ErrStale when j moved or env exists.
+	Reserve(ctx context.Context, j Job, env Env) error
+	// Transition moves env to state to, conditioned on its version, and
+	// records ref, the backend's handle, when it isn't empty. It fails
+	// with ErrStale when env moved.
+	Transition(ctx context.Context, env Env, to state.EnvState, ref string) error
+	// End moves env to to, terminated or failed, and releases its slot,
+	// in one write conditioned on env's version; when requeue is set and
+	// env's job is still provisioning for env, the same write moves the
+	// job back to runnable. It fails with ErrStale when env moved.
+	End(ctx context.Context, env Env, to state.EnvState, requeue bool) error
+}
+
+// Credentials publishes an environment's acquisition token where only the
+// environment can read it, and returns the reference the backend passes
+// on (docs/security.md, "Acquisition token").
+type Credentials interface {
+	Bootstrap(ctx context.Context, envID, jobID string) (ref string, err error)
+}
+
+// The use cases' errors.
+var (
+	ErrNotFound = errors.New("provision: not found")
+	ErrStale    = errors.New("provision: changed")
+	ErrLimit    = errors.New("provision: global environment limit reached")
+)
+
+// Provisioner runs the use cases.
+type Provisioner struct {
+	Store       Store
+	Backend     exec.Backend
+	Credentials Credentials
+	// NewID returns a new environment ID.
+	NewID func() string
+	// Endpoint is the edge's /v3 URL, as an environment reaches it.
+	Endpoint string
+	// Lifetime bounds how long an environment may exist.
+	Lifetime time.Duration
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+	// Candidates is how many runnable jobs Fill tries before giving up on
+	// a queue; 10 when zero.
+	Candidates int
+}
+
+func (p *Provisioner) now() time.Time {
+	if p.Now == nil {
+		return time.Now()
+	}
+	return p.Now()
+}
+
+// Reserve reserves an environment for job id if it is runnable. A reached
+// limit leaves it runnable for Fill (R14).
+func (p *Provisioner) Reserve(ctx context.Context, id string) error {
+	j, err := p.Store.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	if j.State != state.JobRunnable {
+		return nil
+	}
+	_, err = p.reserve(ctx, j)
+	return err
+}
+
+// reserve reports whether it reserved for j. A limit or a moved job is not
+// an error.
+func (p *Provisioner) reserve(ctx context.Context, j Job) (bool, error) {
+	env := Env{ID: p.NewID(), JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First}
+	switch err := p.Store.Reserve(ctx, j, env); {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, ErrLimit), errors.Is(err, ErrStale):
+		return false, nil
+	default:
+		return false, err
+	}
+}
+
+// Fill reserves one environment for the first of queue's runnable jobs
+// that can still take one, as when an environment of the queue has ended
+// and released its slot.
+func (p *Provisioner) Fill(ctx context.Context, queue string) error {
+	n := p.Candidates
+	if n <= 0 {
+		n = 10
+	}
+	jobs, err := p.Store.Runnable(ctx, queue, n)
+	if err != nil {
+		return err
+	}
+	for _, j := range jobs {
+		ok, err := p.reserve(ctx, j)
+		if err != nil || ok {
+			return err
+		}
+		// A refused reservation is either the limit, which refuses every
+		// candidate, or a job another reservation took, which the next
+		// candidate may not be: try the next and let the limit stop it.
+	}
+	return nil
+}
+
+// Launch provisions environment id if it is still requested. A backend
+// that refuses for now fails the call, so the record is retried (R19); one
+// that refuses outright fails the environment, which releases its slot and
+// returns its job to runnable.
+func (p *Provisioner) Launch(ctx context.Context, id string) error {
+	env, err := p.Store.Env(ctx, id)
+	if err != nil {
+		return err
+	}
+	if env.State != state.EnvRequested {
+		return nil
+	}
+	ref, err := p.Credentials.Bootstrap(ctx, env.ID, env.JobID)
+	if err != nil {
+		return err
+	}
+	h, err := p.Backend.Provision(ctx, exec.EnvSpec{
+		ID: env.ID, JobID: env.JobID, Queue: env.QueueID, Endpoint: p.Endpoint,
+		BootstrapCredential: ref, Deadline: p.now().Add(p.Lifetime),
+	})
+	var capacityErr *exec.CapacityError
+	if errors.As(err, &capacityErr) && capacityErr.Retryable {
+		return err
+	}
+	if err != nil {
+		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
+	}
+	return p.ignoreStale(p.apply(ctx, env, state.EnvProvisionAccepted, h.Ref))
+}
+
+// Teardown terminates environment id if it is draining. The backend's
+// terminated event then ends it.
+func (p *Provisioner) Teardown(ctx context.Context, id string) error {
+	env, err := p.Store.Env(ctx, id)
+	if err != nil {
+		return err
+	}
+	if env.State != state.EnvDraining {
+		return nil
+	}
+	return p.Backend.Terminate(ctx, env.ID)
+}
+
+// JobEnded drains the environment of job id, which has reached a terminal
+// state. An environment already draining or ended is left as it is.
+func (p *Provisioner) JobEnded(ctx context.Context, id string) error {
+	return retry(func() error { return p.jobEnded(ctx, id) })
+}
+
+func (p *Provisioner) jobEnded(ctx context.Context, id string) error {
+	j, err := p.Store.Job(ctx, id)
+	if err != nil {
+		return err
+	}
+	if j.EnvID == "" {
+		return nil
+	}
+	env, err := p.Store.Env(ctx, j.EnvID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if _, _, err := state.Env.Next(env.State, state.EnvJobEnded); err != nil {
+		return nil
+	}
+	return p.apply(ctx, env, state.EnvJobEnded, "")
+}
+
+// events maps the backend's events to the environment's.
+var events = map[exec.EventKind]state.EnvEvent{
+	exec.Launched:   state.EnvLaunched,
+	exec.Running:    state.EnvRunning,
+	exec.Exited:     state.EnvExited,
+	exec.Lost:       state.EnvLost,
+	exec.Failed:     state.EnvFailedEvent,
+	exec.Terminated: state.EnvTerminateConfirmed,
+}
+
+// Observe records a backend event on its environment. The backend may
+// report on an environment before Launch has recorded that it accepted
+// it, so a requested environment is first moved to provisioning. An
+// environment terminated without draining is first marked lost. An event
+// its environment's state can't take, such as one arriving after the
+// environment ended, is ignored.
+func (p *Provisioner) Observe(ctx context.Context, ev exec.Event) error {
+	e, ok := events[ev.Kind]
+	if !ok {
+		return nil
+	}
+	return retry(func() error { return p.observe(ctx, ev, e) })
+}
+
+func (p *Provisioner) observe(ctx context.Context, ev exec.Event, e state.EnvEvent) error {
+	env, err := p.Store.Env(ctx, ev.EnvID)
+	if errors.Is(err, ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var before []state.EnvEvent
+	if env.State == state.EnvRequested {
+		before = append(before, state.EnvProvisionAccepted)
+	}
+	if e == state.EnvTerminateConfirmed && env.State != state.EnvDraining {
+		before = append(before, state.EnvLost)
+	}
+	for _, b := range before {
+		if env, err = p.step(ctx, env, b, ev.Ref); err != nil {
+			return err
+		}
+	}
+	if _, _, err := state.Env.Next(env.State, e); err != nil {
+		return nil
+	}
+	return p.apply(ctx, env, e, ev.Ref)
+}
+
+// attempts bounds how often retry reads again.
+const attempts = 5
+
+// retry runs f again while another writer moves what f read between its
+// read and its write, since f's change still applies to the new state.
+// When the state keeps moving it gives up with an error that isn't
+// ErrStale, so the record carrying the change is delivered again.
+func retry(f func() error) error {
+	var err error
+	for range attempts {
+		if err = f(); !errors.Is(err, ErrStale) {
+			return err
+		}
+	}
+	return fmt.Errorf("provision: still contended after %d attempts: %v", attempts, err)
+}
+
+// step applies e to env, if env's state can take it, and returns env as
+// written.
+func (p *Provisioner) step(ctx context.Context, env Env, e state.EnvEvent, ref string) (Env, error) {
+	to, _, err := state.Env.Next(env.State, e)
+	if err != nil {
+		return env, nil
+	}
+	if err := p.Store.Transition(ctx, env, to, ref); err != nil {
+		return env, err
+	}
+	env.State, env.Version = to, env.Version.Next()
+	return env, nil
+}
+
+// apply applies e to env, ending it when e ends it.
+func (p *Provisioner) apply(ctx context.Context, env Env, e state.EnvEvent, ref string) error {
+	to, _, err := state.Env.Next(env.State, e)
+	if err != nil {
+		return err
+	}
+	if state.Env.Terminal(to) {
+		return p.end(ctx, env, e)
+	}
+	return p.Store.Transition(ctx, env, to, ref)
+}
+
+// end ends env by e, which ends it, and releases its slot. A failure
+// before the job was acquired returns the job to runnable without
+// spending an attempt (docs/adr/0005-capacity-and-scheduling.md, check 4).
+func (p *Provisioner) end(ctx context.Context, env Env, e state.EnvEvent) error {
+	to, _, err := state.Env.Next(env.State, e)
+	if err != nil {
+		return err
+	}
+	return p.Store.End(ctx, env, to, to == state.EnvFailed)
+}
+
+// ignoreStale treats a write another delivery got to first as done.
+func (p *Provisioner) ignoreStale(err error) error {
+	if errors.Is(err, ErrStale) {
+		return nil
+	}
+	return err
+}

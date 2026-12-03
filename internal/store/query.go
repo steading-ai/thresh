@@ -81,3 +81,27 @@ func (t *Table) Update(ctx context.Context, key Key, update expression.UpdateBui
 	}
 	return out.Attributes, nil
 }
+
+// Index lists up to limit items of a global secondary index's partition,
+// in sort-key order, where attr is the index's partition key attribute.
+// An index is eventually consistent, so an item written just now may be
+// missing.
+func (t *Table) Index(ctx context.Context, index, attr, pk string, limit int32) ([]Item, error) {
+	key := expression.Key(attr).Equal(expression.Value(pk))
+	expr, err := expression.NewBuilder().WithKeyCondition(key).Build()
+	if err != nil {
+		return nil, fmt.Errorf("store: %s of %s: %w", index, pk, err)
+	}
+	page, err := t.api.Query(ctx, &dynamodb.QueryInput{
+		TableName:                 &t.name,
+		IndexName:                 &index,
+		KeyConditionExpression:    expr.KeyCondition(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+		Limit:                     &limit,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: %s of %s: %w", index, pk, err)
+	}
+	return page.Items, nil
+}

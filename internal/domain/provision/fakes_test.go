@@ -1,0 +1,198 @@
+package provision_test
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"sync"
+
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/exec"
+)
+
+// store is an in-memory provision.Store holding the global counter.
+type store struct {
+	mu    sync.Mutex
+	jobs  map[string]provision.Job
+	envs  map[string]provision.Env
+	order []string // runnable jobs, first served first
+	inUse int
+	limit int
+	// peak is the highest inUse reached.
+	peak int
+	// interfere, when set, runs once before the next Transition, as
+	// another writer moving the environment first.
+	interfere func(envs map[string]provision.Env)
+}
+
+func newStore(limit int) *store {
+	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit}
+}
+
+func (s *store) addRunnable(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.jobs[id] = provision.Job{ID: id, QueueID: "q", State: state.JobRunnable, Version: state.First}
+	s.order = append(s.order, id)
+}
+
+func (s *store) job(id string) provision.Job {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.jobs[id]
+}
+
+func (s *store) env(id string) provision.Env {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.envs[id]
+}
+
+func (s *store) used() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inUse
+}
+
+func (s *store) Job(_ context.Context, id string) (provision.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j, ok := s.jobs[id]
+	if !ok {
+		return j, fmt.Errorf("job %s: %w", id, provision.ErrNotFound)
+	}
+	return j, nil
+}
+
+func (s *store) Env(_ context.Context, id string) (provision.Env, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.envs[id]
+	if !ok {
+		return e, fmt.Errorf("env %s: %w", id, provision.ErrNotFound)
+	}
+	return e, nil
+}
+
+func (s *store) Runnable(_ context.Context, queue string, n int) ([]provision.Job, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []provision.Job
+	for _, id := range s.order {
+		if j := s.jobs[id]; j.QueueID == queue && j.State == state.JobRunnable && len(out) < n {
+			out = append(out, j)
+		}
+	}
+	return out, nil
+}
+
+func (s *store) Reserve(_ context.Context, j provision.Job, env provision.Env) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inUse >= s.limit {
+		return provision.ErrLimit
+	}
+	if cur := s.jobs[j.ID]; cur.State != state.JobRunnable || cur.Version != j.Version {
+		return provision.ErrStale
+	}
+	if _, ok := s.envs[env.ID]; ok {
+		return provision.ErrStale
+	}
+	s.inUse++
+	s.peak = max(s.peak, s.inUse)
+	s.jobs[j.ID] = provision.Job{ID: j.ID, QueueID: j.QueueID, State: state.JobProvisioning, Version: j.Version.Next(), EnvID: env.ID}
+	s.envs[env.ID] = env
+	s.order = slices.DeleteFunc(s.order, func(id string) bool { return id == j.ID })
+	return nil
+}
+
+func (s *store) Transition(_ context.Context, env provision.Env, to state.EnvState, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f := s.interfere; f != nil {
+		s.interfere = nil
+		f(s.envs)
+	}
+	cur := s.envs[env.ID]
+	if cur.Version != env.Version {
+		return provision.ErrStale
+	}
+	cur.State, cur.Version = to, cur.Version.Next()
+	s.envs[env.ID] = cur
+	return nil
+}
+
+func (s *store) End(_ context.Context, env provision.Env, to state.EnvState, requeue bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.envs[env.ID]
+	if cur.Version != env.Version || cur.State != env.State {
+		return provision.ErrStale
+	}
+	cur.State, cur.Version = to, cur.Version.Next()
+	s.envs[env.ID] = cur
+	s.inUse--
+	if j := s.jobs[env.JobID]; requeue && j.State == state.JobProvisioning && j.EnvID == env.ID {
+		s.jobs[j.ID] = provision.Job{ID: j.ID, QueueID: j.QueueID, State: state.JobRunnable, Version: j.Version.Next()}
+		s.order = append(s.order, j.ID)
+	}
+	return nil
+}
+
+// endJob moves job id to a terminal state, as the edge would.
+func (s *store) endJob(id string, to state.JobState) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	j := s.jobs[id]
+	j.State, j.Version = to, j.Version.Next()
+	s.jobs[id] = j
+}
+
+// backend is a scripted exec.Backend that counts its calls.
+type backend struct {
+	mu         sync.Mutex
+	provisions map[string]int
+	terminates map[string]int
+	err        error
+}
+
+func newBackend() *backend {
+	return &backend{provisions: map[string]int{}, terminates: map[string]int{}}
+}
+
+func (b *backend) Provision(_ context.Context, spec exec.EnvSpec) (exec.Handle, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.provisions[spec.ID]++
+	if b.err != nil {
+		return exec.Handle{}, b.err
+	}
+	return exec.Handle{EnvID: spec.ID, Ref: "ref-" + spec.ID}, nil
+}
+
+func (b *backend) Terminate(_ context.Context, id string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.terminates[id]++
+	return nil
+}
+
+func (b *backend) Describe(context.Context, string) (exec.Handle, error) {
+	return exec.Handle{}, exec.ErrUnknown
+}
+
+func (b *backend) Limits() exec.Limits { return exec.Limits{Rate: 1, Burst: 1} }
+
+func (b *backend) count(m map[string]int, id string) int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return m[id]
+}
+
+// credentials hands out a reference per environment.
+type credentials struct{}
+
+func (credentials) Bootstrap(_ context.Context, envID, _ string) (string, error) {
+	return "/thresh/env/" + envID + "/acquisition-token", nil
+}

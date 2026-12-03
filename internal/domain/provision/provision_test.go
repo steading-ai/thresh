@@ -1,0 +1,210 @@
+package provision_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
+	var (
+		ctx context.Context
+		s   *store
+		b   *backend
+		p   *provision.Provisioner
+	)
+
+	setup := func(limit int) {
+		ctx = context.Background()
+		s, b = newStore(limit), newBackend()
+		n := 0
+		p = &provision.Provisioner{
+			Store: s, Backend: b, Credentials: credentials{},
+			NewID:    func() string { n++; return fmt.Sprintf("e%d", n) },
+			Endpoint: "http://edge/v3", Lifetime: time.Hour,
+		}
+	}
+
+	// launched reserves and launches job id, and returns its environment.
+	launched := func(id string) provision.Env {
+		GinkgoHelper()
+		Expect(p.Reserve(ctx, id)).To(Succeed())
+		envID := s.job(id).EnvID
+		Expect(envID).NotTo(BeEmpty())
+		Expect(p.Launch(ctx, envID)).To(Succeed())
+		return s.env(envID)
+	}
+
+	Describe("reserving", Label(testsupport.Req(11), testsupport.Req(12), testsupport.Req(14)), func() {
+		It("reserves an environment for a runnable job under the limit", func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			j := s.job("j1")
+			Expect(j.State).To(Equal(state.JobProvisioning))
+			Expect(s.env(j.EnvID)).To(Equal(provision.Env{ID: j.EnvID, JobID: "j1", QueueID: "q", State: state.EnvRequested, Version: state.First}))
+			Expect(s.used()).To(Equal(1))
+		})
+
+		It("leaves a job runnable, with no environment, once the limit is reached", func() {
+			setup(1)
+			s.addRunnable("j1")
+			s.addRunnable("j2")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			Expect(p.Reserve(ctx, "j2")).To(Succeed())
+			Expect(s.job("j2").State).To(Equal(state.JobRunnable))
+			Expect(s.envs).To(HaveLen(1))
+		})
+
+		It("does nothing for a job that is no longer runnable", func() {
+			setup(2)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			Expect(s.envs).To(HaveLen(1))
+			Expect(s.used()).To(Equal(1))
+		})
+
+		It("fills a released slot with the queue's first runnable job, and only one", func() {
+			setup(1)
+			for _, id := range []string{"j1", "j2", "j3"} {
+				s.addRunnable(id)
+			}
+			env := launched("j1")
+			Expect(p.Reserve(ctx, "j2")).To(Succeed())
+			Expect(s.job("j2").State).To(Equal(state.JobRunnable))
+
+			s.endJob("j1", state.JobFinished)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Terminated})).To(Succeed())
+			Expect(s.used()).To(BeZero())
+
+			Expect(p.Fill(ctx, "q")).To(Succeed())
+			Expect(p.Fill(ctx, "q")).To(Succeed())
+			Expect(s.job("j2").State).To(Equal(state.JobProvisioning))
+			Expect(s.job("j3").State).To(Equal(state.JobRunnable))
+			Expect(s.used()).To(Equal(1))
+		})
+	})
+
+	Describe("launching", Label(testsupport.Req(20)), func() {
+		It("provisions a requested environment once, however often it is asked", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			Expect(p.Launch(ctx, env.ID)).To(Succeed())
+			Expect(b.count(b.provisions, env.ID)).To(Equal(1))
+			Expect(s.env(env.ID).State).To(Equal(state.EnvProvisioning))
+		})
+
+		It("fails a call the backend refuses for now, leaving the environment requested", Label(testsupport.Req(19)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: time.Second, Reason: "rate limited"}
+			var capacityErr *exec.CapacityError
+			Expect(errors.As(p.Launch(ctx, envID), &capacityErr)).To(BeTrue())
+			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
+			Expect(s.used()).To(Equal(1))
+		})
+
+		It("fails an environment the backend refuses outright, releases its slot and returns its job to runnable", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = errors.New("no such image")
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvFailed))
+			Expect(s.used()).To(BeZero())
+			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
+		})
+	})
+
+	Describe("observing the backend", Label(testsupport.Req(1), testsupport.Req(11)), func() {
+		It("moves an environment the backend reports on before Launch recorded it", func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			Expect(p.Observe(ctx, exec.Event{EnvID: envID, Kind: exec.Launched})).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvBooting))
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.provisions, envID)).To(BeZero())
+		})
+
+		It("fails an environment that failed to launch and returns its job to runnable", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Failed, Reason: "boom"})).To(Succeed())
+			Expect(s.env(env.ID).State).To(Equal(state.EnvFailed))
+			Expect(s.used()).To(BeZero())
+			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
+		})
+
+		It("keeps the slot of a finished job's environment until the backend reports it terminated", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			s.endJob("j1", state.JobFinished)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			Expect(s.env(env.ID).State).To(Equal(state.EnvDraining))
+			Expect(s.used()).To(Equal(1), "a draining environment still holds its slot")
+
+			Expect(p.Teardown(ctx, env.ID)).To(Succeed())
+			Expect(b.count(b.terminates, env.ID)).To(Equal(1))
+			Expect(s.used()).To(Equal(1))
+
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Terminated})).To(Succeed())
+			Expect(s.env(env.ID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(BeZero())
+			Expect(s.job("j1").State).To(Equal(state.JobFinished))
+
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Terminated})).To(Succeed())
+			Expect(s.used()).To(BeZero(), "a second terminated event releases nothing")
+		})
+
+		It("drains a finished job's environment that the backend moved between the read and the write", Label(testsupport.Req(20)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			s.endJob("j1", state.JobFinished)
+			s.interfere = func(envs map[string]provision.Env) {
+				e := envs[env.ID]
+				e.State, e.Version = state.EnvBooting, e.Version.Next()
+				envs[env.ID] = e
+			}
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			Expect(s.env(env.ID).State).To(Equal(state.EnvDraining))
+		})
+
+		It("drains an environment whose agent exited, and ends one terminated without draining", func() {
+			setup(2)
+			s.addRunnable("j1")
+			s.addRunnable("j2")
+			exited, gone := launched("j1"), launched("j2")
+			Expect(p.Observe(ctx, exec.Event{EnvID: exited.ID, Kind: exec.Exited, Code: 1})).To(Succeed())
+			Expect(s.env(exited.ID).State).To(Equal(state.EnvDraining))
+			Expect(p.Observe(ctx, exec.Event{EnvID: gone.ID, Kind: exec.Terminated})).To(Succeed())
+			Expect(s.env(gone.ID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(Equal(1))
+		})
+
+		It("leaves an environment with no job ended alone", func() {
+			setup(1)
+			Expect(p.JobEnded(ctx, "missing")).To(MatchError(provision.ErrNotFound))
+			Expect(p.Observe(ctx, exec.Event{EnvID: "missing", Kind: exec.Running})).To(Succeed())
+		})
+	})
+})

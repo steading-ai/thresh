@@ -104,3 +104,17 @@ func fromStream(v events.DynamoDBAttributeValue) (types.AttributeValue, error) {
 	}
 	return nil, fmt.Errorf("unknown stream attribute type %d", v.DataType())
 }
+
+// View converts a value DecodeStream returned into the view the reactor's
+// handlers take: a Job or an Environment becomes the provisioner's view,
+// and anything else is returned as it is.
+func View(v any) any {
+	switch v := v.(type) {
+	case Job:
+		return ProvisionJob(v)
+	case Environment:
+		return ProvisionEnv(v)
+	default:
+		return v
+	}
+}

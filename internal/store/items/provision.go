@@ -1,0 +1,246 @@
+package items
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"math"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
+	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// GlobalCapacityKey is the key of the global capacity counter.
+var GlobalCapacityKey = store.Key{PK: "CAPACITY#GLOBAL", SK: "COUNTER"}
+
+// The runnable index's partition and the attribute names the reservation
+// and release write.
+const (
+	runnableIndex = "runnable"
+	inUse         = "in_use"
+)
+
+// EnsureGlobalCapacity creates the global capacity counter with limit, or
+// sets the limit of the one there.
+func EnsureGlobalCapacity(ctx context.Context, t *store.Table, limit int) error {
+	err := t.Create(ctx, store.Item{
+		"pk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.PK},
+		"sk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.SK},
+		inUse:   &types.AttributeValueMemberN{Value: "0"},
+		"limit": &types.AttributeValueMemberN{Value: fmt.Sprint(limit)},
+	})
+	if !errors.Is(err, store.ErrExists) {
+		return err
+	}
+	_, err = t.Update(ctx, GlobalCapacityKey, expression.Set(expression.Name("limit"), expression.Value(limit)), expression.ConditionBuilder{})
+	return err
+}
+
+// GlobalCapacity reads the global capacity counter.
+func GlobalCapacity(ctx context.Context, t *store.Table) (capacity.Global, error) {
+	it, err := t.Get(ctx, GlobalCapacityKey, true)
+	if err != nil {
+		return capacity.Global{}, err
+	}
+	g, err := Decode[struct {
+		InUse int `dynamodbav:"in_use"`
+		Limit int `dynamodbav:"limit"`
+	}](it)
+	if err != nil {
+		return capacity.Global{}, err
+	}
+	return capacity.Global{InUse: g.InUse, Limit: g.Limit}, nil
+}
+
+// RunnablePartition is the runnable index's partition of queue.
+func RunnablePartition(queue string) string { return "RUNNABLE#" + queue }
+
+// SetRunnable puts j in the runnable indexes, as runnable since at, in
+// Buildkite's dispatch order: priority descending, then scheduled_at, then
+// upload order, then job ID (docs/data-model.md, "runnable").
+func (j *Job) SetRunnable(at time.Time) {
+	j.RunnablePK = RunnablePartition(j.QueueID)
+	j.RunnablePPK = j.RunnablePK + "#" + j.PipelineID
+	j.RunnableSK = N10(uint64(math.MaxInt32-int64(j.Priority))) + "#" + j.ScheduledAt + "#" + N10(j.UploadOrder) + "#" + j.ID
+	j.RunnableAt = Time(at)
+}
+
+// runnableSet adds to upd the runnable index attributes of j.
+func runnableSet(upd expression.UpdateBuilder, j Job) expression.UpdateBuilder {
+	return upd.
+		Set(expression.Name("runnable_pk"), expression.Value(j.RunnablePK)).
+		Set(expression.Name("runnable_ppk"), expression.Value(j.RunnablePPK)).
+		Set(expression.Name("runnable_sk"), expression.Value(j.RunnableSK)).
+		Set(expression.Name("runnable_at"), expression.Value(j.RunnableAt))
+}
+
+// runnableRemove adds to upd the removal of the runnable index attributes.
+func runnableRemove(upd expression.UpdateBuilder) expression.UpdateBuilder {
+	return upd.
+		Remove(expression.Name("runnable_pk")).
+		Remove(expression.Name("runnable_ppk")).
+		Remove(expression.Name("runnable_sk")).
+		Remove(expression.Name("runnable_at"))
+}
+
+// Provisioning keeps the items the provisioner changes: provision.Store.
+type Provisioning struct {
+	Table *store.Table
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+var _ provision.Store = Provisioning{}
+
+func (s Provisioning) now() time.Time {
+	if s.Now == nil {
+		return time.Now()
+	}
+	return s.Now()
+}
+
+// provisionGet reads the item at key into a T, strongly consistent.
+func provisionGet[T any](ctx context.Context, t *store.Table, key store.Key) (T, error) {
+	var zero T
+	it, err := t.Get(ctx, key, true)
+	if errors.Is(err, store.ErrNotFound) {
+		return zero, fmt.Errorf("%s: %w", key, provision.ErrNotFound)
+	}
+	if err != nil {
+		return zero, err
+	}
+	return Decode[T](it)
+}
+
+// ProvisionJob is the provisioner's view of j.
+func ProvisionJob(j Job) provision.Job {
+	return provision.Job{ID: j.ID, QueueID: j.QueueID, State: j.State, Version: j.Version, EnvID: j.EnvID}
+}
+
+// ProvisionEnv is the provisioner's view of e.
+func ProvisionEnv(e Environment) provision.Env {
+	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version}
+}
+
+// Job implements provision.Store.
+func (s Provisioning) Job(ctx context.Context, id string) (provision.Job, error) {
+	j, err := provisionGet[Job](ctx, s.Table, JobKey(id))
+	return ProvisionJob(j), err
+}
+
+// Env implements provision.Store.
+func (s Provisioning) Env(ctx context.Context, id string) (provision.Env, error) {
+	e, err := provisionGet[Environment](ctx, s.Table, EnvironmentKey(id))
+	return ProvisionEnv(e), err
+}
+
+// Runnable implements provision.Store, from the runnable index.
+func (s Provisioning) Runnable(ctx context.Context, queue string, n int) ([]provision.Job, error) {
+	its, err := s.Table.Index(ctx, runnableIndex, "runnable_pk", RunnablePartition(queue), int32(min(n, math.MaxInt32)))
+	if err != nil {
+		return nil, err
+	}
+	out := make([]provision.Job, 0, len(its))
+	for _, it := range its {
+		j, err := Decode[Job](it)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, ProvisionJob(j))
+	}
+	return out, nil
+}
+
+// Reserve implements provision.Store with the reservation transaction's
+// global counter, job and environment items (docs/data-model.md,
+// "Reservation transaction").
+func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provision.Env) error {
+	e, err := Encode(Environment{ID: env.ID, JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First})
+	if err != nil {
+		return err
+	}
+	var tx store.Tx
+	tx.Update(GlobalCapacityKey,
+		expression.Add(expression.Name(inUse), expression.Value(1)),
+		expression.AttributeExists(expression.Name("limit")).And(expression.Name(inUse).LessThan(expression.Name("limit"))))
+	tx.Update(JobKey(j.ID),
+		runnableRemove(expression.
+			Set(expression.Name("state"), expression.Value(state.JobProvisioning)).
+			Set(expression.Name("env_id"), expression.Value(env.ID)).
+			Set(expression.Name("version"), expression.Value(j.Version.Next()))),
+		expression.Name("state").Equal(expression.Value(state.JobRunnable)).And(expression.Name("version").Equal(expression.Value(j.Version))))
+	tx.Put(e, expression.AttributeNotExists(expression.Name("pk")))
+
+	var txErr *store.TxError
+	switch err := s.Table.Write(ctx, &tx); {
+	case err == nil:
+		return nil
+	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0:
+		if len(txErr.Current) == 0 {
+			return fmt.Errorf("provision: no global capacity counter; create it with the global limit: %w", err)
+		}
+		return fmt.Errorf("%w: %w", provision.ErrLimit, err)
+	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed:
+		return fmt.Errorf("%w: %w", provision.ErrStale, err)
+	default:
+		return err
+	}
+}
+
+// Transition implements provision.Store.
+func (s Provisioning) Transition(ctx context.Context, env provision.Env, to state.EnvState, ref string) error {
+	_, err := s.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) {
+		m.Update = expression.Set(expression.Name("state"), expression.Value(to))
+		if ref != "" {
+			m.Update = m.Update.Set(expression.Name("ref"), expression.Value(ref))
+		}
+	})
+	var stale store.ErrStale
+	if errors.As(err, &stale) {
+		return fmt.Errorf("%w: %w", provision.ErrStale, err)
+	}
+	return err
+}
+
+// End implements provision.Store with the release transaction's
+// environment, global counter and job items (docs/data-model.md, "Release
+// transaction").
+func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState, requeue bool) error {
+	var tx store.Tx
+	tx.Update(EnvironmentKey(env.ID),
+		expression.
+			Set(expression.Name("state"), expression.Value(to)).
+			Set(expression.Name("version"), expression.Value(env.Version.Next())),
+		expression.Name("state").Equal(expression.Value(env.State)).And(expression.Name("version").Equal(expression.Value(env.Version))))
+	tx.Update(GlobalCapacityKey,
+		expression.Add(expression.Name(inUse), expression.Value(-1)),
+		expression.Name(inUse).GreaterThan(expression.Value(0)))
+	if requeue {
+		j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
+		if err != nil {
+			return err
+		}
+		if j.State == state.JobProvisioning && j.EnvID == env.ID {
+			j.SetRunnable(s.now())
+			tx.Update(JobKey(j.ID),
+				runnableSet(expression.
+					Set(expression.Name("state"), expression.Value(state.JobRunnable)).
+					Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
+					Remove(expression.Name("env_id")),
+				expression.Name("state").Equal(expression.Value(state.JobProvisioning)).And(expression.Name("version").Equal(expression.Value(j.Version))))
+		}
+	}
+	var txErr *store.TxError
+	if err := s.Table.Write(ctx, &tx); errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0 {
+		return fmt.Errorf("%w: %w", provision.ErrStale, err)
+	} else if err != nil {
+		return err
+	}
+	return nil
+}

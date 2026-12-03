@@ -89,6 +89,16 @@ type Job struct {
 	StartedAt string `dynamodbav:"started_at,omitempty"`
 	// Finish is the accepted finish, as the agent reported it.
 	Finish *JobFinish `dynamodbav:"finish,omitempty"`
+	// UploadOrder is the job's position in its build's upload, which
+	// breaks ties in dispatch order.
+	UploadOrder uint64 `dynamodbav:"upload_order,omitempty"`
+	// RunnablePK, RunnablePPK, RunnableSK and RunnableAt put a runnable
+	// job in the runnable indexes (docs/data-model.md); SetRunnable sets
+	// them and every transition out of runnable removes them.
+	RunnablePK  string `dynamodbav:"runnable_pk,omitempty"`
+	RunnablePPK string `dynamodbav:"runnable_ppk,omitempty"`
+	RunnableSK  string `dynamodbav:"runnable_sk,omitempty"`
+	RunnableAt  string `dynamodbav:"runnable_at,omitempty"`
 }
 
 // JobFinish is a job's accepted job.finish request.
@@ -121,6 +131,8 @@ type Environment struct {
 	Version state.Version  `dynamodbav:"version"`
 	VCPU    int            `dynamodbav:"vcpu,omitempty"`
 	Memory  int            `dynamodbav:"memory,omitempty"`
+	// Ref is the backend's handle on it.
+	Ref string `dynamodbav:"ref,omitempty"`
 	// AgentID is the agent its first registration created.
 	AgentID string `dynamodbav:"agent_id,omitempty"`
 	// HeartbeatAt is its agent's last heartbeat.

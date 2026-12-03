@@ -60,7 +60,8 @@ type Config struct {
 	// container starts.
 	Ready []string
 	// StopGrace is how long Terminate waits for an environment to stop
-	// before killing it; 10 seconds when zero.
+	// before killing it, rounded up to whole seconds; 10 seconds when
+	// zero.
 	StopGrace time.Duration
 	// Limits is the rate-limit hint Provision enforces; 5 per second with
 	// a burst of 10 when zero.
@@ -81,6 +82,7 @@ type Backend struct {
 	log    *slog.Logger
 
 	mu     sync.Mutex
+	closed bool
 	envs   map[string]*env
 	bucket *exec.Bucket
 
@@ -111,6 +113,9 @@ var _ exec.Backend = (*Backend)(nil)
 func New(cfg Config, sink exec.Sink) (*Backend, error) {
 	if cfg.RunID == "" {
 		return nil, errors.New("local: Config.RunID is empty")
+	}
+	if cfg.StopGrace < 0 {
+		return nil, errors.New("local: Config.StopGrace is negative")
 	}
 	if cfg.StopGrace == 0 {
 		cfg.StopGrace = 10 * time.Second
@@ -152,6 +157,9 @@ func New(cfg Config, sink exec.Sink) (*Backend, error) {
 // Close stops watching the runtime and drops any event not yet reported.
 // It leaves containers as they are; Terminate or Reap removes them.
 func (b *Backend) Close() error {
+	b.mu.Lock()
+	b.closed = true
+	b.mu.Unlock()
 	b.cancel()
 	b.wg.Wait()
 	if b.ownCli {
@@ -159,6 +167,9 @@ func (b *Backend) Close() error {
 	}
 	return nil
 }
+
+// errClosed is Provision's error once Close has been called.
+var errClosed = errors.New("local: backend closed")
 
 // Limits returns the rate-limit hint Provision enforces.
 func (b *Backend) Limits() exec.Limits { return b.cfg.Limits }
@@ -206,15 +217,19 @@ func (b *Backend) Provision(ctx context.Context, spec exec.EnvSpec) (exec.Handle
 		b.mu.Unlock()
 		return handle(spec.ID), nil
 	}
+	if b.closed {
+		b.mu.Unlock()
+		return exec.Handle{}, errClosed
+	}
 	if ok, wait := b.bucket.Take(); !ok {
 		b.mu.Unlock()
 		return exec.Handle{}, &exec.CapacityError{Retryable: true, RetryAfter: wait, Reason: "local backend rate limit"}
 	}
 	b.envs[spec.ID] = &env{id: spec.ID, launching: true}
+	b.wg.Add(1)
 	b.mu.Unlock()
 
 	b.log.Info("provisioning environment", "env_id", spec.ID, "job_id", spec.JobID, "image", spec.Template.Image)
-	b.wg.Add(1)
 	go b.launch(spec)
 	return handle(spec.ID), nil
 }
@@ -337,6 +352,8 @@ func (b *Backend) createOptions(spec exec.EnvSpec) client.ContainerCreateOptions
 		Resources: container.Resources{
 			NanoCPUs: int64(r.MilliCPU) * 1_000_000,
 			Memory:   int64(r.MemoryMiB) << 20,
+			// Swap equal to memory allows none, so the limit is strict.
+			MemorySwap: int64(r.MemoryMiB) << 20,
 		},
 	}
 	opts := client.ContainerCreateOptions{Config: cfg, HostConfig: host, Name: ContainerName(spec.ID)}
@@ -368,10 +385,11 @@ func (b *Backend) Terminate(ctx context.Context, id string) error {
 	b.mu.Lock()
 	s = b.envs[id]
 	if s.terminating {
+		launching := s.launching
 		b.mu.Unlock()
 		// A launch still in flight removes the container itself; a
 		// repeat removes whatever is left.
-		if s.launching {
+		if launching {
 			return nil
 		}
 		return b.reportRemoval(id, b.remove(ctx, id))
@@ -401,7 +419,7 @@ var errGone = errors.New("local: container already gone")
 // remove stops and removes an environment's container.
 func (b *Backend) remove(ctx context.Context, id string) error {
 	name := ContainerName(id)
-	grace := int(b.cfg.StopGrace.Round(time.Second) / time.Second)
+	grace := int((b.cfg.StopGrace + time.Second - 1) / time.Second)
 	_, err := b.cli.ContainerStop(ctx, name, client.ContainerStopOptions{Timeout: &grace})
 	if cerrdefs.IsNotFound(err) {
 		return errGone

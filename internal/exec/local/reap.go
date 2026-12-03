@@ -8,8 +8,8 @@ import (
 	"github.com/moby/moby/client"
 )
 
-// Reap removes this deployment's containers whose environment terminal
-// reports as terminal, and returns their environment IDs. The reconciler
+// Reap removes this deployment's containers whose environment the
+// terminal function reports as terminal, and returns their environment IDs. The reconciler
 // calls it, so a container whose Terminate was lost is removed anyway (R1).
 // A container terminal can't judge is left, and its error returned.
 func (b *Backend) Reap(ctx context.Context, terminal func(ctx context.Context, envID string) (bool, error)) ([]string, error) {

@@ -215,7 +215,7 @@ func (b *Backend) apply(n note) []exec.Event {
 			break
 		}
 		if !s.launched {
-			// Failed may not precede the container's launched.
+			// The container exists, so its launched comes first.
 			s.pendingFail = n.reason
 			break
 		}

@@ -170,6 +170,43 @@ var _ = Describe("The container backend", Label(testsupport.Integration, testsup
 		}
 	})
 
+	It("answers concurrent repeat Terminates during a launch with one terminated", func(ctx SpecContext) {
+		cfg := standInConfig(newRunID())
+		cfg.Limits = exec.Limits{Rate: 20, Burst: 20}
+		b, rec := start(cfg)
+		var ids []string
+		for range 8 {
+			spec := standInSpec(newRunID(), contract.Boots)
+			ids = append(ids, spec.ID)
+			_, err := b.Provision(ctx, spec)
+			Expect(err).NotTo(HaveOccurred())
+			var wg sync.WaitGroup
+			for range 4 {
+				wg.Add(1)
+				go func() {
+					defer GinkgoRecover()
+					defer wg.Done()
+					Expect(b.Terminate(ctx, spec.ID)).To(Succeed())
+				}()
+			}
+			wg.Wait()
+		}
+		for _, id := range ids {
+			Eventually(kinds(rec, id)).WithTimeout(within).Should(ContainElement(exec.Terminated))
+			Consistently(func() int { return rec.Count(id, exec.Terminated) }).WithTimeout(time.Second).Should(Equal(1))
+			Expect(contract.CheckOrder(rec.For(id))).To(Succeed())
+			Expect(containersOf(ctx, id)).To(BeEmpty())
+		}
+	})
+
+	It("refuses Provision once closed", func(ctx SpecContext) {
+		b, err := local.New(standInConfig(newRunID()), &contract.Recorder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.Close()).To(Succeed())
+		_, err = b.Provision(ctx, standInSpec(newRunID(), contract.Boots))
+		Expect(err).To(MatchError(ContainSubstring("closed")))
+	})
+
 	It("refuses a spec that overrides a variable the backend sets, or whose ID can't name a container", func(ctx SpecContext) {
 		b, _ := start(standInConfig(newRunID()))
 		spec := standInSpec(newRunID(), contract.Boots)

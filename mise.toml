@@ -8,6 +8,8 @@ go = "1.27.4"
 buf = "1.75.0"
 hk = "2.15.0"
 golangci-lint = "2.15.0"
+# pkl and docker-compose publish no attestations mise can verify, so their
+# mise.lock entries pin the release archives by SHA-256 only.
 pkl = "0.33.1"
 docker-compose = "5.8.1"
 # rumdl's attestations are signed by GitHub's release identity, which the

@@ -129,8 +129,10 @@ const (
 // Evaluation is what the rules decide for a graph's jobs.
 type Evaluation struct {
 	// Decisions holds a decision for each node with a pending or waiting
-	// job, leaving out Defer where every such job already waits, so each
-	// decision's event is one the job machine accepts.
+	// job, leaving out Defer where every such job already waits. The
+	// caller applies a decision to the node's pending and waiting jobs
+	// only, and Defer to its pending ones, so each event is one the job
+	// machine accepts.
 	Decisions map[ID]Decision
 	// Cancel lists the nodes whose unfinished jobs are canceled because
 	// the build is failing and their step sets cancel_on_build_failing

@@ -287,7 +287,7 @@ func (v *validator) cycles(steps []*Step) {
 	}
 	walk(steps, func(path string, st, group *Step) {
 		order = append(order, path)
-		names[path] = path
+		names[path] = "the keyless step at " + path
 		if st.Key != "" {
 			names[path] = fmt.Sprintf("%q", st.Key)
 		}

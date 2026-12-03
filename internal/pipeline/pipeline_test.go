@@ -316,8 +316,8 @@ steps:
   - {group: i, key: i, depends_on: inner, steps: [{command: x, key: inner}]}
 `, pipeline.Build{})
 		Expect(errs.Error()).To(Equal(strings.Join([]string{
-			`steps[0].steps[0].depends_on[0]: makes a dependency cycle: "g" → steps[0].steps[0] → "g"`,
-			`steps[2].depends_on[0]: makes a dependency cycle: "h" → steps[1].steps[0] → "other" → "h"`,
+			`steps[0].steps[0].depends_on[0]: makes a dependency cycle: "g" → the keyless step at steps[0].steps[0] → "g"`,
+			`steps[2].depends_on[0]: makes a dependency cycle: "h" → the keyless step at steps[1].steps[0] → "other" → "h"`,
 			`steps[3].depends_on[0]: makes a dependency cycle: "inner" → "inner"`,
 		}, "\n")))
 	})

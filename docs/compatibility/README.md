@@ -1,0 +1,26 @@
+# Protocol compatibility
+
+[`matrix.yaml`](matrix.yaml) says what Thresh does with every operation of the agent protocol, so no part of it is left out without a decision (R6 in `docs/requirements.md`). It has one entry per operation of [`docs/specs/coverage-manifest.yaml`](../specs/coverage-manifest.yaml), in the manifest's order. The `unit` specs in `internal/compat` fail when the two disagree, so an operation added to the manifest fails the build until the matrix answers it.
+
+## Fields
+
+- `id`: the manifest's operation ID.
+- `disposition`: one of the dispositions below.
+- `milestone`: the milestone, M1 to M5, by which the disposition holds.
+- `owner`: the alias of the node that implements the disposition and its tests.
+- `reason`: why, for every disposition except `supported`, citing the `docs/specs/` file that describes the operation.
+- `note`: anything a reader of a `supported` entry must know, such as a gap before its owner lands.
+- `tests`: the specs that cover the entry, which its owner fills in.
+
+## Dispositions
+
+- `supported`: Thresh implements the operation as `docs/specs/` describes it.
+- `excluded`: Thresh deliberately doesn't implement it, because its execution model makes it unnecessary (`docs/architecture.md` decision 1), and the edge refuses it in a documented way.
+- `external`: the operation goes to a service other than Thresh, such as S3 through URLs Thresh issues, or a collector Thresh never names.
+- `experimental`: the operation sits behind an agent experiment, and Thresh supports it only partly or provisionally.
+- `third-party`: the operation belongs to another product's integration with Buildkite, and Thresh refuses it.
+- `inapplicable`: the agent can send it, but in the way Thresh runs agents it has no effect to give, so the edge accepts it and changes nothing.
+
+## Adding tests
+
+An owner lists each spec that covers its entry under `tests`, as `<spec file>: <spec description>`, for example `internal/edge/register_test.go: registers an agent with an acquisition token`. Every such spec carries the label `op:<id>` (`testsupport.Op`), so `ginkgo --label-filter='op:<id>'` runs exactly the entry's specs. A `supported` entry's tests show the operation working as `docs/specs/` describes it. An `excluded`, `third-party` or `inapplicable` entry has at least one test asserting the documented refusal or no-op, so a later change can't start serving it unnoticed. An `external` entry's tests are the end-to-end tests its reason names.

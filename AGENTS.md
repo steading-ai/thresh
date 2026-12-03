@@ -33,6 +33,7 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 | `internal/creds` | credentials |
 | `internal/infra/defs` | AWS resource definitions shared by Compose and future IaC |
 | `internal/testsupport` | test labels and helpers shared by every suite |
+| `internal/compat` | the protocol compatibility matrix and its completeness check |
 | `internal/tools` | development commands run with `go run` |
 | `internal/devstack` | starting, stopping and locating local Compose stacks |
 | `internal/shim` | local stand-ins for AWS behaviour with no emulator (ADR 0007) |

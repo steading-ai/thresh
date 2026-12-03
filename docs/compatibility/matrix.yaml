@@ -1,0 +1,295 @@
+# What Thresh does with each operation of the agent protocol (R6), one entry per
+# operation of docs/specs/coverage-manifest.yaml, in its order.
+# docs/compatibility/README.md says what the fields mean and how owners fill in tests.
+operations:
+  - id: token.identity
+    disposition: supported
+    milestone: M1
+    owner: t-edge-lifecycle
+    tests: []
+  - id: agent.register
+    disposition: supported
+    milestone: M1
+    owner: t-edge-lifecycle
+    tests: []
+  - id: agent.connect
+    disposition: supported
+    milestone: M1
+    owner: t-edge-lifecycle
+    tests: []
+  - id: agent.heartbeat
+    disposition: supported
+    milestone: M1
+    owner: t-edge-lifecycle
+    tests: []
+  - id: agent.disconnect
+    disposition: supported
+    milestone: M1
+    owner: t-edge-lifecycle
+    tests: []
+  - id: agent.stop
+    disposition: supported
+    milestone: M4
+    owner: t-job-misc
+    tests: []
+  - id: agent.pause
+    disposition: inapplicable
+    milestone: M4
+    owner: t-job-misc
+    reason: "In acquire-job mode the agent runs its job before the dispatch loop, and pause and resume change only that loop; an acquire-job agent exits after its job whether or not it is paused (docs/specs/003-agent-lifecycle.md, docs/specs/004-dispatch-polling.md \"Actions\"). The edge accepts the call and changes nothing."
+    tests: []
+  - id: agent.resume
+    disposition: inapplicable
+    milestone: M4
+    owner: t-job-misc
+    reason: "In acquire-job mode the agent runs its job before the dispatch loop, and pause and resume change only that loop; an acquire-job agent exits after its job whether or not it is paused (docs/specs/003-agent-lifecycle.md, docs/specs/004-dispatch-polling.md \"Actions\"). The edge accepts the call and changes nothing."
+    tests: []
+  - id: dispatch.ping
+    disposition: supported
+    milestone: M1
+    owner: t-edge-lifecycle
+    tests: []
+  - id: dispatch.stream_pings
+    disposition: excluded
+    milestone: M1
+    owner: t-edge-skeleton
+    reason: "Thresh provisions one environment per job and dispatches no work to standing agents (docs/architecture.md decision 1), and its agents run with --ping-mode poll-only, so nothing opens the stream (docs/specs/005-dispatch-streaming.md \"dispatch.stream_pings\"). The edge answers gRPC Unimplemented, or 404 over plain HTTP."
+    tests: []
+  - id: job.accept
+    disposition: excluded
+    milestone: M1
+    owner: t-edge-job-run
+    reason: "Accept follows a job dispatched by ping, and Thresh dispatches nothing: each environment acquires its one job with --acquire-job (docs/specs/006-job-acquisition.md \"job.accept\" and \"Acquire-job mode end to end\"). The edge answers 422."
+    tests: []
+  - id: job.acquire
+    disposition: supported
+    milestone: M1
+    owner: t-edge-job-run
+    tests: []
+  - id: job.start
+    disposition: supported
+    milestone: M1
+    owner: t-edge-job-run
+    tests: []
+  - id: job.state
+    disposition: supported
+    milestone: M1
+    owner: t-edge-job-run
+    tests: []
+  - id: job.finish
+    disposition: supported
+    milestone: M1
+    owner: t-edge-job-run
+    tests: []
+  - id: job.promise_failure
+    disposition: supported
+    milestone: M4
+    owner: t-job-misc
+    tests: []
+  - id: job.errors.capture
+    disposition: supported
+    milestone: M4
+    owner: t-job-misc
+    tests: []
+  - id: job.update
+    disposition: supported
+    milestone: M4
+    owner: t-job-misc
+    tests: []
+  - id: logs.chunk.upload
+    disposition: supported
+    milestone: M1
+    owner: t-logs-ingest
+    tests: []
+  - id: telemetry.otlp.logs.export
+    disposition: external
+    milestone: M4
+    owner: t-edge-lifecycle
+    reason: "The agent exports OTLP only to a collector the control plane names, and Thresh names none, so the agent never sends these (docs/specs/008-job-logs.md \"Control-plane OTLP policy\")."
+    tests: []
+  - id: telemetry.otlp.traces.export
+    disposition: external
+    milestone: M4
+    owner: t-edge-lifecycle
+    reason: "The agent exports OTLP only to a collector the control plane names, and Thresh names none, so the agent never sends these (docs/specs/008-job-logs.md \"Control-plane OTLP policy\")."
+    tests: []
+  - id: artifacts.batch.create
+    disposition: supported
+    milestone: M4
+    owner: t-artifacts
+    tests: []
+  - id: artifacts.batch.update
+    disposition: supported
+    milestone: M4
+    owner: t-artifacts
+    tests: []
+  - id: artifacts.search
+    disposition: supported
+    milestone: M4
+    owner: t-artifacts
+    tests: []
+  - id: artifacts.storage.upload
+    disposition: external
+    milestone: M4
+    owner: t-artifacts
+    reason: "The transfer goes to the deployment's S3 store through presigned URLs Thresh issues, not to Thresh (docs/specs/009-artifacts.md). t-artifacts' end-to-end tests cover it."
+    tests: []
+  - id: artifacts.storage.download
+    disposition: external
+    milestone: M4
+    owner: t-artifacts
+    reason: "The transfer goes to the deployment's S3 store through presigned URLs Thresh issues, not to Thresh (docs/specs/009-artifacts.md). t-artifacts' end-to-end tests cover it."
+    tests: []
+  - id: pipeline.upload
+    disposition: supported
+    milestone: M2
+    owner: t-pipeline-upload
+    tests: []
+  - id: pipeline.upload_status
+    disposition: supported
+    milestone: M2
+    owner: t-pipeline-upload
+    tests: []
+  - id: metadata.set
+    disposition: supported
+    milestone: M4
+    owner: t-metadata
+    tests: []
+  - id: metadata.set_batch
+    disposition: supported
+    milestone: M4
+    owner: t-metadata
+    tests: []
+  - id: metadata.get
+    disposition: supported
+    milestone: M4
+    owner: t-metadata
+    tests: []
+  - id: metadata.exists
+    disposition: supported
+    milestone: M4
+    owner: t-metadata
+    note: "Every checkout runs meta-data exists, then set, for buildkite:git:commit (docs/specs/015-compatibility-and-capabilities.md \"Meta\"). Until t-metadata lands, M1 jobs log the optional warning and spend up to about 45 s retrying per checkout."
+    tests: []
+  - id: metadata.keys
+    disposition: supported
+    milestone: M4
+    owner: t-metadata
+    tests: []
+  - id: annotations.create
+    disposition: supported
+    milestone: M4
+    owner: t-annotations
+    tests: []
+  - id: annotations.remove
+    disposition: supported
+    milestone: M4
+    owner: t-annotations
+    tests: []
+  - id: step.export
+    disposition: supported
+    milestone: M4
+    owner: t-steps-api
+    tests: []
+  - id: step.update
+    disposition: supported
+    milestone: M4
+    owner: t-steps-api
+    tests: []
+  - id: step.cancel
+    disposition: supported
+    milestone: M4
+    owner: t-steps-api
+    tests: []
+  - id: build.cancel
+    disposition: supported
+    milestone: M4
+    owner: t-steps-api
+    tests: []
+  - id: secrets.get
+    disposition: supported
+    milestone: M4
+    owner: t-secrets
+    tests: []
+  - id: oidc.token
+    disposition: supported
+    milestone: M4
+    owner: t-oidc
+    tests: []
+  - id: repository.access_token
+    disposition: third-party
+    milestone: M4
+    owner: t-secrets
+    reason: "The credential belongs to the repository provider's integration with Buildkite, which Thresh doesn't have (docs/specs/012-secrets-oidc-repository-credentials.md \"repository.access_token\"). The edge refuses it, and jobs use their own git credentials."
+    tests: []
+  - id: checkout.clonekit.manifest
+    disposition: third-party
+    milestone: M4
+    owner: t-secrets
+    reason: "These serve Origin's CloneKit mirrors behind the origin-clonekit experiment, a separate product (docs/specs/012-secrets-oidc-repository-credentials.md \"Origin CloneKit mirror seeding (external)\"). The edge refuses them."
+    tests: []
+  - id: checkout.clonekit.file
+    disposition: third-party
+    milestone: M4
+    owner: t-secrets
+    reason: "These serve Origin's CloneKit mirrors behind the origin-clonekit experiment, a separate product (docs/specs/012-secrets-oidc-repository-credentials.md \"Origin CloneKit mirror seeding (external)\"). The edge refuses them."
+    tests: []
+  - id: cache.registry.get
+    disposition: supported
+    milestone: M4
+    owner: t-cache
+    tests: []
+  - id: cache.entry.peek
+    disposition: supported
+    milestone: M4
+    owner: t-cache
+    tests: []
+  - id: cache.entry.create
+    disposition: supported
+    milestone: M4
+    owner: t-cache
+    tests: []
+  - id: cache.entry.commit
+    disposition: supported
+    milestone: M4
+    owner: t-cache
+    tests: []
+  - id: cache.entry.retrieve
+    disposition: supported
+    milestone: M4
+    owner: t-cache
+    tests: []
+  - id: cache.entry.expire
+    disposition: supported
+    milestone: M4
+    owner: t-cache
+    tests: []
+  - id: cache.entry.confirm
+    disposition: supported
+    milestone: M4
+    owner: t-cache
+    tests: []
+  - id: cache.blob.upload
+    disposition: external
+    milestone: M4
+    owner: t-cache
+    reason: "Blobs move to and from S3 through URLs Thresh issues, not through Thresh (docs/specs/013-cache.md). t-cache's end-to-end tests cover them."
+    tests: []
+  - id: cache.blob.download
+    disposition: external
+    milestone: M4
+    owner: t-cache
+    reason: "Blobs move to and from S3 through URLs Thresh issues, not through Thresh (docs/specs/013-cache.md). t-cache's end-to-end tests cover them."
+    tests: []
+  - id: cache.blob.stat
+    disposition: external
+    milestone: M4
+    owner: t-cache
+    reason: "Blobs move to and from S3 through URLs Thresh issues, not through Thresh (docs/specs/013-cache.md). t-cache's end-to-end tests cover them."
+    tests: []
+  - id: cache.blob.refresh
+    disposition: external
+    milestone: M4
+    owner: t-cache
+    reason: "Blobs move to and from S3 through URLs Thresh issues, not through Thresh (docs/specs/013-cache.md). t-cache's end-to-end tests cover them."
+    tests: []

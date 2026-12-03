@@ -115,7 +115,8 @@ If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.gola
 `.golangci.yml` enforces the boundaries in `docs/architecture.md` with depguard:
 
 - only `internal/domain` and `cmd/` import `internal/store`;
-- only `internal/store` and `internal/adapters` import the AWS SDK;
+- only `internal/store` and `internal/adapters` import the AWS SDK, besides the shims, which model AWS infrastructure (`internal/shim`, `cmd/shim-*`);
+- `internal/reactor/integration`, which holds only specs, may import both, since it writes items through the store and reads them back through the streams shim;
 - only `_test.go` files import `testing`;
 - nothing imports testify; assertions are Gomega.
 - only `internal/pipeline` imports `github.com/buildkite/go-pipeline`; everything else uses its model.

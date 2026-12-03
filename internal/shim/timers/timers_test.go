@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -26,8 +27,9 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		api  *scheduler.Client
 	)
 
-	// start makes a shim over cfg and runs it until the spec ends.
-	start := func() {
+	// start makes a shim over cfg and runs it until the spec ends, or
+	// until the stop it returns is called.
+	start := func() (stop func()) {
 		GinkgoHelper()
 		var err error
 		shim, err = timers.New(cfg, fake, discard)
@@ -36,10 +38,15 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() { done <- shim.Run(ctx) }()
-		DeferCleanup(func() {
-			cancel()
-			Eventually(done).Should(Receive(BeNil()))
-		})
+		var once sync.Once
+		stop = func() {
+			once.Do(func() {
+				cancel()
+				Eventually(done).Should(Receive(BeNil()))
+			})
+		}
+		DeferCleanup(stop)
+		return stop
 	}
 
 	BeforeEach(func() {
@@ -126,6 +133,26 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		Expect(err).NotTo(HaveOccurred())
 		n := len(fake.Sent())
 		Consistently(fake.Sent).WithTimeout(500 * time.Millisecond).Should(HaveLen(n))
+	})
+
+	It("keeps a rate() schedule's next time across a restart, and fires once for intervals missed while down", func(ctx SpecContext) {
+		cfg.Minute = 100 * time.Millisecond
+		cfg.StateFile = filepath.Join(GinkgoT().TempDir(), "schedules.json")
+		stop := start()
+		in := oneTime("thresh-reconciler", queueArn, `{"kind":"reconcile"}`, time.Now())
+		in.ScheduleExpression = aws.String("rate(10 minutes)")
+		in.ActionAfterCompletion = types.ActionAfterCompletionNone
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		stop()
+		Expect(fake.Sent()).To(BeEmpty())
+
+		// Down for about three intervals of one second.
+		time.Sleep(3500 * time.Millisecond)
+		start()
+		Eventually(fake.Sent).WithTimeout(time.Second).Should(HaveLen(1), "the missed firing is sent once on restart")
+		Consistently(fake.Sent).WithTimeout(700*time.Millisecond).Should(HaveLen(1), "and the next is an interval later")
+		Eventually(fake.Sent).WithTimeout(time.Second).Should(HaveLen(2))
 	})
 
 	It("refuses a rate() of no time", func(ctx SpecContext) {

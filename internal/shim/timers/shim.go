@@ -245,9 +245,11 @@ func (s *Shim) fire(ctx context.Context, name string) {
 		}
 		switch {
 		case cur.Every > 0:
+			// Scheduler doesn't catch up on intervals missed while the
+			// shim was down: the next firing is an interval from now.
 			cur.Due = cur.Due.Add(cur.Every)
 			if now := time.Now(); cur.Due.Before(now) {
-				cur.Due = now
+				cur.Due = now.Add(cur.Every)
 			}
 		case cur.ActionAfterCompletion == "DELETE":
 			delete(m, name)
@@ -257,6 +259,11 @@ func (s *Shim) fire(ctx context.Context, name string) {
 		return nil
 	})
 	if err != nil {
+		// The schedule is still due, as the state file has it; back off
+		// before sending it again rather than resending at once.
+		s.mu.Lock()
+		s.retry[name] = retry{failures: 1, at: time.Now().Add(s.cfg.RetryInterval)}
+		s.mu.Unlock()
 		s.log.Error("save after firing", "schedule", name, "error", err)
 	}
 	s.log.Info("fired", "schedule", name, "target", snapshot.Target.Arn, "late", time.Since(snapshot.Due).Round(time.Millisecond))

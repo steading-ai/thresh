@@ -7,9 +7,8 @@
 // It serves CreateSchedule, UpdateSchedule, DeleteSchedule and
 // GetSchedule in the default schedule group, with at() and rate()
 // expressions and SQS targets only; anything else is refused with
-// ValidationException. It
-// fires a schedule when it is due, plus the configured firing delay, and
-// keeps retrying a send SQS refuses.
+// ValidationException. It fires a schedule when it is due, plus the
+// configured firing delay, and keeps retrying a send SQS refuses.
 package timers
 
 import (

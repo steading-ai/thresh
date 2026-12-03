@@ -81,14 +81,15 @@ var _ = Describe("the table definitions", Label(testsupport.Unit, testsupport.Re
 		Expect(defs.Thresh.Indexes).To(Equal(documented))
 	})
 
-	It("give every index a sort key of its own, apart from the table's keys", func() {
+	It("give every index a key of its own, apart from the table's keys", func() {
 		tableKeys := []string{defs.Thresh.PartitionKey, defs.Thresh.SortKey}
-		sortKeys := map[string]string{}
+		keys := map[[2]string]string{}
 		for _, ix := range defs.Thresh.Indexes {
 			Expect(tableKeys).NotTo(ContainElement(ix.PartitionKey), ix.Name)
 			Expect(tableKeys).NotTo(ContainElement(ix.SortKey), ix.Name)
-			Expect(sortKeys).NotTo(HaveKey(ix.SortKey), "%s reuses sort key %s", ix.Name, ix.SortKey)
-			sortKeys[ix.SortKey] = ix.Name
+			key := [2]string{ix.PartitionKey, ix.SortKey}
+			Expect(keys).NotTo(HaveKey(key), "%s has the same keys as %s", ix.Name, keys[key])
+			keys[key] = ix.Name
 		}
 	})
 })

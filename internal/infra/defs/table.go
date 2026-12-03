@@ -38,6 +38,8 @@ var Thresh = Table{
 	Indexes: []Index{
 		{Name: "by_parent", PartitionKey: "parent_pk", SortKey: "parent_sk"},
 		{Name: "runnable", PartitionKey: "runnable_pk", SortKey: "runnable_sk"},
+		{Name: "runnable_pipeline", PartitionKey: "runnable_ppk", SortKey: "runnable_sk"},
+		{Name: "limited", PartitionKey: "limited_pk", SortKey: "limited_sk"},
 		{Name: "runnable_age", PartitionKey: "runnable_pk", SortKey: "runnable_at"},
 		{Name: "due", PartitionKey: "due_pk", SortKey: "next_due"},
 		{Name: "live_envs", PartitionKey: "live_pk", SortKey: "reconciled_at"},
@@ -53,6 +55,8 @@ var Items = []ItemKey{
 	{"queue", "QUEUE#<queueID>", "QUEUE"},
 	{"pipeline", "PIPELINE#<pipelineID>", "PIPELINE"},
 	{"capacity counter", "CAPACITY#<scope>", "COUNTER"},
+	{"fair share", "SHARE#<queueID>", "PIPELINE#<pipelineID>"},
+	{"executing counter", "EXECUTING#<scope>", "COUNTER"},
 	{"concurrency group", "CONCURRENCY#<group>", "COUNTER"},
 	{"activity shard", "ACTIVITY#<0-15>", "COUNTER"},
 	{"build", "BUILD#<buildID>", "BUILD"},

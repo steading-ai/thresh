@@ -42,6 +42,8 @@ type Endpoints struct {
 	// Git is the git daemon's base URL; repositories are below it, such
 	// as Git + "/fixture.git".
 	Git string
+	// Gateway is the gateway shim's base URL, the local custom domain.
+	Gateway string
 }
 
 // Env returns the endpoints as environment variables. The AWS SDKs read
@@ -68,6 +70,7 @@ func (e Endpoints) Env() []string {
 		"AWS_ENDPOINT_URL_SSM=" + e.SSM,
 		"AWS_ENDPOINT_URL_SCHEDULER=" + e.Scheduler,
 		"THRESH_GIT_URL=" + e.Git,
+		"THRESH_GATEWAY_URL=" + e.Gateway,
 	}
 }
 
@@ -90,6 +93,7 @@ var ports = []struct{ service, port, scheme string }{
 	{"moto", "5000", "http"},
 	{"git", "9418", "git"},
 	{"shim-timers", "9090", "http"},
+	{"shim-gateway", "8080", "http"},
 }
 
 // projectName is what Compose accepts as a project name.
@@ -125,9 +129,10 @@ func Root() (string, error) {
 // those each Compose profile adds. Up builds them for Linux into
 // .thresh/bin, which compose.yaml mounts into the services' containers.
 var (
-	Base     = []string{"shim-timers"}
+	Base     = []string{"shim-timers", "shim-gateway"}
 	Profiles = map[string][]string{
 		"reactor": {"reactor", "shim-streams"},
+		"edge":    {"edge"},
 	}
 )
 
@@ -219,6 +224,8 @@ func discover(ctx context.Context, root, project string, offline bool) (Endpoint
 			e.Git = url
 		case "shim-timers":
 			e.Scheduler = url
+		case "shim-gateway":
+			e.Gateway = url
 		}
 	}
 	return e, write(root, e)
@@ -302,6 +309,7 @@ func Load(root, project string) (Endpoints, error) {
 		STS:       vars["AWS_ENDPOINT_URL_STS"],
 		SSM:       vars["AWS_ENDPOINT_URL_SSM"],
 		Scheduler: vars["AWS_ENDPOINT_URL_SCHEDULER"],
+		Gateway:   vars["THRESH_GATEWAY_URL"],
 		Git:       vars["THRESH_GIT_URL"],
 	}, sc.Err()
 }

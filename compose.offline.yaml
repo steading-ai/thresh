@@ -24,6 +24,8 @@ services:
     ports: !reset []
   shim-timers:
     ports: !reset []
+  shim-gateway:
+    ports: !reset []
 
   gateway:
     # nginx stable-alpine 1.30.8
@@ -39,6 +41,7 @@ services:
       - "127.0.0.1::5000"
       - "127.0.0.1::9418"
       - "127.0.0.1::9090"
+      - "127.0.0.1::8080"
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
@@ -46,6 +49,7 @@ services:
       moto: {condition: service_healthy}
       git: {condition: service_healthy}
       shim-timers: {condition: service_healthy}
+      shim-gateway: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "nc", "-z", "127.0.0.1", "9418"]
       interval: 1s
@@ -63,4 +67,5 @@ configs:
         server { listen 5000; proxy_pass moto:5000; }
         server { listen 9418; proxy_pass git:9418; }
         server { listen 9090; proxy_pass shim-timers:9090; }
+        server { listen 8080; proxy_pass shim-gateway:8080; }
       }

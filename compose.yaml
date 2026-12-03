@@ -161,9 +161,55 @@ services:
     depends_on:
       sqs: {condition: service_healthy}
 
+  # The edge profile (`mise run dev:up -- -profile edge`): the agent edge
+  # under the Lambda Runtime Interface Emulator, invoked by the gateway
+  # shim. The replica count is LocalReplicas in internal/infra/defs; a unit
+  # spec in internal/shim/gateway holds this file to it.
+  edge:
+    # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [edge]
+    command: ["handler"]
+    deploy:
+      replicas: 8
+    volumes:
+      - ./.thresh/bin/edge:/var/runtime/bootstrap:ro
+      - edge-keys:/keys
+    environment:
+      <<: *aws
+      # The file-backed signing key (docs/security.md "Keys"), on a volume
+      # every replica shares; the first to start generates it.
+      THRESH_KEY_FILE: /keys/signing.pem
+    depends_on:
+      dynamodb: {condition: service_healthy}
+
+  shim-gateway:
+    # The stand-in for API Gateway (docs/adr/0007-local-emulation.md, shim
+    # 3), in every stack, and its one host port is the local custom domain.
+    # It invokes each function's replicas by container name; a function
+    # whose profile isn't running answers 500, as an integration that
+    # fails does on AWS.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    entrypoint: ["/usr/local/bin/shim-gateway"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin/shim-gateway:/usr/local/bin/shim-gateway:ro
+    environment:
+      SHIM_LISTEN: ":8080"
+      FUNCTIONS: edge=8
+      FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-{function}-{n}:8080/2015-03-31/functions/function/invocations
+    ports: ["127.0.0.1::8080"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/shim-gateway", "-healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
 volumes:
   # The scheduler shim's schedules, kept across a restart of its container.
   timers: {}
+  # The edge's signing key, shared by its replicas.
+  edge-keys: {}
 
 configs:
   # Makes /srv/git/fixture.git with one commit on main, built in a working

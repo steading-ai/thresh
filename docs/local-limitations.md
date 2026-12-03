@@ -8,7 +8,7 @@ Lambda streams a custom runtime's response only when the runtime sets `Lambda-Ru
 
 ## Gzip request bodies through the HTTP API
 
-Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). Whether an API Gateway HTTP API passes such a body to Lambda intact, base64-encoded with `isBase64Encoded: true`, is unverified, and the local gateway shim passes bodies through by construction. The deployment epic proves log-chunk upload end to end before relying on it.
+Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). Whether an API Gateway HTTP API passes such a body to Lambda intact, base64-encoded with `isBase64Encoded: true`, is unverified. The local gateway shim (`internal/shim/gateway`) assumes it does: it base64-encodes any body with a `Content-Encoding`, or that isn't UTF-8, unmodified and with its `Content-Encoding` header, so local specs can't detect a gateway that decodes or rejects it. The deployment epic proves log-chunk upload end to end before relying on it.
 
 ## Binary bodies through the REST STREAM integration
 
@@ -16,7 +16,7 @@ The native API's streaming procedures carry protobuf request bodies (`applicatio
 
 ## API Gateway quotas and timeouts
 
-The local gateway shim routes and builds events as API Gateway does, but enforces none of its limits: the HTTP API's 30-second integration timeout and 10 MB payload limit, the REST STREAM 15-minute stream and 5-minute idle timeouts, throttling, or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). Handlers are written to those limits (`docs/adr/0006-ingress-and-native-api.md`); the deployment epic exercises a request near each.
+The local gateway shim routes and builds events as API Gateway does, and enforces the HTTP API's 30-second integration timeout (`504`) and 10 MB payload limit (`413`) and the REST STREAM 15-minute stream and 5-minute idle timeouts, but not throttling, the REST STREAM bandwidth limit, or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). Handlers are written to those limits (`docs/adr/0006-ingress-and-native-api.md`); the deployment epic exercises a request near each.
 
 ## Lambda concurrency, scaling and cold starts
 

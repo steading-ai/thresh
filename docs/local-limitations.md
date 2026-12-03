@@ -30,6 +30,10 @@ ExtendDB's dev image stores tables in SQLite (<https://github.com/ExtendDB/exten
 
 ExtendDB gives every stream four fixed shards by partition-key hash (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>). A real stream splits shards, closes parents and keeps records for 24 hours (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html>), and a lagging consumer loses what the trim removes. The local Streams shim never sees a split or a trim. Shard lineage is Lambda's job on AWS, not Thresh's (`docs/adr/0003-events-and-deadlines.md`), and the deployment epic runs the reactor through a real split. The shim reads a child shard only after its parent, as Lambda does, which its unit specs check against an in-memory stream rather than a real split. It also keeps its shard positions in memory, so restarting it redelivers the whole stream; Lambda resumes from its checkpoints.
 
+## DynamoDB latency and throughput
+
+The local measurements in `docs/adr/0008-log-storage.md` time ExtendDB, whose tables are one SQLite file on the developer's machine, so its write latency and the rate it sustains say nothing about DynamoDB's: an on-demand table serves a partition up to 1,000 write units a second and a table 40,000 by default (ADR 0001). The local `load` label checks that keys, conditions and ordering hold under concurrency; the deployment epic measures latency and throughput against a real table.
+
 ## DynamoDB TTL timing
 
 ExtendDB deletes expired items within 60 seconds (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>); DynamoDB does it "within a few days" (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html>). A local run therefore can't show that nothing depends on prompt TTL deletion. `docs/adr/0003-events-and-deadlines.md` uses TTL only for garbage whose removal time doesn't matter, and no deadline depends on it; the deployment epic confirms TTL is enabled on the deployed table.

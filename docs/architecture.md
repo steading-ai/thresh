@@ -41,7 +41,7 @@ Protobuf Connect services in `proto/thresh/v1` are the authoritative contract (R
 
 ### 8. Logs
 
-Log chunks are deduplicated on (job, `sequence`) and ordered by `offset` (R10, `docs/specs/008-job-logs.md`). The storage path is decided by a measured spike and will be recorded in ADR 0008.
+Log chunks are deduplicated on (job, `sequence`) and ordered by `offset` (R10, `docs/specs/008-job-logs.md`). A chunk is a DynamoDB item, which holds the gzip body when it is at most 8 KiB and otherwise points to an S3 object. Once the job ends, a compactor writes the whole log to one S3 object with an offset table, and TTL removes the items. [ADR 0008](adr/0008-log-storage.md) records the design, its cost model and the defaults for `chunks_max_size_bytes` and `chunks_interval_seconds`.
 
 ### 9. Tenancy
 

@@ -54,7 +54,8 @@ A second table would need a second stream and a second event-source mapping.
 | environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1) |
 | agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID; created by `register` |
 | credential | `CRED#<sha256 of token>` | `CRED` | maps a token hash to its subject, scope and expiry, and `revoked_at` once revoked; tokens are stored only as hashes (R27) |
-| log chunk index | `LOG#<jobID>` | `CHUNK#<n10 sequence>` | offset, size and S3 key; keyed on `sequence` so a repeated upload is a conditional put that loses (R10) |
+| log | `LOG#<jobID>` | `LOG` | written when the job ends; `state` (`live` until compacted, then `compacted`), the compacted log's and its offset table's S3 keys, its length and its gaps (ADR 0008) |
+| log chunk | `LOG#<jobID>` | `CHUNK#<n10 sequence>` | `offset`, `size`, and the gzip body in `data` when it is at most 8 KiB, else the S3 key of the object holding it; keyed on `sequence` so a repeated upload is a conditional put that loses (R10); `expires_at` set once the log is compacted (ADR 0008) |
 | artifact | `BUILD#<buildID>` | `ARTIFACT#<artifactID>` | in the build's partition, because agents search artifacts across a build |
 | artifact batch | `BUILD#<buildID>` | `ARTIFACTBATCH#<batchID>` | |
 | meta-data entry | `BUILD#<buildID>` | `META#<key>` | build-scoped key and value |
@@ -183,7 +184,7 @@ Sharding trades exactness at the limit for N times the throughput, and needs a r
 `expires_at` removes garbage whose removal time doesn't matter:
 
 - idempotency receipts past their replay window;
-- chunk index entries after their log is compacted (ADR 0008);
+- log chunks after their log is compacted (ADR 0008);
 - terminal records past retention.
 
 TTL never drives a deadline, because expired items survive "typically within a few days" (ADR 0001). Deadlines are data with timers (ADR 0003).
@@ -192,4 +193,4 @@ TTL never drives a deadline, because expired items survive "typically within a f
 
 - **Event history for `WatchEvents` (R33).** The stream keeps records for 24 hours, so a resume cursor can't outlive that. The node that implements `EventService` designs an event item that the reactor writes, and adds it to this page.
 - **`ListBuilds` across every pipeline.** `by_parent` lists one pipeline's builds. A list across pipelines merges per-pipeline queries, which is bounded by the number of pipelines. A global index waits until that cost shows.
-- **`GetLog` by offset.** A query of `LOG#<jobID>` returns the job's chunk index in sequence order, and the offset is found within it. ADR 0008 bounds the index's size by compaction.
+- **`GetLog` by offset into a live log without a cursor.** It is a binary search over sequences with `GetItem`, since no key orders chunks by offset. A compacted log is read by offset from its offset table in S3, and a paging client passes the `cursor` (ADR 0008).

@@ -11,6 +11,6 @@ Each ADR records one decision, its context, the alternatives rejected and the co
 | [0005](0005-capacity-and-scheduling.md) | Capacity and scheduling | accepted |
 | [0006](0006-ingress-and-native-api.md) | Ingress and native API | accepted |
 | [0007](0007-local-emulation.md) | Local emulation | accepted |
-| 0008 | Log storage | planned |
+| [0008](0008-log-storage.md) | Log storage | accepted |
 
 A planned ADR is written at `docs/adr/NNNN-<slug>.md`, and its row here then links to it and records its status.

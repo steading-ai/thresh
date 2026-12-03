@@ -42,6 +42,10 @@ If `dev:up` fails after starting containers, it leaves them for inspection and p
 
 Two runs of `ginkgo` in the same checkout at once collide: it builds each suite's test binary in the package directory. Run concurrent suites from separate worktrees.
 
+### The reactor profile
+
+`mise run dev:up -- -profile reactor` adds the reactor, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, and `shim-streams`, the stand-in for its event-source mapping (`docs/adr/0007-local-emulation.md`), which feeds them the table's stream. `dev:up` first builds both for Linux into `.thresh/bin`, which `compose.yaml` mounts into their containers, so the profile runs this checkout's code. `docker-compose -p <project> --profile reactor logs shim-streams` shows what the shim reads and discards. `dev:down` removes every profile's services.
+
 ### Offline
 
 `mise run dev:up:offline` starts the same stack with `compose.offline.yaml`, whose network is `internal: true`, so no emulator has an outbound route. Docker publishes no ports from an internal network, so an nginx gateway, on that network and an ordinary one, forwards each loopback port to its service. The gateway is the only container with an outbound route, and it runs nothing but TCP forwarding; a service added to the stack goes on the internal network alone. Endpoints, specs and `dev:down` work as for any stack. Later milestones use this task to prove a feature works with no network.

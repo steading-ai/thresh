@@ -28,7 +28,7 @@ ExtendDB's dev image stores tables in SQLite (<https://github.com/ExtendDB/exten
 
 ## DynamoDB Streams shards and retention
 
-ExtendDB gives every stream four fixed shards by partition-key hash (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>). A real stream splits shards, closes parents and keeps records for 24 hours (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html>), and a lagging consumer loses what the trim removes. The local Streams shim never sees a split or a trim. Shard lineage is Lambda's job on AWS, not Thresh's (`docs/adr/0003-events-and-deadlines.md`), and the deployment epic runs the reactor through a real split.
+ExtendDB gives every stream four fixed shards by partition-key hash (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>). A real stream splits shards, closes parents and keeps records for 24 hours (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html>), and a lagging consumer loses what the trim removes. The local Streams shim never sees a split or a trim. Shard lineage is Lambda's job on AWS, not Thresh's (`docs/adr/0003-events-and-deadlines.md`), and the deployment epic runs the reactor through a real split. The shim reads a child shard only after its parent, as Lambda does, which its unit specs check against an in-memory stream rather than a real split. It also keeps its shard positions in memory, so restarting it redelivers the whole stream; Lambda resumes from its checkpoints.
 
 ## DynamoDB TTL timing
 

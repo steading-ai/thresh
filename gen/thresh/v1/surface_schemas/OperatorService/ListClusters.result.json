@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListClustersResponse (tool result)",
+  "type": "object",
+  "description": "ListClustersResponse holds one page of clusters.",
+  "properties": {
+    "clusters": {
+      "description": "clusters is this page, by creation.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.Cluster"
+      }
+    },
+    "next_page_token": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "thresh.v1.Cluster": {
+      "type": "object",
+      "description": "Cluster groups queues, and the pipelines and secrets that use them.",
+      "properties": {
+        "cluster_id": {
+          "description": "cluster_id identifies the cluster.",
+          "type": "string"
+        },
+        "name": {
+          "description": "name is the cluster's display name.",
+          "type": "string"
+        },
+        "description": {
+          "description": "description says what the cluster is for.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "created_at is when the cluster was created.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

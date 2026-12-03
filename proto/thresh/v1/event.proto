@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "thresh/v1/build.proto";
+import "thresh/v1/job.proto";
+
+// Event is one change to a build or one of its jobs.
+message Event {
+  // occurred_at is when the change was recorded.
+  google.protobuf.Timestamp occurred_at = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // subject is what changed, as of this event.
+  oneof subject {
+    // build is the build as of this event.
+    Build build = 2;
+    // job is the job as of this event.
+    Job job = 3;
+  }
+}

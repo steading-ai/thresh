@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetQueueRequest",
+  "type": "object",
+  "description": "GetQueueRequest names the queue to return.",
+  "properties": {
+    "queue_id": {
+      "description": "queue_id identifies the queue.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "queue_id"
+  ],
+  "additionalProperties": false
+}

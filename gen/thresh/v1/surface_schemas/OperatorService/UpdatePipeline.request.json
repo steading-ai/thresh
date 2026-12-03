@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.UpdatePipelineRequest",
+  "type": "object",
+  "description": "UpdatePipelineRequest names the pipeline and the fields to change.",
+  "properties": {
+    "pipeline": {
+      "description": "pipeline carries the pipeline's slug and the new values of the fields update_mask names.",
+      "$ref": "#/$defs/thresh.v1.Pipeline"
+    },
+    "update_mask": {
+      "description": "update_mask names the fields to change; omitted, the fields pipeline sets.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "pipeline"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "thresh.v1.Pipeline": {
+      "type": "object",
+      "description": "Pipeline is a repository's build configuration.",
+      "properties": {
+        "slug": {
+          "description": "slug identifies the pipeline, such as \"web-app\".",
+          "type": "string"
+        },
+        "name": {
+          "description": "name is the pipeline's display name.",
+          "type": "string"
+        },
+        "cluster_id": {
+          "description": "cluster_id identifies the cluster whose queues the pipeline's jobs run in.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "repository is the URL the pipeline's jobs clone.",
+          "type": "string"
+        },
+        "default_branch": {
+          "description": "default_branch is the branch a build runs for when it names none.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "steps is the pipeline's initial steps, in Buildkite's YAML.",
+          "type": "string"
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

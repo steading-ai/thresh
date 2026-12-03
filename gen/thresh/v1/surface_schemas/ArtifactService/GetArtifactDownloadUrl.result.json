@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetArtifactDownloadUrlResponse (tool result)",
+  "type": "object",
+  "description": "GetArtifactDownloadUrlResponse holds the download URL.",
+  "properties": {
+    "url": {
+      "description": "url downloads the artifact's contents with a plain GET until expires_at.",
+      "type": "string"
+    },
+    "expires_at": {
+      "description": "expires_at is when url stops working.",
+      "type": "string",
+      "format": "date-time"
+    }
+  }
+}

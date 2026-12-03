@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.UpdateClusterRequest",
+  "type": "object",
+  "description": "UpdateClusterRequest names the cluster and the fields to change.",
+  "properties": {
+    "cluster": {
+      "description": "cluster carries the cluster's cluster_id and the new values of the fields update_mask names.",
+      "$ref": "#/$defs/thresh.v1.Cluster"
+    },
+    "update_mask": {
+      "description": "update_mask names the fields to change; omitted, the fields cluster sets.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "thresh.v1.Cluster": {
+      "type": "object",
+      "description": "Cluster groups queues, and the pipelines and secrets that use them.",
+      "properties": {
+        "name": {
+          "description": "name is the cluster's display name.",
+          "type": "string"
+        },
+        "description": {
+          "description": "description says what the cluster is for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

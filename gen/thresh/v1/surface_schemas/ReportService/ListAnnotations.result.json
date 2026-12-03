@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListAnnotationsResponse (tool result)",
+  "type": "object",
+  "description": "ListAnnotationsResponse holds one page of annotations.",
+  "properties": {
+    "annotations": {
+      "description": "annotations is this page, highest priority first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.Annotation"
+      }
+    },
+    "next_page_token": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "thresh.v1.Annotation": {
+      "type": "object",
+      "description": "Annotation is Markdown a job attached to its build or to itself.",
+      "properties": {
+        "build_id": {
+          "description": "build_id identifies the build the annotation belongs to.",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "job_id identifies the job for a job-scoped annotation; empty for a build-scoped one.",
+          "type": "string"
+        },
+        "context": {
+          "description": "context names the annotation within its scope; \"default\" when the job gave none.",
+          "type": "string"
+        },
+        "style": {
+          "description": "style is how the annotation is presented.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "success",
+                "info",
+                "warning",
+                "error"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "priority": {
+          "description": "priority orders annotations, from 1 to 10, higher first.",
+          "type": "integer"
+        },
+        "body": {
+          "description": "body is the annotation's Markdown.",
+          "type": "string"
+        },
+        "updated_at": {
+          "description": "updated_at is when the annotation was last created, replaced or appended to.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

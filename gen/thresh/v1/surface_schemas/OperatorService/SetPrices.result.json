@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.SetPricesResponse (tool result)",
+  "type": "object",
+  "description": "SetPricesResponse holds the prices as set.",
+  "properties": {
+    "prices": {
+      "description": "prices is each named queue's hourly price after the change.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.QueuePrice"
+      }
+    },
+    "request_id": {
+      "type": "string",
+      "description": "The request_id the call was made with; pass it back to retry without repeating the mutation."
+    }
+  },
+  "$defs": {
+    "thresh.v1.QueuePrice": {
+      "type": "object",
+      "description": "QueuePrice is the hourly price of one environment of a queue.",
+      "properties": {
+        "queue_id": {
+          "description": "queue_id identifies the queue.",
+          "type": "string"
+        },
+        "hourly_micros": {
+          "description": "hourly_micros is the price of one environment-hour in millionths of a US dollar.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        }
+      }
+    }
+  }
+}

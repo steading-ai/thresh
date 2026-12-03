@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.UpdatePipelineResponse (tool result)",
+  "type": "object",
+  "description": "UpdatePipelineResponse holds the changed pipeline.",
+  "properties": {
+    "pipeline": {
+      "description": "pipeline is the pipeline after the change.",
+      "$ref": "#/$defs/thresh.v1.Pipeline"
+    },
+    "request_id": {
+      "type": "string",
+      "description": "The request_id the call was made with; pass it back to retry without repeating the mutation."
+    }
+  },
+  "$defs": {
+    "thresh.v1.Pipeline": {
+      "type": "object",
+      "description": "Pipeline is a repository's build configuration.",
+      "properties": {
+        "slug": {
+          "description": "slug identifies the pipeline, such as \"web-app\".",
+          "type": "string"
+        },
+        "name": {
+          "description": "name is the pipeline's display name.",
+          "type": "string"
+        },
+        "cluster_id": {
+          "description": "cluster_id identifies the cluster whose queues the pipeline's jobs run in.",
+          "type": "string"
+        },
+        "repository": {
+          "description": "repository is the URL the pipeline's jobs clone.",
+          "type": "string"
+        },
+        "default_branch": {
+          "description": "default_branch is the branch a build runs for when it names none.",
+          "type": "string"
+        },
+        "steps": {
+          "description": "steps is the pipeline's initial steps, in Buildkite's YAML.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "created_at is when the pipeline was created.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

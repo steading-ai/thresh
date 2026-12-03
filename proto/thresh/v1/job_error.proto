@@ -1,0 +1,21 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// JobError is an error a job captured and reported, such as with
+// buildkite-agent job capture-error.
+message JobError {
+  // build_id identifies the build of the job that reported it.
+  string build_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // job_id identifies the job that reported it.
+  string job_id = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // code is the error's code, as the job gave it.
+  string code = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // message is the error's message, as the job gave it.
+  string message = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // reported_at is the time the job gave for the error.
+  google.protobuf.Timestamp reported_at = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

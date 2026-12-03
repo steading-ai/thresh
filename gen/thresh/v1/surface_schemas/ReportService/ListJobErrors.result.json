@@ -1,0 +1,47 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListJobErrorsResponse (tool result)",
+  "type": "object",
+  "description": "ListJobErrorsResponse holds one page of captured errors.",
+  "properties": {
+    "job_errors": {
+      "description": "job_errors is this page, oldest first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.JobError"
+      }
+    },
+    "next_page_token": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "thresh.v1.JobError": {
+      "type": "object",
+      "description": "JobError is an error a job captured and reported, such as with buildkite-agent job capture-error.",
+      "properties": {
+        "build_id": {
+          "description": "build_id identifies the build of the job that reported it.",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "job_id identifies the job that reported it.",
+          "type": "string"
+        },
+        "code": {
+          "description": "code is the error's code, as the job gave it.",
+          "type": "string"
+        },
+        "message": {
+          "description": "message is the error's message, as the job gave it.",
+          "type": "string"
+        },
+        "reported_at": {
+          "description": "reported_at is the time the job gave for the error.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

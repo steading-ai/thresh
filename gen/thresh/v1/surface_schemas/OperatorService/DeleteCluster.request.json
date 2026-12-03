@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.DeleteClusterRequest",
+  "type": "object",
+  "description": "DeleteClusterRequest names the cluster to delete.",
+  "properties": {
+    "cluster_id": {
+      "description": "cluster_id identifies the cluster.",
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster_id"
+  ],
+  "additionalProperties": false
+}

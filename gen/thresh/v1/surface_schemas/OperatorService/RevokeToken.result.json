@@ -1,0 +1,71 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.RevokeTokenResponse (tool result)",
+  "type": "object",
+  "description": "RevokeTokenResponse holds the revoked token's description.",
+  "properties": {
+    "token": {
+      "description": "token describes the token, with revoked_at set.",
+      "$ref": "#/$defs/thresh.v1.Token"
+    },
+    "request_id": {
+      "type": "string",
+      "description": "The request_id the call was made with; pass it back to retry without repeating the mutation."
+    }
+  },
+  "$defs": {
+    "thresh.v1.Token": {
+      "type": "object",
+      "description": "Token describes a native API token. The token itself is returned once, by CreateToken, and stored only as a hash.",
+      "properties": {
+        "token_id": {
+          "description": "token_id identifies the token.",
+          "type": "string"
+        },
+        "description": {
+          "description": "description says who or what uses the token.",
+          "type": "string"
+        },
+        "scope": {
+          "description": "scope is what the token may do.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "read",
+                "submit",
+                "operate"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "pipeline_slugs": {
+          "description": "pipeline_slugs restricts the token to these pipelines' builds; empty allows every pipeline.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expires_at": {
+          "description": "expires_at is when the token stops working; unset means never.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "created_at": {
+          "description": "created_at is when the token was issued.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "revoked_at": {
+          "description": "revoked_at is when the token was revoked; unset while it works.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

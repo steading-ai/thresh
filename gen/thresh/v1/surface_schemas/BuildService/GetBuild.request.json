@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetBuildRequest",
+  "type": "object",
+  "description": "GetBuildRequest names the build to return.",
+  "properties": {
+    "build_id": {
+      "description": "build_id identifies the build.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "build_id"
+  ],
+  "additionalProperties": false
+}

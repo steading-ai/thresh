@@ -1,0 +1,70 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetUsageResponse (tool result)",
+  "type": "object",
+  "description": "GetUsageResponse holds the usage.",
+  "properties": {
+    "usages": {
+      "description": "usages is the global usage, then the queue's and the pipeline's when named.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.Usage"
+      }
+    }
+  },
+  "$defs": {
+    "thresh.v1.Limit": {
+      "type": "object",
+      "description": "Limit is the most environments one scope may hold at once. Work over a limit waits; it is never refused.",
+      "properties": {
+        "scope": {
+          "description": "scope is what the limit applies to.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "global",
+                "queue",
+                "pipeline"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "queue_id": {
+          "description": "queue_id identifies the queue, for a queue limit.",
+          "type": "string"
+        },
+        "pipeline_slug": {
+          "description": "pipeline_slug identifies the pipeline, for a pipeline limit.",
+          "type": "string"
+        },
+        "max_environments": {
+          "description": "max_environments is the limit; unset means none, which only a queue or pipeline may have.",
+          "type": "integer"
+        }
+      }
+    },
+    "thresh.v1.Usage": {
+      "type": "object",
+      "description": "Usage is how much of one scope's limit is held, and what waits for it.",
+      "properties": {
+        "limit": {
+          "description": "limit is the scope and its limit.",
+          "$ref": "#/$defs/thresh.v1.Limit"
+        },
+        "in_use": {
+          "description": "in_use counts the scope's environments from reservation until they end.",
+          "type": "integer"
+        },
+        "waiting_jobs": {
+          "description": "waiting_jobs counts the scope's runnable jobs waiting for capacity.",
+          "type": "integer"
+        }
+      }
+    }
+  }
+}

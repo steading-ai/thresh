@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.RevokeTokenRequest",
+  "type": "object",
+  "description": "RevokeTokenRequest names the token to revoke.",
+  "properties": {
+    "token_id": {
+      "description": "token_id identifies the token.",
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "token_id"
+  ],
+  "additionalProperties": false
+}

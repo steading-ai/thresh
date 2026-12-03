@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetBuildGraphRequest",
+  "type": "object",
+  "description": "GetBuildGraphRequest names the build whose graph to return.",
+  "properties": {
+    "build_id": {
+      "description": "build_id identifies the build.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "build_id"
+  ],
+  "additionalProperties": false
+}

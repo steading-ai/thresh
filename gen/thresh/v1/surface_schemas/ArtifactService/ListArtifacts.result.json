@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListArtifactsResponse (tool result)",
+  "type": "object",
+  "description": "ListArtifactsResponse holds one page of artifacts.",
+  "properties": {
+    "artifacts": {
+      "description": "artifacts is this page, by path.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.Artifact"
+      }
+    },
+    "next_page_token": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "thresh.v1.Artifact": {
+      "type": "object",
+      "description": "Artifact is a file a job uploaded.",
+      "properties": {
+        "artifact_id": {
+          "description": "artifact_id identifies the artifact.",
+          "type": "string"
+        },
+        "build_id": {
+          "description": "build_id identifies the build of the job that uploaded it.",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "job_id identifies the job that uploaded it.",
+          "type": "string"
+        },
+        "path": {
+          "description": "path is the file's path relative to the job's working directory.",
+          "type": "string"
+        },
+        "size_bytes": {
+          "description": "size_bytes is the file's size.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        },
+        "sha256": {
+          "description": "sha256 is the hex SHA-256 of the file's contents.",
+          "type": "string"
+        },
+        "state": {
+          "description": "state says whether the upload finished.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "new",
+                "finished",
+                "error"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "created_at": {
+          "description": "created_at is when the job announced the artifact.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

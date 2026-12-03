@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.UpdateClusterResponse (tool result)",
+  "type": "object",
+  "description": "UpdateClusterResponse holds the changed cluster.",
+  "properties": {
+    "cluster": {
+      "description": "cluster is the cluster after the change.",
+      "$ref": "#/$defs/thresh.v1.Cluster"
+    },
+    "request_id": {
+      "type": "string",
+      "description": "The request_id the call was made with; pass it back to retry without repeating the mutation."
+    }
+  },
+  "$defs": {
+    "thresh.v1.Cluster": {
+      "type": "object",
+      "description": "Cluster groups queues, and the pipelines and secrets that use them.",
+      "properties": {
+        "cluster_id": {
+          "description": "cluster_id identifies the cluster.",
+          "type": "string"
+        },
+        "name": {
+          "description": "name is the cluster's display name.",
+          "type": "string"
+        },
+        "description": {
+          "description": "description says what the cluster is for.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "created_at is when the cluster was created.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

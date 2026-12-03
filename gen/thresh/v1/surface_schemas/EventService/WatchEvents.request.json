@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.WatchEventsRequest",
+  "type": "object",
+  "description": "WatchEventsRequest selects the changes to follow and where to resume.",
+  "properties": {
+    "build_id": {
+      "description": "build_id, when set, follows only that build and its jobs.",
+      "type": "string"
+    },
+    "pipeline_slug": {
+      "description": "pipeline_slug, when set, follows only that pipeline's builds and their jobs.",
+      "type": "string"
+    },
+    "after": {
+      "description": "after resumes just after this cursor; empty starts from the oldest event kept.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListArtifactsRequest",
+  "type": "object",
+  "description": "ListArtifactsRequest selects a page of artifacts.",
+  "properties": {
+    "build_id": {
+      "description": "build_id identifies the build whose artifacts to list.",
+      "type": "string"
+    },
+    "job_id": {
+      "description": "job_id, when set, keeps only that job's artifacts.",
+      "type": "string"
+    },
+    "path_glob": {
+      "description": "path_glob, when set, keeps only artifacts whose path matches it, such as \"coverage/**\".",
+      "type": "string"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "build_id"
+  ],
+  "additionalProperties": false
+}

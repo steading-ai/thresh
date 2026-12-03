@@ -1,0 +1,156 @@
+syntax = "proto3";
+
+// Package steading.surface.v1 holds the options that describe a service's
+// generated surface, its CLI commands and MCP tools, and the error detail
+// every surface returns. protoc-gen-surface and the API lint plugin read
+// these options; docs/adr/0002-api-conventions.md decides them.
+//
+// Read-only and idempotent methods are not marked here: they use
+// protobuf's own idempotency_level, NO_SIDE_EFFECTS or IDEMPOTENT.
+//
+// Extension numbers stay in 50800-50899 (WR4), so two contracts that
+// import these options can be linked into one binary.
+package steading.surface.v1;
+
+import "google/protobuf/descriptor.proto";
+
+option go_package = "github.com/steading-ai/workshop/gen/steading/surface/v1;surfacev1";
+
+extend google.protobuf.MethodOptions {
+  // How protoc-gen-surface exposes the method.
+  MethodSurface method = 50801;
+}
+
+extend google.protobuf.FieldOptions {
+  // How protoc-gen-surface treats the field.
+  FieldSurface field = 50802;
+}
+
+extend google.protobuf.ServiceOptions {
+  // How protoc-gen-surface exposes the service as an MCP server.
+  ServiceSurface service = 50803;
+}
+
+extend google.protobuf.EnumValueOptions {
+  // What an enum value tells a caller, such as an error reason.
+  EnumValueSurface enum_value = 50804;
+}
+
+// MethodSurface describes one method's CLI command and MCP tool.
+message MethodSurface {
+  // The CLI command paths that run the method, such as "build get". The
+  // generator registers a command at each path; with none, it chooses a
+  // path itself.
+  repeated string cli = 1;
+
+  // Whether the generator makes the method an MCP tool. Unset follows the
+  // service's mcp_mode.
+  McpExposure mcp = 2;
+
+  // Whether the method destroys state that can't be recovered. The
+  // generator sets the MCP tool's destructiveHint from it, false unless
+  // set.
+  bool destructive = 3;
+
+  // For a server-streaming method exposed as a tool, the most messages one
+  // tool call collects before it returns them with the last cursor. The
+  // call may also return sooner, on a time limit the generator sets.
+  uint32 stream_bound = 4;
+}
+
+// McpExposure says whether a method becomes an MCP tool.
+enum McpExposure {
+  // Follow the service's mcp_mode. A server-streaming method is never a
+  // tool unless marked MCP_EXPOSURE_INCLUDE.
+  MCP_EXPOSURE_UNSPECIFIED = 0;
+  // The generator makes the method a tool, whatever the service's mode.
+  MCP_EXPOSURE_INCLUDE = 1;
+  // The generator never makes the method a tool.
+  MCP_EXPOSURE_EXCLUDE = 2;
+}
+
+// FieldSurface describes how a request field appears on the surface.
+message FieldSurface {
+  // On a page_size field, the largest page the server returns; 0 declares
+  // no maximum. The server clamps to it through a Workshop helper, and the generated CLI and MCP
+  // runtimes tell the caller when a page was clamped.
+  int32 max_page_size = 1;
+
+  // The field's position among the CLI command's positional arguments,
+  // from 0. The generator makes the field a positional argument instead of
+  // a flag. Unset leaves it a flag.
+  optional uint32 positional = 2;
+}
+
+// ServiceSurface describes a service's MCP server.
+message ServiceSurface {
+  // The instructions the generated MCP server sends a client when it
+  // connects, telling a model how the tools fit together.
+  string mcp_instructions = 1;
+
+  // Which of the service's methods the generator makes MCP tools.
+  McpMode mcp_mode = 2;
+}
+
+// McpMode says which methods of a service become MCP tools.
+enum McpMode {
+  // The same as MCP_MODE_ALL.
+  MCP_MODE_UNSPECIFIED = 0;
+  // Every unary method not marked MCP_EXPOSURE_EXCLUDE becomes a tool, as
+  // does every streaming method marked MCP_EXPOSURE_INCLUDE.
+  MCP_MODE_ALL = 1;
+  // Only methods marked MCP_EXPOSURE_INCLUDE become tools.
+  MCP_MODE_OPT_IN = 2;
+}
+
+// EnumValueSurface describes what an enum value tells a caller.
+message EnumValueSurface {
+  // What a caller should do next when it meets this value, such as an
+  // error reason. The generated runtimes put it in the error detail's
+  // next_step when the server leaves that empty.
+  string next_step = 1;
+
+  // For an error reason, the Connect code an error with this reason
+  // carries unless the server chooses another. The runtimes' error helper
+  // uses it.
+  Code default_code = 2;
+}
+
+// Code is a Connect error code, numbered as Connect numbers them
+// (https://connectrpc.com/docs/protocol/#error-codes).
+enum Code {
+  // No code.
+  CODE_UNSPECIFIED = 0;
+  // canceled
+  CODE_CANCELED = 1;
+  // unknown
+  CODE_UNKNOWN = 2;
+  // invalid_argument
+  CODE_INVALID_ARGUMENT = 3;
+  // deadline_exceeded
+  CODE_DEADLINE_EXCEEDED = 4;
+  // not_found
+  CODE_NOT_FOUND = 5;
+  // already_exists
+  CODE_ALREADY_EXISTS = 6;
+  // permission_denied
+  CODE_PERMISSION_DENIED = 7;
+  // resource_exhausted
+  CODE_RESOURCE_EXHAUSTED = 8;
+  // failed_precondition
+  CODE_FAILED_PRECONDITION = 9;
+  // aborted
+  CODE_ABORTED = 10;
+  // out_of_range
+  CODE_OUT_OF_RANGE = 11;
+  // unimplemented
+  CODE_UNIMPLEMENTED = 12;
+  // internal
+  CODE_INTERNAL = 13;
+  // unavailable
+  CODE_UNAVAILABLE = 14;
+  // data_loss
+  CODE_DATA_LOSS = 15;
+  // unauthenticated
+  CODE_UNAUTHENTICATED = 16;
+}

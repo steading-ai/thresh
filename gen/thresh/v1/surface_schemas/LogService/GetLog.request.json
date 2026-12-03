@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetLogRequest",
+  "type": "object",
+  "description": "GetLogRequest names a job's log and the range to read.",
+  "properties": {
+    "job_id": {
+      "description": "job_id identifies the job attempt whose log to read.",
+      "type": "string"
+    },
+    "offset": {
+      "description": "offset is the first byte to read; 0 reads from the start.",
+      "type": "integer"
+    },
+    "max_bytes": {
+      "description": "max_bytes is the most bytes to return; 0 means the maximum, 1,048,576 (1 MiB), and larger is clamped to it.",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "job_id"
+  ],
+  "additionalProperties": false
+}

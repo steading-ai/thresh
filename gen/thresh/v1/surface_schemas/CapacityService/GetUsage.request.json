@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetUsageRequest",
+  "type": "object",
+  "description": "GetUsageRequest names the scopes whose usage to return besides the global one.",
+  "properties": {
+    "queue_id": {
+      "description": "queue_id, when set, adds that queue's usage.",
+      "type": "string"
+    },
+    "pipeline_slug": {
+      "description": "pipeline_slug, when set, adds that pipeline's usage.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

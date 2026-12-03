@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListJobsResponse (tool result)",
+  "type": "object",
+  "description": "ListJobsResponse holds one page of jobs.",
+  "properties": {
+    "jobs": {
+      "description": "jobs is this page, oldest first.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.Job"
+      }
+    },
+    "next_page_token": {
+      "type": "string"
+    }
+  },
+  "$defs": {
+    "thresh.v1.Job": {
+      "type": "object",
+      "description": "Job is one attempt at one step of a build. A retry is a new job whose retry_of names the attempt it retries.",
+      "properties": {
+        "job_id": {
+          "description": "job_id identifies the job.",
+          "type": "string"
+        },
+        "build_id": {
+          "description": "build_id identifies the build the job belongs to.",
+          "type": "string"
+        },
+        "step_key": {
+          "description": "step_key identifies the step the job runs within its build.",
+          "type": "string"
+        },
+        "label": {
+          "description": "label is the step's label, as the pipeline gave it.",
+          "type": "string"
+        },
+        "type": {
+          "description": "type is the kind of step the job runs.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "command",
+                "wait",
+                "block",
+                "trigger"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "state": {
+          "description": "state is where the job is in its lifecycle.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "pending",
+                "waiting",
+                "blocked",
+                "unblocked",
+                "limiting",
+                "limited",
+                "runnable",
+                "provisioning",
+                "acquired",
+                "running",
+                "finished",
+                "canceling",
+                "canceled",
+                "timing_out",
+                "timed_out",
+                "lost",
+                "expired",
+                "skipped",
+                "broken"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "attempt": {
+          "description": "attempt counts the step's attempts, from 1.",
+          "type": "integer"
+        },
+        "retry_of": {
+          "description": "retry_of identifies the attempt this job retries; empty for a first attempt.",
+          "type": "string"
+        },
+        "queue_id": {
+          "description": "queue_id identifies the queue the job runs in; empty for a wait or block step.",
+          "type": "string"
+        },
+        "environment_id": {
+          "description": "environment_id identifies the execution environment bound to the job, once provisioned.",
+          "type": "string"
+        },
+        "exit_status": {
+          "description": "exit_status is the command's exit status, set once the job finished.",
+          "type": "integer"
+        },
+        "created_at": {
+          "description": "created_at is when the job was created.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "started_at": {
+          "description": "started_at is when the agent started the job; unset before then.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "description": "finished_at is when the job reached a terminal state; unset before then.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

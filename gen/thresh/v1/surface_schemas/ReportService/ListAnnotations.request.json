@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListAnnotationsRequest",
+  "type": "object",
+  "description": "ListAnnotationsRequest selects a page of a build's annotations.",
+  "properties": {
+    "build_id": {
+      "description": "build_id identifies the build.",
+      "type": "string"
+    },
+    "job_id": {
+      "description": "job_id, when set, keeps only that job's job-scoped annotations.",
+      "type": "string"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "build_id"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,75 @@
+syntax = "proto3";
+
+package steading.surface.v1;
+
+import "steading/surface/v1/options.proto";
+
+option go_package = "github.com/steading-ai/workshop/gen/steading/surface/v1;surfacev1";
+
+// ErrorDetail is the detail every error from a generated surface carries,
+// in the shape of google.rpc.ErrorInfo plus a next step (WR8). Agents
+// branch on reason rather than parsing the message.
+message ErrorDetail {
+  // The error's cause, in upper snake case, such as NOT_FOUND: a
+  // CommonReason's name without its prefix, or a service's own reason.
+  string reason = 1;
+
+  // The service or product that defines reason, such as thresh.v1.
+  string domain = 2;
+
+  // Facts about this occurrence, such as the identifier that wasn't
+  // found. Never a secret or an idempotency key.
+  map<string, string> metadata = 3;
+
+  // What the caller should do next.
+  string next_step = 4;
+}
+
+// CommonReason is the reasons every service shares. Each carries the next
+// step and default Connect code the runtimes use when a server gives none.
+enum CommonReason {
+  // No reason.
+  COMMON_REASON_UNSPECIFIED = 0;
+
+  // The named resource doesn't exist, or the caller can't see it.
+  COMMON_REASON_NOT_FOUND = 1 [(steading.surface.v1.enum_value) = {
+    next_step: "check the identifier, or list the collection to find it"
+    default_code: CODE_NOT_FOUND
+  }];
+
+  // The resource changed since the caller read it.
+  COMMON_REASON_REVISION_CONFLICT = 2 [(steading.surface.v1.enum_value) = {
+    next_step: "read the resource again and reapply the change"
+    default_code: CODE_ABORTED
+  }];
+
+  // The request_id was already used with a different request.
+  COMMON_REASON_KEY_REUSED = 3 [(steading.surface.v1.enum_value) = {
+    next_step: "send a new request_id, or repeat the original request unchanged"
+    default_code: CODE_ALREADY_EXISTS
+  }];
+
+  // A field of the request is invalid; metadata names it.
+  COMMON_REASON_INVALID_ARGUMENT = 4 [(steading.surface.v1.enum_value) = {
+    next_step: "correct the field named in metadata and retry"
+    default_code: CODE_INVALID_ARGUMENT
+  }];
+
+  // The caller is authenticated but may not do this.
+  COMMON_REASON_PERMISSION_DENIED = 5 [(steading.surface.v1.enum_value) = {
+    next_step: "use a credential with the required scope"
+    default_code: CODE_PERMISSION_DENIED
+  }];
+
+  // The request carried no valid credential.
+  COMMON_REASON_UNAUTHENTICATED = 6 [(steading.surface.v1.enum_value) = {
+    next_step: "provide a valid credential"
+    default_code: CODE_UNAUTHENTICATED
+  }];
+
+  // A quota or rate limit was reached.
+  COMMON_REASON_RESOURCE_EXHAUSTED = 7 [(steading.surface.v1.enum_value) = {
+    next_step: "wait and retry with backoff"
+    default_code: CODE_RESOURCE_EXHAUSTED
+  }];
+}

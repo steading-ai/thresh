@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListBuildsRequest",
+  "type": "object",
+  "description": "ListBuildsRequest selects a page of builds.",
+  "properties": {
+    "pipeline_slug": {
+      "description": "pipeline_slug, when set, keeps only that pipeline's builds.",
+      "type": "string"
+    },
+    "branch": {
+      "description": "branch, when set, keeps only builds of that branch.",
+      "type": "string"
+    },
+    "state": {
+      "description": "state, when set, keeps only builds in that state.",
+      "type": "string",
+      "enum": [
+        "creating",
+        "scheduled",
+        "running",
+        "passed",
+        "failing",
+        "failed",
+        "blocked",
+        "canceling",
+        "canceled",
+        "skipped",
+        "not_run"
+      ]
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

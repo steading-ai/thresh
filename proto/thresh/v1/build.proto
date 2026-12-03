@@ -1,0 +1,60 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Build is one run of a pipeline.
+message Build {
+  // build_id identifies the build.
+  string build_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // pipeline_slug names the pipeline the build runs.
+  string pipeline_slug = 2 [(google.api.field_behavior) = IMMUTABLE];
+  // number is the build's number within its pipeline, counting from 1.
+  int64 number = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // state is where the build is in its lifecycle.
+  BuildState state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // commit is the commit the build checks out, such as a SHA or "HEAD".
+  string commit = 5 [(google.api.field_behavior) = IMMUTABLE];
+  // branch is the branch the build runs for.
+  string branch = 6 [(google.api.field_behavior) = IMMUTABLE];
+  // message describes the build, usually the commit message.
+  string message = 7 [(google.api.field_behavior) = IMMUTABLE];
+  // env holds environment variables every job of the build receives.
+  map<string, string> env = 8 [(google.api.field_behavior) = IMMUTABLE];
+  // created_at is when the build was submitted.
+  google.protobuf.Timestamp created_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // started_at is when the build's first job started; unset before then.
+  google.protobuf.Timestamp started_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // finished_at is when the build reached a terminal state; unset before then.
+  google.protobuf.Timestamp finished_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// BuildState is a build's place in its lifecycle.
+enum BuildState {
+  // Not a state; never returned.
+  BUILD_STATE_UNSPECIFIED = 0;
+  // The pipeline is being read and its steps created.
+  BUILD_STATE_CREATING = 1;
+  // Steps exist and no job has started.
+  BUILD_STATE_SCHEDULED = 2;
+  // At least one job has started and none has failed.
+  BUILD_STATE_RUNNING = 3;
+  // Every job passed or was skipped.
+  BUILD_STATE_PASSED = 4;
+  // A job failed and others are still running.
+  BUILD_STATE_FAILING = 5;
+  // A job failed and the build has ended.
+  BUILD_STATE_FAILED = 6;
+  // A block step waits to be unblocked.
+  BUILD_STATE_BLOCKED = 7;
+  // Cancellation was requested and running jobs are stopping.
+  BUILD_STATE_CANCELING = 8;
+  // The build was cancelled.
+  BUILD_STATE_CANCELED = 9;
+  // The build was skipped before any job ran.
+  BUILD_STATE_SKIPPED = 10;
+  // The build ended without running, such as when its pipeline failed to parse.
+  BUILD_STATE_NOT_RUN = 11;
+}

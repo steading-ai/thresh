@@ -1,0 +1,42 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Queue is where a cluster's jobs wait for an execution environment,
+// and the template each of its environments is made from.
+message Queue {
+  // queue_id identifies the queue.
+  string queue_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // cluster_id identifies the cluster the queue belongs to.
+  string cluster_id = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE
+  ];
+  // key names the queue within its cluster, as a step's agents: queue=<key> targets it.
+  string key = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE
+  ];
+  // description says what the queue is for.
+  string description = 4;
+  // template describes each environment the queue provisions.
+  EnvironmentTemplate template = 5;
+  // created_at is when the queue was created.
+  google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// EnvironmentTemplate describes the execution environment a queue
+// provisions for each job.
+message EnvironmentTemplate {
+  // backend names the execution backend, such as "local" or "ecs".
+  string backend = 1;
+  // image is the container image the environment runs.
+  string image = 2;
+  // vcpu_millis is the environment's CPU, in thousandths of a vCPU.
+  int32 vcpu_millis = 3;
+  // memory_mib is the environment's memory, in MiB.
+  int32 memory_mib = 4;
+}

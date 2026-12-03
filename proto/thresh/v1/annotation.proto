@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Annotation is Markdown a job attached to its build or to itself.
+message Annotation {
+  // build_id identifies the build the annotation belongs to.
+  string build_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // job_id identifies the job for a job-scoped annotation; empty for a build-scoped one.
+  string job_id = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // context names the annotation within its scope; "default" when the job gave none.
+  string context = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // style is how the annotation is presented.
+  AnnotationStyle style = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // priority orders annotations, from 1 to 10, higher first.
+  int32 priority = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // body is the annotation's Markdown.
+  string body = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // updated_at is when the annotation was last created, replaced or appended to.
+  google.protobuf.Timestamp updated_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// AnnotationStyle is how an annotation is presented.
+enum AnnotationStyle {
+  // No style given.
+  ANNOTATION_STYLE_UNSPECIFIED = 0;
+  // A success.
+  ANNOTATION_STYLE_SUCCESS = 1;
+  // Information.
+  ANNOTATION_STYLE_INFO = 2;
+  // A warning.
+  ANNOTATION_STYLE_WARNING = 3;
+  // An error.
+  ANNOTATION_STYLE_ERROR = 4;
+}

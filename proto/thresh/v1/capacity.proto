@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+
+// Limit is the most environments one scope may hold at once. Work over a
+// limit waits; it is never refused.
+message Limit {
+  // scope is what the limit applies to.
+  LimitScope scope = 1 [(google.api.field_behavior) = REQUIRED];
+  // queue_id identifies the queue, for a queue limit.
+  string queue_id = 2;
+  // pipeline_slug identifies the pipeline, for a pipeline limit.
+  string pipeline_slug = 3;
+  // max_environments is the limit; unset means none, which only a queue or pipeline may have.
+  optional int32 max_environments = 4;
+}
+
+// LimitScope is what a limit applies to.
+enum LimitScope {
+  // Not a scope.
+  LIMIT_SCOPE_UNSPECIFIED = 0;
+  // Every environment of the installation.
+  LIMIT_SCOPE_GLOBAL = 1;
+  // One queue's environments.
+  LIMIT_SCOPE_QUEUE = 2;
+  // One pipeline's environments.
+  LIMIT_SCOPE_PIPELINE = 3;
+}
+
+// Usage is how much of one scope's limit is held, and what waits for it.
+message Usage {
+  // limit is the scope and its limit.
+  Limit limit = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // in_use counts the scope's environments from reservation until they end.
+  int32 in_use = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // waiting_jobs counts the scope's runnable jobs waiting for capacity.
+  int32 waiting_jobs = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// SpendingEstimate is the month's estimated spending against its limit.
+// It is an estimate, not a bill (docs/capacity.md).
+message SpendingEstimate {
+  // month is the calendar month in UTC, such as "2026-12".
+  string month = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // limit_micros is the month's spending limit in millionths of a US dollar; unset means none.
+  optional int64 limit_micros = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // estimate_micros is the estimate: ended environments' cost plus running environments' reservations.
+  int64 estimate_micros = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // reserved_micros is the part of the estimate reserved for running environments.
+  int64 reserved_micros = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // disclaimer says what the estimate leaves out.
+  string disclaimer = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// QueuePrice is the hourly price of one environment of a queue.
+message QueuePrice {
+  // queue_id identifies the queue.
+  string queue_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // hourly_micros is the price of one environment-hour in millionths of a US dollar.
+  int64 hourly_micros = 2 [(google.api.field_behavior) = REQUIRED];
+}

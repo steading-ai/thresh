@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.SetSpendingLimitResponse (tool result)",
+  "type": "object",
+  "description": "SetSpendingLimitResponse holds the estimate against the new limit.",
+  "properties": {
+    "estimate": {
+      "description": "estimate is this month's estimated spending and its new limit.",
+      "$ref": "#/$defs/thresh.v1.SpendingEstimate"
+    },
+    "request_id": {
+      "type": "string",
+      "description": "The request_id the call was made with; pass it back to retry without repeating the mutation."
+    }
+  },
+  "$defs": {
+    "thresh.v1.SpendingEstimate": {
+      "type": "object",
+      "description": "SpendingEstimate is the month's estimated spending against its limit. It is an estimate, not a bill (docs/capacity.md).",
+      "properties": {
+        "month": {
+          "description": "month is the calendar month in UTC, such as \"2026-12\".",
+          "type": "string"
+        },
+        "limit_micros": {
+          "description": "limit_micros is the month's spending limit in millionths of a US dollar; unset means none.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        },
+        "estimate_micros": {
+          "description": "estimate_micros is the estimate: ended environments' cost plus running environments' reservations.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        },
+        "reserved_micros": {
+          "description": "reserved_micros is the part of the estimate reserved for running environments.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        },
+        "disclaimer": {
+          "description": "disclaimer says what the estimate leaves out.",
+          "type": "string"
+        }
+      }
+    }
+  }
+}

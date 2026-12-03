@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetArtifactDownloadUrlRequest",
+  "type": "object",
+  "description": "GetArtifactDownloadUrlRequest names the artifact to download.",
+  "properties": {
+    "artifact_id": {
+      "description": "artifact_id identifies the artifact.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "artifact_id"
+  ],
+  "additionalProperties": false
+}

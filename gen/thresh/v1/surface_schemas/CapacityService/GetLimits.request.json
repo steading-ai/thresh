@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetLimitsRequest",
+  "type": "object",
+  "description": "GetLimitsRequest names the scopes whose limits to return besides the global one.",
+  "properties": {
+    "queue_id": {
+      "description": "queue_id, when set, adds that queue's limit.",
+      "type": "string"
+    },
+    "pipeline_slug": {
+      "description": "pipeline_slug, when set, adds that pipeline's limit.",
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

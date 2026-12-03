@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.RetryJobRequest",
+  "type": "object",
+  "description": "RetryJobRequest names the job attempt to retry.",
+  "properties": {
+    "job_id": {
+      "description": "job_id identifies the finished attempt to retry.",
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id"
+  ],
+  "additionalProperties": false
+}

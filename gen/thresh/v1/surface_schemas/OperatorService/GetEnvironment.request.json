@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetEnvironmentRequest",
+  "type": "object",
+  "description": "GetEnvironmentRequest names the environment to return.",
+  "properties": {
+    "environment_id": {
+      "description": "environment_id identifies the environment.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "environment_id"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListTokensRequest",
+  "type": "object",
+  "description": "ListTokensRequest selects a page of token descriptions.",
+  "properties": {
+    "include_revoked": {
+      "description": "include_revoked, when true, keeps revoked tokens too.",
+      "type": "boolean"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

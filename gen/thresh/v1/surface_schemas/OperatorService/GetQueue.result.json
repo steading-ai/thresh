@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetQueueResponse (tool result)",
+  "type": "object",
+  "description": "GetQueueResponse holds the queue.",
+  "properties": {
+    "queue": {
+      "description": "queue is the requested queue.",
+      "$ref": "#/$defs/thresh.v1.Queue"
+    }
+  },
+  "$defs": {
+    "thresh.v1.EnvironmentTemplate": {
+      "type": "object",
+      "description": "EnvironmentTemplate describes the execution environment a queue provisions for each job.",
+      "properties": {
+        "backend": {
+          "description": "backend names the execution backend, such as \"local\" or \"ecs\".",
+          "type": "string"
+        },
+        "image": {
+          "description": "image is the container image the environment runs.",
+          "type": "string"
+        },
+        "vcpu_millis": {
+          "description": "vcpu_millis is the environment's CPU, in thousandths of a vCPU.",
+          "type": "integer"
+        },
+        "memory_mib": {
+          "description": "memory_mib is the environment's memory, in MiB.",
+          "type": "integer"
+        }
+      }
+    },
+    "thresh.v1.Queue": {
+      "type": "object",
+      "description": "Queue is where a cluster's jobs wait for an execution environment, and the template each of its environments is made from.",
+      "properties": {
+        "queue_id": {
+          "description": "queue_id identifies the queue.",
+          "type": "string"
+        },
+        "cluster_id": {
+          "description": "cluster_id identifies the cluster the queue belongs to.",
+          "type": "string"
+        },
+        "key": {
+          "description": "key names the queue within its cluster, as a step's agents: queue=\u003ckey\u003e targets it.",
+          "type": "string"
+        },
+        "description": {
+          "description": "description says what the queue is for.",
+          "type": "string"
+        },
+        "template": {
+          "description": "template describes each environment the queue provisions.",
+          "$ref": "#/$defs/thresh.v1.EnvironmentTemplate"
+        },
+        "created_at": {
+          "description": "created_at is when the queue was created.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

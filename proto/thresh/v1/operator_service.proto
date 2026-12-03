@@ -1,0 +1,606 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/field_mask.proto";
+import "steading/surface/v1/options.proto";
+import "thresh/v1/capacity.proto";
+import "thresh/v1/cluster.proto";
+import "thresh/v1/environment.proto";
+import "thresh/v1/options.proto";
+import "thresh/v1/pipeline.proto";
+import "thresh/v1/queue.proto";
+import "thresh/v1/secret.proto";
+import "thresh/v1/token.proto";
+
+// CapacityService reads limits, how much of them is in use, and estimated spending.
+service CapacityService {
+  // GetLimits returns the global limit, and the limits of a queue and a pipeline when named.
+  rpc GetLimits(GetLimitsRequest) returns (GetLimitsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // GetUsage returns how much of the global limit is in use, and of a queue's and a pipeline's when named.
+  rpc GetUsage(GetUsageRequest) returns (GetUsageResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // GetSpendingEstimate returns this month's estimated spending and its limit.
+  rpc GetSpendingEstimate(GetSpendingEstimateRequest) returns (GetSpendingEstimateResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+}
+
+// OperatorService configures the installation: pipelines, clusters,
+// queues, limits, prices and secrets; inspects and terminates execution
+// environments; and issues and revokes API tokens.
+service OperatorService {
+  // GetPipeline returns one pipeline.
+  rpc GetPipeline(GetPipelineRequest) returns (GetPipelineResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // ListPipelines returns pipelines, by creation, one page at a time.
+  rpc ListPipelines(ListPipelinesRequest) returns (ListPipelinesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // CreatePipeline creates a pipeline.
+  rpc CreatePipeline(CreatePipelineRequest) returns (CreatePipelineResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // UpdatePipeline changes the fields of a pipeline that update_mask names.
+  rpc UpdatePipeline(UpdatePipelineRequest) returns (UpdatePipelineResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // DeletePipeline deletes a pipeline.
+  rpc DeletePipeline(DeletePipelineRequest) returns (DeletePipelineResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+    option (steading.surface.v1.method).destructive = true;
+  }
+  // GetCluster returns one cluster.
+  rpc GetCluster(GetClusterRequest) returns (GetClusterResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // ListClusters returns clusters, by creation, one page at a time.
+  rpc ListClusters(ListClustersRequest) returns (ListClustersResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // CreateCluster creates a cluster.
+  rpc CreateCluster(CreateClusterRequest) returns (CreateClusterResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // UpdateCluster changes the fields of a cluster that update_mask names.
+  rpc UpdateCluster(UpdateClusterRequest) returns (UpdateClusterResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // DeleteCluster deletes a cluster.
+  rpc DeleteCluster(DeleteClusterRequest) returns (DeleteClusterResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+    option (steading.surface.v1.method).destructive = true;
+  }
+  // GetQueue returns one queue.
+  rpc GetQueue(GetQueueRequest) returns (GetQueueResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // ListQueues returns queues, by creation, one page at a time.
+  rpc ListQueues(ListQueuesRequest) returns (ListQueuesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // CreateQueue creates a queue.
+  rpc CreateQueue(CreateQueueRequest) returns (CreateQueueResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // UpdateQueue changes the fields of a queue that update_mask names.
+  rpc UpdateQueue(UpdateQueueRequest) returns (UpdateQueueResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // DeleteQueue deletes a queue.
+  rpc DeleteQueue(DeleteQueueRequest) returns (DeleteQueueResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+    option (steading.surface.v1.method).destructive = true;
+  }
+  // SetLimits sets or clears limits. Lowering a limit below what is in
+  // use stops new provisioning and never terminates running jobs.
+  rpc SetLimits(SetLimitsRequest) returns (SetLimitsResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // SetSpendingLimit sets or clears the monthly spending limit. Reaching
+  // it stops new provisioning and never terminates running jobs.
+  rpc SetSpendingLimit(SetSpendingLimitRequest) returns (SetSpendingLimitResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // SetPrices sets the hourly prices the spending estimate uses, by queue.
+  rpc SetPrices(SetPricesRequest) returns (SetPricesResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // GetEnvironment returns one execution environment.
+  rpc GetEnvironment(GetEnvironmentRequest) returns (GetEnvironmentResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // ListEnvironments returns execution environments, newest first, one page at a time.
+  rpc ListEnvironments(ListEnvironmentsRequest) returns (ListEnvironmentsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // TerminateEnvironment stops an execution environment; a job it was
+  // running is lost.
+  rpc TerminateEnvironment(TerminateEnvironmentRequest) returns (TerminateEnvironmentResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+    option (steading.surface.v1.method).destructive = true;
+  }
+  // GetSecret returns a secret's key and policy, never its value.
+  rpc GetSecret(GetSecretRequest) returns (GetSecretResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // ListSecrets returns a cluster's secrets, by key, one page at a time, never their values.
+  rpc ListSecrets(ListSecretsRequest) returns (ListSecretsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // CreateSecret creates a secret with its value.
+  rpc CreateSecret(CreateSecretRequest) returns (CreateSecretResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // UpdateSecret changes a secret's policy, as update_mask names, and its value when given.
+  rpc UpdateSecret(UpdateSecretRequest) returns (UpdateSecretResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // DeleteSecret deletes a secret and its value.
+  rpc DeleteSecret(DeleteSecretRequest) returns (DeleteSecretResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+    option (steading.surface.v1.method).destructive = true;
+  }
+  // CreateToken issues a native API token, returned once.
+  rpc CreateToken(CreateTokenRequest) returns (CreateTokenResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // ListTokens returns tokens' descriptions, newest first, one page at a time, never the tokens.
+  rpc ListTokens(ListTokensRequest) returns (ListTokensResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // RevokeToken revokes a token; requests presenting it fail from then on.
+  rpc RevokeToken(RevokeTokenRequest) returns (RevokeTokenResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+    option (steading.surface.v1.method).destructive = true;
+  }
+}
+
+// GetLimitsRequest names the scopes whose limits to return besides the global one.
+message GetLimitsRequest {
+  // queue_id, when set, adds that queue's limit.
+  string queue_id = 1;
+  // pipeline_slug, when set, adds that pipeline's limit.
+  string pipeline_slug = 2;
+}
+
+// GetLimitsResponse holds the limits.
+message GetLimitsResponse {
+  // limits is the global limit, then the queue's and the pipeline's when named.
+  repeated Limit limits = 1;
+}
+
+// GetUsageRequest names the scopes whose usage to return besides the global one.
+message GetUsageRequest {
+  // queue_id, when set, adds that queue's usage.
+  string queue_id = 1;
+  // pipeline_slug, when set, adds that pipeline's usage.
+  string pipeline_slug = 2;
+}
+
+// GetUsageResponse holds the usage.
+message GetUsageResponse {
+  // usages is the global usage, then the queue's and the pipeline's when named.
+  repeated Usage usages = 1;
+}
+
+// GetSpendingEstimateRequest asks for this month's estimate.
+message GetSpendingEstimateRequest {}
+
+// GetSpendingEstimateResponse holds the estimate.
+message GetSpendingEstimateResponse {
+  // estimate is this month's estimated spending and its limit.
+  SpendingEstimate estimate = 1;
+}
+
+// GetPipelineRequest names the pipeline to return.
+message GetPipelineRequest {
+  // slug identifies the pipeline.
+  string slug = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetPipelineResponse holds the pipeline.
+message GetPipelineResponse {
+  // pipeline is the requested pipeline.
+  Pipeline pipeline = 1;
+}
+
+// ListPipelinesRequest selects a page of pipelines.
+message ListPipelinesRequest {
+  // cluster_id, when set, keeps only pipelines of that cluster.
+  string cluster_id = 1;
+  int32 page_size = 2 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 3;
+}
+
+// ListPipelinesResponse holds one page of pipelines.
+message ListPipelinesResponse {
+  // pipelines is this page, by creation.
+  repeated Pipeline pipelines = 1;
+  string next_page_token = 2;
+}
+
+// CreatePipelineRequest describes the pipeline to create.
+message CreatePipelineRequest {
+  // pipeline is the pipeline to create.
+  Pipeline pipeline = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// CreatePipelineResponse holds the new pipeline.
+message CreatePipelineResponse {
+  // pipeline is the created pipeline.
+  Pipeline pipeline = 1;
+}
+
+// UpdatePipelineRequest names the pipeline and the fields to change.
+message UpdatePipelineRequest {
+  // pipeline carries the pipeline's slug and the new values of the fields update_mask names.
+  Pipeline pipeline = 1 [(google.api.field_behavior) = REQUIRED];
+  // update_mask names the fields to change; omitted, the fields pipeline sets.
+  google.protobuf.FieldMask update_mask = 2;
+  string request_id = 3;
+}
+
+// UpdatePipelineResponse holds the changed pipeline.
+message UpdatePipelineResponse {
+  // pipeline is the pipeline after the change.
+  Pipeline pipeline = 1;
+}
+
+// DeletePipelineRequest names the pipeline to delete.
+message DeletePipelineRequest {
+  // slug identifies the pipeline.
+  string slug = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// DeletePipelineResponse confirms the deletion.
+message DeletePipelineResponse {}
+
+// GetClusterRequest names the cluster to return.
+message GetClusterRequest {
+  // cluster_id identifies the cluster.
+  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetClusterResponse holds the cluster.
+message GetClusterResponse {
+  // cluster is the requested cluster.
+  Cluster cluster = 1;
+}
+
+// ListClustersRequest selects a page of clusters.
+message ListClustersRequest {
+  int32 page_size = 1 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 2;
+}
+
+// ListClustersResponse holds one page of clusters.
+message ListClustersResponse {
+  // clusters is this page, by creation.
+  repeated Cluster clusters = 1;
+  string next_page_token = 2;
+}
+
+// CreateClusterRequest describes the cluster to create.
+message CreateClusterRequest {
+  // cluster is the cluster to create.
+  Cluster cluster = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// CreateClusterResponse holds the new cluster.
+message CreateClusterResponse {
+  // cluster is the created cluster.
+  Cluster cluster = 1;
+}
+
+// UpdateClusterRequest names the cluster and the fields to change.
+message UpdateClusterRequest {
+  // cluster carries the cluster's cluster_id and the new values of the fields update_mask names.
+  Cluster cluster = 1 [(google.api.field_behavior) = REQUIRED];
+  // update_mask names the fields to change; omitted, the fields cluster sets.
+  google.protobuf.FieldMask update_mask = 2;
+  string request_id = 3;
+}
+
+// UpdateClusterResponse holds the changed cluster.
+message UpdateClusterResponse {
+  // cluster is the cluster after the change.
+  Cluster cluster = 1;
+}
+
+// DeleteClusterRequest names the cluster to delete.
+message DeleteClusterRequest {
+  // cluster_id identifies the cluster.
+  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// DeleteClusterResponse confirms the deletion.
+message DeleteClusterResponse {}
+
+// GetQueueRequest names the queue to return.
+message GetQueueRequest {
+  // queue_id identifies the queue.
+  string queue_id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetQueueResponse holds the queue.
+message GetQueueResponse {
+  // queue is the requested queue.
+  Queue queue = 1;
+}
+
+// ListQueuesRequest selects a page of queues.
+message ListQueuesRequest {
+  // cluster_id, when set, keeps only that cluster's queues.
+  string cluster_id = 1;
+  int32 page_size = 2 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 3;
+}
+
+// ListQueuesResponse holds one page of queues.
+message ListQueuesResponse {
+  // queues is this page, by creation.
+  repeated Queue queues = 1;
+  string next_page_token = 2;
+}
+
+// CreateQueueRequest describes the queue to create.
+message CreateQueueRequest {
+  // queue is the queue to create.
+  Queue queue = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// CreateQueueResponse holds the new queue.
+message CreateQueueResponse {
+  // queue is the created queue.
+  Queue queue = 1;
+}
+
+// UpdateQueueRequest names the queue and the fields to change.
+message UpdateQueueRequest {
+  // queue carries the queue's queue_id and the new values of the fields update_mask names.
+  Queue queue = 1 [(google.api.field_behavior) = REQUIRED];
+  // update_mask names the fields to change; omitted, the fields queue sets.
+  google.protobuf.FieldMask update_mask = 2;
+  string request_id = 3;
+}
+
+// UpdateQueueResponse holds the changed queue.
+message UpdateQueueResponse {
+  // queue is the queue after the change.
+  Queue queue = 1;
+}
+
+// DeleteQueueRequest names the queue to delete.
+message DeleteQueueRequest {
+  // queue_id identifies the queue.
+  string queue_id = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// DeleteQueueResponse confirms the deletion.
+message DeleteQueueResponse {}
+
+// SetLimitsRequest holds the limits to set.
+message SetLimitsRequest {
+  // limits is each scope's new limit; a queue or pipeline limit without max_environments is cleared.
+  repeated Limit limits = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// SetLimitsResponse holds the limits as set.
+message SetLimitsResponse {
+  // limits is each scope's limit after the change.
+  repeated Limit limits = 1;
+}
+
+// SetSpendingLimitRequest holds the new monthly spending limit.
+message SetSpendingLimitRequest {
+  // limit_micros is the limit in millionths of a US dollar; unset clears it.
+  optional int64 limit_micros = 1;
+  string request_id = 2;
+}
+
+// SetSpendingLimitResponse holds the estimate against the new limit.
+message SetSpendingLimitResponse {
+  // estimate is this month's estimated spending and its new limit.
+  SpendingEstimate estimate = 1;
+}
+
+// SetPricesRequest holds the prices to set.
+message SetPricesRequest {
+  // prices is each queue's new hourly price.
+  repeated QueuePrice prices = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// SetPricesResponse holds the prices as set.
+message SetPricesResponse {
+  // prices is each named queue's hourly price after the change.
+  repeated QueuePrice prices = 1;
+}
+
+// GetEnvironmentRequest names the environment to return.
+message GetEnvironmentRequest {
+  // environment_id identifies the environment.
+  string environment_id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetEnvironmentResponse holds the environment.
+message GetEnvironmentResponse {
+  // environment is the requested environment.
+  Environment environment = 1;
+}
+
+// ListEnvironmentsRequest selects a page of environments.
+message ListEnvironmentsRequest {
+  // queue_id, when set, keeps only that queue's environments.
+  string queue_id = 1;
+  // live, when true, keeps only environments that haven't ended.
+  bool live = 2;
+  int32 page_size = 3 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 4;
+}
+
+// ListEnvironmentsResponse holds one page of environments.
+message ListEnvironmentsResponse {
+  // environments is this page, newest first.
+  repeated Environment environments = 1;
+  string next_page_token = 2;
+}
+
+// TerminateEnvironmentRequest names the environment to stop.
+message TerminateEnvironmentRequest {
+  // environment_id identifies the environment.
+  string environment_id = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// TerminateEnvironmentResponse holds the environment as termination left it.
+message TerminateEnvironmentResponse {
+  // environment is the environment, draining or terminated.
+  Environment environment = 1;
+}
+
+// GetSecretRequest names the secret to return.
+message GetSecretRequest {
+  // cluster_id identifies the secret's cluster.
+  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // key names the secret within its cluster.
+  string key = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetSecretResponse holds the secret, without its value.
+message GetSecretResponse {
+  // secret is the requested secret.
+  Secret secret = 1;
+}
+
+// ListSecretsRequest selects a page of a cluster's secrets.
+message ListSecretsRequest {
+  // cluster_id identifies the cluster.
+  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
+  int32 page_size = 2 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 3;
+}
+
+// ListSecretsResponse holds one page of secrets, without values.
+message ListSecretsResponse {
+  // secrets is this page, by key.
+  repeated Secret secrets = 1;
+  string next_page_token = 2;
+}
+
+// CreateSecretRequest describes the secret to create and its value.
+message CreateSecretRequest {
+  // secret is the secret to create.
+  Secret secret = 1 [(google.api.field_behavior) = REQUIRED];
+  // value is the secret's value. It is stored encrypted, never logged and never returned.
+  string value = 2 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = INPUT_ONLY
+  ];
+  string request_id = 3;
+}
+
+// CreateSecretResponse holds the new secret, without its value.
+message CreateSecretResponse {
+  // secret is the created secret.
+  Secret secret = 1;
+}
+
+// UpdateSecretRequest names the secret, the fields to change and any new value.
+message UpdateSecretRequest {
+  // secret carries the secret's cluster_id and key and the new values of the fields update_mask names.
+  Secret secret = 1 [(google.api.field_behavior) = REQUIRED];
+  // update_mask names the fields to change; omitted, the fields secret sets.
+  google.protobuf.FieldMask update_mask = 2;
+  // value, when set, replaces the secret's value. It is never logged and never returned.
+  optional string value = 3 [(google.api.field_behavior) = INPUT_ONLY];
+  string request_id = 4;
+}
+
+// UpdateSecretResponse holds the changed secret, without its value.
+message UpdateSecretResponse {
+  // secret is the secret after the change.
+  Secret secret = 1;
+}
+
+// DeleteSecretRequest names the secret to delete.
+message DeleteSecretRequest {
+  // cluster_id identifies the secret's cluster.
+  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // key names the secret within its cluster.
+  string key = 2 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 3;
+}
+
+// DeleteSecretResponse confirms the deletion.
+message DeleteSecretResponse {}
+
+// CreateTokenRequest describes the token to issue.
+message CreateTokenRequest {
+  // token describes the token to issue: its description, scope, pipelines and expiry.
+  Token token = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// CreateTokenResponse holds the new token, the only time it is returned.
+message CreateTokenResponse {
+  // token describes the issued token.
+  Token token = 1;
+  // bearer is the token to present as "Authorization: Bearer <bearer>". It is returned only here; store it now.
+  string bearer = 2;
+}
+
+// ListTokensRequest selects a page of token descriptions.
+message ListTokensRequest {
+  // include_revoked, when true, keeps revoked tokens too.
+  bool include_revoked = 1;
+  int32 page_size = 2 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 3;
+}
+
+// ListTokensResponse holds one page of token descriptions.
+message ListTokensResponse {
+  // tokens is this page, newest first.
+  repeated Token tokens = 1;
+  string next_page_token = 2;
+}
+
+// RevokeTokenRequest names the token to revoke.
+message RevokeTokenRequest {
+  // token_id identifies the token.
+  string token_id = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// RevokeTokenResponse holds the revoked token's description.
+message RevokeTokenResponse {
+  // token describes the token, with revoked_at set.
+  Token token = 1;
+}

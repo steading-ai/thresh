@@ -8,8 +8,17 @@ steps {
     // Also checks formatting: .golangci.yml enables gofumpt and goimports.
     ["golangci-lint"] = Builtins.golangci_lint
     ["go-vet"] = Builtins.go_vet
-    // Runs once proto/ holds files; until then nothing matches its glob.
     ["buf-lint"] = Builtins.buf_lint
+    // A change to proto/ that breaks the API main serves fails here.
+    ["buf-breaking"] {
+        glob = List("proto/**/*.proto", "buf.yaml")
+        check = "mise run proto:breaking"
+    }
+    // gen/ is what devtool.toml's generators make from proto/ (docs/api.md).
+    ["check-generated"] {
+        glob = List("proto/**/*.proto", "buf.yaml", "buf.gen.yaml", "buf.lock", "devtool.toml", "gen/**", "go.mod", "go.sum")
+        check = "go tool devtool check-generated"
+    }
     // .rumdl.toml holds the rules and the excluded paths.
     ["rumdl"] = Builtins.rumdl
     // Every Compose image is pinned by digest (docs/adr/0007-local-emulation.md).
@@ -36,7 +45,7 @@ hooks {
             ["test-unit"] {
                 glob = List("**/*.go", "go.mod", "go.sum")
                 check = "go tool ginkgo -r --label-filter=unit"
-                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl", "compose-pins", "tracereq")
+                depends = List("golangci-lint", "go-vet", "buf-lint", "buf-breaking", "check-generated", "rumdl", "compose-pins", "tracereq")
             }
         }
     }

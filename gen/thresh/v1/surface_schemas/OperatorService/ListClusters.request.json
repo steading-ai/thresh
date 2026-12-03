@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListClustersRequest",
+  "type": "object",
+  "description": "ListClustersRequest selects a page of clusters.",
+  "properties": {
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

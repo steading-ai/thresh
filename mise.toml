@@ -30,6 +30,21 @@ THRESH_CACHE_DIR = "{{ get_env(name='THRESH_CACHE_DIR', default=get_env(name='XD
 description = "Build every package and every tool go.mod declares"
 run = "go build ./... tool"
 
+[tasks.generate]
+description = "Regenerate gen/ from proto/ with the generators devtool.toml lists"
+run = "go tool devtool generate"
+
+[tasks.check-generated]
+description = "Fail when gen/ differs from what the generators produce"
+run = "go tool devtool check-generated"
+
+[tasks."proto:breaking"]
+description = "Fail when proto/ breaks the API on main"
+# buf reads main from git archive rather than '.git#branch=main', whose
+# clone runs the user's global git hooks in a checkout mise doesn't trust.
+# Until main has a buf.yaml there is no API to break.
+run = "if git cat-file -e main:buf.yaml 2>/dev/null; then git archive --format=tar main | buf breaking --against '-#format=tar'; fi"
+
 [tasks.lint]
 description = "Run golangci-lint over the module"
 run = "golangci-lint run ./..."

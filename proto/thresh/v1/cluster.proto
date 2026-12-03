@@ -1,0 +1,18 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Cluster groups queues, and the pipelines and secrets that use them.
+message Cluster {
+  // cluster_id identifies the cluster.
+  string cluster_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // name is the cluster's display name.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // description says what the cluster is for.
+  string description = 3;
+  // created_at is when the cluster was created.
+  google.protobuf.Timestamp created_at = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

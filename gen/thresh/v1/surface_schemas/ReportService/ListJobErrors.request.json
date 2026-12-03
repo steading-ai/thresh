@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListJobErrorsRequest",
+  "type": "object",
+  "description": "ListJobErrorsRequest selects a page of a build's captured errors.",
+  "properties": {
+    "build_id": {
+      "description": "build_id identifies the build.",
+      "type": "string"
+    },
+    "job_id": {
+      "description": "job_id, when set, keeps only that job's errors.",
+      "type": "string"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "build_id"
+  ],
+  "additionalProperties": false
+}

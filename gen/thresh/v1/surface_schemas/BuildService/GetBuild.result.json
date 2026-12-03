@@ -1,0 +1,95 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetBuildResponse (tool result)",
+  "type": "object",
+  "description": "GetBuildResponse holds the build.",
+  "properties": {
+    "build": {
+      "description": "build is the requested build.",
+      "$ref": "#/$defs/thresh.v1.Build"
+    }
+  },
+  "$defs": {
+    "thresh.v1.Build": {
+      "type": "object",
+      "description": "Build is one run of a pipeline.",
+      "properties": {
+        "build_id": {
+          "description": "build_id identifies the build.",
+          "type": "string"
+        },
+        "pipeline_slug": {
+          "description": "pipeline_slug names the pipeline the build runs.",
+          "type": "string"
+        },
+        "number": {
+          "description": "number is the build's number within its pipeline, counting from 1.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        },
+        "state": {
+          "description": "state is where the build is in its lifecycle.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "creating",
+                "scheduled",
+                "running",
+                "passed",
+                "failing",
+                "failed",
+                "blocked",
+                "canceling",
+                "canceled",
+                "skipped",
+                "not_run"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "commit": {
+          "description": "commit is the commit the build checks out, such as a SHA or \"HEAD\".",
+          "type": "string"
+        },
+        "branch": {
+          "description": "branch is the branch the build runs for.",
+          "type": "string"
+        },
+        "message": {
+          "description": "message describes the build, usually the commit message.",
+          "type": "string"
+        },
+        "env": {
+          "description": "env holds environment variables every job of the build receives.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "created_at": {
+          "description": "created_at is when the build was submitted.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "started_at": {
+          "description": "started_at is when the build's first job started; unset before then.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "finished_at": {
+          "description": "finished_at is when the build reached a terminal state; unset before then.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

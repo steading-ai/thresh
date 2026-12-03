@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListQueuesRequest",
+  "type": "object",
+  "description": "ListQueuesRequest selects a page of queues.",
+  "properties": {
+    "cluster_id": {
+      "description": "cluster_id, when set, keeps only that cluster's queues.",
+      "type": "string"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

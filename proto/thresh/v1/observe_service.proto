@@ -1,0 +1,201 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "steading/surface/v1/options.proto";
+import "thresh/v1/annotation.proto";
+import "thresh/v1/artifact.proto";
+import "thresh/v1/event.proto";
+import "thresh/v1/job_error.proto";
+import "thresh/v1/log.proto";
+import "thresh/v1/options.proto";
+
+// LogService reads and follows job logs.
+service LogService {
+  // GetLog returns a byte range of a job's log.
+  rpc GetLog(GetLogRequest) returns (GetLogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // WatchLog streams a job's log as it is written, from a cursor, and
+  // ends when the job's log is complete.
+  rpc WatchLog(WatchLogRequest) returns (stream WatchLogResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+    option (steading.surface.v1.method) = {
+      mcp: MCP_EXPOSURE_INCLUDE
+      stream_bound: 50
+    };
+  }
+}
+
+// EventService follows changes to builds and jobs.
+service EventService {
+  // WatchEvents streams changes to builds and jobs as they happen, from a cursor.
+  rpc WatchEvents(WatchEventsRequest) returns (stream WatchEventsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+    option (steading.surface.v1.method) = {
+      mcp: MCP_EXPOSURE_INCLUDE
+      stream_bound: 50
+    };
+  }
+}
+
+// ArtifactService finds and fetches the files jobs uploaded.
+service ArtifactService {
+  // ListArtifacts returns artifacts, by path, one page at a time.
+  rpc ListArtifacts(ListArtifactsRequest) returns (ListArtifactsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // GetArtifactDownloadUrl returns a short-lived URL that downloads an artifact.
+  rpc GetArtifactDownloadUrl(GetArtifactDownloadUrlRequest) returns (GetArtifactDownloadUrlResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+}
+
+// ReportService reads what jobs reported about a build: annotations and
+// captured errors.
+service ReportService {
+  // ListAnnotations returns a build's annotations, highest priority first, one page at a time.
+  rpc ListAnnotations(ListAnnotationsRequest) returns (ListAnnotationsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.
+  rpc ListJobErrors(ListJobErrorsRequest) returns (ListJobErrorsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+}
+
+// GetLogRequest names a job's log and the range to read.
+message GetLogRequest {
+  // job_id identifies the job attempt whose log to read.
+  string job_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // offset is the first byte to read; 0 reads from the start.
+  int64 offset = 2;
+  // max_bytes is the most bytes to return; 0 means the maximum, 1,048,576 (1 MiB), and larger is clamped to it.
+  int32 max_bytes = 3;
+}
+
+// GetLogResponse holds a range of a job's log.
+message GetLogResponse {
+  // content is the log's bytes from offset; shorter than max_bytes at the log's current end.
+  bytes content = 1;
+  // next_offset is the offset just past content, to pass as offset to read on.
+  int64 next_offset = 2;
+  // cursor is next_offset's position, to pass as WatchLog's after to follow the log from there.
+  string cursor = 3;
+  // complete is true once the job has ended and next_offset is the log's end.
+  bool complete = 4;
+  // gaps lists ranges inside the read that no uploaded chunk covers; content skips them.
+  repeated LogGap gaps = 5;
+}
+
+// WatchLogRequest names a job's log and where to resume.
+message WatchLogRequest {
+  // job_id identifies the job attempt whose log to follow.
+  string job_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // after resumes just after this cursor, from WatchLog or GetLog; empty starts from the log's first byte.
+  string after = 2;
+}
+
+// WatchLogResponse is one piece of a job's log.
+message WatchLogResponse {
+  // cursor is the position just past this piece; pass it as after to resume.
+  string cursor = 1;
+  // offset is the log offset of content's first byte.
+  int64 offset = 2;
+  // content is the piece's bytes.
+  bytes content = 3;
+}
+
+// WatchEventsRequest selects the changes to follow and where to resume.
+message WatchEventsRequest {
+  // build_id, when set, follows only that build and its jobs.
+  string build_id = 1;
+  // pipeline_slug, when set, follows only that pipeline's builds and their jobs.
+  string pipeline_slug = 2;
+  // after resumes just after this cursor; empty starts from the oldest event kept.
+  string after = 3;
+}
+
+// WatchEventsResponse is one change.
+message WatchEventsResponse {
+  // cursor is this event's position; pass it as after to resume.
+  string cursor = 1;
+  // event is the change.
+  Event event = 2;
+}
+
+// ListArtifactsRequest selects a page of artifacts.
+message ListArtifactsRequest {
+  // build_id identifies the build whose artifacts to list.
+  string build_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // job_id, when set, keeps only that job's artifacts.
+  string job_id = 2;
+  // path_glob, when set, keeps only artifacts whose path matches it, such as "coverage/**".
+  string path_glob = 3;
+  int32 page_size = 4 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 5;
+}
+
+// ListArtifactsResponse holds one page of artifacts.
+message ListArtifactsResponse {
+  // artifacts is this page, by path.
+  repeated Artifact artifacts = 1;
+  string next_page_token = 2;
+}
+
+// GetArtifactDownloadUrlRequest names the artifact to download.
+message GetArtifactDownloadUrlRequest {
+  // artifact_id identifies the artifact.
+  string artifact_id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetArtifactDownloadUrlResponse holds the download URL.
+message GetArtifactDownloadUrlResponse {
+  // url downloads the artifact's contents with a plain GET until expires_at.
+  string url = 1;
+  // expires_at is when url stops working.
+  google.protobuf.Timestamp expires_at = 2;
+}
+
+// ListAnnotationsRequest selects a page of a build's annotations.
+message ListAnnotationsRequest {
+  // build_id identifies the build.
+  string build_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // job_id, when set, keeps only that job's job-scoped annotations.
+  string job_id = 2;
+  int32 page_size = 3 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 4;
+}
+
+// ListAnnotationsResponse holds one page of annotations.
+message ListAnnotationsResponse {
+  // annotations is this page, highest priority first.
+  repeated Annotation annotations = 1;
+  string next_page_token = 2;
+}
+
+// ListJobErrorsRequest selects a page of a build's captured errors.
+message ListJobErrorsRequest {
+  // build_id identifies the build.
+  string build_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // job_id, when set, keeps only that job's errors.
+  string job_id = 2;
+  int32 page_size = 3 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 4;
+}
+
+// ListJobErrorsResponse holds one page of captured errors.
+message ListJobErrorsResponse {
+  // job_errors is this page, oldest first.
+  repeated JobError job_errors = 1;
+  string next_page_token = 2;
+}

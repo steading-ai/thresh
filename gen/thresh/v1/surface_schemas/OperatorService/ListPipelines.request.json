@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListPipelinesRequest",
+  "type": "object",
+  "description": "ListPipelinesRequest selects a page of pipelines.",
+  "properties": {
+    "cluster_id": {
+      "description": "cluster_id, when set, keeps only pipelines of that cluster.",
+      "type": "string"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

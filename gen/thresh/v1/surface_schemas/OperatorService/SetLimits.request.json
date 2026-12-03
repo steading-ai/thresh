@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.SetLimitsRequest",
+  "type": "object",
+  "description": "SetLimitsRequest holds the limits to set.",
+  "properties": {
+    "limits": {
+      "description": "limits is each scope's new limit; a queue or pipeline limit without max_environments is cleared.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.Limit"
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "limits"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "thresh.v1.Limit": {
+      "type": "object",
+      "description": "Limit is the most environments one scope may hold at once. Work over a limit waits; it is never refused.",
+      "properties": {
+        "scope": {
+          "description": "scope is what the limit applies to.",
+          "type": "string",
+          "enum": [
+            "global",
+            "queue",
+            "pipeline"
+          ]
+        },
+        "queue_id": {
+          "description": "queue_id identifies the queue, for a queue limit.",
+          "type": "string"
+        },
+        "pipeline_slug": {
+          "description": "pipeline_slug identifies the pipeline, for a pipeline limit.",
+          "type": "string"
+        },
+        "max_environments": {
+          "description": "max_environments is the limit; unset means none, which only a queue or pipeline may have.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "scope"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

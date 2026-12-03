@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetPipelineRequest",
+  "type": "object",
+  "description": "GetPipelineRequest names the pipeline to return.",
+  "properties": {
+    "slug": {
+      "description": "slug identifies the pipeline.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "slug"
+  ],
+  "additionalProperties": false
+}

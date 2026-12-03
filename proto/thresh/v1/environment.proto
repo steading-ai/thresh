@@ -1,0 +1,46 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Environment is one disposable execution environment, bound to one job attempt.
+message Environment {
+  // environment_id identifies the environment.
+  string environment_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // job_id identifies the job attempt the environment runs.
+  string job_id = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // queue_id identifies the queue the environment was provisioned for.
+  string queue_id = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // state is where the environment is in its lifecycle.
+  EnvironmentState state = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // agent_id identifies the agent that registered from it, once one has.
+  string agent_id = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // created_at is when capacity was reserved for it.
+  google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // heartbeat_at is when its agent last sent a heartbeat; unset before the first.
+  google.protobuf.Timestamp heartbeat_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // ended_at is when it was terminated or failed; unset before then.
+  google.protobuf.Timestamp ended_at = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// EnvironmentState is an environment's place in its lifecycle.
+enum EnvironmentState {
+  // Not a state; never returned.
+  ENVIRONMENT_STATE_UNSPECIFIED = 0;
+  // Capacity is reserved and the backend has not been asked yet.
+  ENVIRONMENT_STATE_REQUESTED = 1;
+  // The backend is creating it.
+  ENVIRONMENT_STATE_PROVISIONING = 2;
+  // It is running and its agent has not registered.
+  ENVIRONMENT_STATE_BOOTING = 3;
+  // Its agent registered and holds its job.
+  ENVIRONMENT_STATE_BOUND = 4;
+  // It is being stopped.
+  ENVIRONMENT_STATE_DRAINING = 5;
+  // It has stopped.
+  ENVIRONMENT_STATE_TERMINATED = 6;
+  // The backend could not provide it.
+  ENVIRONMENT_STATE_FAILED = 7;
+}

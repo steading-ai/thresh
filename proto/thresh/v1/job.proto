@@ -1,0 +1,105 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Job is one attempt at one step of a build. A retry is a new job whose
+// retry_of names the attempt it retries.
+message Job {
+  // job_id identifies the job.
+  string job_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // build_id identifies the build the job belongs to.
+  string build_id = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // step_key identifies the step the job runs within its build.
+  string step_key = 3 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // label is the step's label, as the pipeline gave it.
+  string label = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // type is the kind of step the job runs.
+  JobType type = 5 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // state is where the job is in its lifecycle.
+  JobState state = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // attempt counts the step's attempts, from 1.
+  int32 attempt = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // retry_of identifies the attempt this job retries; empty for a first attempt.
+  string retry_of = 8 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // queue_id identifies the queue the job runs in; empty for a wait or block step.
+  string queue_id = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // environment_id identifies the execution environment bound to the job, once provisioned.
+  string environment_id = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // exit_status is the command's exit status, set once the job finished.
+  optional int32 exit_status = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // created_at is when the job was created.
+  google.protobuf.Timestamp created_at = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // started_at is when the agent started the job; unset before then.
+  google.protobuf.Timestamp started_at = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // finished_at is when the job reached a terminal state; unset before then.
+  google.protobuf.Timestamp finished_at = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+}
+
+// JobType is the kind of step a job runs.
+enum JobType {
+  // Not a type; never returned.
+  JOB_TYPE_UNSPECIFIED = 0;
+  // Runs a command in an execution environment.
+  JOB_TYPE_COMMAND = 1;
+  // Waits for the steps before it.
+  JOB_TYPE_WAIT = 2;
+  // Waits to be unblocked.
+  JOB_TYPE_BLOCK = 3;
+  // Starts a build of another pipeline.
+  JOB_TYPE_TRIGGER = 4;
+}
+
+// JobState is a job's place in its lifecycle.
+enum JobState {
+  // Not a state; never returned.
+  JOB_STATE_UNSPECIFIED = 0;
+  // Created, with dependencies not yet evaluated.
+  JOB_STATE_PENDING = 1;
+  // Waiting for the steps it depends on.
+  JOB_STATE_WAITING = 2;
+  // A block step waiting to be unblocked.
+  JOB_STATE_BLOCKED = 3;
+  // A block step that was unblocked.
+  JOB_STATE_UNBLOCKED = 4;
+  // Waiting for a concurrency group slot.
+  JOB_STATE_LIMITING = 5;
+  // Holding a concurrency group slot, not yet runnable.
+  JOB_STATE_LIMITED = 6;
+  // Ready to run, waiting for capacity.
+  JOB_STATE_RUNNABLE = 7;
+  // An execution environment is being provisioned for it.
+  JOB_STATE_PROVISIONING = 8;
+  // An agent acquired it.
+  JOB_STATE_ACQUIRED = 9;
+  // Its command is running.
+  JOB_STATE_RUNNING = 10;
+  // It finished, passing or failing by exit_status.
+  JOB_STATE_FINISHED = 11;
+  // Cancellation was requested and the agent is stopping it.
+  JOB_STATE_CANCELING = 12;
+  // It was cancelled.
+  JOB_STATE_CANCELED = 13;
+  // Its timeout passed and the agent is stopping it.
+  JOB_STATE_TIMING_OUT = 14;
+  // It ran past its timeout.
+  JOB_STATE_TIMED_OUT = 15;
+  // Its environment or agent stopped answering.
+  JOB_STATE_LOST = 16;
+  // No environment acquired it in time.
+  JOB_STATE_EXPIRED = 17;
+  // It was skipped.
+  JOB_STATE_SKIPPED = 18;
+  // It could never run, such as when a dependency failed.
+  JOB_STATE_BROKEN = 19;
+}
+
+// JobEdge says one job waits for another.
+message JobEdge {
+  // from_job_id identifies the job that must end first.
+  string from_job_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // to_job_id identifies the job that waits for it.
+  string to_job_id = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

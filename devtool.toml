@@ -1,0 +1,7 @@
+# devtool's configuration (go tool devtool, Workshop's docs/consuming.md).
+# generate runs each generator from the repository root, in order, and
+# check-generated fails when the committed output differs from what they
+# produce.
+[[generator]]
+name = "protobuf"
+run = ["buf", "generate"]

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.CreateClusterRequest",
+  "type": "object",
+  "description": "CreateClusterRequest describes the cluster to create.",
+  "properties": {
+    "cluster": {
+      "description": "cluster is the cluster to create.",
+      "$ref": "#/$defs/thresh.v1.Cluster"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "thresh.v1.Cluster": {
+      "type": "object",
+      "description": "Cluster groups queues, and the pipelines and secrets that use them.",
+      "properties": {
+        "name": {
+          "description": "name is the cluster's display name.",
+          "type": "string"
+        },
+        "description": {
+          "description": "description says what the cluster is for.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

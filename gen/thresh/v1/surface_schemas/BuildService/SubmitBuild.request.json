@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.SubmitBuildRequest",
+  "type": "object",
+  "description": "SubmitBuildRequest describes the build to start.",
+  "properties": {
+    "pipeline_slug": {
+      "description": "pipeline_slug names the pipeline to build.",
+      "type": "string"
+    },
+    "commit": {
+      "description": "commit is the commit to build; empty builds \"HEAD\".",
+      "type": "string"
+    },
+    "branch": {
+      "description": "branch is the branch to build; empty builds the pipeline's default branch.",
+      "type": "string"
+    },
+    "message": {
+      "description": "message describes the build.",
+      "type": "string"
+    },
+    "env": {
+      "description": "env holds environment variables every job of the build receives.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "pipeline_slug"
+  ],
+  "additionalProperties": false
+}

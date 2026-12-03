@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetClusterRequest",
+  "type": "object",
+  "description": "GetClusterRequest names the cluster to return.",
+  "properties": {
+    "cluster_id": {
+      "description": "cluster_id identifies the cluster.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "cluster_id"
+  ],
+  "additionalProperties": false
+}

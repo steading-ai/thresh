@@ -1,0 +1,486 @@
+{
+  "commands": [
+    {
+      "name": "annotations list",
+      "method": "/thresh.v1.ReportService/ListAnnotations",
+      "read_only": true
+    },
+    {
+      "name": "artifact-download-url get",
+      "method": "/thresh.v1.ArtifactService/GetArtifactDownloadUrl",
+      "read_only": true
+    },
+    {
+      "name": "artifacts list",
+      "method": "/thresh.v1.ArtifactService/ListArtifacts",
+      "read_only": true
+    },
+    {
+      "name": "build cancel",
+      "method": "/thresh.v1.BuildService/CancelBuild",
+      "read_only": false
+    },
+    {
+      "name": "build get",
+      "method": "/thresh.v1.BuildService/GetBuild",
+      "read_only": true
+    },
+    {
+      "name": "build submit",
+      "method": "/thresh.v1.BuildService/SubmitBuild",
+      "read_only": false
+    },
+    {
+      "name": "build-graph get",
+      "method": "/thresh.v1.BuildService/GetBuildGraph",
+      "read_only": true
+    },
+    {
+      "name": "builds list",
+      "method": "/thresh.v1.BuildService/ListBuilds",
+      "read_only": true
+    },
+    {
+      "name": "cluster create",
+      "method": "/thresh.v1.OperatorService/CreateCluster",
+      "read_only": false
+    },
+    {
+      "name": "cluster delete",
+      "method": "/thresh.v1.OperatorService/DeleteCluster",
+      "read_only": false
+    },
+    {
+      "name": "cluster get",
+      "method": "/thresh.v1.OperatorService/GetCluster",
+      "read_only": true
+    },
+    {
+      "name": "cluster update",
+      "method": "/thresh.v1.OperatorService/UpdateCluster",
+      "read_only": false
+    },
+    {
+      "name": "clusters list",
+      "method": "/thresh.v1.OperatorService/ListClusters",
+      "read_only": true
+    },
+    {
+      "name": "environment get",
+      "method": "/thresh.v1.OperatorService/GetEnvironment",
+      "read_only": true
+    },
+    {
+      "name": "environment terminate",
+      "method": "/thresh.v1.OperatorService/TerminateEnvironment",
+      "read_only": false
+    },
+    {
+      "name": "environments list",
+      "method": "/thresh.v1.OperatorService/ListEnvironments",
+      "read_only": true
+    },
+    {
+      "name": "events watch",
+      "method": "/thresh.v1.EventService/WatchEvents",
+      "read_only": true
+    },
+    {
+      "name": "job get",
+      "method": "/thresh.v1.JobService/GetJob",
+      "read_only": true
+    },
+    {
+      "name": "job retry",
+      "method": "/thresh.v1.BuildService/RetryJob",
+      "read_only": false
+    },
+    {
+      "name": "job unblock",
+      "method": "/thresh.v1.BuildService/UnblockJob",
+      "read_only": false
+    },
+    {
+      "name": "job-errors list",
+      "method": "/thresh.v1.ReportService/ListJobErrors",
+      "read_only": true
+    },
+    {
+      "name": "jobs list",
+      "method": "/thresh.v1.JobService/ListJobs",
+      "read_only": true
+    },
+    {
+      "name": "limits get",
+      "method": "/thresh.v1.CapacityService/GetLimits",
+      "read_only": true
+    },
+    {
+      "name": "limits set",
+      "method": "/thresh.v1.OperatorService/SetLimits",
+      "read_only": false
+    },
+    {
+      "name": "log get",
+      "method": "/thresh.v1.LogService/GetLog",
+      "read_only": true
+    },
+    {
+      "name": "log watch",
+      "method": "/thresh.v1.LogService/WatchLog",
+      "read_only": true
+    },
+    {
+      "name": "pipeline create",
+      "method": "/thresh.v1.OperatorService/CreatePipeline",
+      "read_only": false
+    },
+    {
+      "name": "pipeline delete",
+      "method": "/thresh.v1.OperatorService/DeletePipeline",
+      "read_only": false
+    },
+    {
+      "name": "pipeline get",
+      "method": "/thresh.v1.OperatorService/GetPipeline",
+      "read_only": true
+    },
+    {
+      "name": "pipeline update",
+      "method": "/thresh.v1.OperatorService/UpdatePipeline",
+      "read_only": false
+    },
+    {
+      "name": "pipelines list",
+      "method": "/thresh.v1.OperatorService/ListPipelines",
+      "read_only": true
+    },
+    {
+      "name": "prices set",
+      "method": "/thresh.v1.OperatorService/SetPrices",
+      "read_only": false
+    },
+    {
+      "name": "queue create",
+      "method": "/thresh.v1.OperatorService/CreateQueue",
+      "read_only": false
+    },
+    {
+      "name": "queue delete",
+      "method": "/thresh.v1.OperatorService/DeleteQueue",
+      "read_only": false
+    },
+    {
+      "name": "queue get",
+      "method": "/thresh.v1.OperatorService/GetQueue",
+      "read_only": true
+    },
+    {
+      "name": "queue update",
+      "method": "/thresh.v1.OperatorService/UpdateQueue",
+      "read_only": false
+    },
+    {
+      "name": "queues list",
+      "method": "/thresh.v1.OperatorService/ListQueues",
+      "read_only": true
+    },
+    {
+      "name": "secret create",
+      "method": "/thresh.v1.OperatorService/CreateSecret",
+      "read_only": false
+    },
+    {
+      "name": "secret delete",
+      "method": "/thresh.v1.OperatorService/DeleteSecret",
+      "read_only": false
+    },
+    {
+      "name": "secret get",
+      "method": "/thresh.v1.OperatorService/GetSecret",
+      "read_only": true
+    },
+    {
+      "name": "secret update",
+      "method": "/thresh.v1.OperatorService/UpdateSecret",
+      "read_only": false
+    },
+    {
+      "name": "secrets list",
+      "method": "/thresh.v1.OperatorService/ListSecrets",
+      "read_only": true
+    },
+    {
+      "name": "spending-estimate get",
+      "method": "/thresh.v1.CapacityService/GetSpendingEstimate",
+      "read_only": true
+    },
+    {
+      "name": "spending-limit set",
+      "method": "/thresh.v1.OperatorService/SetSpendingLimit",
+      "read_only": false
+    },
+    {
+      "name": "token create",
+      "method": "/thresh.v1.OperatorService/CreateToken",
+      "read_only": false
+    },
+    {
+      "name": "token revoke",
+      "method": "/thresh.v1.OperatorService/RevokeToken",
+      "read_only": false
+    },
+    {
+      "name": "tokens list",
+      "method": "/thresh.v1.OperatorService/ListTokens",
+      "read_only": true
+    },
+    {
+      "name": "usage get",
+      "method": "/thresh.v1.CapacityService/GetUsage",
+      "read_only": true
+    }
+  ],
+  "tools": [
+    {
+      "name": "cancel_build",
+      "method": "/thresh.v1.BuildService/CancelBuild",
+      "read_only": false
+    },
+    {
+      "name": "create_cluster",
+      "method": "/thresh.v1.OperatorService/CreateCluster",
+      "read_only": false
+    },
+    {
+      "name": "create_pipeline",
+      "method": "/thresh.v1.OperatorService/CreatePipeline",
+      "read_only": false
+    },
+    {
+      "name": "create_queue",
+      "method": "/thresh.v1.OperatorService/CreateQueue",
+      "read_only": false
+    },
+    {
+      "name": "create_secret",
+      "method": "/thresh.v1.OperatorService/CreateSecret",
+      "read_only": false
+    },
+    {
+      "name": "create_token",
+      "method": "/thresh.v1.OperatorService/CreateToken",
+      "read_only": false
+    },
+    {
+      "name": "delete_cluster",
+      "method": "/thresh.v1.OperatorService/DeleteCluster",
+      "read_only": false
+    },
+    {
+      "name": "delete_pipeline",
+      "method": "/thresh.v1.OperatorService/DeletePipeline",
+      "read_only": false
+    },
+    {
+      "name": "delete_queue",
+      "method": "/thresh.v1.OperatorService/DeleteQueue",
+      "read_only": false
+    },
+    {
+      "name": "delete_secret",
+      "method": "/thresh.v1.OperatorService/DeleteSecret",
+      "read_only": false
+    },
+    {
+      "name": "get_artifact_download_url",
+      "method": "/thresh.v1.ArtifactService/GetArtifactDownloadUrl",
+      "read_only": true
+    },
+    {
+      "name": "get_build",
+      "method": "/thresh.v1.BuildService/GetBuild",
+      "read_only": true
+    },
+    {
+      "name": "get_build_graph",
+      "method": "/thresh.v1.BuildService/GetBuildGraph",
+      "read_only": true
+    },
+    {
+      "name": "get_cluster",
+      "method": "/thresh.v1.OperatorService/GetCluster",
+      "read_only": true
+    },
+    {
+      "name": "get_environment",
+      "method": "/thresh.v1.OperatorService/GetEnvironment",
+      "read_only": true
+    },
+    {
+      "name": "get_job",
+      "method": "/thresh.v1.JobService/GetJob",
+      "read_only": true
+    },
+    {
+      "name": "get_limits",
+      "method": "/thresh.v1.CapacityService/GetLimits",
+      "read_only": true
+    },
+    {
+      "name": "get_log",
+      "method": "/thresh.v1.LogService/GetLog",
+      "read_only": true
+    },
+    {
+      "name": "get_pipeline",
+      "method": "/thresh.v1.OperatorService/GetPipeline",
+      "read_only": true
+    },
+    {
+      "name": "get_queue",
+      "method": "/thresh.v1.OperatorService/GetQueue",
+      "read_only": true
+    },
+    {
+      "name": "get_secret",
+      "method": "/thresh.v1.OperatorService/GetSecret",
+      "read_only": true
+    },
+    {
+      "name": "get_spending_estimate",
+      "method": "/thresh.v1.CapacityService/GetSpendingEstimate",
+      "read_only": true
+    },
+    {
+      "name": "get_usage",
+      "method": "/thresh.v1.CapacityService/GetUsage",
+      "read_only": true
+    },
+    {
+      "name": "list_annotations",
+      "method": "/thresh.v1.ReportService/ListAnnotations",
+      "read_only": true
+    },
+    {
+      "name": "list_artifacts",
+      "method": "/thresh.v1.ArtifactService/ListArtifacts",
+      "read_only": true
+    },
+    {
+      "name": "list_builds",
+      "method": "/thresh.v1.BuildService/ListBuilds",
+      "read_only": true
+    },
+    {
+      "name": "list_clusters",
+      "method": "/thresh.v1.OperatorService/ListClusters",
+      "read_only": true
+    },
+    {
+      "name": "list_environments",
+      "method": "/thresh.v1.OperatorService/ListEnvironments",
+      "read_only": true
+    },
+    {
+      "name": "list_job_errors",
+      "method": "/thresh.v1.ReportService/ListJobErrors",
+      "read_only": true
+    },
+    {
+      "name": "list_jobs",
+      "method": "/thresh.v1.JobService/ListJobs",
+      "read_only": true
+    },
+    {
+      "name": "list_pipelines",
+      "method": "/thresh.v1.OperatorService/ListPipelines",
+      "read_only": true
+    },
+    {
+      "name": "list_queues",
+      "method": "/thresh.v1.OperatorService/ListQueues",
+      "read_only": true
+    },
+    {
+      "name": "list_secrets",
+      "method": "/thresh.v1.OperatorService/ListSecrets",
+      "read_only": true
+    },
+    {
+      "name": "list_tokens",
+      "method": "/thresh.v1.OperatorService/ListTokens",
+      "read_only": true
+    },
+    {
+      "name": "retry_job",
+      "method": "/thresh.v1.BuildService/RetryJob",
+      "read_only": false
+    },
+    {
+      "name": "revoke_token",
+      "method": "/thresh.v1.OperatorService/RevokeToken",
+      "read_only": false
+    },
+    {
+      "name": "set_limits",
+      "method": "/thresh.v1.OperatorService/SetLimits",
+      "read_only": false
+    },
+    {
+      "name": "set_prices",
+      "method": "/thresh.v1.OperatorService/SetPrices",
+      "read_only": false
+    },
+    {
+      "name": "set_spending_limit",
+      "method": "/thresh.v1.OperatorService/SetSpendingLimit",
+      "read_only": false
+    },
+    {
+      "name": "submit_build",
+      "method": "/thresh.v1.BuildService/SubmitBuild",
+      "read_only": false
+    },
+    {
+      "name": "terminate_environment",
+      "method": "/thresh.v1.OperatorService/TerminateEnvironment",
+      "read_only": false
+    },
+    {
+      "name": "unblock_job",
+      "method": "/thresh.v1.BuildService/UnblockJob",
+      "read_only": false
+    },
+    {
+      "name": "update_cluster",
+      "method": "/thresh.v1.OperatorService/UpdateCluster",
+      "read_only": false
+    },
+    {
+      "name": "update_pipeline",
+      "method": "/thresh.v1.OperatorService/UpdatePipeline",
+      "read_only": false
+    },
+    {
+      "name": "update_queue",
+      "method": "/thresh.v1.OperatorService/UpdateQueue",
+      "read_only": false
+    },
+    {
+      "name": "update_secret",
+      "method": "/thresh.v1.OperatorService/UpdateSecret",
+      "read_only": false
+    },
+    {
+      "name": "watch_events",
+      "method": "/thresh.v1.EventService/WatchEvents",
+      "read_only": true
+    },
+    {
+      "name": "watch_log",
+      "method": "/thresh.v1.LogService/WatchLog",
+      "read_only": true
+    }
+  ]
+}

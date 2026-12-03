@@ -1,0 +1,29 @@
+# go tool devtool generate runs buf generate with this file. Every plugin
+# comes from go.mod's tool directives, so generation needs no network once
+# modules are downloaded.
+version: v2
+managed:
+  enabled: true
+  # Workshop's surface options and googleapis keep their own Go packages,
+  # which the generated code imports.
+  disable:
+    - file_option: go_package_prefix
+      path: steading
+    - file_option: go_package_prefix
+      module: buf.build/googleapis/googleapis
+  override:
+    - file_option: go_package_prefix
+      value: github.com/steading-ai/thresh/gen
+inputs:
+  - directory: proto
+plugins:
+  - local: ["go", "tool", "protoc-gen-go"]
+    out: gen
+    opt: paths=source_relative
+  - local: ["go", "tool", "protoc-gen-connect-go"]
+    out: gen
+    opt: paths=source_relative
+  - local: ["go", "tool", "protoc-gen-surface"]
+    out: gen
+    opt: paths=source_relative
+    strategy: all

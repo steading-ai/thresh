@@ -1,0 +1,72 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetEnvironmentResponse (tool result)",
+  "type": "object",
+  "description": "GetEnvironmentResponse holds the environment.",
+  "properties": {
+    "environment": {
+      "description": "environment is the requested environment.",
+      "$ref": "#/$defs/thresh.v1.Environment"
+    }
+  },
+  "$defs": {
+    "thresh.v1.Environment": {
+      "type": "object",
+      "description": "Environment is one disposable execution environment, bound to one job attempt.",
+      "properties": {
+        "environment_id": {
+          "description": "environment_id identifies the environment.",
+          "type": "string"
+        },
+        "job_id": {
+          "description": "job_id identifies the job attempt the environment runs.",
+          "type": "string"
+        },
+        "queue_id": {
+          "description": "queue_id identifies the queue the environment was provisioned for.",
+          "type": "string"
+        },
+        "state": {
+          "description": "state is where the environment is in its lifecycle.",
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "unspecified",
+                "requested",
+                "provisioning",
+                "booting",
+                "bound",
+                "draining",
+                "terminated",
+                "failed"
+              ]
+            },
+            {
+              "type": "integer"
+            }
+          ]
+        },
+        "agent_id": {
+          "description": "agent_id identifies the agent that registered from it, once one has.",
+          "type": "string"
+        },
+        "created_at": {
+          "description": "created_at is when capacity was reserved for it.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "heartbeat_at": {
+          "description": "heartbeat_at is when its agent last sent a heartbeat; unset before the first.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "ended_at": {
+          "description": "ended_at is when it was terminated or failed; unset before then.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.UnblockJobRequest",
+  "type": "object",
+  "description": "UnblockJobRequest names the block step's job to release.",
+  "properties": {
+    "job_id": {
+      "description": "job_id identifies the blocked job.",
+      "type": "string"
+    },
+    "fields": {
+      "description": "fields answers the block step's fields, by key.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id"
+  ],
+  "additionalProperties": false
+}

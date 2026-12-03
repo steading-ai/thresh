@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetLogResponse (tool result)",
+  "type": "object",
+  "description": "GetLogResponse holds a range of a job's log.",
+  "properties": {
+    "content": {
+      "description": "content is the log's bytes from offset; shorter than max_bytes at the log's current end.",
+      "type": "string",
+      "contentEncoding": "base64"
+    },
+    "next_offset": {
+      "description": "next_offset is the offset just past content, to pass as offset to read on.",
+      "type": [
+        "integer",
+        "string"
+      ],
+      "pattern": "^-?[0-9]+$"
+    },
+    "cursor": {
+      "description": "cursor is next_offset's position, to pass as WatchLog's after to follow the log from there.",
+      "type": "string"
+    },
+    "complete": {
+      "description": "complete is true once the job has ended and next_offset is the log's end.",
+      "type": "boolean"
+    },
+    "gaps": {
+      "description": "gaps lists ranges inside the read that no uploaded chunk covers; content skips them.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.LogGap"
+      }
+    }
+  },
+  "$defs": {
+    "thresh.v1.LogGap": {
+      "type": "object",
+      "description": "LogGap is a byte range of a job's log that no uploaded chunk covers.",
+      "properties": {
+        "offset": {
+          "description": "offset is the gap's first byte.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        },
+        "size": {
+          "description": "size is the gap's length in bytes.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        }
+      }
+    }
+  }
+}

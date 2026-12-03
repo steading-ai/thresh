@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.CancelBuildRequest",
+  "type": "object",
+  "description": "CancelBuildRequest names the build to cancel.",
+  "properties": {
+    "build_id": {
+      "description": "build_id identifies the build.",
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "build_id"
+  ],
+  "additionalProperties": false
+}

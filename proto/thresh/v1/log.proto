@@ -1,0 +1,13 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+
+// LogGap is a byte range of a job's log that no uploaded chunk covers.
+message LogGap {
+  // offset is the gap's first byte.
+  int64 offset = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // size is the gap's length in bytes.
+  int64 size = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

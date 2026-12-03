@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.SetSpendingLimitRequest",
+  "type": "object",
+  "description": "SetSpendingLimitRequest holds the new monthly spending limit.",
+  "properties": {
+    "limit_micros": {
+      "description": "limit_micros is the limit in millionths of a US dollar; unset clears it.",
+      "type": "integer"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

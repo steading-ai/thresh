@@ -1,0 +1,26 @@
+# The native API's buf workspace (docs/api.md). The lint configuration is
+# the one Workshop's foundation gives a proto-first repository
+# (docs/foundation.md in Workshop), with Workshop's conventions plugin.
+version: v2
+modules:
+  - path: proto
+    lint:
+      use:
+        - STANDARD
+        - COMMENTS
+        - API
+      # API_FIELD_COMMENT replaces it (Workshop's docs/api-lint.md).
+      except:
+        - COMMENT_FIELD
+    breaking:
+      use:
+        - FILE
+  # Workshop's surface options, copied at the version go.mod requires.
+  - path: third_party
+    lint:
+      use:
+        - MINIMAL
+plugins:
+  - plugin: ["go", "tool", "buf-plugin-conventions"]
+deps:
+  - buf.build/googleapis/googleapis

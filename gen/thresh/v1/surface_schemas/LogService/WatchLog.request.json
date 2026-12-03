@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.WatchLogRequest",
+  "type": "object",
+  "description": "WatchLogRequest names a job's log and where to resume.",
+  "properties": {
+    "job_id": {
+      "description": "job_id identifies the job attempt whose log to follow.",
+      "type": "string"
+    },
+    "after": {
+      "description": "after resumes just after this cursor, from WatchLog or GetLog; empty starts from the log's first byte.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id"
+  ],
+  "additionalProperties": false
+}

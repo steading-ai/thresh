@@ -1,0 +1,28 @@
+syntax = "proto3";
+
+// Package thresh.v1 is Thresh's native API: builds and jobs, their logs,
+// events and artifacts, capacity, and the operator's configuration
+// (docs/api.md, docs/adr/0006-ingress-and-native-api.md).
+package thresh.v1;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MethodOptions {
+  // required_scope is the scope a token needs to call the method. Every
+  // method of the API sets it; internal/api's authorization refuses a
+  // token whose scope is lower with permission_denied.
+  Scope required_scope = 51000;
+}
+
+// Scope is what a native API token may do. Each scope implies those
+// before it (docs/adr/0006-ingress-and-native-api.md, "Scopes").
+enum Scope {
+  // No scope. No method requires it, and no token carries it.
+  SCOPE_UNSPECIFIED = 0;
+  // Read builds, jobs, logs, events, artifacts and capacity.
+  SCOPE_READ = 1;
+  // Read, and submit, cancel, retry and unblock work.
+  SCOPE_SUBMIT = 2;
+  // Submit, and configure the installation and manage tokens.
+  SCOPE_OPERATE = 3;
+}

@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.SetPricesRequest",
+  "type": "object",
+  "description": "SetPricesRequest holds the prices to set.",
+  "properties": {
+    "prices": {
+      "description": "prices is each queue's new hourly price.",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/thresh.v1.QueuePrice"
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "prices"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "thresh.v1.QueuePrice": {
+      "type": "object",
+      "description": "QueuePrice is the hourly price of one environment of a queue.",
+      "properties": {
+        "queue_id": {
+          "description": "queue_id identifies the queue.",
+          "type": "string"
+        },
+        "hourly_micros": {
+          "description": "hourly_micros is the price of one environment-hour in millionths of a US dollar.",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "queue_id",
+        "hourly_micros"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

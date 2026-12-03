@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.DeleteQueueRequest",
+  "type": "object",
+  "description": "DeleteQueueRequest names the queue to delete.",
+  "properties": {
+    "queue_id": {
+      "description": "queue_id identifies the queue.",
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "queue_id"
+  ],
+  "additionalProperties": false
+}

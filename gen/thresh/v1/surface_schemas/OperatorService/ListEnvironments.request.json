@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListEnvironmentsRequest",
+  "type": "object",
+  "description": "ListEnvironmentsRequest selects a page of environments.",
+  "properties": {
+    "queue_id": {
+      "description": "queue_id, when set, keeps only that queue's environments.",
+      "type": "string"
+    },
+    "live": {
+      "description": "live, when true, keeps only environments that haven't ended.",
+      "type": "boolean"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

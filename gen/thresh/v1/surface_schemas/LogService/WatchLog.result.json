@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.WatchLogResponse (tool result)",
+  "type": "object",
+  "description": "Up to 50 messages of the stream, in order, and the last one's cursor.",
+  "properties": {
+    "messages": {
+      "type": "array",
+      "maxItems": 50,
+      "items": {
+        "$ref": "#/$defs/thresh.v1.WatchLogResponse"
+      }
+    },
+    "cursor": {
+      "type": "string",
+      "description": "The last message's cursor; pass it as after to continue."
+    },
+    "truncated": {
+      "type": "boolean",
+      "description": "Present and true when more messages were waiting past the bound."
+    }
+  },
+  "$defs": {
+    "thresh.v1.WatchLogResponse": {
+      "type": "object",
+      "description": "WatchLogResponse is one piece of a job's log.",
+      "properties": {
+        "cursor": {
+          "description": "cursor is the position just past this piece; pass it as after to resume.",
+          "type": "string"
+        },
+        "offset": {
+          "description": "offset is the log offset of content's first byte.",
+          "type": [
+            "integer",
+            "string"
+          ],
+          "pattern": "^-?[0-9]+$"
+        },
+        "content": {
+          "description": "content is the piece's bytes.",
+          "type": "string",
+          "contentEncoding": "base64"
+        }
+      }
+    }
+  }
+}

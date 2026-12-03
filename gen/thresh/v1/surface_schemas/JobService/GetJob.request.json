@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetJobRequest",
+  "type": "object",
+  "description": "GetJobRequest names the job to return.",
+  "properties": {
+    "job_id": {
+      "description": "job_id identifies the job attempt.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "job_id"
+  ],
+  "additionalProperties": false
+}

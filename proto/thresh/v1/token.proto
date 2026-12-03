@@ -1,0 +1,29 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+import "thresh/v1/options.proto";
+
+// Token describes a native API token. The token itself is returned once,
+// by CreateToken, and stored only as a hash.
+message Token {
+  // token_id identifies the token.
+  string token_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // description says who or what uses the token.
+  string description = 2 [(google.api.field_behavior) = REQUIRED];
+  // scope is what the token may do.
+  Scope scope = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE
+  ];
+  // pipeline_slugs restricts the token to these pipelines' builds; empty allows every pipeline.
+  repeated string pipeline_slugs = 4 [(google.api.field_behavior) = IMMUTABLE];
+  // expires_at is when the token stops working; unset means never.
+  google.protobuf.Timestamp expires_at = 5 [(google.api.field_behavior) = IMMUTABLE];
+  // created_at is when the token was issued.
+  google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // revoked_at is when the token was revoked; unset while it works.
+  google.protobuf.Timestamp revoked_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

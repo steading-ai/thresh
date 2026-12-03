@@ -1,0 +1,201 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "steading/surface/v1/options.proto";
+import "thresh/v1/build.proto";
+import "thresh/v1/job.proto";
+import "thresh/v1/options.proto";
+
+// BuildService submits builds, follows their graphs, and cancels,
+// retries and unblocks their work.
+service BuildService {
+  // GetBuild returns one build.
+  rpc GetBuild(GetBuildRequest) returns (GetBuildResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // ListBuilds returns builds, newest first, one page at a time.
+  rpc ListBuilds(ListBuildsRequest) returns (ListBuildsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // GetBuildGraph returns a build's jobs and which waits for which.
+  rpc GetBuildGraph(GetBuildGraphRequest) returns (GetBuildGraphResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // SubmitBuild starts a build of a pipeline.
+  rpc SubmitBuild(SubmitBuildRequest) returns (SubmitBuildResponse) {
+    option (required_scope) = SCOPE_SUBMIT;
+  }
+  // CancelBuild cancels a build: jobs not yet started never run, and
+  // running jobs are stopped.
+  rpc CancelBuild(CancelBuildRequest) returns (CancelBuildResponse) {
+    option (required_scope) = SCOPE_SUBMIT;
+    option (steading.surface.v1.method).destructive = true;
+  }
+  // RetryJob runs a finished job's step again as a new attempt. The
+  // earlier attempt and its log are kept.
+  rpc RetryJob(RetryJobRequest) returns (RetryJobResponse) {
+    option (required_scope) = SCOPE_SUBMIT;
+  }
+  // UnblockJob releases a blocked block step, so the steps after it can run.
+  rpc UnblockJob(UnblockJobRequest) returns (UnblockJobResponse) {
+    option (required_scope) = SCOPE_SUBMIT;
+  }
+}
+
+// JobService reads jobs.
+service JobService {
+  // GetJob returns one job attempt.
+  rpc GetJob(GetJobRequest) returns (GetJobResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+  // ListJobs returns jobs, oldest first, one page at a time.
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_READ;
+  }
+}
+
+// GetBuildRequest names the build to return.
+message GetBuildRequest {
+  // build_id identifies the build.
+  string build_id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetBuildResponse holds the build.
+message GetBuildResponse {
+  // build is the requested build.
+  Build build = 1;
+}
+
+// ListBuildsRequest selects a page of builds.
+message ListBuildsRequest {
+  // pipeline_slug, when set, keeps only that pipeline's builds.
+  string pipeline_slug = 1;
+  // branch, when set, keeps only builds of that branch.
+  string branch = 2;
+  // state, when set, keeps only builds in that state.
+  BuildState state = 3;
+  int32 page_size = 4 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 5;
+}
+
+// ListBuildsResponse holds one page of builds.
+message ListBuildsResponse {
+  // builds is this page, newest first.
+  repeated Build builds = 1;
+  string next_page_token = 2;
+}
+
+// GetBuildGraphRequest names the build whose graph to return.
+message GetBuildGraphRequest {
+  // build_id identifies the build.
+  string build_id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetBuildGraphResponse holds a build's graph. A build has at most 4,000
+// jobs, the most a pipeline upload may give it.
+message GetBuildGraphResponse {
+  // jobs is every job of the build, latest attempts included.
+  repeated Job jobs = 1;
+  // edges says which job waits for which.
+  repeated JobEdge edges = 2;
+}
+
+// SubmitBuildRequest describes the build to start.
+message SubmitBuildRequest {
+  // pipeline_slug names the pipeline to build.
+  string pipeline_slug = 1 [(google.api.field_behavior) = REQUIRED];
+  // commit is the commit to build; empty builds "HEAD".
+  string commit = 2;
+  // branch is the branch to build; empty builds the pipeline's default branch.
+  string branch = 3;
+  // message describes the build.
+  string message = 4;
+  // env holds environment variables every job of the build receives.
+  map<string, string> env = 5;
+  string request_id = 6;
+}
+
+// SubmitBuildResponse holds the new build.
+message SubmitBuildResponse {
+  // build is the submitted build.
+  Build build = 1;
+}
+
+// CancelBuildRequest names the build to cancel.
+message CancelBuildRequest {
+  // build_id identifies the build.
+  string build_id = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// CancelBuildResponse holds the build as cancellation left it.
+message CancelBuildResponse {
+  // build is the build, canceling while jobs stop, or canceled.
+  Build build = 1;
+}
+
+// RetryJobRequest names the job attempt to retry.
+message RetryJobRequest {
+  // job_id identifies the finished attempt to retry.
+  string job_id = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// RetryJobResponse holds the new attempt.
+message RetryJobResponse {
+  // job is the new attempt, whose retry_of is the job retried.
+  Job job = 1;
+}
+
+// UnblockJobRequest names the block step's job to release.
+message UnblockJobRequest {
+  // job_id identifies the blocked job.
+  string job_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // fields answers the block step's fields, by key.
+  map<string, string> fields = 2;
+  string request_id = 3;
+}
+
+// UnblockJobResponse holds the released job.
+message UnblockJobResponse {
+  // job is the job, unblocked.
+  Job job = 1;
+}
+
+// GetJobRequest names the job to return.
+message GetJobRequest {
+  // job_id identifies the job attempt.
+  string job_id = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetJobResponse holds the job.
+message GetJobResponse {
+  // job is the requested job.
+  Job job = 1;
+}
+
+// ListJobsRequest selects a page of jobs.
+message ListJobsRequest {
+  // build_id, when set, keeps only that build's jobs.
+  string build_id = 1;
+  // queue_id, when set, keeps only jobs of that queue.
+  string queue_id = 2;
+  // state, when set, keeps only jobs in that state.
+  JobState state = 3;
+  int32 page_size = 4 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 5;
+}
+
+// ListJobsResponse holds one page of jobs.
+message ListJobsResponse {
+  // jobs is this page, oldest first.
+  repeated Job jobs = 1;
+  string next_page_token = 2;
+}

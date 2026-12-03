@@ -1,0 +1,19 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.TerminateEnvironmentRequest",
+  "type": "object",
+  "description": "TerminateEnvironmentRequest names the environment to stop.",
+  "properties": {
+    "environment_id": {
+      "description": "environment_id identifies the environment.",
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "environment_id"
+  ],
+  "additionalProperties": false
+}

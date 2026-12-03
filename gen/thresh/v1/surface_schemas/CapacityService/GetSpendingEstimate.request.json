@@ -1,0 +1,8 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetSpendingEstimateRequest",
+  "type": "object",
+  "description": "GetSpendingEstimateRequest asks for this month's estimate.",
+  "properties": {},
+  "additionalProperties": false
+}

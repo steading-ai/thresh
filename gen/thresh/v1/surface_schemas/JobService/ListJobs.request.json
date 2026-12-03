@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListJobsRequest",
+  "type": "object",
+  "description": "ListJobsRequest selects a page of jobs.",
+  "properties": {
+    "build_id": {
+      "description": "build_id, when set, keeps only that build's jobs.",
+      "type": "string"
+    },
+    "queue_id": {
+      "description": "queue_id, when set, keeps only jobs of that queue.",
+      "type": "string"
+    },
+    "state": {
+      "description": "state, when set, keeps only jobs in that state.",
+      "type": "string",
+      "enum": [
+        "pending",
+        "waiting",
+        "blocked",
+        "unblocked",
+        "limiting",
+        "limited",
+        "runnable",
+        "provisioning",
+        "acquired",
+        "running",
+        "finished",
+        "canceling",
+        "canceled",
+        "timing_out",
+        "timed_out",
+        "lost",
+        "expired",
+        "skipped",
+        "broken"
+      ]
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": false
+}

@@ -104,7 +104,9 @@ func (in inbound) httpAPIEvent() events.APIGatewayV2HTTPRequest {
 			Time:         in.now.UTC().Format("02/Jan/2006:15:04:05 -0700"),
 			TimeEpoch:    in.now.UnixMilli(),
 			HTTP: events.APIGatewayV2HTTPRequestContextHTTPDescription{
-				Method:    in.r.Method,
+				Method: in.r.Method,
+				// Decoded, as rawPath is not; AWS's examples use plain
+				// paths, so which it sends is unverified.
 				Path:      decoded(in.path),
 				Protocol:  in.r.Proto,
 				SourceIP:  sourceIP(in.r),
@@ -147,6 +149,12 @@ func (in inbound) restEvent() events.APIGatewayProxyRequest {
 	}
 	body, b64 := encodeBody(in.body, in.r.Header, binaryMedia(in.r.Header.Get("Content-Type")))
 	headers["Host"] = in.r.Host
+	headers["X-Forwarded-For"] = sourceIP(in.r)
+	if v := in.r.Header.Get("X-Forwarded-For"); v != "" {
+		headers["X-Forwarded-For"] = v + ", " + sourceIP(in.r)
+	}
+	headers["X-Forwarded-Port"] = port(in.r)
+	headers["X-Forwarded-Proto"] = "http"
 	return events.APIGatewayProxyRequest{
 		Resource:                        in.route.Path,
 		Path:                            decoded(in.path),

@@ -24,7 +24,10 @@ type Invoker interface {
 // URL at most one invocation at a time and makes the rest wait for a free
 // replica. Cancelling ctx ends a wait for a replica, but not an invocation
 // a replica has taken: the replica stays taken until the function
-// answers, as it is still running.
+// answers, as it is still running. So a shim stopping waits for its calls
+// in flight, each bounded by the emulator's function timeout; a container
+// stopped sooner loses their responses, which at-least-once delivery
+// redelivers.
 type Pool struct {
 	free   chan string
 	client *http.Client
@@ -47,6 +50,11 @@ func (p *Pool) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 	case url = <-p.free:
 	case <-ctx.Done():
 		return nil, ctx.Err()
+	}
+	// select picks at random when both are ready.
+	if err := ctx.Err(); err != nil {
+		p.free <- url
+		return nil, err
 	}
 	defer func() { p.free <- url }()
 	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodPost, url, bytes.NewReader(payload))

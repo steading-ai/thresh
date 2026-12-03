@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"time"
 )
 
@@ -53,6 +54,9 @@ func (s *Shim) Handler() http.Handler {
 	mux.HandleFunc("PUT /schedules/{name}", s.serve(s.update))
 	mux.HandleFunc("DELETE /schedules/{name}", s.serve(s.delete))
 	mux.HandleFunc("GET /schedules/{name}", s.serve(s.get))
+	mux.HandleFunc("/schedules/{name}", func(w http.ResponseWriter, r *http.Request) {
+		s.write(w, nil, &apiError{http.StatusMethodNotAllowed, "UnknownOperationException", fmt.Sprintf("the shim doesn't serve %s on a schedule", r.Method)})
+	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		s.write(w, nil, &apiError{http.StatusNotFound, "UnknownOperationException", fmt.Sprintf("the shim doesn't serve %s %s", r.Method, r.URL.Path)})
 	})
@@ -119,8 +123,13 @@ func (s *Shim) parse(r *http.Request) (*Schedule, error) {
 	case in.StartDate != nil || in.EndDate != nil || in.KmsKeyArn != "":
 		return nil, validation("the shim supports no StartDate, EndDate or KmsKeyArn")
 	}
-	switch in.FlexibleTimeWindow.Mode {
-	case "OFF", "FLEXIBLE":
+	switch w := in.FlexibleTimeWindow; w.Mode {
+	case "OFF":
+	case "FLEXIBLE":
+		// The shim fires at the start of the window, which is inside it.
+		if w.MaximumWindowInMinutes == nil || *w.MaximumWindowInMinutes < 1 || *w.MaximumWindowInMinutes > 1440 {
+			return nil, validation("FlexibleTimeWindow.MaximumWindowInMinutes must be 1 to 1440 in FLEXIBLE mode")
+		}
 	default:
 		return nil, validation("FlexibleTimeWindow.Mode must be OFF or FLEXIBLE")
 	}
@@ -162,6 +171,14 @@ func (s *Shim) parse(r *http.Request) (*Schedule, error) {
 
 type arnOutput struct{ ScheduleArn string }
 
+// same reports whether two schedules were made from the same request.
+func same(a, b *Schedule) bool {
+	x, y := *a, *b
+	x.CreationDate, x.LastModificationDate, x.Fired = time.Time{}, time.Time{}, false
+	y.CreationDate, y.LastModificationDate, y.Fired = time.Time{}, time.Time{}, false
+	return reflect.DeepEqual(x, y)
+}
+
 func (s *Shim) create(r *http.Request) (any, error) {
 	sc, err := s.parse(r)
 	if err != nil {
@@ -171,9 +188,9 @@ func (s *Shim) create(r *http.Request) (any, error) {
 	sc.CreationDate, sc.LastModificationDate = now, now
 	err = s.change(func(m map[string]*Schedule) error {
 		if old, ok := m[sc.Name]; ok {
-			// A retry the SDK sends with the same idempotency token
-			// succeeds, as it does on AWS.
-			if sc.ClientToken != "" && old.ClientToken == sc.ClientToken {
+			// A retry the SDK sends with the same idempotency token and
+			// the same request succeeds, as it does on AWS.
+			if sc.ClientToken != "" && old.ClientToken == sc.ClientToken && same(old, sc) {
 				return nil
 			}
 			return conflict(sc.Name)

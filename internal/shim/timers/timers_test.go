@@ -59,7 +59,7 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.ActionAfterCompletion).To(Equal(types.ActionAfterCompletionDelete))
 		Expect(aws.ToString(got.Target.Input)).To(Equal(`{"kind":"job_timeout","epoch":2}`))
-		Expect(got.CreationDate).NotTo(BeNil())
+		Expect(*got.CreationDate).To(BeTemporally("~", time.Now(), 2*time.Second))
 
 		Eventually(fake.Sent).WithTimeout(3 * time.Second).Should(HaveLen(1))
 		s := fake.Sent()[0]
@@ -94,7 +94,7 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		Consistently(fake.Sent).WithTimeout(2500 * time.Millisecond).Should(BeEmpty())
 	})
 
-	It("refuses a duplicate name, but answers a retry with the same client token as the first", func(ctx SpecContext) {
+	It("refuses a duplicate name, but answers a retry of the same request with the same client token as the first", func(ctx SpecContext) {
 		start()
 		in := oneTime("dup", queueArn, "x", time.Now().Add(time.Hour))
 		in.ClientToken = aws.String("token-1")
@@ -102,9 +102,71 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		Expect(err).NotTo(HaveOccurred())
 		_, err = api.CreateSchedule(ctx, in)
 		Expect(err).NotTo(HaveOccurred())
+		in.Target.Input = aws.String("changed")
+		_, err = api.CreateSchedule(ctx, in)
+		Expect(errorCode(err)).To(Equal("ConflictException"), "a changed request under the same token")
 		in.ClientToken = aws.String("token-2")
 		_, err = api.CreateSchedule(ctx, in)
 		Expect(errorCode(err)).To(Equal("ConflictException"))
+	})
+
+	It("never fires a disabled schedule", func(ctx SpecContext) {
+		start()
+		in := oneTime("off", queueArn, "x", time.Now())
+		in.State = types.ScheduleStateDisabled
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		Consistently(fake.Sent).WithTimeout(1500 * time.Millisecond).Should(BeEmpty())
+	})
+
+	It("doesn't fire a kept schedule again after a restart", func(ctx SpecContext) {
+		cfg.StateFile = filepath.Join(GinkgoT().TempDir(), "schedules.json")
+		start()
+		in := oneTime("kept", queueArn, "x", time.Now())
+		in.ActionAfterCompletion = types.ActionAfterCompletionNone
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(2 * time.Second).Should(HaveLen(1))
+		Eventually(func() (string, error) {
+			data, err := os.ReadFile(cfg.StateFile)
+			return string(data), err
+		}).Should(ContainSubstring(`"Fired":true`))
+		start()
+		Consistently(fake.Sent).WithTimeout(500 * time.Millisecond).Should(HaveLen(1))
+	})
+
+	It("keeps memory as the state file has it when a save fails", func(ctx SpecContext) {
+		dir := GinkgoT().TempDir()
+		cfg.StateFile = filepath.Join(dir, "schedules.json")
+		start()
+		_, err := api.CreateSchedule(ctx, oneTime("before", queueArn, "x", time.Now().Add(time.Hour)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chmod(dir, 0o500)).To(Succeed())
+		DeferCleanup(os.Chmod, dir, os.FileMode(0o700))
+		_, err = api.CreateSchedule(ctx, oneTime("unsaved", queueArn, "x", time.Now()))
+		Expect(err).To(HaveOccurred())
+		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("unsaved")})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String("before")})
+		Expect(err).To(HaveOccurred())
+		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("before")})
+		Expect(err).NotTo(HaveOccurred())
+		Consistently(fake.Sent).WithTimeout(1500 * time.Millisecond).Should(BeEmpty())
+	})
+
+	It("doesn't carry a failed send's retry over to a schedule made again under its name", func(ctx SpecContext) {
+		fake.fail = 1
+		cfg.RetryInterval = time.Hour
+		start()
+		_, err := api.CreateSchedule(ctx, oneTime("again", queueArn, "first", time.Now()))
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(func() int { fake.mu.Lock(); defer fake.mu.Unlock(); return fake.fail }).Should(BeZero())
+		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String("again")})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = api.CreateSchedule(ctx, oneTime("again", queueArn, "second", time.Now()))
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(2 * time.Second).Should(HaveLen(1))
+		Expect(fake.Sent()[0].body).To(Equal("second"))
 	})
 
 	It("moves a schedule's due time on update, as Arm does after ConflictException, and refuses to update a missing one", func(ctx SpecContext) {
@@ -205,6 +267,9 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		Entry("an unknown time zone", func(in *scheduler.CreateScheduleInput) { in.ScheduleExpressionTimezone = aws.String("Mars/Olympus") }),
 		Entry("a name Scheduler refuses", func(in *scheduler.CreateScheduleInput) { in.Name = aws.String("has space") }),
 		Entry("no input to send", func(in *scheduler.CreateScheduleInput) { in.Target.Input = nil }),
+		Entry("a flexible window with no maximum", func(in *scheduler.CreateScheduleInput) {
+			in.FlexibleTimeWindow = &types.FlexibleTimeWindow{Mode: types.FlexibleTimeWindowModeFlexible}
+		}),
 	)
 
 	It("answers a schedule group other than default as missing", func(ctx SpecContext) {

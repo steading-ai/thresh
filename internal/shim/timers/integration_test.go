@@ -136,7 +136,8 @@ var _ = Describe("The scheduler shim in the stack", Ordered, Label(testsupport.I
 	It("fires schedules created before the shim's container restarts", func(ctx SpecContext) {
 		url, arn := queue(ctx)
 		name := unique("survivor")
-		_, err := api.CreateSchedule(ctx, oneTime(name, arn, `{"epoch":7}`, time.Now().Add(8*time.Second)))
+		// Due well after the restart, so it fires from the reloaded file.
+		_, err := api.CreateSchedule(ctx, oneTime(name, arn, `{"epoch":7}`, time.Now().Add(20*time.Second)))
 		Expect(err).NotTo(HaveOccurred())
 		root, err := devstack.Root()
 		Expect(err).NotTo(HaveOccurred())
@@ -144,10 +145,10 @@ var _ = Describe("The scheduler shim in the stack", Ordered, Label(testsupport.I
 		Expect(err).NotTo(HaveOccurred())
 		connect(e)
 		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})
-		Expect(err).NotTo(HaveOccurred(), "the schedule outlived the restart")
+		Expect(err).NotTo(HaveOccurred(), "the schedule outlived the restart, unfired")
 		var got []string
 		Eventually(func() []string { got = append(got, receive(ctx, url, 1)...); return got }).
-			WithTimeout(15 * time.Second).Should(Equal([]string{`{"epoch":7}`}))
+			WithTimeout(30 * time.Second).Should(Equal([]string{`{"epoch":7}`}))
 	})
 })
 

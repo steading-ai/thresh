@@ -1,0 +1,162 @@
+// Package edge is the agent edge: the /v3 HTTP API the unmodified
+// Buildkite agent calls (docs/adr/0006-ingress-and-native-api.md). The
+// router authenticates every request (docs/security.md "Ingress
+// authentication") and hands it to the handler an operation's package
+// registered.
+package edge
+
+import (
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/steading-ai/workshop/log"
+)
+
+// OperationID is a dotted operation ID of
+// docs/specs/coverage-manifest.yaml, such as job.start.
+type OperationID string
+
+// Base is the path every REST operation is registered under.
+const Base = "/v3"
+
+// StreamPingsPath is the streaming-pings RPC, at the origin's root rather
+// than under Base (docs/specs/005-dispatch-streaming.md "Base URL").
+const StreamPingsPath = "/agentedge.v1.AgentEdgeService/StreamPings"
+
+// DefaultMaxBody is the decoded request body cap when Options leaves it
+// unset.
+const DefaultMaxBody = 10 << 20
+
+// Options configures a Router.
+type Options struct {
+	Credentials Credentials
+	// MaxBody caps a request body's decoded size; DefaultMaxBody when 0.
+	MaxBody int64
+	// Log receives access records; log.New("edge") when nil.
+	Log *log.Logger
+}
+
+// Router routes /v3 requests to registered handlers.
+type Router struct {
+	mux     *http.ServeMux
+	creds   Credentials
+	maxBody int64
+	log     *log.Logger
+}
+
+// New returns a router with no operations but StreamPings registered.
+func New(o Options) *Router {
+	rt := &Router{mux: http.NewServeMux(), creds: o.Credentials, maxBody: o.MaxBody, log: o.Log}
+	if rt.maxBody <= 0 {
+		rt.maxBody = DefaultMaxBody
+	}
+	if rt.log == nil {
+		rt.log = log.New("edge")
+	}
+	rt.mux.Handle("POST "+StreamPingsPath, rt.wrap("dispatch.stream_pings", nil, http.HandlerFunc(unimplemented)))
+	return rt
+}
+
+// Register serves h for method and pattern, a path below Base in
+// net/http's pattern syntax with {name} wildcards, which handlers read
+// with Request.PathValue, unescaped. Only a credential of one of kinds
+// reaches h. It panics on an empty kinds or a pattern already registered:
+// both are programming errors.
+func (rt *Router) Register(op OperationID, method, pattern string, kinds []CredKind, h http.Handler) {
+	if len(kinds) == 0 {
+		panic(fmt.Sprintf("edge: %s registered with no credential kinds", op))
+	}
+	if !strings.HasPrefix(pattern, "/") {
+		panic(fmt.Sprintf("edge: %s pattern %q must start with /", op, pattern))
+	}
+	rt.mux.Handle(method+" "+Base+pattern, rt.wrap(op, kinds, h))
+}
+
+// ServeHTTP implements http.Handler.
+func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if _, pattern := rt.mux.Handler(r); pattern == "" {
+		start := time.Now()
+		WriteError(w, http.StatusNotFound, MsgNotFound)
+		rt.access(r, "", http.StatusNotFound, start, Principal{})
+		return
+	}
+	rt.mux.ServeHTTP(w, r)
+}
+
+// wrap authenticates for kinds, reads the body under the cap, and logs
+// the request; with no kinds it authenticates nothing.
+func (rt *Router) wrap(op OperationID, kinds []CredKind, h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w}
+		var p Principal
+		defer func() { rt.access(r, op, sw.code(), start, p) }()
+		if len(kinds) > 0 {
+			var e *Error
+			if p, e = rt.authenticate(r, op, kinds); e != nil {
+				e.Write(sw)
+				return
+			}
+			r = r.WithContext(withPrincipal(r.Context(), p))
+		}
+		if e := readBody(r, rt.maxBody); e != nil {
+			e.Write(sw)
+			return
+		}
+		h.ServeHTTP(sw, r)
+	})
+}
+
+// access logs one request: never its body, query or credential (R27).
+func (rt *Router) access(r *http.Request, op OperationID, status int, start time.Time, p Principal) {
+	attrs := []any{"method", r.Method, "op", string(op), "status", status, "duration_ms", time.Since(start).Milliseconds()}
+	if p.Kind != "" {
+		attrs = append(attrs, "credential", string(p.Kind), "env_id", p.EnvID)
+		if p.JobID != "" {
+			attrs = append(attrs, "job_id", p.JobID)
+		}
+	}
+	rt.log.Info(r.Context(), "edge request", attrs...)
+}
+
+// unimplemented answers a gRPC call as Trailers-Only UNIMPLEMENTED, which
+// a buffered gateway response can carry, so an agent in ping-mode auto
+// falls back to polling (docs/specs/005-dispatch-streaming.md).
+func unimplemented(w http.ResponseWriter, _ *http.Request) {
+	w.Header().Set("Content-Type", "application/grpc")
+	w.Header().Set("Grpc-Status", "12")
+	w.Header().Set("Grpc-Message", "streaming pings are not served; poll instead")
+	w.WriteHeader(http.StatusOK)
+}
+
+// statusWriter remembers the status written.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (s *statusWriter) WriteHeader(code int) {
+	if s.status == 0 {
+		s.status = code
+	}
+	s.ResponseWriter.WriteHeader(code)
+}
+
+func (s *statusWriter) Write(b []byte) (int, error) {
+	if s.status == 0 {
+		s.status = http.StatusOK
+	}
+	return s.ResponseWriter.Write(b)
+}
+
+func (s *statusWriter) code() int {
+	if s.status == 0 {
+		return http.StatusOK
+	}
+	return s.status
+}
+
+// Unwrap lets http.ResponseController reach the underlying writer.
+func (s *statusWriter) Unwrap() http.ResponseWriter { return s.ResponseWriter }

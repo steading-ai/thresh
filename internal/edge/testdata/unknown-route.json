@@ -1,0 +1,30 @@
+{
+  "_source": "https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html#http-api-develop-integrations-lambda.proxy-format (payload format version 2.0)",
+  "version": "2.0",
+  "routeKey": "$default",
+  "rawPath": "/v3/nowhere",
+  "rawQueryString": "",
+  "headers": {
+    "host": "edge.example.com",
+    "user-agent": "buildkite-agent/4.15.0 (linux; amd64)",
+    "accept": "application/json",
+    "authorization": "Token {{AGENT_TOKEN}}"
+  },
+  "requestContext": {
+    "accountId": "123456789012",
+    "apiId": "api-id",
+    "domainName": "edge.example.com",
+    "http": {
+      "method": "GET",
+      "path": "/v3/nowhere",
+      "protocol": "HTTP/1.1",
+      "sourceIp": "2001:db8::7",
+      "userAgent": "buildkite-agent/4.15.0 (linux; amd64)"
+    },
+    "requestId": "JKJaXmPLvHcESHB=",
+    "routeKey": "$default",
+    "stage": "$default",
+    "timeEpoch": 1796324639000
+  },
+  "isBase64Encoded": false
+}

@@ -13,11 +13,14 @@ type Build struct {
 	State      state.BuildState `dynamodbav:"state"`
 	Version    state.Version    `dynamodbav:"version"`
 	// JobsOpen counts the build's non-terminal jobs.
-	JobsOpen  int    `dynamodbav:"jobs_open"`
-	Commit    string `dynamodbav:"commit,omitempty"`
-	Branch    string `dynamodbav:"branch,omitempty"`
-	Message   string `dynamodbav:"message,omitempty"`
-	CreatedAt string `dynamodbav:"created_at,omitempty"`
+	JobsOpen int `dynamodbav:"jobs_open"`
+	// BlockedState is a blocked build's blocked_state: failed, running or
+	// passed (step_types/block_step.md).
+	BlockedState string `dynamodbav:"blocked_state,omitempty"`
+	Commit       string `dynamodbav:"commit,omitempty"`
+	Branch       string `dynamodbav:"branch,omitempty"`
+	Message      string `dynamodbav:"message,omitempty"`
+	CreatedAt    string `dynamodbav:"created_at,omitempty"`
 }
 
 // Pipeline is a pipeline: `PIPELINE#<pipelineID>` / `PIPELINE`.

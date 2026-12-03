@@ -1,0 +1,175 @@
+package items
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/pipeline"
+	"github.com/steading-ai/thresh/internal/pipeline/dag"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// BuildGraph is a build's step graph, built once at creation or upload,
+// with the jobs of each node: `BUILD#<buildID>` / `GRAPH`. It is apart
+// from the build item, whose frequent writes would otherwise each pay for
+// the graph's size.
+type BuildGraph struct {
+	BuildID string        `dynamodbav:"build_id"`
+	Version state.Version `dynamodbav:"version"`
+	// Graph is the dag.Graph, as JSON.
+	Graph string `dynamodbav:"graph"`
+	// Nodes holds, for each node of Graph by its ID, the latest attempt of
+	// each of its jobs and whether its step has a concurrency group.
+	Nodes []GraphNode `dynamodbav:"nodes"`
+}
+
+// GraphNode is what a BuildGraph records of one node.
+type GraphNode struct {
+	Jobs             []GraphJob `dynamodbav:"jobs,omitempty"`
+	ConcurrencyGroup string     `dynamodbav:"concurrency_group,omitempty"`
+}
+
+// GraphJob is one of a node's jobs: its latest attempt's ID and its
+// soft_fail, as JSON, which a matrix combination may set apart from its
+// step's.
+type GraphJob struct {
+	ID       string `dynamodbav:"id"`
+	SoftFail string `dynamodbav:"soft_fail,omitempty"`
+}
+
+// BuildGraphKey is the key of buildID's graph.
+func BuildGraphKey(buildID string) store.Key {
+	return store.Key{PK: "BUILD#" + buildID, SK: "GRAPH"}
+}
+
+// Key implements Keyed.
+func (g BuildGraph) Key() store.Key { return BuildGraphKey(g.BuildID) }
+
+// maxActions is the most actions one transaction may hold
+// (https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html).
+const maxActions = 100
+
+// Builds evaluates builds on the table: build.Store.
+type Builds struct {
+	Table *store.Table
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+var _ build.Store = Builds{}
+
+func (s Builds) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+// Snapshot implements build.Store, reading the build, its graph and every
+// job it names strongly consistent.
+func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, error) {
+	b, err := provisionGet[Build](ctx, s.Table, BuildKey(buildID))
+	if err != nil {
+		return build.Snapshot{}, err
+	}
+	gi, err := provisionGet[BuildGraph](ctx, s.Table, BuildGraphKey(buildID))
+	if err != nil {
+		return build.Snapshot{}, err
+	}
+	var g dag.Graph
+	if err := json.Unmarshal([]byte(gi.Graph), &g); err != nil {
+		return build.Snapshot{}, fmt.Errorf("build %s: graph: %w", buildID, err)
+	}
+	if len(gi.Nodes) != len(g.Nodes) {
+		return build.Snapshot{}, fmt.Errorf("build %s: the graph has %d nodes and its jobs %d", buildID, len(g.Nodes), len(gi.Nodes))
+	}
+	snap := build.Snapshot{
+		BuildID: buildID, State: b.State, Version: b.Version, Graph: &g,
+		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{},
+	}
+	for i, n := range gi.Nodes {
+		id := dag.ID(i)
+		if n.ConcurrencyGroup != "" {
+			snap.Limited[id] = true
+		}
+		for _, gj := range n.Jobs {
+			j, err := provisionGet[Job](ctx, s.Table, JobKey(gj.ID))
+			if err != nil {
+				return build.Snapshot{}, err
+			}
+			bj := build.Job{ID: j.ID, State: j.State, Version: j.Version}
+			if j.Finish != nil {
+				bj.ExitStatus = j.Finish.ExitStatus
+			}
+			if gj.SoftFail != "" {
+				bj.SoftFail = &pipeline.SoftFail{}
+				if err := json.Unmarshal([]byte(gj.SoftFail), bj.SoftFail); err != nil {
+					return build.Snapshot{}, fmt.Errorf("build %s: job %s: soft_fail: %w", buildID, gj.ID, err)
+				}
+			}
+			snap.Jobs[id] = append(snap.Jobs[id], bj)
+		}
+	}
+	return snap, nil
+}
+
+// Write implements build.Store. Each job transition is conditioned on the
+// version the plan read, and the build's update on its version, which
+// every write moves on, so two evaluations of one build never both land.
+// A plan with more job transitions than a transaction holds goes in
+// several, the build's state in the last: each is a consistent step, and
+// an evaluation interrupted between them is finished by the next one.
+func (s Builds) Write(ctx context.Context, p build.Plan) error {
+	now := s.now()
+	version := p.Build.Version
+	jobs := p.Jobs
+	for {
+		n := min(len(jobs), maxActions-1)
+		chunk, rest := jobs[:n], jobs[n:]
+		last := len(rest) == 0
+		tx := new(store.Tx)
+		for _, c := range chunk {
+			upd := expression.Set(expression.Name("state"), expression.Value(c.To)).
+				Set(expression.Name("version"), expression.Value(c.From.Version.Next()))
+			if c.BecameReady {
+				j, err := provisionGet[Job](ctx, s.Table, JobKey(c.ID))
+				if err != nil {
+					return err
+				}
+				j.SetRunnable(now)
+				upd = runnableSet(upd, j)
+			}
+			tx.Update(JobKey(c.ID), upd,
+				expression.Name("version").Equal(expression.Value(c.From.Version)))
+		}
+		bupd := expression.Set(expression.Name("version"), expression.Value(version.Next()))
+		if last {
+			bupd = bupd.Set(expression.Name("state"), expression.Value(p.State))
+			if p.BlockedState != "" {
+				bupd = bupd.Set(expression.Name("blocked_state"), expression.Value(p.BlockedState))
+			} else {
+				bupd = bupd.Remove(expression.Name("blocked_state"))
+			}
+		}
+		tx.Update(BuildKey(p.BuildID), bupd, expression.Name("version").Equal(expression.Value(version)))
+		if err := s.Table.Write(ctx, tx); err != nil {
+			if store.Refused(err) {
+				return fmt.Errorf("build %s at version %s: %w", p.BuildID, strconv.FormatUint(uint64(version), 10), errors.Join(build.ErrStale, err))
+			}
+			return err
+		}
+		version = version.Next()
+		if last {
+			return nil
+		}
+		jobs = rest
+	}
+}

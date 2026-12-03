@@ -61,6 +61,7 @@ var Items = []ItemKey{
 	{"activity shard", "ACTIVITY#<0-15>", "COUNTER"},
 	{"build", "BUILD#<buildID>", "BUILD"},
 	{"step", "BUILD#<buildID>", "STEP#<stepID>"},
+	{"build graph", "BUILD#<buildID>", "GRAPH"},
 	{"job", "JOB#<jobID>", "JOB"},
 	{"environment", "ENV#<envID>", "ENV"},
 	{"agent registration", "AGENT#<agentID>", "AGENT"},

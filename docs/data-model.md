@@ -50,6 +50,7 @@ A second table would need a second stream and a second event-source mapping.
 | activity shard | `ACTIVITY#<0-15>` | `COUNTER` | the 16 shards counting non-terminal builds and environments (ADR 0003) |
 | build | `BUILD#<buildID>` | `BUILD` | `jobs_open` counts its non-terminal jobs; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
 | step | `BUILD#<buildID>` | `STEP#<stepID>` | `definition` holds the step as `internal/pipeline` encodes it to JSON, from which acquire builds the job payload |
+| build graph | `BUILD#<buildID>` | `GRAPH` | the build's `dag.Graph` as JSON, built once at creation or upload, and for each node the IDs of its jobs' latest attempts, each job's `soft_fail` and whether the step has a concurrency group; apart from the build item, whose frequent writes would otherwise each pay for its size |
 | job | `JOB#<jobID>` | `JOB` | one item per attempt: a retry is a new job with a new ID and `retry_of` set, as in Buildkite; the server's receive times of its accepted acquire, start and finish, and the `started_at` and `finish` the agent reported, against which a replayed start or finish is compared (R8) |
 | environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1); carries its agent's ID once registered and its agent's last heartbeat, which changes no version |
 | agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID and what the agent registered with; created by `register` in one transaction with the environment's move to bound, and rewritten by a repeat registration; connect and disconnect set its connection without changing its version |
@@ -84,7 +85,7 @@ Every index is a GSI with string keys and `ALL` projection. An index's key attri
 
 The `due` and `live_envs` partition keys are sharded 16 ways, like the activity counter, so that no single index partition takes every deadline's or every environment's writes. A sweep queries all 16 and merges.
 
-GSIs are eventually consistent, so no decision that must see its own write reads one. In particular, a build finishes on its own item: the transaction that makes a job terminal decrements the build's `jobs_open`, and the build is complete when that reaches 0, read strongly from the base table.
+GSIs are eventually consistent, so no decision that must see its own write reads one. In particular, a build's state is decided from its own items: re-evaluating the step graph reads the build, its graph and each job the graph names strongly from the base table, and writes every job transition it decides with the build's new state in one transaction, conditioned on each version it read (`internal/domain/build`, `Evaluator`).
 
 ## Versioning
 

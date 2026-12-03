@@ -34,6 +34,7 @@ import (
 // Job is what the use cases read of a job attempt.
 type Job struct {
 	ID      string
+	BuildID string
 	QueueID string
 	State   state.JobState
 	Version state.Version

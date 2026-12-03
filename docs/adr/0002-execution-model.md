@@ -66,44 +66,60 @@ Events can arrive late, twice or out of order. Each transition is a conditional 
 stateDiagram-v2
     [*] --> requested: scheduler reserves capacity
     requested --> provisioning: Provision accepted
-    requested --> failed: capacity error, retries exhausted
+    requested --> failed: capacity retries exhausted
+    requested --> draining: job canceled, acquire window, lifetime
     provisioning --> booting: launched
     provisioning --> failed: failed{reason}
+    provisioning --> draining: exited, lost, job canceled, acquire window, lifetime
     booting --> bound: agent registers with the acquisition token
-    booting --> draining: acquire window expires
-    bound --> draining: finish accepted, or job ends server-side
-    bound --> draining: exited, lost or interrupted
-    draining --> terminated: backend confirms exit
+    booting --> failed: failed{reason}
+    booting --> draining: exited, lost, job canceled, acquire window, lifetime
+    bound --> draining: job outcome, exited, lost, ping, acquire window, lifetime
+    draining --> terminated: teardown grace fires, Terminate confirmed
     failed --> [*]
     terminated --> [*]
 ```
 
-`bound` means an agent has registered with this environment's acquisition token; from then on the edge knows which agent owns the job. `draining` means the control plane has called `Terminate` and waits for the backend to confirm. An environment in `failed` never ran the job: its job returns to `runnable` without spending a retry attempt.
+- `requested`: the scheduler reserved capacity for one job attempt, and `Provision` hasn't been accepted yet.
+- `booting`: the backend launched the environment, and its agent hasn't registered yet.
+- `bound`: an agent registered with this environment's acquisition token, so the edge knows which agent belongs to the job. The job may or may not have been acquired yet.
+- `draining`: teardown is decided and the teardown-grace deadline is armed (ADR 0003); `Terminate` is called when it fires. The grace is zero when the job never started, and a few seconds after a job outcome, so the agent can disconnect on its own.
+- `failed`: the environment could not be started. Entering `failed` calls `Terminate` at once, so anything half-created is reclaimed.
+
+Three deadlines guard an environment. The **acquire window** is armed at `requested` and disarmed when its job is acquired, so it covers every state before acquire. **Heartbeat loss** is armed by each heartbeat once `bound` and disarmed on entering `draining`. The **environment lifetime**, `EnvSpec.Deadline`, is armed at `requested` and drains the environment whatever state it is in.
+
+`interrupted{notice}` is recorded on the environment but changes no state: the job runs on, and the environment drains when the job reaches an outcome or the backend reports `exited` or `lost`.
+
+**An environment that ends before its job is acquired.** When an environment leaves for `draining` or `failed` while its job is still `provisioning`, the job never ran: the edge never committed an acquire for it. The job returns to `runnable` without spending a retry attempt. After 3 consecutive environments for the same job end this way, the job becomes `lost` with exit status −1 instead, so a template that can never boot can't loop forever.
 
 ## Job states
 
 ```mermaid
 stateDiagram-v2
     [*] --> pending
-    pending --> waiting: has unmet dependencies
+    pending --> waiting: control plane, unmet dependencies
     pending --> runnable: control plane
+    pending --> broken: control plane, invalid step
+    pending --> canceled: control plane, cancel
     waiting --> runnable: control plane, dependencies met
     waiting --> skipped: control plane, dependency failed
-    runnable --> provisioning: control plane reserves an environment
+    waiting --> canceled: control plane, cancel
+    runnable --> provisioning: control plane, environment reserved
+    runnable --> canceled: control plane, cancel
     runnable --> expired: control plane, expiry deadline
-    provisioning --> runnable: control plane, environment failed
+    provisioning --> runnable: control plane, environment ended before acquire
+    provisioning --> lost: control plane, third environment ended before acquire
+    provisioning --> canceled: control plane, cancel before acquire
     provisioning --> acquired: agent, job.acquire
     acquired --> running: agent, job.start
-    running --> finished: agent, job.finish
-    acquired --> lost: control plane, accepted-not-started deadline
-    running --> lost: control plane, environment gone or heartbeat lost
-    running --> timing_out: control plane, job timeout
-    timing_out --> timed_out: agent finish, or termination grace
-    provisioning --> canceled: control plane, cancel before acquire
     acquired --> canceling: control plane, cancel
+    acquired --> lost: control plane, accepted-not-started, heartbeat loss, ping, environment gone
+    running --> finished: agent, job.finish
     running --> canceling: control plane, cancel
+    running --> timing_out: control plane, job timeout
+    running --> lost: control plane, heartbeat loss, ping, environment gone
     canceling --> canceled: agent finish, or termination grace
-    runnable --> broken: control plane, invalid step
+    timing_out --> timed_out: agent finish, or termination grace
     finished --> [*]
     lost --> [*]
     canceled --> [*]
@@ -113,9 +129,11 @@ stateDiagram-v2
     broken --> [*]
 ```
 
-The agent drives three transitions: `job.acquire`, `job.start` and `job.finish`. `finished` carries the outcome: `passed`, `failed` or `soft_failed`, from the exit status and the step's soft-fail rules. Every other transition is the control plane's, driven by the scheduler, the reactor or a deadline (ADR 0003).
+The agent drives three transitions: `job.acquire`, `job.start` and `job.finish`. `finished` carries the outcome, `passed`, `failed` or `soft_failed`, from the exit status and the step's soft-fail rules. Every other transition is the control plane's, driven by the scheduler, the reactor or a deadline (ADR 0003).
 
-**The lost rule (R2).** If the agent exits or the environment is terminated before the edge accepts a `finish`, the job becomes `lost` with exit status −1, and the retry rules decide whether a new attempt (with a new environment) is created. The same holds when the agent stops because a heartbeat or ping failed: the heartbeat-loss deadline finds it.
+**Cancel.** A job that hasn't been acquired is canceled at once, and its environment, if any, drains. A job in `acquired` or `running` enters `canceling`, which reaches a started job's agent through `job.state` (R22). An agent that hasn't started the job yet learns of it from `job.start`, which the edge answers with a `422`; the agent then drops the job without running it (`docs/specs/007-job-execution-lifecycle.md`, Q-007-01). `canceling` and `timing_out` both arm the termination-grace deadline, which ends them as `canceled` or `timed_out` if the agent's `finish` doesn't arrive first.
+
+**The lost rule (R2).** If the agent exits or the environment is terminated before the edge accepts a `finish`, the job becomes `lost` with exit status −1, and the retry rules decide whether a new attempt, with a new environment, is created. The same holds when the agent stops because a heartbeat or ping failed: the heartbeat-loss deadline finds it. Once a job has an outcome, its environment is `draining` and heartbeat loss is disarmed, so a heartbeat gap after `finish` changes nothing.
 
 ## Agent bootstrap
 
@@ -129,10 +147,12 @@ buildkite-agent start \
   --token "$ACQ_TOKEN" \
   --name "thresh-$ENV" \
   --spawn 1 \
-  --tags "queue=$QUEUE"
+  --queue "$QUEUE"
 ```
 
-`$ACQ_TOKEN` is a job acquisition token scoped to this environment and job. The edge refuses registration with it (the exact exit-27 message) for any job other than the one it names, or once the environment has left `booting`. `poll-only` keeps the agent off streaming dispatch, which Thresh doesn't implement. The register response always carries positive `heartbeat_interval`, `ping_interval` and `job_status_interval`.
+`--queue` sets the agent's `queue=` tag. `--tags` must never carry `queue=`, because the agent exits fatally when it does (`docs/specs/003-agent-lifecycle.md` agent.register).
+
+`$ACQ_TOKEN` is a job acquisition token scoped to this environment and job. The edge refuses registration with it, with the exact exit-27 message, for any other job, and once the environment is `draining` or its job has an outcome. Register is retried after transport errors and `5xx`, so a repeated register with the same token while the environment is `booting` or `bound` doesn't refuse. It returns the same agent with a freshly minted access token, and revokes the token whose response was lost. `poll-only` keeps the agent off streaming dispatch, which Thresh doesn't implement. The register response always carries positive `heartbeat_interval`, `ping_interval` and `job_status_interval`.
 
 Configuration reaches the agent through the backend: environment variables for container backends, user data for EC2. Either way the token arrives as a reference the environment resolves with its own short-lived role, so it never sits in a task definition or user data; ADR 0004 (planned) fixes the credential mechanics.
 
@@ -140,13 +160,19 @@ Configuration reaches the agent through the backend: environment variables for c
 
 Teardown is the control plane's, whatever the agent does after `finish`:
 
-- **Post-job ping.** Because the agent pings only after its job, any ping from a `bound` environment means the agent has finished running the job. The edge answers it with a `2xx` and `{"action":"disconnect"}`, a non-`pause` action that ends the loop cleanly. The edge never answers `pause` to an environment's agent, and never answers a ping or heartbeat from an environment's own agent with a non-retryable `4xx` unless it means the worker to stop (its credentials were revoked, or the job was canceled and its grace expired).
-- **Termination.** When the job's `finish` is accepted, or the job reaches a server-side outcome, the environment moves to `draining` and the control plane calls `Terminate` after a grace period, armed as a deadline (ADR 0003). It doesn't wait for the agent to disconnect: an agent that hangs is killed with its environment, and an agent that exits early (on `disconnect`, on `""` after a `5xx`, on an unrecoverable error) only shortens the wait.
+- **The ping answer.** In acquire-job mode the agent pings only after its acquire-and-run step returns. That happens after it ran the job, or after an acquire that failed for any reason other than `422`: retries exhausted, another `4xx`, or the 330-second deadline. In the second case it never ran the job and exits 0 after its first non-`pause` action (`docs/specs/006-job-acquisition.md` "Acquire-job mode end to end"). Either way, a ping proves the agent is no longer running the job. The edge always answers an environment's agent with a `2xx` and `{"action":"disconnect"}`, never `pause`, and acts on the job's state:
+  - a job still `provisioning` returns to `runnable`, as for an environment that ended before acquire;
+  - a job `acquired` or `running` becomes `lost`;
+  - a job with an outcome is left alone.
+
+  The environment then drains.
+- **No accidental 4xx.** The edge never answers a ping or heartbeat from an environment's own agent with a non-retryable `4xx` unless it means the worker to stop: its credentials were revoked, or its job was canceled and the termination grace expired.
+- **Termination.** When the job reaches an outcome, an accepted `finish` or a server-side one, the environment enters `draining`, and the teardown-grace deadline calls `Terminate` when it fires. The control plane doesn't wait for the agent to disconnect. An agent that hangs is killed with its environment. An agent that exits early (on `disconnect`, on `""` after a `5xx`, or on an unrecoverable error) only means the environment reports `exited` first. `Terminate` is called either way, so nothing is left running.
 - **Mid-job loss.** An agent that stops mid-job, because a heartbeat failed or the process died, sends nothing more. The heartbeat-loss deadline makes the job `lost`, and the environment drains.
 
 ## Acquire semantics
 
-- `423` with `Retry-After` when the job exists but isn't `provisioning` yet. Thresh provisions only runnable jobs, so this arises only when a job went back to waiting after its environment was requested; the agent's 7 attempts within 330 s bound the wait, and the acquire-window deadline drains an environment that never acquires.
+- `423` with `Retry-After` when the job exists but is not yet provisioned for this environment. Thresh provisions only runnable jobs, so this arises only when a job went back to waiting after its environment was requested; the agent's 7 attempts within 330 s bound the wait, and the acquire-window deadline drains an environment that never acquires.
 - `422` when the job is canceled, terminal, or owned by another environment.
 - A repeated acquire by the environment that already owns the job returns the job, not `422`, so a response lost in transit doesn't strand it (Q-014-09, Q-006-04).
 
@@ -177,4 +203,4 @@ This section designs the EC2 backend so the contract is known to fit it; no impl
 
 - Every backend implements `Provision`, `Terminate`, the six events and the limiter; the container backend is the first.
 - The edge enforces token scoping (acquisition token per environment and job; agent token for job calls only from the owning environment) and the ping and heartbeat answers above.
-- Deadlines from ADR 0003 (acquire window, accepted-not-started, heartbeat loss, termination grace) are what turn the protocol's silent failures into `lost` jobs.
+- Deadlines from ADR 0003 (acquire window, accepted-not-started, heartbeat loss, termination grace, teardown grace, environment lifetime) turn the protocol's silent failures into outcomes and make sure every environment is terminated.

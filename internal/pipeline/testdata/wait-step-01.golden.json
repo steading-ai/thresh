@@ -2,9 +2,8 @@
   "steps": [
     {
       "kind": "command",
-      "label": "Step A",
       "command": {
-        "command": "buildkite-agent pipeline upload extra-steps.yml"
+        "command": "command.sh"
       }
     },
     {
@@ -13,9 +12,8 @@
     },
     {
       "kind": "command",
-      "label": "Step C",
       "command": {
-        "command": "echo 'Runs after A, B1, and B2 complete'"
+        "command": "echo The command passed"
       }
     }
   ]

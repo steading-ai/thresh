@@ -1,4 +1,7 @@
-# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/wait_step.md line 86.
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/wait_step.md line 21.
 steps:
+  - label: "Step A"
+    command: "buildkite-agent pipeline upload extra-steps.yml"
   - wait: ~
-    if: build.branch == "develop" || build.branch == "main"
+  - label: "Step C"
+    command: "echo 'Runs after A, B1, and B2 complete'"

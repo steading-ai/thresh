@@ -1,5 +1,10 @@
-# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/trigger_step.md line 299.
-steps:
-    - command: ./scripts/tests.sh
-      if: build.source != 'trigger_job'
-
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/trigger_step.md line 233.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+- trigger: "app-deploy"
+  label: ":rocket: Deploy"
+  branches: "main"
+  async: true
+  build:
+    message: "${BUILDKITE_MESSAGE}"
+    commit: "${BUILDKITE_COMMIT}"
+    branch: "${BUILDKITE_BRANCH}"

@@ -81,7 +81,7 @@ var _ = Describe("the table definitions", Label(testsupport.Unit, testsupport.Re
 		Expect(defs.Thresh.Indexes).To(Equal(documented))
 	})
 
-	It("give every index a key of its own, apart from the table's keys", func() {
+	It("give no two indexes the same partition and sort key, and none the table's keys", func() {
 		tableKeys := []string{defs.Thresh.PartitionKey, defs.Thresh.SortKey}
 		keys := map[[2]string]string{}
 		for _, ix := range defs.Thresh.Indexes {

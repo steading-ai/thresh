@@ -1,0 +1,20 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/retry.md line 69.
+steps:
+  - label: "Tests"
+    command: "tests.sh"
+    retry:
+      automatic:
+        - exit_status: 5
+          limit: 2
+        - exit_status: "*"
+          limit: 4
+
+  - wait: ~
+
+  - label: "Deploy"
+    command: "deploy.sh"
+    branches: "main"
+    retry:
+      manual:
+        allowed: false
+        reason: "Deploys shouldn't be retried"

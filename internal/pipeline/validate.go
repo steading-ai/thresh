@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode/utf8"
 )
 
 // Buildkite's limits, from its documentation's platform/limits.md.
@@ -16,6 +17,8 @@ const (
 	MaxConcurrencyGroupName = 200
 	MaxAllowedTeams         = 100
 	MaxRetryLimit           = 10
+	// MaxSkipReason is from command_step.md's skip attribute.
+	MaxSkipReason = 70
 )
 
 // Build is what a build already holds when a pipeline is uploaded into it.
@@ -31,18 +34,23 @@ var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]
 // Validate checks p as an upload into b: Buildkite's job limits, step keys,
 // depends_on targets, dependency cycles, and the attribute rules Buildkite
 // documents. It returns every problem found as Errors.
+//
+// A depends_on naming a key that neither p nor b has is refused here,
+// although Buildkite accepts the upload and fails the build when the step
+// is evaluated (depends_on.md); so a key that only a later upload defines
+// can't be depended on.
 func Validate(p *Pipeline, b Build) error {
 	var errs Errors
 	v := validator{errs: &errs, build: b, keys: map[string]string{}}
 	jobs := 0
 	walk(p.Steps, func(path string, st *Step, _ *Step) {
 		v.step(path, st)
-		jobs += v.jobs(path, st)
+		jobs = add(jobs, v.jobs(path, st))
 	})
 	if jobs > MaxUploadJobs {
 		errs.add("steps", "make %d jobs, over Buildkite's limit of %d per upload", jobs, MaxUploadJobs)
 	}
-	if total := b.Jobs + jobs; total > MaxBuildJobs {
+	if total := add(b.Jobs, jobs); total > MaxBuildJobs {
 		errs.add("steps", "would give the build %d jobs, over Buildkite's limit of %d per build", total, MaxBuildJobs)
 	}
 	walk(p.Steps, func(path string, st *Step, _ *Step) {
@@ -57,13 +65,31 @@ func Validate(p *Pipeline, b Build) error {
 }
 
 // Jobs returns how many jobs p's steps make, counting parallelism and
-// matrix combinations; a group makes none of its own.
+// matrix combinations, and at most countCap. Every step but a group makes
+// jobs: Thresh keeps a job for each wait, block, input and trigger step,
+// as Buildkite does, to carry its state.
 func Jobs(p *Pipeline) int {
 	var errs Errors
 	v := validator{errs: &errs}
 	n := 0
-	walk(p.Steps, func(path string, st *Step, _ *Step) { n += v.jobs(path, st) })
+	walk(p.Steps, func(path string, st *Step, _ *Step) { n = add(n, v.jobs(path, st)) })
 	return n
+}
+
+// countCap bounds every job count, far above any limit, so that counts
+// can't overflow.
+const countCap = 1 << 31
+
+func add(a, b int) int { return min(a+b, countCap) }
+
+func mul(a, b int) int {
+	if a == 0 || b == 0 {
+		return 0
+	}
+	if a > countCap/b {
+		return countCap
+	}
+	return min(a*b, countCap)
 }
 
 // walk calls f for every step, a group's steps after the group, with each
@@ -153,8 +179,8 @@ func (v *validator) concurrency(path string, c *Concurrency) {
 	if positive && c.Group == "" {
 		v.errs.add(p, "is %d without a concurrency group", *c.Limit)
 	}
-	if len(c.Group) > MaxConcurrencyGroupName {
-		v.errs.add(field(path, "concurrency_group"), "is %d characters, over Buildkite's limit of %d", len(c.Group), MaxConcurrencyGroupName)
+	if n := utf8.RuneCountInString(c.Group); n > MaxConcurrencyGroupName {
+		v.errs.add(field(path, "concurrency_group"), "is %d characters, over Buildkite's limit of %d", n, MaxConcurrencyGroupName)
 	}
 	if c.Method != "" && c.Method != MethodOrdered && c.Method != MethodEager {
 		v.errs.add(field(path, "concurrency_method"), "is %q, want %s or %s", c.Method, MethodOrdered, MethodEager)
@@ -169,32 +195,38 @@ func (v *validator) jobs(path string, st *Step) int {
 	if st.Kind == KindGroup {
 		return 0
 	}
-	n := max(st.Parallelism, 1)
+	n := min(max(st.Parallelism, 1), countCap)
 	if st.Matrix != nil {
 		combos := v.matrix(field(path, "matrix"), st.Matrix)
 		if combos > MaxMatrixJobs {
 			v.errs.add(field(path, "matrix"), "makes %d jobs, over Buildkite's limit of %d per step", combos, MaxMatrixJobs)
 		}
-		n *= combos
+		n = mul(n, combos)
 	}
 	return n
 }
 
-// matrix returns how many combinations m makes: every combination of its
-// dimensions, less those an adjustment skips, plus those an adjustment
-// adds.
+// matrix returns how many combinations m makes: every distinct
+// combination of its dimensions' distinct values, less each distinct one
+// an adjustment skips, plus each distinct one an adjustment adds.
 func (v *validator) matrix(path string, m *Matrix) int {
 	dims := sortedKeys(m.Setup)
 	n := 1
 	for _, d := range dims {
-		if len(m.Setup[d]) == 0 {
-			v.errs.add(field(field(path, "setup"), d), "has no values")
+		values := distinct(m.Setup[d])
+		if len(values) == 0 {
+			p := field(path, "setup")
+			if d != "" {
+				p = field(p, d)
+			}
+			v.errs.add(p, "has no values")
 		}
-		n *= len(m.Setup[d])
+		n = mul(n, len(values))
 	}
 	if len(dims) == 0 {
 		n = 0
 	}
+	skipped, added := map[string]bool{}, map[string]bool{}
 	for _, a := range m.Adjustments {
 		in := len(a.With) == len(dims)
 		for _, d := range dims {
@@ -202,38 +234,68 @@ func (v *validator) matrix(path string, m *Matrix) int {
 				in = false
 			}
 		}
+		id := combination(a.With)
 		switch {
-		case in && a.Skip:
+		case in && a.Skip && !skipped[id]:
+			skipped[id] = true
 			n--
-		case !in && !a.Skip:
-			n++
+		case !in && !a.Skip && !added[id]:
+			added[id] = true
+			n = add(n, 1)
 		}
 	}
-	return n
+	return max(n, 0)
 }
 
-// cycles reports every dependency cycle among the upload's keyed steps, once,
-// at the depends_on entry that closes it. A group depends on its steps, so
-// a step that depends on its own group is a cycle.
+func distinct(values []string) []string {
+	out := slices.Clone(values)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// combination names a matrix combination uniquely.
+func combination(with map[string]string) string {
+	var b strings.Builder
+	for _, k := range sortedKeys(with) {
+		fmt.Fprintf(&b, "%q=%q;", k, with[k])
+	}
+	return b.String()
+}
+
+// cycles reports every dependency cycle among the upload's steps, once, at
+// the dependency that closes it. A step depends on the steps its
+// depends_on names and on what its group's depends_on names, and a group
+// depends on its own steps; so a step that depends on its own group, or a
+// group that depends on one of its steps, is a cycle. Steps are nodes by
+// path, keyless ones included.
 func (v *validator) cycles(steps []*Step) {
 	type edge struct {
-		to   string
-		path string
+		to   string // the path of the step depended on
+		path string // where the dependency is written
 	}
 	graph := map[string][]edge{}
+	names := map[string]string{}
 	var order []string
-	walk(steps, func(path string, st, group *Step) {
-		if st.Key == "" || v.keys[st.Key] != path {
-			return
-		}
-		order = append(order, st.Key)
+	deps := func(path string, st *Step) []edge {
+		var out []edge
 		for i, d := range st.DependsOn {
-			if v.keys[d.Key] != "" {
-				graph[st.Key] = append(graph[st.Key], edge{d.Key, index(field(path, "depends_on"), i)})
+			if to := v.keys[d.Key]; to != "" {
+				out = append(out, edge{to, index(field(path, "depends_on"), i)})
 			}
 		}
-		if group != nil && group.Key != "" && v.keys[group.Key] != "" {
-			graph[group.Key] = append(graph[group.Key], edge{st.Key, ""})
+		return out
+	}
+	walk(steps, func(path string, st, group *Step) {
+		order = append(order, path)
+		names[path] = path
+		if st.Key != "" {
+			names[path] = fmt.Sprintf("%q", st.Key)
+		}
+		graph[path] = append(graph[path], deps(path, st)...)
+		if group != nil {
+			gpath := path[:strings.LastIndex(path, ".steps[")]
+			graph[path] = append(graph[path], deps(gpath, group)...)
+			graph[gpath] = append(graph[gpath], edge{path, ""})
 		}
 	})
 	const (
@@ -243,11 +305,12 @@ func (v *validator) cycles(steps []*Step) {
 	)
 	state := map[string]int{}
 	var stack []string
-	var visit func(k string)
-	visit = func(k string) {
-		state[k] = open
-		stack = append(stack, k)
-		for _, e := range graph[k] {
+	reported := map[string]bool{}
+	var visit func(n string)
+	visit = func(n string) {
+		state[n] = open
+		stack = append(stack, n)
+		for _, e := range graph[n] {
 			switch state[e.to] {
 			case unseen:
 				visit(e.to)
@@ -256,25 +319,25 @@ func (v *validator) cycles(steps []*Step) {
 				cycle := append(slices.Clone(stack[at:]), e.to)
 				path := e.path
 				if path == "" {
-					path = v.keys[k]
+					path = n
 				}
-				v.errs.add(path, "makes a dependency cycle: %s", strings.Join(quoteAll(cycle), " → "))
+				if reported[path] {
+					continue
+				}
+				reported[path] = true
+				named := make([]string, len(cycle))
+				for i, c := range cycle {
+					named[i] = names[c]
+				}
+				v.errs.add(path, "makes a dependency cycle: %s", strings.Join(named, " → "))
 			}
 		}
 		stack = stack[:len(stack)-1]
-		state[k] = done
+		state[n] = done
 	}
-	for _, k := range order {
-		if state[k] == unseen {
-			visit(k)
+	for _, n := range order {
+		if state[n] == unseen {
+			visit(n)
 		}
 	}
-}
-
-func quoteAll(keys []string) []string {
-	out := make([]string, len(keys))
-	for i, k := range keys {
-		out[i] = fmt.Sprintf("%q", k)
-	}
-	return out
 }

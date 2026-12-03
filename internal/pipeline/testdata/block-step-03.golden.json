@@ -2,15 +2,8 @@
   "steps": [
     {
       "kind": "block",
-      "label": "Request Release",
-      "input": {
-        "fields": [
-          {
-            "key": "release-name",
-            "text": "Code Name"
-          }
-        ]
-      }
+      "label": ":rocket: Release!",
+      "input": {}
     }
   ]
 }

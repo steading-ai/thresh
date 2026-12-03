@@ -1,0 +1,11 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/retry.md line 179.
+steps:
+  - label: "Tests"
+    command: "tests.sh"
+    retry:
+      automatic:
+        - exit_status: -1
+          signal_reason: agent_refused
+          limit: 3
+        - exit_status: "*"
+          limit: 2

@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "if": "build.source != 'trigger_job'",
+      "command": {
+        "command": "./scripts/tests.sh"
+      }
+    }
+  ]
+}

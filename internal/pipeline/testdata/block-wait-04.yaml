@@ -1,0 +1,9 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/_block_wait.md line 37.
+steps:
+  - command: ".buildkite/steps/yarn"
+  - wait:
+    if: build.source == "schedule"
+  - block: "Deploy changes?"
+    if: build.branch == pipeline.default_branch && build.source != "schedule"
+  - command: ".buildkite/scripts/deploy"
+    if: build.branch == pipeline.default_branch

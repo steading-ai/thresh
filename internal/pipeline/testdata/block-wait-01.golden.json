@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": ".buildkite/steps/yarn"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "block",
+      "label": "unblock me",
+      "input": {}
+    }
+  ]
+}

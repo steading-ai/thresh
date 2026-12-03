@@ -3,7 +3,6 @@
     {
       "kind": "trigger",
       "label": ":package: Generate data",
-      "parallelism": 3,
       "trigger": {
         "pipeline": "data-generator",
         "build": {

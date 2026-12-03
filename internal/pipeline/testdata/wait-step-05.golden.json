@@ -8,20 +8,12 @@
     },
     {
       "kind": "wait",
-      "wait": {
-        "continue_on_failure": true
-      }
+      "wait": {}
     },
     {
       "kind": "command",
       "command": {
         "command": "echo SECOND command"
-      }
-    },
-    {
-      "kind": "command",
-      "command": {
-        "command": "echo THIRD command"
       }
     },
     {
@@ -33,7 +25,7 @@
     {
       "kind": "command",
       "command": {
-        "command": "echo FOURTH command"
+        "command": "echo THIRD command"
       }
     }
   ]

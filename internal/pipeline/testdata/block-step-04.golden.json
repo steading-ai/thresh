@@ -6,10 +6,7 @@
       "input": {
         "fields": [
           {
-            "default": "Release #",
-            "hint": "What's the code name for this release? :name_badge:",
             "key": "release-name",
-            "required": false,
             "text": "Code Name"
           }
         ]

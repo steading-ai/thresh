@@ -1,0 +1,10 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/retry.md line 161.
+steps:
+  - label: "Tests"
+    command: "tests.sh"
+    retry:
+      automatic:
+        - exit_status: -1  # Agent was lost
+          limit: 2
+        - exit_status: 255 # Forced agent shutdown
+          limit: 2

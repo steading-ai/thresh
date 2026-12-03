@@ -3,6 +3,7 @@ package pipeline
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"maps"
@@ -10,19 +11,26 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	bkpipeline "github.com/buildkite/go-pipeline"
 	"github.com/buildkite/go-pipeline/ordered"
 	"github.com/buildkite/go-pipeline/warning"
+	"go.yaml.in/yaml/v3"
 )
 
 // Parse reads one pipeline document, YAML or JSON, into the model. It
 // reports every attribute of the wrong shape as an Error with its path,
 // and returns them together as Errors. A string step that isn't wait,
-// block or input is a command step running that string.
+// block or input is a command step running that string. The document is
+// a mapping with steps, or the legacy list of steps; an empty document,
+// a mapping without steps, and more than one document are refused.
 func Parse(r io.Reader) (*Pipeline, error) {
 	src, err := io.ReadAll(r)
 	if err != nil {
+		return nil, err
+	}
+	if err := document(src); err != nil {
 		return nil, err
 	}
 	bp, err := bkpipeline.Parse(bytes.NewReader(src))
@@ -54,6 +62,43 @@ func Parse(r io.Reader) (*Pipeline, error) {
 	return p, nil
 }
 
+// document refuses src unless it is exactly one YAML document holding a
+// list, or a mapping with steps.
+func document(src []byte) error {
+	dec := yaml.NewDecoder(bytes.NewReader(src))
+	var docs []*yaml.Node
+	for {
+		n := new(yaml.Node)
+		err := dec.Decode(n)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return Errors{{Message: err.Error()}}
+		}
+		docs = append(docs, n)
+	}
+	switch {
+	case len(docs) == 0:
+		return Errors{{Message: "the pipeline is empty"}}
+	case len(docs) > 1:
+		return Errors{{Message: fmt.Sprintf("the upload holds %d YAML documents; a pipeline is one", len(docs))}}
+	}
+	root := docs[0]
+	if root.Kind == yaml.DocumentNode && len(root.Content) == 1 {
+		root = root.Content[0]
+	}
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	for i := 0; i+1 < len(root.Content); i += 2 {
+		if root.Content[i].Value == "steps" {
+			return nil
+		}
+	}
+	return Errors{{Path: "steps", Message: "is missing; a pipeline needs steps"}}
+}
+
 // convert turns one go-pipeline step into a Step, or reports why it can't.
 func convert(errs *Errors, path string, s bkpipeline.Step, inGroup bool) *Step {
 	switch s := s.(type) {
@@ -70,6 +115,16 @@ func convert(errs *Errors, path string, s bkpipeline.Step, inGroup bool) *Step {
 			st.Env = s.Env
 		}
 		m := plainMap(s.RemainingFields)
+		if one, ok := s.RemainingFields["plugin"]; ok {
+			// The documented singular form of plugins.
+			delete(m, "plugin")
+			var ps bkpipeline.Plugins
+			if err := ordered.Unmarshal(one, &ps); err != nil {
+				errs.add(field(path, "plugin"), "%v", err)
+			} else if more, ok := viaJSON(ps).([]any); ok {
+				st.Plugins = append(st.Plugins, more...)
+			}
+		}
 		for name, v := range map[string]any{"cache": s.Cache, "checkout": s.Checkout, "secrets": s.Secrets} {
 			if !isNil(v) {
 				m[name] = viaJSON(v)
@@ -182,6 +237,11 @@ func convert(errs *Errors, path string, s bkpipeline.Step, inGroup bool) *Step {
 		if cmd, ok := s.Contents.(string); ok {
 			return &Step{Kind: KindCommand, Command: &Command{Command: cmd}}
 		}
+		o, _ := s.Contents.(*ordered.MapSA)
+		if kind, why := unreadable(o); why != nil {
+			errs.add(path, "can't be read as a %s step: %v", kind, why)
+			return nil
+		}
 		m, _ := plain(s.Contents).(map[string]any)
 		if t, ok := m["type"]; ok {
 			errs.add(field(path, "type"), "is %v, want one of command, script, wait, waiter, block, input, manual, trigger, group", t)
@@ -192,6 +252,66 @@ func convert(errs *Errors, path string, s bkpipeline.Step, inGroup bool) *Step {
 	}
 	errs.add(path, "is a %T, which Thresh doesn't model", s)
 	return nil
+}
+
+// unreadable returns the kind of step o names, by its type or by its
+// attributes as go-pipeline infers it, and why go-pipeline couldn't read o
+// as that kind. It returns a nil reason when o names no kind it knows.
+func unreadable(o *ordered.MapSA) (Kind, error) {
+	if o == nil {
+		return "", nil
+	}
+	var kind Kind
+	if t, ok := o.Get("type"); ok {
+		switch t {
+		case "command", "script":
+			kind = KindCommand
+		case "wait", "waiter":
+			kind = KindWait
+		case "block", "manual":
+			kind = KindBlock
+		case "input":
+			kind = KindInput
+		case "trigger":
+			kind = KindTrigger
+		case "group":
+			kind = KindGroup
+		}
+	} else {
+		switch {
+		case o.Contains("command") || o.Contains("commands") || o.Contains("plugins"):
+			kind = KindCommand
+		case o.Contains("wait") || o.Contains("waiter"):
+			kind = KindWait
+		case o.Contains("block") || o.Contains("manual"):
+			kind = KindBlock
+		case o.Contains("input"):
+			kind = KindInput
+		case o.Contains("trigger"):
+			kind = KindTrigger
+		case o.Contains("group"):
+			kind = KindGroup
+		}
+	}
+	var st bkpipeline.Step
+	switch kind {
+	case KindCommand:
+		st = new(bkpipeline.CommandStep)
+	case KindWait:
+		st = &bkpipeline.WaitStep{Contents: map[string]any{}}
+	case KindBlock, KindInput:
+		st = &bkpipeline.InputStep{Contents: map[string]any{}}
+	case KindTrigger:
+		st = new(bkpipeline.TriggerStep)
+	case KindGroup:
+		st = new(bkpipeline.GroupStep)
+	default:
+		return "", nil
+	}
+	if err := ordered.Unmarshal(o, st); err != nil && warning.As(err) == nil {
+		return kind, err
+	}
+	return "", nil
 }
 
 // common takes the attributes every kind of step may carry out of m, and
@@ -256,6 +376,9 @@ func common(errs *Errors, path string, st *Step, m map[string]any) {
 		case string:
 			if v != "" {
 				st.Skip = &Skip{Reason: v}
+			}
+			if n := utf8.RuneCountInString(v); n > MaxSkipReason {
+				errs.add(field(path, "skip"), "is a reason of %d characters, over Buildkite's limit of %d", n, MaxSkipReason)
 			}
 		default:
 			errs.add(field(path, "skip"), "is %s, want a boolean or a reason", describe(v))
@@ -371,6 +494,9 @@ func concurrency(errs *Errors, path string, m map[string]any) *Concurrency {
 		c.Method = str(errs, field(path, "concurrency_method"), method)
 	}
 	c.CancelInProgress = cancel
+	if *c == (Concurrency{}) {
+		return nil
+	}
 	return c
 }
 

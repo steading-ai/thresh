@@ -1,0 +1,13 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/retry.md line 6.
+steps:
+  - label: "Tests"
+    command: "tests.sh"
+    retry:
+      automatic: true
+
+  - wait: ~
+
+  - label: "Deploy"
+    command: "deploy.sh"
+    retry:
+      manual: false

@@ -1,0 +1,43 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": "Tests",
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "any": true
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          }
+        ]
+      },
+      "command": {
+        "command": "tests.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "label": "Deploy",
+      "retry": {
+        "manual": {
+          "allowed": false
+        }
+      },
+      "command": {
+        "command": "deploy.sh"
+      }
+    }
+  ]
+}

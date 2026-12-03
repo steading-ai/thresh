@@ -3,17 +3,7 @@
     {
       "kind": "command",
       "command": {
-        "command": "exit -1"
-      }
-    },
-    {
-      "kind": "wait",
-      "wait": {}
-    },
-    {
-      "kind": "command",
-      "command": {
-        "command": "echo SECOND command"
+        "command": "command.sh"
       }
     },
     {
@@ -25,7 +15,17 @@
     {
       "kind": "command",
       "command": {
-        "command": "echo THIRD command"
+        "command": "echo This runs regardless of the success or failure"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "echo The command passed"
       }
     }
   ]

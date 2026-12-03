@@ -1,32 +1,9 @@
 {
   "steps": [
     {
-      "kind": "command",
-      "command": {
-        "command": "command.sh"
-      }
-    },
-    {
       "kind": "wait",
-      "wait": {
-        "continue_on_failure": true
-      }
-    },
-    {
-      "kind": "command",
-      "command": {
-        "command": "echo This runs regardless of the success or failure"
-      }
-    },
-    {
-      "kind": "wait",
+      "if": "build.branch == \"develop\" || build.branch == \"main\"",
       "wait": {}
-    },
-    {
-      "kind": "command",
-      "command": {
-        "command": "echo The command passed"
-      }
     }
   ]
 }

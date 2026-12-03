@@ -1,0 +1,17 @@
+{
+  "steps": [
+    {
+      "kind": "input",
+      "label": "Click me!",
+      "input": {
+        "fields": [
+          {
+            "format": "[0-9a-f]+",
+            "key": "hex",
+            "text": "Must be hexadecimal"
+          }
+        ]
+      }
+    }
+  ]
+}

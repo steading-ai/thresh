@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "kind": "trigger",
+      "label": ":package: Release",
+      "trigger": {
+        "pipeline": "release-binaries",
+        "build": {
+          "env": {
+            "RELEASE_STREAM": "${RELEASE_STREAM:-stable}"
+          }
+        }
+      }
+    }
+  ]
+}

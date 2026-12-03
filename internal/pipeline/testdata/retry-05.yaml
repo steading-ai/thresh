@@ -1,0 +1,16 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/retry.md line 222.
+steps:
+  - label: "Tests"
+    command: "tests.sh"
+    retry:
+      manual:
+        permit_on_passed: true
+
+  - wait: ~
+
+  - label: "Deploy"
+    command: "deploy.sh"
+    retry:
+      manual:
+        allowed: false
+        reason: "Sorry, you can't retry a deployment"

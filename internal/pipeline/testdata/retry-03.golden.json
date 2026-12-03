@@ -1,0 +1,43 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": "Tests",
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "codes": [
+                -1
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          },
+          {
+            "exit_status": {
+              "codes": [
+                255
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          }
+        ]
+      },
+      "command": {
+        "command": "tests.sh"
+      }
+    }
+  ]
+}

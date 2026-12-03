@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "run-first-command.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {
+        "continue_on_failure": true
+      }
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "run-second-command.sh"
+      }
+    }
+  ]
+}

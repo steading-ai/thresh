@@ -1,0 +1,135 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": "Test 1",
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "codes": [
+                -1
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          },
+          {
+            "exit_status": {
+              "codes": [
+                255
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          }
+        ]
+      },
+      "command": {
+        "command": "test1.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "label": "Test 2",
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "codes": [
+                -1
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          },
+          {
+            "exit_status": {
+              "codes": [
+                255
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          }
+        ]
+      },
+      "command": {
+        "command": "test2.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "label": "Test 3",
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "codes": [
+                -1
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          },
+          {
+            "exit_status": {
+              "codes": [
+                255
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          }
+        ]
+      },
+      "command": {
+        "command": "test3.sh"
+      }
+    }
+  ],
+  "raw": {
+    "retry_policy": {
+      "automatic": [
+        {
+          "exit_status": -1,
+          "limit": 2
+        },
+        {
+          "exit_status": 255,
+          "limit": 2
+        }
+      ]
+    }
+  }
+}

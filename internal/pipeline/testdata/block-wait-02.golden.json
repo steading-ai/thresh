@@ -1,0 +1,21 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "exit -1"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {
+        "continue_on_failure": true
+      }
+    },
+    {
+      "kind": "block",
+      "label": "unblock me",
+      "input": {}
+    }
+  ]
+}

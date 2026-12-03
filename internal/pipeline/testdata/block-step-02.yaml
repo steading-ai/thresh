@@ -1,4 +1,6 @@
-# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/block_step.md line 143.
-# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
-steps:
-  - block: ":rocket: Release!"
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/block_step.md line 33.
+- block: "Release"
+  prompt: "Fill out the details for release"
+  fields:
+    - text: "Release Name"
+      key: "release-name"

@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": ".buildkite/steps/yarn"
+      }
+    },
+    {
+      "kind": "wait",
+      "if": "build.source == \"schedule\"",
+      "wait": {}
+    },
+    {
+      "kind": "block",
+      "label": "Deploy changes?",
+      "if": "build.branch == pipeline.default_branch && build.source != \"schedule\"",
+      "input": {}
+    },
+    {
+      "kind": "command",
+      "if": "build.branch == pipeline.default_branch",
+      "command": {
+        "command": ".buildkite/scripts/deploy"
+      }
+    }
+  ]
+}

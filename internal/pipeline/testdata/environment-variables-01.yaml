@@ -1,0 +1,4 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/environment_variables.md line 166.
+- command: "deploy.sh $$SERVER"
+  env:
+    SERVER: "server-a"

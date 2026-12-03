@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "if": "build.source == 'trigger_job' && build.env('BUILDKITE_TRIGGERED_FROM_BUILD_PIPELINE_SLUG') == 'the-triggering-pipeline'",
+      "command": {
+        "command": "./scripts/tests.sh"
+      }
+    }
+  ]
+}

@@ -45,7 +45,10 @@ func paths(errs pipeline.Errors) []string {
 	return out
 }
 
-var labels = Label(testsupport.Unit, testsupport.Req(15), testsupport.Op("pipeline.upload"))
+// Parsing and validation are the invariants the native API and
+// pipeline.upload share (R30); specs of priority and concurrency also
+// carry R15.
+var labels = Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload"))
 
 var _ = Describe("Parse", labels, func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
@@ -94,7 +97,7 @@ steps:
 		Expect(p.Steps[4].Input.Prompt).To(Equal("Who?"))
 	})
 
-	It("merges the concurrency map over the top-level attributes, a null clearing one", func() {
+	It("merges the concurrency map over the top-level attributes, a null clearing one", Label(testsupport.Req(15)), func() {
 		p := parse(`
 steps:
   - command: a
@@ -108,7 +111,32 @@ steps:
 		two, one := 2, 1
 		Expect(p.Steps[0].Concurrency).To(Equal(&pipeline.Concurrency{Limit: &two, Group: "g", CancelInProgress: true}))
 		Expect(p.Steps[1].Concurrency).To(Equal(&pipeline.Concurrency{Limit: &one, Group: "h", Method: "eager"}))
+		Expect(parse(`steps: [{command: a, concurrency: null}]`).Steps[0].Concurrency).To(BeNil())
 	})
+
+	It("folds the singular plugin into plugins", func() {
+		p := parse(`steps: [{command: a, plugin: {docker#v5.0.0: {image: alpine}}}]`)
+		Expect(p.Steps[0].Plugins).To(Equal([]any{map[string]any{"github.com/buildkite-plugins/docker-buildkite-plugin#v5.0.0": map[string]any{"image": "alpine"}}}))
+		Expect(p.Steps[0].Raw).To(BeNil())
+	})
+
+	It("says why a step of a known kind couldn't be read", func() {
+		errs := parseErrors(`steps: [{command: a, env: 5}, {type: command, matrix: 5}]`)
+		Expect(paths(errs)).To(Equal([]string{"steps[0]", "steps[1]"}))
+		for _, e := range errs {
+			Expect(e.Message).To(HavePrefix("can't be read as a command step: "))
+		}
+	})
+
+	DescribeTable("refuses a document that isn't one pipeline",
+		func(src, want string) {
+			Expect(parseErrors(src).Error()).To(Equal(want))
+		},
+		Entry("empty", "", "the pipeline is empty"),
+		Entry("only a comment", "# nothing\n", "the pipeline is empty"),
+		Entry("two documents", "steps: [{command: a}]\n---\nsteps: [{command: b}]\n", "the upload holds 2 YAML documents; a pipeline is one"),
+		Entry("a mapping without steps", "command: a\n", "steps: is missing; a pipeline needs steps"),
+	)
 
 	It("normalises depends_on, agents, branches, skip and soft_fail", func() {
 		p := parse(`
@@ -214,6 +242,36 @@ steps:
 		Expect(pipeline.Jobs(p)).To(Equal(3 + 4 + 2))
 	})
 
+	It("counts a repeated or impossible adjustment once, and never below zero", func() {
+		p := parse(`
+steps:
+  - command: a
+    matrix:
+      setup: {a: [x, x, y]}
+      adjustments:
+        - {with: {a: x}, skip: true}
+        - {with: {a: x}, skip: true}
+        - {with: {a: z}}
+        - {with: {a: z}}
+  - command: b
+    matrix:
+      setup: {a: [x]}
+      adjustments: [{with: {a: x}, skip: true}]
+`)
+		Expect(pipeline.Jobs(p)).To(Equal(2 + 0))
+	})
+
+	It("can't be taken under the limits by an overflowing or offsetting count", func() {
+		overflow := validate(`steps: [{command: a, parallelism: 4611686018427387904, matrix: {setup: {a: [1, 2, 3, 4]}}}]`, pipeline.Build{})
+		Expect(paths(overflow)).To(Equal([]string{"steps", "steps"}))
+		offset := validate("steps:\n"+strings.Repeat("  - command: x\n", 501)+`  - command: a
+    matrix:
+      setup: {a: [1]}
+      adjustments: [{with: {a: 1}, skip: true}, {with: {a: 1}, skip: true}]
+`, pipeline.Build{})
+		Expect(offset.Error()).To(Equal("steps: make 501 jobs, over Buildkite's limit of 500 per upload"))
+	})
+
 	It("refuses a matrix of more than 50 jobs", func() {
 		values := make([]string, 51)
 		for i := range values {
@@ -244,6 +302,26 @@ steps:
 		Expect(paths(errs)).To(Equal([]string{"steps[0].key"}))
 	})
 
+	It("refuses the a and b cycle, naming both keys", func() {
+		errs := validate(`steps: [{key: a, command: x, depends_on: b}, {key: b, command: x, depends_on: a}]`, pipeline.Build{})
+		Expect(errs.Error()).To(Equal(`steps[1].depends_on[0]: makes a dependency cycle: "a" → "b" → "a"`))
+	})
+
+	It("finds cycles through a group's keyless steps, and through a group's own depends_on", func() {
+		errs := validate(`
+steps:
+  - {group: g, key: g, steps: [{command: x, depends_on: g}]}
+  - {group: h, key: h, steps: [{command: x, depends_on: other}]}
+  - {key: other, command: y, depends_on: h}
+  - {group: i, key: i, depends_on: inner, steps: [{command: x, key: inner}]}
+`, pipeline.Build{})
+		Expect(errs.Error()).To(Equal(strings.Join([]string{
+			`steps[0].steps[0].depends_on[0]: makes a dependency cycle: "g" → steps[0].steps[0] → "g"`,
+			`steps[2].depends_on[0]: makes a dependency cycle: "h" → steps[1].steps[0] → "other" → "h"`,
+			`steps[3].depends_on[0]: makes a dependency cycle: "inner" → "inner"`,
+		}, "\n")))
+	})
+
 	It("finds a step depending on its own group, and on itself", func() {
 		errs := validate(`
 steps:
@@ -258,7 +336,7 @@ steps:
 		}, "\n")))
 	})
 
-	It("refuses a UUID key and the documented attribute ranges", func() {
+	It("refuses a UUID key and the documented attribute ranges", Label(testsupport.Req(15)), func() {
 		errs := validate(`
 steps:
   - key: 00000000-0000-0000-0000-000000000000
@@ -277,10 +355,15 @@ steps:
 			"steps[0].retry.automatic[0].exit_status",
 		}))
 		Expect(paths(parseErrors(`steps: [{block: b, blocked_state: stuck}]`))).To(Equal([]string{"steps[0].blocked_state"}))
+		Expect(paths(parseErrors(`steps: [{command: a, skip: "` + strings.Repeat("é", 71) + `"}]`))).To(Equal([]string{"steps[0].skip"}))
+		Expect(paths(validate(`steps: [{command: a, concurrency: 1, concurrency_group: "`+strings.Repeat("é", 200)+`"}]`, pipeline.Build{}))).To(BeEmpty())
+		Expect(paths(validate(`steps: [{command: a, matrix: {setup: []}}]`, pipeline.Build{}))).To(Equal([]string{"steps[0].matrix.setup"}))
 	})
 })
 
 var _ = Describe("the fixtures from Buildkite's documentation", labels, func() {
+	BeforeEach(func() { testsupport.ForbidNetwork() })
+
 	It("each parse into their golden model", func() {
 		fixtures, err := filepath.Glob("testdata/*.yaml")
 		Expect(err).NotTo(HaveOccurred())

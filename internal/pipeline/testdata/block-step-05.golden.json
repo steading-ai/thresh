@@ -6,18 +6,11 @@
       "input": {
         "fields": [
           {
-            "key": "release-stream",
-            "options": [
-              {
-                "label": "Beta",
-                "value": "beta"
-              },
-              {
-                "label": "Stable",
-                "value": "stable"
-              }
-            ],
-            "select": "Stream"
+            "default": "Release #",
+            "hint": "What's the code name for this release? :name_badge:",
+            "key": "release-name",
+            "required": false,
+            "text": "Code Name"
           }
         ]
       }

@@ -1,0 +1,21 @@
+{
+  "steps": [
+    {
+      "kind": "trigger",
+      "label": "Sub-pipeline",
+      "trigger": {
+        "pipeline": "app-sub-pipeline",
+        "build": {
+          "branch": "${BUILDKITE_BRANCH}",
+          "commit": "${BUILDKITE_COMMIT}",
+          "env": {
+            "BUILDKITE_PULL_REQUEST": "${BUILDKITE_PULL_REQUEST}",
+            "BUILDKITE_PULL_REQUEST_BASE_BRANCH": "${BUILDKITE_PULL_REQUEST_BASE_BRANCH}",
+            "BUILDKITE_PULL_REQUEST_REPO": "${BUILDKITE_PULL_REQUEST_REPO}"
+          },
+          "message": "${BUILDKITE_MESSAGE}"
+        }
+      }
+    }
+  ]
+}

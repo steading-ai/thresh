@@ -2,8 +2,16 @@
   "steps": [
     {
       "kind": "block",
-      "label": ":rocket: Release!",
-      "input": {}
+      "label": "Release",
+      "input": {
+        "prompt": "Fill out the details for release",
+        "fields": [
+          {
+            "key": "release-name",
+            "text": "Release Name"
+          }
+        ]
+      }
     }
   ]
 }

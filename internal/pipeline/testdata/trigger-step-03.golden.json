@@ -1,10 +1,16 @@
 {
   "steps": [
     {
-      "kind": "command",
-      "if": "build.source == 'trigger_job' && build.env('BUILDKITE_TRIGGERED_FROM_BUILD_PIPELINE_SLUG') == 'the-triggering-pipeline'",
-      "command": {
-        "command": "./scripts/tests.sh"
+      "kind": "trigger",
+      "label": ":package: Generate data",
+      "parallelism": 3,
+      "trigger": {
+        "pipeline": "data-generator",
+        "build": {
+          "meta_data": {
+            "release-version": "1.1"
+          }
+        }
       }
     }
   ]

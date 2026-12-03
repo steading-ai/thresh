@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "env": {
+        "SERVER": "server-a"
+      },
+      "command": {
+        "command": "deploy.sh $$SERVER"
+      }
+    }
+  ]
+}

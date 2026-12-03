@@ -2,39 +2,22 @@
   "steps": [
     {
       "kind": "block",
-      "label": "Deploy To",
+      "label": "Request Release",
       "input": {
         "fields": [
           {
-            "default": [
-              "na",
-              "eur",
-              "asia",
-              "aunz"
-            ],
-            "hint": "Which regions should we deploy this to? :earth_asia:",
-            "key": "deploy-regions",
-            "multiple": true,
+            "key": "release-stream",
             "options": [
               {
-                "label": "North America",
-                "value": "na"
+                "label": "Beta",
+                "value": "beta"
               },
               {
-                "label": "Europe",
-                "value": "eur"
-              },
-              {
-                "label": "Asia",
-                "value": "asia"
-              },
-              {
-                "label": "Oceania",
-                "value": "aunz"
+                "label": "Stable",
+                "value": "stable"
               }
             ],
-            "required": true,
-            "select": "Regions"
+            "select": "Stream"
           }
         ]
       }

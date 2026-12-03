@@ -1,0 +1,61 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": "Tests",
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "codes": [
+                5
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          },
+          {
+            "exit_status": {
+              "any": true
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 4
+          }
+        ]
+      },
+      "command": {
+        "command": "tests.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "label": "Deploy",
+      "branches": [
+        "main"
+      ],
+      "retry": {
+        "manual": {
+          "allowed": false,
+          "reason": "Deploys shouldn't be retried"
+        }
+      },
+      "command": {
+        "command": "deploy.sh"
+      }
+    }
+  ]
+}

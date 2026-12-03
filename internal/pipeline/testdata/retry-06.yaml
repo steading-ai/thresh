@@ -1,0 +1,20 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/retry.md line 247.
+retry_policy: &retry_policy
+  automatic:
+    - exit_status: -1
+      limit: 2
+    - exit_status: 255
+      limit: 2
+
+steps:
+  - label: "Test 1"
+    command: "test1.sh"
+    retry: *retry_policy
+
+  - label: "Test 2"
+    command: "test2.sh"
+    retry: *retry_policy
+
+  - label: "Test 3"
+    command: "test3.sh"
+    retry: *retry_policy

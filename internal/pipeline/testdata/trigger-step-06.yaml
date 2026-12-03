@@ -1,0 +1,7 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/trigger_step.md line 268.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+- trigger: "release-binaries"
+  label: ":package: Release"
+  build:
+    env:
+      RELEASE_STREAM: "${RELEASE_STREAM:-stable}"

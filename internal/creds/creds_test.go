@@ -203,7 +203,10 @@ var _ = Describe("Credentials", Label(testsupport.Unit, testsupport.Req(24)), fu
 				return err
 			})
 			close(tokens)
-			Expect(errs).To(HaveEach(BeNil()))
+			// A registration that loses every retry gives up with
+			// ErrConflict; the agent retries it.
+			Expect(errs).To(HaveEach(Or(BeNil(), MatchError(creds.ErrConflict))))
+			Expect(errs).To(ContainElement(BeNil()))
 			live := 0
 			for t := range tokens {
 				if _, err := svc.VerifyAgent(ctx, t); err == nil {

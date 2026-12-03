@@ -65,6 +65,10 @@ const (
 	JobAcquire JobEvent = "acquire"
 	JobStart   JobEvent = "start"
 	JobFinish  JobEvent = "finish"
+	// The edge refused a canceling job's job.start, after which the agent
+	// abandons the job without finishing it
+	// (docs/specs/007-job-execution-lifecycle.md "Failure consequence").
+	JobStartRefused JobEvent = "start_refused"
 	// The job timeout deadline fired.
 	JobTimeout JobEvent = "timeout"
 	// The termination grace deadline fired.
@@ -109,7 +113,7 @@ var Job = newMachine("job",
 	[]JobEvent{
 		JobWait, JobDependenciesMet, JobDependencyFailed, JobBlock, JobUnblock, JobInvalid,
 		JobLimit, JobSlotUnavailable, JobSlotAcquired, JobCancel, JobExpire, JobReserve,
-		JobRequeue, JobGiveUp, JobAcquire, JobStart, JobFinish, JobTimeout, JobTerminationGrace,
+		JobRequeue, JobGiveUp, JobAcquire, JobStart, JobStartRefused, JobFinish, JobTimeout, JobTerminationGrace,
 		JobAcceptedNotStarted, JobHeartbeatLoss, JobPing, JobEnvExited, JobEnvTerminated, JobEnvLost,
 	},
 	JobPending, nil,
@@ -141,6 +145,7 @@ var Job = newMachine("job",
 		}},
 		{From: []JobState{JobRunning}, On: JobFinish, To: JobFinished, Effects: jobEndedRetry},
 		{From: []JobState{JobCanceling}, On: JobFinish, To: JobCanceled, Effects: jobEnded},
+		{From: []JobState{JobCanceling}, On: JobStartRefused, To: JobCanceled, Effects: jobEnded},
 		{From: []JobState{JobTimingOut}, On: JobFinish, To: JobTimedOut, Effects: jobEndedRetry},
 		{From: []JobState{JobRunning}, On: JobTimeout, To: JobTimingOut, Effects: jobStopping},
 		{From: []JobState{JobCanceling}, On: JobTerminationGrace, To: JobCanceled, Effects: jobEnded},

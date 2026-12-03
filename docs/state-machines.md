@@ -119,7 +119,7 @@ stateDiagram-v2
     provisioning --> acquired: acquire
     acquired --> running: start
     running --> finished: finish
-    canceling --> canceled: finish, termination_grace, ping
+    canceling --> canceled: finish, start_refused, termination_grace, ping
     timing_out --> timed_out: finish, termination_grace, ping
     running --> timing_out: timeout
     acquired --> lost: accepted_not_started, heartbeat_loss, ping, exited, terminated, lost
@@ -169,6 +169,7 @@ Created in `pending`, with effects: none.
 | `acquired` | `start` | `running` | `DisarmTimer(accepted_not_started)`, `ArmTimer(job_timeout)` |
 | `running` | `finish` | `finished` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)`, `ArmRetryEvaluation` |
 | `canceling` | `finish` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
+| `canceling` | `start_refused` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `timing_out` | `finish` | `timed_out` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)`, `ArmRetryEvaluation` |
 | `running` | `timeout` | `timing_out` | `ArmTimer(termination_grace)` |
 | `canceling` | `termination_grace` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |

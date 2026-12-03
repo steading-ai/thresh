@@ -24,6 +24,7 @@
           "key": "another-thing"
         }
       ],
+      "explicit_dependencies": true,
       "command": {
         "command": "tests.sh"
       }

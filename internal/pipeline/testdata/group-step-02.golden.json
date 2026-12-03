@@ -9,6 +9,7 @@
           "key": "tests"
         }
       ],
+      "explicit_dependencies": true,
       "group": {
         "steps": [
           {

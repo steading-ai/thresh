@@ -10,7 +10,7 @@ Thresh keeps three lifecycles apart (R2, `docs/architecture.md` decision 1): a b
 - Every terminal job state has the effects `TerminateEnv` and `RevokeJobToken` (R1, R24). `TerminateEnv` is the environment's `job_ended` event, which drains it.
 - An environment that ends while its job is still `provisioning` doesn't change the job directly. The reactor counts such environments for the job and sends `requeue`, or `give_up` at the third, as ADR 0002 describes. A ping from an agent whose job is still `provisioning` is handled the same way.
 - `ArmTimer` effects carry only the deadline's kind. The caller computes when it falls from the step and queue configuration. A job's expiry is armed only the first time it becomes runnable.
-- Pipeline semantics, such as dependency readiness, concurrency groups and retry rules, live in `internal/pipeline` and send the events these machines consume.
+- Pipeline semantics, such as dependency readiness, concurrency groups and retry rules, live in `internal/pipeline` and send the events these machines consume. `docs/dependencies.md` gives the readiness and build state rules.
 - Only `canceling`, `canceled`, `timing_out` and `timed_out` reach the agent, through `job.state`. Thresh's `runnable`, `provisioning` and `acquired` stand where Buildkite has `scheduled`, `assigned` and `accepted`.
 
 ## The tables

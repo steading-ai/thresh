@@ -17,6 +17,7 @@
           "key": "conditional"
         }
       ],
+      "explicit_dependencies": true,
       "command": {
         "command": "echo 'This always runs'"
       }

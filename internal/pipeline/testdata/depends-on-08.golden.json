@@ -16,6 +16,7 @@
           "key": "built"
         }
       ],
+      "explicit_dependencies": true,
       "input": {}
     },
     {
@@ -28,6 +29,7 @@
           "key": "blocked-deploy"
         }
       ],
+      "explicit_dependencies": true,
       "command": {
         "command": "release.sh"
       }

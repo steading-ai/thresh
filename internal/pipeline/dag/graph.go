@@ -1,0 +1,273 @@
+package dag
+
+import (
+	"fmt"
+	"slices"
+)
+
+// ID names a node within its graph.
+type ID int
+
+// None is the ID of no node.
+const None ID = -1
+
+// Kind is a node's step type.
+type Kind string
+
+// The node kinds, one per step type.
+const (
+	Command Kind = "command"
+	Wait    Kind = "wait"
+	Block   Kind = "block"
+	Input   Kind = "input"
+	Trigger Kind = "trigger"
+	Group   Kind = "group"
+)
+
+// HasJobs reports whether a step of this kind has jobs. A wait step's and a
+// group's outcomes are derived from the nodes they depend on.
+func (k Kind) HasJobs() bool { return k != Wait && k != Group }
+
+// Node is one step.
+type Node struct {
+	ID   ID     `json:"id"`
+	Kind Kind   `json:"kind"`
+	Key  string `json:"key,omitempty"`
+	// Path is the step's place in the pipeline, such as steps[2].steps[0].
+	Path string `json:"path"`
+	// Group is the group the step is in, or None.
+	Group ID `json:"group"`
+	// Deps are the nodes the step waits for.
+	Deps []Edge `json:"deps,omitempty"`
+	// Members are a group's steps.
+	Members []ID `json:"members,omitempty"`
+	// ContinueOnFailure is a wait step's continue_on_failure. It is false
+	// for a wait step a block step follows, which Buildkite ignores
+	// (step_types/_block_wait.md).
+	ContinueOnFailure    bool   `json:"continue_on_failure,omitempty"`
+	CancelOnBuildFailing bool   `json:"cancel_on_build_failing,omitempty"`
+	BlockedState         string `json:"blocked_state,omitempty"`
+	// Fields are a block or input step's form fields.
+	Fields []Field `json:"fields,omitempty"`
+}
+
+// Edge is a dependency on another node.
+type Edge struct {
+	To ID `json:"to"`
+	// AllowFailure lets the dependency fail or not run without stopping
+	// the step: the dependency's allow_failure, or the step's
+	// allow_dependency_failure.
+	AllowFailure bool `json:"allow_failure,omitempty"`
+	// Implicit marks an edge to the nearest preceding wait or block step,
+	// rather than one depends_on names.
+	Implicit bool `json:"implicit,omitempty"`
+}
+
+// Graph is a build's steps and their dependencies, with each node's ID its
+// index in Nodes.
+type Graph struct {
+	Nodes []Node `json:"nodes"`
+}
+
+// Step is one step as New takes it.
+type Step struct {
+	Kind Kind
+	Key  string
+	Path string
+	// DependsOn is the step's depends_on, and ExplicitDependencies whether
+	// it set one, even to nothing.
+	DependsOn              []Dependency
+	ExplicitDependencies   bool
+	AllowDependencyFailure bool
+	ContinueOnFailure      bool
+	CancelOnBuildFailing   bool
+	BlockedState           string
+	Fields                 []Field
+	// Steps are a group's steps.
+	Steps []Step
+}
+
+// Dependency is one entry of depends_on.
+type Dependency struct {
+	Key          string
+	AllowFailure bool
+}
+
+// New builds the graph of steps. omitted holds the keys of steps the build
+// doesn't have because their if or branches excluded them: a dependency on
+// one is ignored (depends_on.md, "How skipped steps affect dependencies").
+// A dependency on any other key that no step has is an error, as is a
+// cycle.
+func New(steps []Step, omitted map[string]bool) (*Graph, error) {
+	b := builder{g: &Graph{}, keys: map[string]ID{}}
+	b.number(steps, None)
+	if b.err != nil {
+		return nil, b.err
+	}
+	b.chain(steps, b.top(steps), nil, omitted)
+	if b.err != nil {
+		return nil, b.err
+	}
+	if _, err := b.g.sort(); err != nil {
+		return nil, err
+	}
+	return b.g, nil
+}
+
+type builder struct {
+	g    *Graph
+	keys map[string]ID
+	err  error
+}
+
+func (b *builder) fail(format string, args ...any) {
+	if b.err == nil {
+		b.err = fmt.Errorf(format, args...)
+	}
+}
+
+// number gives every step a node, a group's steps after the group.
+func (b *builder) number(steps []Step, group ID) {
+	for _, st := range steps {
+		id := ID(len(b.g.Nodes))
+		b.g.Nodes = append(b.g.Nodes, Node{
+			ID: id, Kind: st.Kind, Key: st.Key, Path: st.Path, Group: group,
+			ContinueOnFailure:    st.ContinueOnFailure,
+			CancelOnBuildFailing: st.CancelOnBuildFailing,
+			BlockedState:         st.BlockedState,
+			Fields:               st.Fields,
+		})
+		if st.Key != "" {
+			if _, dup := b.keys[st.Key]; dup {
+				b.fail("%s: key %q is already a step's", st.Path, st.Key)
+			}
+			b.keys[st.Key] = id
+		}
+		if group != None {
+			b.g.Nodes[group].Members = append(b.g.Nodes[group].Members, id)
+		}
+		if st.Kind == Group {
+			b.number(st.Steps, id)
+		}
+	}
+}
+
+// top returns the IDs New gave steps, which number visited in order.
+func (b *builder) top(steps []Step) []ID {
+	ids := make([]ID, 0, len(steps))
+	next := ID(0)
+	for _, st := range steps {
+		ids = append(ids, next)
+		next += 1 + ID(count(st.Steps))
+	}
+	return ids
+}
+
+func count(steps []Step) int {
+	n := len(steps)
+	for _, st := range steps {
+		n += count(st.Steps)
+	}
+	return n
+}
+
+// chain gives the steps of one list, the pipeline's or a group's, their
+// edges. Each step depends on the nearest preceding wait or block step
+// unless it sets depends_on; a wait or block step depends on every step
+// since the previous one, and on that one; an input step depends on
+// nothing it doesn't name (depends_on.md, step_types/input_step.md). Every
+// step of a group also has its group's edges.
+func (b *builder) chain(steps []Step, ids []ID, inherited []Edge, omitted map[string]bool) {
+	barrier := None
+	var since []ID
+	for i, st := range steps {
+		id := ids[i]
+		n := &b.g.Nodes[id]
+		var deps []Edge
+		switch {
+		case st.ExplicitDependencies:
+			for _, d := range st.DependsOn {
+				to, ok := b.keys[d.Key]
+				if !ok {
+					if !omitted[d.Key] {
+						b.fail("%s: depends_on names %q, which no step has as its key", st.Path, d.Key)
+					}
+					continue
+				}
+				deps = append(deps, Edge{To: to, AllowFailure: d.AllowFailure || st.AllowDependencyFailure})
+			}
+		case st.Kind == Wait || st.Kind == Block:
+			for _, to := range since {
+				deps = append(deps, Edge{To: to, AllowFailure: st.AllowDependencyFailure, Implicit: true})
+			}
+			if barrier != None {
+				deps = append(deps, Edge{To: barrier, AllowFailure: st.AllowDependencyFailure, Implicit: true})
+			}
+		case st.Kind == Input:
+		default:
+			if barrier != None {
+				deps = append(deps, Edge{To: barrier, AllowFailure: st.AllowDependencyFailure, Implicit: true})
+			}
+		}
+		if st.Kind == Block && len(since) == 0 && barrier != None && b.g.Nodes[barrier].Kind == Wait {
+			b.g.Nodes[barrier].ContinueOnFailure = false
+		}
+		deps = append(deps, inherited...)
+		n.Deps = deps
+		switch st.Kind {
+		case Wait, Block:
+			barrier, since = id, nil
+		case Input:
+		default:
+			since = append(since, id)
+		}
+		if st.Kind == Group {
+			b.chain(st.Steps, b.g.Nodes[id].Members, n.Deps, omitted)
+		}
+	}
+}
+
+// sort orders the nodes so that each comes after its dependencies and a
+// group after its steps, or reports a cycle.
+func (g *Graph) sort() ([]ID, error) {
+	before := make([][]ID, len(g.Nodes))
+	waiting := make([]int, len(g.Nodes))
+	for _, n := range g.Nodes {
+		for _, e := range n.Deps {
+			before[e.To] = append(before[e.To], n.ID)
+			waiting[n.ID]++
+		}
+		for _, m := range n.Members {
+			before[m] = append(before[m], n.ID)
+			waiting[n.ID]++
+		}
+	}
+	var ready []ID
+	for _, n := range g.Nodes {
+		if waiting[n.ID] == 0 {
+			ready = append(ready, n.ID)
+		}
+	}
+	order := make([]ID, 0, len(g.Nodes))
+	for len(ready) > 0 {
+		id := ready[0]
+		ready = ready[1:]
+		order = append(order, id)
+		for _, next := range before[id] {
+			if waiting[next]--; waiting[next] == 0 {
+				ready = append(ready, next)
+			}
+		}
+	}
+	if len(order) < len(g.Nodes) {
+		var stuck []string
+		for _, n := range g.Nodes {
+			if waiting[n.ID] > 0 {
+				stuck = append(stuck, n.Path)
+			}
+		}
+		slices.Sort(stuck)
+		return nil, fmt.Errorf("the steps at %v depend on each other in a cycle", stuck)
+	}
+	return order, nil
+}

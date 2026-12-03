@@ -24,6 +24,7 @@
           "key": "step-a"
         }
       ],
+      "explicit_dependencies": true,
       "command": {
         "command": "echo \"Running\""
       }

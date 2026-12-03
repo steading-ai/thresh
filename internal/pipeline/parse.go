@@ -330,6 +330,7 @@ func common(errs *Errors, path string, st *Step, m map[string]any) {
 		}
 	}
 	if v, ok := take(m, "depends_on"); ok {
+		st.ExplicitDependencies = true
 		st.DependsOn = dependsOn(errs, field(path, "depends_on"), v)
 	}
 	st.AllowDependencyFailure = takeBool(errs, path, m, "allow_dependency_failure")

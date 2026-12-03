@@ -15,6 +15,7 @@
           "key": "tests"
         }
       ],
+      "explicit_dependencies": true,
       "allow_dependency_failure": true,
       "command": {
         "command": "build.sh"

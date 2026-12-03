@@ -1,6 +1,7 @@
 package pipeline_test
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -377,5 +378,54 @@ var _ = Describe("the fixtures from Buildkite's documentation", labels, func() {
 			Expect(err).NotTo(HaveOccurred(), fixture)
 			Expect(string(got)).To(Equal(string(want)), fixture)
 		}
+	})
+})
+
+var _ = Describe("Graph", labels, func() {
+	It("builds the dependency graph of every fixture that validates on its own", func() {
+		fixtures, err := filepath.Glob("testdata/*.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		built := 0
+		for _, fixture := range fixtures {
+			src, err := os.ReadFile(fixture)
+			Expect(err).NotTo(HaveOccurred())
+			p, err := pipeline.Parse(bytes.NewReader(src))
+			Expect(err).NotTo(HaveOccurred(), fixture)
+			if pipeline.Validate(p, pipeline.Build{}) != nil {
+				// An excerpt whose depends_on names a step the page doesn't
+				// show.
+				continue
+			}
+			_, err = pipeline.Graph(p, func(*pipeline.Step) bool { return true })
+			Expect(err).NotTo(HaveOccurred(), fixture)
+			built++
+		}
+		Expect(built).To(BeNumerically(">", len(fixtures)/2))
+	})
+
+	It("refuses block fields Buildkite documents no meaning for, each with its path", func() {
+		errs := validate(`
+steps:
+  - block: b
+    fields:
+      - {text: t, key: "bad key"}
+      - {select: s, key: s}
+      - {text: t, select: s, key: both}
+      - {key: neither}
+      - {text: t, key: f, format: "("}
+      - select: s
+        key: d
+        default: [x]
+        options: [{label: X, value: x}, {value: y}]
+`, pipeline.Build{})
+		Expect(paths(errs)).To(Equal([]string{
+			"steps[0].fields[0].key",
+			"steps[0].fields[1].options",
+			"steps[0].fields[2]",
+			"steps[0].fields[3]",
+			"steps[0].fields[4].format",
+			"steps[0].fields[5].options[1]",
+			"steps[0].fields[5].default",
+		}))
 	})
 })

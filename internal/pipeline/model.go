@@ -35,9 +35,13 @@ const (
 type Step struct {
 	Kind Kind `json:"kind"`
 
-	Key                    string            `json:"key,omitempty"`
-	Label                  string            `json:"label,omitempty"`
-	DependsOn              []Dependency      `json:"depends_on,omitempty"`
+	Key       string       `json:"key,omitempty"`
+	Label     string       `json:"label,omitempty"`
+	DependsOn []Dependency `json:"depends_on,omitempty"`
+	// ExplicitDependencies is whether the step sets depends_on, even to
+	// nothing, which replaces its implicit dependency on the nearest
+	// preceding wait or block step (depends_on.md).
+	ExplicitDependencies   bool              `json:"explicit_dependencies,omitempty"`
 	AllowDependencyFailure bool              `json:"allow_dependency_failure,omitempty"`
 	If                     string            `json:"if,omitempty"`
 	Branches               []string          `json:"branches,omitempty"`

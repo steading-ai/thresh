@@ -15,6 +15,7 @@
           "key": "step-a"
         }
       ],
+      "explicit_dependencies": true,
       "command": {
         "command": "echo \"step-b does not run\" && exit 0"
       }
@@ -28,6 +29,7 @@
           "allow_failure": true
         }
       ],
+      "explicit_dependencies": true,
       "command": {
         "command": "echo \"step-c runs even when step-b does not\""
       }

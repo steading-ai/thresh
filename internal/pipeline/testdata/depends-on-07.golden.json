@@ -12,6 +12,7 @@
     },
     {
       "kind": "command",
+      "explicit_dependencies": true,
       "command": {
         "command": "lint.sh"
       }

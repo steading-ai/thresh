@@ -129,6 +129,9 @@ func (v *validator) step(path string, st *Step) {
 			v.keys[st.Key] = path
 		}
 	}
+	if st.Input != nil {
+		fields(v.errs, field(path, "fields"), st.Input.Fields)
+	}
 	if st.Priority < math.MinInt32 || st.Priority > math.MaxInt32 {
 		v.errs.add(field(path, "priority"), "is %d, outside the signed 32-bit range", st.Priority)
 	}

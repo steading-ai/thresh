@@ -28,7 +28,7 @@ A `Timers` port uses EventBridge Scheduler one-time schedules for deadlines more
 
 ### 6. Ingress
 
-One Regional custom domain (TLS 1.2) routes, through API mappings, to two APIs:
+One Regional custom domain (TLS 1.2) carries two APIs, the HTTP API at the domain root and the REST API under `/stream`:
 
 - an API Gateway HTTP API for the agent edge `/v3/*` (`docs/specs/001-transport-and-conventions.md`) and the unary Connect routes;
 - an API Gateway REST API in STREAM response-transfer mode for the streaming Connect routes.

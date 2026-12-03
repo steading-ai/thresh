@@ -50,7 +50,7 @@ func run() int {
 		}
 		e, err := devstack.Up(ctx, root, project, *offline)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "devstack: %s is left running for inspection; remove it with THRESH_PROJECT=%s mise run dev:down\n", project, project)
+			fmt.Fprintf(os.Stderr, "devstack: containers of %s may be left running for inspection; remove them with THRESH_PROJECT=%s mise run dev:down\n", project, project)
 			return fail(err)
 		}
 		// A stack started by name is reached by that name; only a

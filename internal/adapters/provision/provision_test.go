@@ -2,9 +2,10 @@ package provision_test
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"strconv"
-	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -81,47 +82,52 @@ var _ = Describe("provisioning the local stack", Ordered, Label(testsupport.Inte
 		}
 	})
 
+	// The drift specs work on throwaway copies of the definitions, so they
+	// never touch a stack's own table or queues, which a developer's
+	// long-lived stack may hold data in.
 	It("restores a TTL and a queue attribute that drifted", func(ctx SpecContext) {
 		t := defs.Thresh
-		_, err := c.DynamoDB.UpdateTimeToLive(ctx, &dynamodb.UpdateTimeToLiveInput{
+		t.Name = "spec-" + randomID()
+		DeferCleanup(func(ctx context.Context) {
+			_, err := c.DynamoDB.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &t.Name})
+			Expect(err).NotTo(HaveOccurred())
+		})
+		changed, err := provision.Table(ctx, c.DynamoDB, t)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		_, err = c.DynamoDB.UpdateTimeToLive(ctx, &dynamodb.UpdateTimeToLiveInput{
 			TableName:               &t.Name,
 			TimeToLiveSpecification: &ddbtypes.TimeToLiveSpecification{AttributeName: aws.String(t.TTLAttribute), Enabled: aws.Bool(false)},
 		})
 		Expect(err).NotTo(HaveOccurred())
-		u, err := c.SQS.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: aws.String(defs.Scheduling.Name)})
+		Expect(provision.Table(ctx, c.DynamoDB, t)).To(BeTrue(), "the TTL was restored")
+		Expect(provision.Table(ctx, c.DynamoDB, t)).To(BeFalse(), "nothing left to change")
+
+		q := defs.Scheduling
+		q.Name = "spec-" + randomID() + ".fifo"
+		changed, err = provision.Queue(ctx, c.SQS, q)
 		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(BeTrue())
+		u, err := c.SQS.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: &q.Name})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx context.Context) {
+			_, err := c.SQS.DeleteQueue(ctx, &sqs.DeleteQueueInput{QueueUrl: u.QueueUrl})
+			Expect(err).NotTo(HaveOccurred())
+		})
 		_, err = c.SQS.SetQueueAttributes(ctx, &sqs.SetQueueAttributesInput{
 			QueueUrl: u.QueueUrl, Attributes: map[string]string{string(sqstypes.QueueAttributeNameVisibilityTimeout): "30"},
 		})
 		Expect(err).NotTo(HaveOccurred())
-
-		changed, err := provision.Run(ctx, c)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(changed).To(ConsistOf(
-			provision.Changed{Kind: "table", Name: t.Name},
-			provision.Changed{Kind: "queue", Name: defs.Scheduling.Name},
-		))
-		Expect(queueAttributes(ctx, c.SQS, defs.Scheduling.Name)).To(HaveKeyWithValue(
-			string(sqstypes.QueueAttributeNameVisibilityTimeout), strconv.Itoa(defs.Scheduling.VisibilityTimeout)))
-		again, err := provision.Run(ctx, c)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(again).To(BeEmpty())
+		Expect(provision.Queue(ctx, c.SQS, q)).To(BeTrue(), "the visibility timeout was restored")
+		Expect(queueAttributes(ctx, c.SQS, q.Name)).To(HaveKeyWithValue(
+			string(sqstypes.QueueAttributeNameVisibilityTimeout), strconv.Itoa(q.VisibilityTimeout)))
+		Expect(provision.Queue(ctx, c.SQS, q)).To(BeFalse(), "nothing left to change")
 	})
 
-	It("makes each bucket", func(ctx SpecContext) {
-		for _, b := range defs.Buckets {
-			_, err := c.S3.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(b.Name)})
-			Expect(err).NotTo(HaveOccurred(), b.Name)
-		}
-	})
-
-	// Last, because it replaces the table with a bare one and back.
 	It("refuses a table that lacks its stream or indexes, which only recreation fixes", func(ctx SpecContext) {
 		t := defs.Thresh
-		_, err := c.DynamoDB.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &t.Name})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(dynamodb.NewTableNotExistsWaiter(c.DynamoDB).Wait(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name}, time.Minute)).To(Succeed())
-		_, err = c.DynamoDB.CreateTable(ctx, &dynamodb.CreateTableInput{
+		t.Name = "spec-" + randomID()
+		_, err := c.DynamoDB.CreateTable(ctx, &dynamodb.CreateTableInput{
 			TableName: &t.Name, BillingMode: ddbtypes.BillingModePayPerRequest,
 			AttributeDefinitions: []ddbtypes.AttributeDefinition{
 				{AttributeName: aws.String(t.PartitionKey), AttributeType: ddbtypes.ScalarAttributeTypeS},
@@ -133,16 +139,19 @@ var _ = Describe("provisioning the local stack", Ordered, Label(testsupport.Inte
 			},
 		})
 		Expect(err).NotTo(HaveOccurred())
-
-		_, err = provision.Run(ctx, c)
+		DeferCleanup(func(ctx context.Context) {
+			_, err := c.DynamoDB.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &t.Name})
+			Expect(err).NotTo(HaveOccurred())
+		})
+		_, err = provision.Table(ctx, c.DynamoDB, t)
 		Expect(err).To(MatchError(And(ContainSubstring("stream"), ContainSubstring("no index runnable"))))
+	})
 
-		_, err = c.DynamoDB.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &t.Name})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(dynamodb.NewTableNotExistsWaiter(c.DynamoDB).Wait(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name}, time.Minute)).To(Succeed())
-		changed, err := provision.Run(ctx, c)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(changed).To(ContainElement(provision.Changed{Kind: "table", Name: t.Name}))
+	It("makes each bucket", func(ctx SpecContext) {
+		for _, b := range defs.Buckets {
+			_, err := c.S3.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(b.Name)})
+			Expect(err).NotTo(HaveOccurred(), b.Name)
+		}
 	})
 })
 
@@ -155,4 +164,10 @@ func queueAttributes(ctx context.Context, q *sqs.Client, name string) map[string
 	})
 	Expect(err).NotTo(HaveOccurred(), name)
 	return out.Attributes
+}
+
+func randomID() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }

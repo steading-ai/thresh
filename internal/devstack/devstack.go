@@ -287,8 +287,8 @@ func dir(root, project string) string { return filepath.Join(root, ".thresh", pr
 
 func currentFile(root string) string { return filepath.Join(root, ".thresh", "current") }
 
-// compose runs the docker-compose that mise.toml pins, not whichever
-// Compose plugin the Docker installation carries.
+// compose runs the first docker-compose on the PATH, which under mise is
+// the version mise.toml pins, not the Compose plugin Docker carries.
 func compose(ctx context.Context, root, project string, offline bool, args ...string) (string, error) {
 	full := []string{"--project-name", project, "--file", filepath.Join(root, "compose.yaml")}
 	if offline {

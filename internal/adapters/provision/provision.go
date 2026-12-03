@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -90,7 +91,10 @@ func table(ctx context.Context, db *dynamodb.Client, t defs.Table) (changed bool
 	}
 
 	// A table another run is still creating becomes active here.
-	waiter := dynamodb.NewTableExistsWaiter(db)
+	waiter := dynamodb.NewTableExistsWaiter(db, func(o *dynamodb.TableExistsWaiterOptions) {
+		// The SDK's 20-second default would dominate a local run.
+		o.MinDelay = time.Second
+	})
 	out, err := waiter.WaitForOutput(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name}, tableWait)
 	if err != nil {
 		return changed, err

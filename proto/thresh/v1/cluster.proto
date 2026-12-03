@@ -7,10 +7,10 @@ import "google/protobuf/timestamp.proto";
 
 // Cluster groups queues, and the pipelines and secrets that use them.
 message Cluster {
-  // cluster_id identifies the cluster.
-  string cluster_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // name is the cluster's display name.
-  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // cluster_id identifies the cluster; the server sets it on create.
+  string cluster_id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // name is the cluster's display name. Required to create.
+  string name = 2;
   // description says what the cluster is for.
   string description = 3;
   // created_at is when the cluster was created.

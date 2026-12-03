@@ -315,8 +315,8 @@ func (x *GetBuildGraphRequest) GetBuildId() string {
 }
 
 // GetBuildGraphResponse holds a build's graph: one job per step, at most
-// 4,000, the most steps' jobs a build may have. ListJobs pages through
-// every attempt.
+// 4,000, the most jobs a build may have. ListJobs pages through every
+// attempt.
 type GetBuildGraphResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// jobs is the latest attempt of each step of the build.

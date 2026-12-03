@@ -12,16 +12,16 @@ message Pipeline {
     (google.api.field_behavior) = REQUIRED,
     (google.api.field_behavior) = IMMUTABLE
   ];
-  // name is the pipeline's display name.
-  string name = 2 [(google.api.field_behavior) = REQUIRED];
-  // cluster_id identifies the cluster whose queues the pipeline's jobs run in.
-  string cluster_id = 3 [(google.api.field_behavior) = REQUIRED];
-  // repository is the URL the pipeline's jobs clone.
-  string repository = 4 [(google.api.field_behavior) = REQUIRED];
+  // name is the pipeline's display name. Required to create.
+  string name = 2;
+  // cluster_id identifies the cluster whose queues the pipeline's jobs run in. Required to create.
+  string cluster_id = 3;
+  // repository is the URL the pipeline's jobs clone. Required to create.
+  string repository = 4;
   // default_branch is the branch a build runs for when it names none.
   string default_branch = 5;
-  // steps is the pipeline's initial steps, in Buildkite's YAML.
-  string steps = 6 [(google.api.field_behavior) = REQUIRED];
+  // steps is the pipeline's initial steps, in Buildkite's YAML. Required to create.
+  string steps = 6;
   // created_at is when the pipeline was created.
   google.protobuf.Timestamp created_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

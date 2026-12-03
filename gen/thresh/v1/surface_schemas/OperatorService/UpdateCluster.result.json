@@ -19,11 +19,11 @@
       "description": "Cluster groups queues, and the pipelines and secrets that use them.",
       "properties": {
         "cluster_id": {
-          "description": "cluster_id identifies the cluster.",
+          "description": "cluster_id identifies the cluster; the server sets it on create.",
           "type": "string"
         },
         "name": {
-          "description": "name is the cluster's display name.",
+          "description": "name is the cluster's display name. Required to create.",
           "type": "string"
         },
         "description": {

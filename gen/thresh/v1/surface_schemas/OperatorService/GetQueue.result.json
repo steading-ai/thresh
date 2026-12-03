@@ -37,15 +37,15 @@
       "description": "Queue is where a cluster's jobs wait for an execution environment, and the template each of its environments is made from.",
       "properties": {
         "queue_id": {
-          "description": "queue_id identifies the queue.",
+          "description": "queue_id identifies the queue; the server sets it on create.",
           "type": "string"
         },
         "cluster_id": {
-          "description": "cluster_id identifies the cluster the queue belongs to.",
+          "description": "cluster_id identifies the cluster the queue belongs to. Required to create.",
           "type": "string"
         },
         "key": {
-          "description": "key names the queue within its cluster, as a step's agents: queue=\u003ckey\u003e targets it.",
+          "description": "key names the queue within its cluster, as a step's agents: queue=\u003ckey\u003e targets it. Required to create.",
           "type": "string"
         },
         "description": {
@@ -53,7 +53,7 @@
           "type": "string"
         },
         "template": {
-          "description": "template describes each environment the queue provisions.",
+          "description": "template describes each environment the queue provisions. Required to create.",
           "$ref": "#/$defs/thresh.v1.EnvironmentTemplate"
         },
         "created_at": {

@@ -26,9 +26,9 @@ const (
 // Cluster groups queues, and the pipelines and secrets that use them.
 type Cluster struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// cluster_id identifies the cluster.
+	// cluster_id identifies the cluster; the server sets it on create.
 	ClusterId string `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
-	// name is the cluster's display name.
+	// name is the cluster's display name. Required to create.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// description says what the cluster is for.
 	Description string `protobuf:"bytes,3,opt,name=description,proto3" json:"description,omitempty"`
@@ -100,11 +100,11 @@ var File_thresh_v1_cluster_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_cluster_proto_rawDesc = "" +
 	"\n" +
-	"\x17thresh/v1/cluster.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xab\x01\n" +
+	"\x17thresh/v1/cluster.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xa5\x01\n" +
 	"\aCluster\x12#\n" +
 	"\n" +
-	"cluster_id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\tclusterId\x12\x18\n" +
-	"\x04name\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12 \n" +
+	"cluster_id\x18\x01 \x01(\tB\x04\xe2A\x01\bR\tclusterId\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x03 \x01(\tR\vdescription\x12?\n" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAtB\x98\x01\n" +

@@ -26,15 +26,15 @@
           "type": "string"
         },
         "name": {
-          "description": "name is the pipeline's display name.",
+          "description": "name is the pipeline's display name. Required to create.",
           "type": "string"
         },
         "cluster_id": {
-          "description": "cluster_id identifies the cluster whose queues the pipeline's jobs run in.",
+          "description": "cluster_id identifies the cluster whose queues the pipeline's jobs run in. Required to create.",
           "type": "string"
         },
         "repository": {
-          "description": "repository is the URL the pipeline's jobs clone.",
+          "description": "repository is the URL the pipeline's jobs clone. Required to create.",
           "type": "string"
         },
         "default_branch": {
@@ -42,16 +42,12 @@
           "type": "string"
         },
         "steps": {
-          "description": "steps is the pipeline's initial steps, in Buildkite's YAML.",
+          "description": "steps is the pipeline's initial steps, in Buildkite's YAML. Required to create.",
           "type": "string"
         }
       },
       "required": [
-        "slug",
-        "name",
-        "cluster_id",
-        "repository",
-        "steps"
+        "slug"
       ],
       "additionalProperties": false
     }

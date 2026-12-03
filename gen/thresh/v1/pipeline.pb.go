@@ -28,15 +28,15 @@ type Pipeline struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// slug identifies the pipeline, such as "web-app".
 	Slug string `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	// name is the pipeline's display name.
+	// name is the pipeline's display name. Required to create.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
-	// cluster_id identifies the cluster whose queues the pipeline's jobs run in.
+	// cluster_id identifies the cluster whose queues the pipeline's jobs run in. Required to create.
 	ClusterId string `protobuf:"bytes,3,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
-	// repository is the URL the pipeline's jobs clone.
+	// repository is the URL the pipeline's jobs clone. Required to create.
 	Repository string `protobuf:"bytes,4,opt,name=repository,proto3" json:"repository,omitempty"`
 	// default_branch is the branch a build runs for when it names none.
 	DefaultBranch string `protobuf:"bytes,5,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
-	// steps is the pipeline's initial steps, in Buildkite's YAML.
+	// steps is the pipeline's initial steps, in Buildkite's YAML. Required to create.
 	Steps string `protobuf:"bytes,6,opt,name=steps,proto3" json:"steps,omitempty"`
 	// created_at is when the pipeline was created.
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -127,17 +127,17 @@ var File_thresh_v1_pipeline_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8e\x02\n" +
+	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf6\x01\n" +
 	"\bPipeline\x12\x19\n" +
-	"\x04slug\x18\x01 \x01(\tB\x05\xe2A\x02\x02\x05R\x04slug\x12\x18\n" +
-	"\x04name\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12#\n" +
+	"\x04slug\x18\x01 \x01(\tB\x05\xe2A\x02\x02\x05R\x04slug\x12\x12\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
 	"\n" +
-	"cluster_id\x18\x03 \x01(\tB\x04\xe2A\x01\x02R\tclusterId\x12$\n" +
+	"cluster_id\x18\x03 \x01(\tR\tclusterId\x12\x1e\n" +
 	"\n" +
-	"repository\x18\x04 \x01(\tB\x04\xe2A\x01\x02R\n" +
+	"repository\x18\x04 \x01(\tR\n" +
 	"repository\x12%\n" +
-	"\x0edefault_branch\x18\x05 \x01(\tR\rdefaultBranch\x12\x1a\n" +
-	"\x05steps\x18\x06 \x01(\tB\x04\xe2A\x01\x02R\x05steps\x12?\n" +
+	"\x0edefault_branch\x18\x05 \x01(\tR\rdefaultBranch\x12\x14\n" +
+	"\x05steps\x18\x06 \x01(\tR\x05steps\x12?\n" +
 	"\n" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAtB\x99\x01\n" +
 	"\rcom.thresh.v1B\rPipelineProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +

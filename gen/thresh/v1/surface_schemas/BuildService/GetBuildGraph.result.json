@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "thresh.v1.GetBuildGraphResponse (tool result)",
   "type": "object",
-  "description": "GetBuildGraphResponse holds a build's graph: one job per step, at most 4,000, the most steps' jobs a build may have. ListJobs pages through every attempt.",
+  "description": "GetBuildGraphResponse holds a build's graph: one job per step, at most 4,000, the most jobs a build may have. ListJobs pages through every attempt.",
   "properties": {
     "jobs": {
       "description": "jobs is the latest attempt of each step of the build.",

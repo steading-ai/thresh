@@ -104,8 +104,8 @@ message GetBuildGraphRequest {
 }
 
 // GetBuildGraphResponse holds a build's graph: one job per step, at most
-// 4,000, the most steps' jobs a build may have. ListJobs pages through
-// every attempt.
+// 4,000, the most jobs a build may have. ListJobs pages through every
+// attempt.
 message GetBuildGraphResponse {
   // jobs is the latest attempt of each step of the build.
   repeated Job jobs = 1;

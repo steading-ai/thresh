@@ -27,15 +27,15 @@ const (
 // and the template each of its environments is made from.
 type Queue struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// queue_id identifies the queue.
+	// queue_id identifies the queue; the server sets it on create.
 	QueueId string `protobuf:"bytes,1,opt,name=queue_id,json=queueId,proto3" json:"queue_id,omitempty"`
-	// cluster_id identifies the cluster the queue belongs to.
+	// cluster_id identifies the cluster the queue belongs to. Required to create.
 	ClusterId string `protobuf:"bytes,2,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
-	// key names the queue within its cluster, as a step's agents: queue=<key> targets it.
+	// key names the queue within its cluster, as a step's agents: queue=<key> targets it. Required to create.
 	Key string `protobuf:"bytes,3,opt,name=key,proto3" json:"key,omitempty"`
 	// description says what the queue is for.
 	Description string `protobuf:"bytes,4,opt,name=description,proto3" json:"description,omitempty"`
-	// template describes each environment the queue provisions.
+	// template describes each environment the queue provisions. Required to create.
 	Template *EnvironmentTemplate `protobuf:"bytes,5,opt,name=template,proto3" json:"template,omitempty"`
 	// created_at is when the queue was created.
 	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
@@ -193,14 +193,14 @@ var File_thresh_v1_queue_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_queue_proto_rawDesc = "" +
 	"\n" +
-	"\x15thresh/v1/queue.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8c\x02\n" +
+	"\x15thresh/v1/queue.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x84\x02\n" +
 	"\x05Queue\x12\x1f\n" +
-	"\bqueue_id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\aqueueId\x12$\n" +
+	"\bqueue_id\x18\x01 \x01(\tB\x04\xe2A\x01\bR\aqueueId\x12#\n" +
 	"\n" +
-	"cluster_id\x18\x02 \x01(\tB\x05\xe2A\x02\x02\x05R\tclusterId\x12\x17\n" +
-	"\x03key\x18\x03 \x01(\tB\x05\xe2A\x02\x02\x05R\x03key\x12 \n" +
-	"\vdescription\x18\x04 \x01(\tR\vdescription\x12@\n" +
-	"\btemplate\x18\x05 \x01(\v2\x1e.thresh.v1.EnvironmentTemplateB\x04\xe2A\x01\x02R\btemplate\x12?\n" +
+	"cluster_id\x18\x02 \x01(\tB\x04\xe2A\x01\x05R\tclusterId\x12\x16\n" +
+	"\x03key\x18\x03 \x01(\tB\x04\xe2A\x01\x05R\x03key\x12 \n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12:\n" +
+	"\btemplate\x18\x05 \x01(\v2\x1e.thresh.v1.EnvironmentTemplateR\btemplate\x12?\n" +
 	"\n" +
 	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt\"\x85\x01\n" +
 	"\x13EnvironmentTemplate\x12\x18\n" +

@@ -8,22 +8,16 @@ import "google/protobuf/timestamp.proto";
 // Queue is where a cluster's jobs wait for an execution environment,
 // and the template each of its environments is made from.
 message Queue {
-  // queue_id identifies the queue.
-  string queue_id = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // cluster_id identifies the cluster the queue belongs to.
-  string cluster_id = 2 [
-    (google.api.field_behavior) = REQUIRED,
-    (google.api.field_behavior) = IMMUTABLE
-  ];
-  // key names the queue within its cluster, as a step's agents: queue=<key> targets it.
-  string key = 3 [
-    (google.api.field_behavior) = REQUIRED,
-    (google.api.field_behavior) = IMMUTABLE
-  ];
+  // queue_id identifies the queue; the server sets it on create.
+  string queue_id = 1 [(google.api.field_behavior) = IDENTIFIER];
+  // cluster_id identifies the cluster the queue belongs to. Required to create.
+  string cluster_id = 2 [(google.api.field_behavior) = IMMUTABLE];
+  // key names the queue within its cluster, as a step's agents: queue=<key> targets it. Required to create.
+  string key = 3 [(google.api.field_behavior) = IMMUTABLE];
   // description says what the queue is for.
   string description = 4;
-  // template describes each environment the queue provisions.
-  EnvironmentTemplate template = 5 [(google.api.field_behavior) = REQUIRED];
+  // template describes each environment the queue provisions. Required to create.
+  EnvironmentTemplate template = 5;
   // created_at is when the queue was created.
   google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

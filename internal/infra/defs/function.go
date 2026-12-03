@@ -1,0 +1,25 @@
+package defs
+
+// Function describes one Lambda function.
+type Function struct {
+	// Name is the function's name and the cmd/ directory of its entry
+	// point.
+	Name string
+	// LocalReplicas is how many containers run it in the Compose stack.
+	// The Runtime Interface Emulator serves one invocation at a time
+	// (docs/adr/0007-local-emulation.md), so this caps the invocations
+	// in flight; a shim never sends more.
+	LocalReplicas int
+}
+
+// Functions lists every function. The counts follow the concurrency each
+// gets on AWS: the reactor's stream mapping runs ParallelizationFactor 10
+// per shard, the scheduler one invocation per active FIFO message group,
+// and the request-serving functions one per request in flight.
+var Functions = []Function{
+	{Name: "edge", LocalReplicas: 8},
+	{Name: "api", LocalReplicas: 2},
+	{Name: "reactor", LocalReplicas: 10},
+	{Name: "scheduler", LocalReplicas: 4},
+	{Name: "timers", LocalReplicas: 2},
+}

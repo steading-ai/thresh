@@ -1,0 +1,23 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "key": "tests",
+      "command": {
+        "command": "tests.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "key": "build",
+      "depends_on": [
+        {
+          "key": "tests"
+        }
+      ],
+      "command": {
+        "command": "build.sh"
+      }
+    }
+  ]
+}

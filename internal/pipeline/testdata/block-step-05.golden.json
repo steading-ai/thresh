@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {
+      "kind": "block",
+      "label": "Request Release",
+      "input": {
+        "fields": [
+          {
+            "key": "release-stream",
+            "options": [
+              {
+                "label": "Beta",
+                "value": "beta"
+              },
+              {
+                "label": "Stable",
+                "value": "stable"
+              }
+            ],
+            "select": "Stream"
+          }
+        ]
+      }
+    }
+  ]
+}

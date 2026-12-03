@@ -1,0 +1,6 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/command_step.md line 530.
+steps:
+  - command: "deploy.sh"
+    concurrency: 1
+    concurrency_group: "my-app/deploy"
+    concurrency_method: ordered

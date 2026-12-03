@@ -1,0 +1,40 @@
+{
+  "steps": [
+    {
+      "kind": "group",
+      "key": "deploy",
+      "label": ":rocket: Deploy",
+      "depends_on": [
+        {
+          "key": "tests"
+        }
+      ],
+      "group": {
+        "steps": [
+          {
+            "kind": "command",
+            "label": "Deploy auth",
+            "concurrency": {
+              "limit": 1,
+              "group": "deploy/auth"
+            },
+            "command": {
+              "command": "make deploy-auth"
+            }
+          },
+          {
+            "kind": "command",
+            "label": "Deploy payments",
+            "concurrency": {
+              "limit": 1,
+              "group": "deploy/payments"
+            },
+            "command": {
+              "command": "make deploy-payments"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

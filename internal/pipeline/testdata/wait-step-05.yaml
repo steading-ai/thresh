@@ -1,0 +1,10 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/wait_step.md line 127.
+steps:
+  - command: "exit -1"
+  - wait: ~
+    continue_on_failure: true
+  - command: "echo SECOND command"
+  - command: "echo THIRD command"
+  - wait: ~
+    continue_on_failure: true
+  - command: "echo FOURTH command"

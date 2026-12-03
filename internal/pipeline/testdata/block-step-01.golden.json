@@ -1,0 +1,9 @@
+{
+  "steps": [
+    {
+      "kind": "block",
+      "label": ":rocket: Are we ready?",
+      "input": {}
+    }
+  ]
+}

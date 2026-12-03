@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "concurrency": {
+        "limit": 1,
+        "group": "my-app/deploy",
+        "method": "ordered"
+      },
+      "command": {
+        "command": "deploy.sh"
+      }
+    }
+  ]
+}

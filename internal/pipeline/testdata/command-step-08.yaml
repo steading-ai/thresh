@@ -1,0 +1,5 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/command_step.md line 436.
+steps:
+  - command: "make build"
+    checkout:
+      ssh_secret: "DEPLOY_KEY"

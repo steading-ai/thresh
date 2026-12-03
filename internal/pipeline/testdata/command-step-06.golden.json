@@ -1,0 +1,20 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "test.sh"
+      },
+      "raw": {
+        "checkout": {
+          "depth": 50
+        }
+      }
+    }
+  ],
+  "raw": {
+    "checkout": {
+      "submodules": false
+    }
+  }
+}

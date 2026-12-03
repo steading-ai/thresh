@@ -1,0 +1,9 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/trigger_step.md line 208.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+steps:
+  - trigger: "data-generator"
+    label: ":package: Generate data"
+    parallelism: 3
+    build:
+      meta_data:
+        release-version: "1.1"

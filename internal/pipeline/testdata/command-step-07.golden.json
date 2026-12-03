@@ -1,0 +1,26 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "test.sh"
+      },
+      "raw": {
+        "checkout": {
+          "depth": 50,
+          "flags": {
+            "clone": "--filter=blob:none",
+            "fetch": "--prune"
+          },
+          "sparse": {
+            "paths": [
+              ".buildkite/",
+              "src/"
+            ]
+          },
+          "submodules": false
+        }
+      }
+    }
+  ]
+}

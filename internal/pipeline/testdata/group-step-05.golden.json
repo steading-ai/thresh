@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {
+      "kind": "group",
+      "label": "Setup",
+      "group": {
+        "steps": [
+          {
+            "kind": "command",
+            "command": {
+              "command": "buildkite-agent pipeline upload\necho \"start\""
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

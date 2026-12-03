@@ -1,0 +1,74 @@
+{
+  "steps": [
+    {
+      "kind": "group",
+      "label": "Group01",
+      "depends_on": [
+        {
+          "key": "tests"
+        }
+      ],
+      "group": {
+        "steps": [
+          {
+            "kind": "command",
+            "command": {
+              "command": "a.sh"
+            }
+          },
+          {
+            "kind": "wait",
+            "wait": {}
+          },
+          {
+            "kind": "command",
+            "command": {
+              "command": "b.sh"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "group",
+      "key": "toast",
+      "label": "Group02",
+      "depends_on": [
+        {
+          "key": "tests"
+        }
+      ],
+      "group": {
+        "steps": [
+          {
+            "kind": "command",
+            "command": {
+              "command": "c.sh"
+            }
+          },
+          {
+            "kind": "wait",
+            "wait": {}
+          },
+          {
+            "kind": "command",
+            "command": {
+              "command": "d.sh"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "kind": "command",
+      "depends_on": [
+        {
+          "key": "toast"
+        }
+      ],
+      "command": {
+        "command": "yay.sh"
+      }
+    }
+  ]
+}

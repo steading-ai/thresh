@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "key": "step-a",
+      "soft_fail": {
+        "exit_statuses": [
+          {
+            "codes": [
+              42
+            ]
+          }
+        ]
+      },
+      "command": {
+        "command": "echo \"soft fail\" && exit 42"
+      }
+    },
+    {
+      "kind": "command",
+      "key": "step-b",
+      "depends_on": [
+        {
+          "key": "step-a"
+        }
+      ],
+      "command": {
+        "command": "echo \"Running\""
+      }
+    }
+  ]
+}

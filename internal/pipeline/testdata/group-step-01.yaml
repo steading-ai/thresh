@@ -1,0 +1,14 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/group_step.md line 16.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+steps:
+  - group: ":lock_with_ink_pen: Security Audits"
+    key: "audits"
+    steps:
+      - label: ":brakeman: Brakeman"
+        command: ".buildkite/steps/brakeman"
+      - label: ":bundleaudit: Bundle Audit"
+        command: ".buildkite/steps/bundleaudit"
+      - label: ":yarn: Yarn Audit"
+        command: ".buildkite/steps/yarn"
+      - label: ":yarn: Outdated Check"
+        command: ".buildkite/steps/outdated"

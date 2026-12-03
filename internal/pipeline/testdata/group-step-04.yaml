@@ -1,0 +1,19 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/group_step.md line 200.
+steps:
+  - group: "Group01"
+    depends_on: "tests"
+    steps:
+      - command: "a.sh"
+      - wait
+      - command: "b.sh"
+
+  - group: "Group02"
+    depends_on: "tests"
+    id: "toast"
+    steps:
+      - command: "c.sh"
+      - wait
+      - command: "d.sh"
+
+  - command: "yay.sh"
+    depends_on: "toast"

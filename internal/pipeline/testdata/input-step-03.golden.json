@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "kind": "input",
+      "label": "Release information",
+      "input": {
+        "fields": [
+          {
+            "key": "release-name",
+            "text": "Code Name"
+          }
+        ]
+      }
+    }
+  ]
+}

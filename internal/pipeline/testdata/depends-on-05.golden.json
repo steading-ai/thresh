@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "key": "test-suite",
+      "command": {
+        "command": "test-suite.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "key": "another-thing",
+      "command": {
+        "command": "another-thing.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "depends_on": [
+        {
+          "key": "test-suite"
+        },
+        {
+          "key": "another-thing"
+        }
+      ],
+      "command": {
+        "command": "tests.sh"
+      }
+    }
+  ]
+}

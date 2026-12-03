@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "kind": "trigger",
+      "trigger": {
+        "pipeline": "deploy-pipeline"
+      }
+    }
+  ]
+}

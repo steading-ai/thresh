@@ -1,0 +1,41 @@
+{
+  "steps": [
+    {
+      "kind": "group",
+      "key": "audits",
+      "label": ":lock_with_ink_pen: Security Audits",
+      "group": {
+        "steps": [
+          {
+            "kind": "command",
+            "label": ":brakeman: Brakeman",
+            "command": {
+              "command": ".buildkite/steps/brakeman"
+            }
+          },
+          {
+            "kind": "command",
+            "label": ":bundleaudit: Bundle Audit",
+            "command": {
+              "command": ".buildkite/steps/bundleaudit"
+            }
+          },
+          {
+            "kind": "command",
+            "label": ":yarn: Yarn Audit",
+            "command": {
+              "command": ".buildkite/steps/yarn"
+            }
+          },
+          {
+            "kind": "command",
+            "label": ":yarn: Outdated Check",
+            "command": {
+              "command": ".buildkite/steps/outdated"
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

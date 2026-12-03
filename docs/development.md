@@ -95,6 +95,7 @@ Workshop's `go tool devtool release-local` tags a release and publishes it into 
 - only `internal/store` and `internal/adapters` import the AWS SDK;
 - only `_test.go` files import `testing`;
 - nothing imports testify; assertions are Gomega.
+- only `internal/pipeline` imports `github.com/buildkite/go-pipeline`; everything else uses its model.
 
 A new package that needs DynamoDB goes behind `internal/store`; one that needs another AWS service goes in `internal/adapters`. Domain code takes them as interfaces. If a rule refuses an import, move the code rather than widening the rule. `mise run lint:probe` proves the AWS rule still fires.
 

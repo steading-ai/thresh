@@ -1,0 +1,15 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/group_step.md line 167.
+# 1.sh and 3.sh will start at the same time.
+# 2.sh will start when 1.sh finishes, and 4.sh will start
+# when 3.sh finishes.
+steps:
+  - group: "first"
+    steps:
+      - command: "1.sh"
+      - wait
+      - command: "2.sh"
+  - group: "second"
+    steps:
+      - command: "3.sh"
+      - wait
+      - command: "4.sh"

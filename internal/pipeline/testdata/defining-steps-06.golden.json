@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "agents": {
+        "os": "macOS"
+      },
+      "command": {
+        "command": "script.sh"
+      }
+    }
+  ]
+}

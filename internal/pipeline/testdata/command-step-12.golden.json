@@ -1,0 +1,153 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": ":hammer: Tests",
+      "branches": [
+        "main"
+      ],
+      "agents": {
+        "npm": "true",
+        "queue": "tests"
+      },
+      "env": {
+        "NODE_ENV": "test"
+      },
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "codes": [
+                -1
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          },
+          {
+            "exit_status": {
+              "codes": [
+                143
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          },
+          {
+            "exit_status": {
+              "codes": [
+                255
+              ]
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 2
+          }
+        ]
+      },
+      "timeout_in_minutes": 3,
+      "parallelism": 5,
+      "artifact_paths": [
+        "logs/**/*",
+        "coverage/**/*"
+      ],
+      "command": {
+        "command": "npm install\nnpm run tests"
+      }
+    },
+    {
+      "kind": "command",
+      "label": "Visual diff",
+      "retry": {
+        "automatic": [
+          {
+            "exit_status": {
+              "any": true
+            },
+            "signal": {
+              "any": true
+            },
+            "signal_reason": {
+              "any": true
+            },
+            "limit": 3
+          }
+        ]
+      },
+      "cancel_on_build_failing": true,
+      "command": {
+        "command": "npm install\nnpm run visual-diff"
+      }
+    },
+    {
+      "kind": "command",
+      "label": "Skipped job",
+      "cancel_on_build_failing": true,
+      "skip": {
+        "reason": "Currently broken and needs to be fixed"
+      },
+      "command": {
+        "command": "broken.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "label": ":shipit: Deploy",
+      "branches": [
+        "main"
+      ],
+      "concurrency": {
+        "limit": 1,
+        "group": "my-app/deploy",
+        "method": "eager"
+      },
+      "retry": {
+        "manual": {
+          "allowed": false,
+          "reason": "Sorry, you can't retry a deployment"
+        }
+      },
+      "command": {
+        "command": "deploy.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "label": "Smoke test",
+      "soft_fail": {
+        "exit_statuses": [
+          {
+            "codes": [
+              1
+            ]
+          }
+        ]
+      },
+      "command": {
+        "command": "smoke-test.sh"
+      }
+    }
+  ]
+}

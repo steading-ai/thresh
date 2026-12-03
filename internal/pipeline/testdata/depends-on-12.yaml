@@ -1,0 +1,12 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/depends_on.md line 243.
+steps:
+  - key: "step-a"
+    command: echo "soft fail" && exit 42
+    soft_fail:
+      - exit_status: 42
+
+  - key: "step-b"
+    command: echo "Running"
+    depends_on:
+      - "step-a"
+    allow_dependency_failure: false

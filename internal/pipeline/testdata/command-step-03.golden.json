@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "tests.sh\necho 'running tests'"
+      }
+    }
+  ]
+}

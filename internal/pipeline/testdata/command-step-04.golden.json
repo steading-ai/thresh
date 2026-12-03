@@ -1,0 +1,10 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "npm install && npm test\nextras/moretests.sh\n./build.sh"
+      }
+    }
+  ]
+}

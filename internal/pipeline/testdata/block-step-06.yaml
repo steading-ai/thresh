@@ -1,0 +1,24 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/block_step.md line 305.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+steps:
+  - block: "Deploy To"
+    fields:
+      - select: "Regions"
+        key: "deploy-regions"
+        hint: "Which regions should we deploy this to? :earth_asia:"
+        required: true
+        multiple: true
+        default:
+          - "na"
+          - "eur"
+          - "asia"
+          - "aunz"
+        options:
+          - label: "North America"
+            value: "na"
+          - label: "Europe"
+            value: "eur"
+          - label: "Asia"
+            value: "asia"
+          - label: "Oceania"
+            value: "aunz"

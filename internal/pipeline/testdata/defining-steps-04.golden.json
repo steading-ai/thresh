@@ -1,0 +1,97 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": ":hammer: Tests",
+      "plugins": [
+        {
+          "github.com/buildkite-plugins/docker-compose-buildkite-plugin#v5.13.0": {
+            "run": "app"
+          }
+        }
+      ],
+      "command": {
+        "command": "scripts/tests.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "label": ":package: Package",
+      "artifact_paths": [
+        "pkg/*"
+      ],
+      "plugins": [
+        {
+          "github.com/buildkite-plugins/docker-compose-buildkite-plugin#v5.13.0": {
+            "run": "app"
+          }
+        }
+      ],
+      "command": {
+        "command": "scripts/build-binaries.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "label": ":debian: Publish",
+      "branches": [
+        "main"
+      ],
+      "agents": {
+        "queue": "deploy"
+      },
+      "artifact_paths": [
+        "deb/**/*"
+      ],
+      "command": {
+        "command": "scripts/build-debian-packages.sh"
+      }
+    },
+    {
+      "kind": "block",
+      "label": ":shipit: Release",
+      "branches": [
+        "main"
+      ],
+      "input": {}
+    },
+    {
+      "kind": "command",
+      "label": ":github: Release",
+      "branches": [
+        "main"
+      ],
+      "artifact_paths": [
+        "releases/**/*"
+      ],
+      "command": {
+        "command": "scripts/build-github-release.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "label": ":whale: Update images",
+      "branches": [
+        "main"
+      ],
+      "agents": {
+        "queue": "deploy"
+      },
+      "command": {
+        "command": "scripts/release-docker.sh"
+      }
+    }
+  ]
+}

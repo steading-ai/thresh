@@ -1,0 +1,6 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/group_step.md line 278.
+steps:
+  - group: ~
+    label: "Setup"
+    steps:
+      - command: echo "proceed"

@@ -1,0 +1,11 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/defining_steps.md line 61.
+agents:
+  queue: "something"
+
+steps:
+  - command: "do-something.sh"
+  - command: "do-something-else.sh"
+  - label: "Another"
+    command: "do-another-thing.sh"
+    agents:
+      queue: "another"

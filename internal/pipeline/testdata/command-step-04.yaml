@@ -1,0 +1,6 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/command_step.md line 61.
+steps:
+  - commands:
+    - "npm install && npm test"
+    - "extras/moretests.sh"
+    - "./build.sh"

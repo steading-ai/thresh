@@ -1,0 +1,47 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": "💥 Matrix build with adjustments",
+      "matrix": {
+        "setup": {
+          "arch": [
+            "amd64",
+            "arm64"
+          ],
+          "os": [
+            "windows",
+            "linux"
+          ],
+          "test": [
+            "A",
+            "B"
+          ]
+        },
+        "adjustments": [
+          {
+            "with": {
+              "arch": "arm64",
+              "os": "windows",
+              "test": "B"
+            },
+            "raw": {
+              "soft_fail": true
+            }
+          },
+          {
+            "with": {
+              "arch": "arm64",
+              "os": "linux",
+              "test": "B"
+            },
+            "skip": true
+          }
+        ]
+      },
+      "command": {
+        "command": "echo {{matrix.os}} {{matrix.arch}} {{matrix.test}}"
+      }
+    }
+  ]
+}

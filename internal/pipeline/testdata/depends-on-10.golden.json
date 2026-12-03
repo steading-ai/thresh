@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "depends_on": [
+        {
+          "key": "test-suite",
+          "allow_failure": true
+        },
+        {
+          "key": "another-thing"
+        }
+      ],
+      "command": {
+        "command": "tests.sh"
+      }
+    }
+  ]
+}

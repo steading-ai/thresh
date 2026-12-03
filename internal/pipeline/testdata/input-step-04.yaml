@@ -1,0 +1,10 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/input_step.md line 206.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+steps:
+  - input: "Request Release"
+    fields:
+      - text: "Code Name"
+        key: "release-name"
+        hint: "What's the code name for this release? :name_badge:"
+        required: false
+        default: "Release #"

@@ -1,0 +1,20 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "tests.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "lint.sh"
+      }
+    }
+  ]
+}

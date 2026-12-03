@@ -1,0 +1,13 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/command_step.md line 418.
+steps:
+  - command: "test.sh"
+    checkout:
+      submodules: false
+      depth: 50
+      flags:
+        clone: "--filter=blob:none"
+        fetch: "--prune"
+      sparse:
+        paths:
+          - .buildkite/
+          - src/

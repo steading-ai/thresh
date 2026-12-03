@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "kind": "input",
+      "label": "Who is running this script?",
+      "input": {
+        "fields": [
+          {
+            "key": "name",
+            "text": "Your name"
+          }
+        ]
+      }
+    }
+  ]
+}

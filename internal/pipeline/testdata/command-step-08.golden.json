@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "make build"
+      },
+      "raw": {
+        "checkout": {
+          "ssh_secret": "DEPLOY_KEY"
+        }
+      }
+    }
+  ]
+}

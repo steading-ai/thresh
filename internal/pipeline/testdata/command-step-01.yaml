@@ -1,0 +1,3 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/command_step.md line 10.
+steps:
+  - command: "tests.sh"

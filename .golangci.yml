@@ -81,6 +81,15 @@ linters:
               desc: only internal/exec/local may use the container runtime client (docs/adr/0002-execution-model.md)
             - pkg: github.com/docker/docker
               desc: only internal/exec/local may use the container runtime client (docs/adr/0002-execution-model.md)
+        # Buildkite's pipeline library is wrapped by internal/pipeline, so
+        # no other package depends on its types.
+        go-pipeline-only-in-pipeline:
+          files:
+            - $all
+            - "!**/internal/pipeline/**"
+          deny:
+            - pkg: github.com/buildkite/go-pipeline
+              desc: only internal/pipeline may import go-pipeline; use its model instead
         # The testing package belongs to test files.
         testing-only-in-tests:
           files:

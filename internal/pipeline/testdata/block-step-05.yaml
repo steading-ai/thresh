@@ -1,0 +1,11 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/block_step.md line 254.
+steps:
+  - block: "Request Release"
+    fields:
+      - select: "Stream"
+        key: "release-stream"
+        options:
+          - label: "Beta"
+            value: "beta"
+          - label: "Stable"
+            value: "stable"

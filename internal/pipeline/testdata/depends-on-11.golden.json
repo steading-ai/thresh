@@ -1,0 +1,25 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "key": "conditional",
+      "label": "Conditional Step",
+      "if": "build.branch == \"main\"",
+      "command": {
+        "command": "echo 'This only runs on main'"
+      }
+    },
+    {
+      "kind": "command",
+      "label": "Dependent Step",
+      "depends_on": [
+        {
+          "key": "conditional"
+        }
+      ],
+      "command": {
+        "command": "echo 'This always runs'"
+      }
+    }
+  ]
+}

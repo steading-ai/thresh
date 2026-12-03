@@ -1,0 +1,42 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/defining_steps.md line 269.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+steps:
+  - label: ":hammer: Tests"
+    command: scripts/tests.sh
+    plugins:
+      - docker-compose#v5.13.0:
+          run: app
+
+  - wait
+
+  - label: ":package: Package"
+    command: scripts/build-binaries.sh
+    artifact_paths: "pkg/*"
+    plugins:
+      - docker-compose#v5.13.0:
+          run: app
+
+  - wait
+
+  - label: ":debian: Publish"
+    command: scripts/build-debian-packages.sh
+    artifact_paths: "deb/**/*"
+    branches: "main"
+    agents:
+      queue: "deploy"
+
+  - block: ":shipit: Release"
+    branches: "main"
+
+  - label: ":github: Release"
+    command: scripts/build-github-release.sh
+    artifact_paths: "releases/**/*"
+    branches: "main"
+
+  - wait
+
+  - label: ":whale: Update images"
+    command: scripts/release-docker.sh
+    branches: "main"
+    agents:
+      queue: "deploy"

@@ -1,0 +1,8 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/group_step.md line 265.
+steps:
+  - group: ~
+    label: "Setup"
+    steps:
+      - commands:
+        - "buildkite-agent pipeline upload"
+        - echo "start"

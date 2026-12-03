@@ -1,0 +1,9 @@
+{
+  "steps": [
+    {
+      "kind": "input",
+      "label": ":rocket: Release!",
+      "input": {}
+    }
+  ]
+}

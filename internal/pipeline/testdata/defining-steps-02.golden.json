@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": ":pipeline: Pipeline upload",
+      "command": {
+        "command": "buildkite-agent pipeline upload"
+      }
+    }
+  ]
+}

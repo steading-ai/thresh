@@ -1,0 +1,7 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/depends_on.md line 16.
+steps:
+  - command: "one.sh"
+  - command: "two.sh"
+  - wait: ~
+  - command: "three.sh"
+  - command: "four.sh"

@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "exit -1"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "echo SECOND command"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {
+        "continue_on_failure": true
+      }
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "echo THIRD command"
+      }
+    }
+  ]
+}

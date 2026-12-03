@@ -1,0 +1,13 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/depends_on.md line 143.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+steps:
+  - command: "build.sh"
+    key: "built"
+  - block: ":rocket: Release!"
+    key: "blocked-deploy"
+    depends_on:
+      - "built"
+  - command: "release.sh"
+    depends_on:
+      - "built"
+      - "blocked-deploy"

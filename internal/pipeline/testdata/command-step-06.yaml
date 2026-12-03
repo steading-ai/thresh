@@ -1,0 +1,7 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/command_step.md line 332.
+checkout:
+  submodules: false  # pipeline-level default
+steps:
+  - command: "test.sh"
+    checkout:
+      depth: 50  # overrides pipeline default for this step

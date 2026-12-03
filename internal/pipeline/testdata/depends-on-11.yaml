@@ -1,0 +1,10 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/depends_on.md line 224.
+steps:
+  - label: "Conditional Step"
+    key: "conditional"
+    command: "echo 'This only runs on main'"
+    if: build.branch == "main"
+
+  - label: "Dependent Step"
+    command: "echo 'This always runs'"
+    depends_on: "conditional"

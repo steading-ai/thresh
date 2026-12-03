@@ -1,0 +1,9 @@
+{
+  "steps": [
+    {
+      "kind": "wait",
+      "if": "build.branch == \"develop\" || build.branch == \"main\"",
+      "wait": {}
+    }
+  ]
+}

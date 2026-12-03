@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "one.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "two.sh"
+      }
+    },
+    {
+      "kind": "wait",
+      "wait": {}
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "three.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "four.sh"
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/depends_on.md line 176.
+steps:
+  - command: "tests.sh"
+    key: "tests"
+  - command: "build.sh"
+    key: "build"
+    depends_on: "tests"
+    allow_dependency_failure: true

@@ -1,0 +1,10 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/depends_on.md line 66.
+steps:
+  - command: "test-suite.sh"
+    key: "test-suite"
+  - command: "another-thing.sh"
+    key: "another-thing"
+  - command: "tests.sh"
+    depends_on:
+      - "test-suite"
+      - "another-thing"

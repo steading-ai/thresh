@@ -1,0 +1,11 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "label": "Example Test",
+      "command": {
+        "command": "echo \"Hello!\""
+      }
+    }
+  ]
+}

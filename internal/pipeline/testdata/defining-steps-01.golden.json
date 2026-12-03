@@ -1,0 +1,31 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "command": {
+        "command": "do-something.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "command": {
+        "command": "do-something-else.sh"
+      }
+    },
+    {
+      "kind": "command",
+      "label": "Another",
+      "agents": {
+        "queue": "another"
+      },
+      "command": {
+        "command": "do-another-thing.sh"
+      }
+    }
+  ],
+  "raw": {
+    "agents": {
+      "queue": "something"
+    }
+  }
+}

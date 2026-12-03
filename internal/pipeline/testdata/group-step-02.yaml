@@ -1,0 +1,17 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/group_step.md line 129.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+steps:
+  - group: ":rocket: Deploy"
+    key: "deploy"
+    depends_on: "tests"
+    steps:
+      - label: "Deploy auth"
+        command: "make deploy-auth"
+        concurrency:
+          limit: 1
+          group: "deploy/auth"
+      - label: "Deploy payments"
+        command: "make deploy-payments"
+        concurrency:
+          limit: 1
+          group: "deploy/payments"

@@ -1,0 +1,6 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/block_step.md line 373.
+steps:
+  - block: "Request Release"
+    fields:
+      - text: "Code Name"
+        key: "release-name"

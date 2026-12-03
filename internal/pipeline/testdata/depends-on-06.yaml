@@ -1,0 +1,6 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/depends_on.md line 101.
+steps:
+  - command: "tests.sh"
+  - wait: ~
+  - command: "lint.sh"
+    depends_on: ~

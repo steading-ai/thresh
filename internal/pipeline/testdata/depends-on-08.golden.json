@@ -1,0 +1,36 @@
+{
+  "steps": [
+    {
+      "kind": "command",
+      "key": "built",
+      "command": {
+        "command": "build.sh"
+      }
+    },
+    {
+      "kind": "block",
+      "key": "blocked-deploy",
+      "label": ":rocket: Release!",
+      "depends_on": [
+        {
+          "key": "built"
+        }
+      ],
+      "input": {}
+    },
+    {
+      "kind": "command",
+      "depends_on": [
+        {
+          "key": "built"
+        },
+        {
+          "key": "blocked-deploy"
+        }
+      ],
+      "command": {
+        "command": "release.sh"
+      }
+    }
+  ]
+}

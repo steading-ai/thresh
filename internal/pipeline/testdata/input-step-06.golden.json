@@ -1,0 +1,43 @@
+{
+  "steps": [
+    {
+      "kind": "input",
+      "label": "Deploy To",
+      "input": {
+        "fields": [
+          {
+            "default": [
+              "na",
+              "eur",
+              "asia",
+              "aunz"
+            ],
+            "hint": "Which regions should we deploy this to? :earth_asia:",
+            "key": "deploy-regions",
+            "multiple": true,
+            "options": [
+              {
+                "label": "North America",
+                "value": "na"
+              },
+              {
+                "label": "Europe",
+                "value": "eur"
+              },
+              {
+                "label": "Asia",
+                "value": "asia"
+              },
+              {
+                "label": "Oceania",
+                "value": "aunz"
+              }
+            ],
+            "required": true,
+            "select": "Regions"
+          }
+        ]
+      }
+    }
+  ]
+}

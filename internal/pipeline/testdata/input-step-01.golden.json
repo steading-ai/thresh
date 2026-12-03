@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {
+      "kind": "input",
+      "label": "Information please",
+      "input": {
+        "fields": [
+          {
+            "key": "todays-date",
+            "text": "What is the date today?"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/defining_steps.md line 357.
+steps:
+  - command: "script.sh"
+    agents:
+      os: "macOS"

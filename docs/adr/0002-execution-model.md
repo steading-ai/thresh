@@ -58,7 +58,7 @@ Events can arrive late, twice or out of order. Each transition is a conditional 
 | `Image` | a container image digest or an AMI ID |
 | `BootstrapCredential` | a reference to the acquisition token (a secret ARN or parameter name), never the token itself, so it never appears in logs or backend APIs |
 | `Endpoint` | the edge's `/v3` URL |
-| `Deadline` | when the environment must be gone whatever happens, the job's timeout plus grace |
+| `Deadline` | when the environment must be gone whatever happens: the job's timeout plus grace, or the queue's maximum job duration (default 24 hours) for a step with no timeout |
 
 ## Environment states
 
@@ -74,7 +74,7 @@ stateDiagram-v2
     booting --> bound: agent registers with the acquisition token
     booting --> failed: failed{reason}
     booting --> draining: exited, lost, job canceled, acquire window, lifetime
-    bound --> draining: job outcome, exited, lost, ping, acquire window, lifetime
+    bound --> draining: job outcome, exited, lost, ping, heartbeat loss, acquire window, lifetime
     draining --> terminated: teardown grace fires, Terminate confirmed
     failed --> [*]
     terminated --> [*]
@@ -90,7 +90,7 @@ Three deadlines guard an environment. The **acquire window** is armed at `reques
 
 `interrupted{notice}` is recorded on the environment but changes no state: the job runs on, and the environment drains when the job reaches an outcome or the backend reports `exited` or `lost`.
 
-**An environment that ends before its job is acquired.** When an environment leaves for `draining` or `failed` while its job is still `provisioning`, the job never ran: the edge never committed an acquire for it. The job returns to `runnable` without spending a retry attempt. After 3 consecutive environments for the same job end this way, the job becomes `lost` with exit status −1 instead, so a template that can never boot can't loop forever.
+**An environment that ends before its job is acquired.** When an environment leaves for `draining` or `failed` while its job is still `provisioning`, the job never ran: the edge never committed an acquire for it. The job returns to `runnable` without spending a retry attempt. Only environments that reached `provisioning` count toward a cap: after 3 consecutive environments for the same job end this way, the job becomes `lost` with exit status −1 instead, so a template that can never boot can't loop forever. A capacity shortage (`requested → failed`) never counts: the job waits for capacity instead. Its expiry keeps the due time it got on first becoming runnable, so a return to `runnable` never extends it.
 
 ## Job states
 
@@ -163,6 +163,7 @@ Teardown is the control plane's, whatever the agent does after `finish`:
 - **The ping answer.** In acquire-job mode the agent pings only after its acquire-and-run step returns. That happens after it ran the job, or after an acquire that failed for any reason other than `422`: retries exhausted, another `4xx`, or the 330-second deadline. In the second case it never ran the job and exits 0 after its first non-`pause` action (`docs/specs/006-job-acquisition.md` "Acquire-job mode end to end"). Either way, a ping proves the agent is no longer running the job. The edge always answers an environment's agent with a `2xx` and `{"action":"disconnect"}`, never `pause`, and acts on the job's state:
   - a job still `provisioning` returns to `runnable`, as for an environment that ended before acquire;
   - a job `acquired` or `running` becomes `lost`;
+  - a job in `canceling` or `timing_out` becomes `canceled` or `timed_out`, because the agent has dropped or abandoned it (an unstarted job canceled by the `422` on `job.start` ends here);
   - a job with an outcome is left alone.
 
   The environment then drains.

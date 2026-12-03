@@ -80,13 +80,13 @@ A deadline of a Scheduler kind that is at most 15 minutes away still uses Schedu
 
 | Deadline | Armed by | Mechanism | Epoch source | Tolerance |
 |---|---|---|---|---|
-| heartbeat loss | each agent heartbeat or job ping | SQS delay | the environment's `deadline.heartbeat_loss.epoch`, bumped by each heartbeat | seconds: a lost agent holds a job until it fires |
+| heartbeat loss | each agent heartbeat or job ping | SQS delay | the environment's `deadline.heartbeat_loss.epoch`, bumped by each heartbeat and on entering `draining`, which disarms it | seconds: a lost agent holds a job until it fires |
 | acquire window | an environment requested for a job | SQS delay | the environment's `deadline.acquire_window.epoch`, bumped at `requested` and at acquire | seconds: capacity is reserved until it fires |
 | accepted-not-started | the agent accepting a job | SQS delay | the job's `deadline.accepted_not_started.epoch`, bumped at accept and at start | seconds: the job looks running while it isn't |
 | termination grace | a job entering `canceling` or `timing_out` | SQS delay | the job's `deadline.termination_grace.epoch`, bumped on entering either state and at finish | seconds: an environment keeps running and billing |
-| teardown grace | an environment entering `draining` | SQS delay | the environment's `deadline.teardown_grace.epoch`, bumped on entering `draining` | seconds: the environment keeps running and billing until `Terminate` |
+| teardown grace | an environment entering `draining` | SQS delay | the environment's `deadline.teardown_grace.epoch`, bumped on entering `draining` and at `terminated` | seconds: the environment keeps running and billing until `Terminate` |
 | job timeout | a job starting, when its step has a timeout | Scheduler | the job's `deadline.job_timeout.epoch`, bumped at start and at finish | 60 s late is acceptable on a timeout measured in minutes |
-| job expiry | a job becoming runnable, when its step sets an expiry | Scheduler | the job's `deadline.job_expiry.epoch`, bumped at runnable and at acquire | 60 s late is acceptable on an expiry measured in minutes or hours |
+| job expiry | a job becoming runnable, when its step sets an expiry | Scheduler | the job's `deadline.job_expiry.epoch`, bumped when the job first becomes runnable and at acquire; a return to runnable keeps the original due time | 60 s late is acceptable on an expiry measured in minutes or hours |
 | environment lifetime | an environment being requested | Scheduler | the environment's `deadline.env_lifetime.epoch`, bumped at `requested` and at `terminated` | 60 s late is acceptable on a lifetime of the job timeout plus grace |
 | build lifetime | a build being created | Scheduler | the build's `deadline.build_lifetime.epoch`, bumped at creation and at the terminal state | 60 s late is acceptable on a lifetime measured in hours |
 

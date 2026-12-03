@@ -109,7 +109,7 @@ sequenceDiagram
   S->>D: reserve capacity (one transaction)
   D-->>R: stream: environment reserved
   R->>P: provision
-  P->>E: Provision(env ID, acquisition token)
+  P->>E: Provision(EnvSpec: env ID, credential reference)
   E->>A: start --acquire-job --ping-mode poll-only
   A->>D: register (acquisition token)
   A->>D: job.acquire, start

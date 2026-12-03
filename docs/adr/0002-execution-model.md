@@ -18,7 +18,7 @@ The protocol facts it rests on come from `docs/specs/`:
 
 ## The execution contract
 
-The contract is `internal/exec`, and `internal/exec/contract` is its normative test: a Ginkgo suite every backend's specs run, so every backend keeps the same promises (R5).
+The contract is [`internal/exec`](../../internal/exec/backend.go), and [`internal/exec/contract`](../../internal/exec/contract/suite.go) is its normative test: a Ginkgo suite every backend's specs run, so every backend keeps the same promises (R5).
 
 ```go
 type Backend interface {
@@ -36,7 +36,7 @@ type Backend interface {
 }
 ```
 
-`Provision` returns once the backend has accepted the request, not once the environment runs. A backend that has no capacity returns `*CapacityError{Retryable: true, RetryAfter: d, Reason: ...}`; a backend that is throttled returns the same type with the throttle's delay. Neither panics, and the scheduler treats both as "try again later", not as a failed attempt.
+`Provision` returns once the backend has accepted the request, not once the environment runs. A backend that has no capacity returns `*CapacityError{Retryable: true, RetryAfter: d, Reason: ...}`; a backend that is throttled returns the same type with the throttle's delay. Neither panics, and the scheduler treats both as "try again later", not as a failed attempt. An environment the backend accepts but can't start is reported as `failed{reason}`; `Provision` returns any other error only for a spec it can never accept.
 
 `Limits` is a token bucket of `Burst` requests refilling at `Rate` per second, sized to the backend's documented rate limits (R19). The backend refuses a `Provision` beyond it with a retryable `CapacityError` whose `RetryAfter` is the time to the next token, and a repeat for an environment it already has is answered without spending one. The provisioner backs off on that error with jittered exponential backoff. The limiter's state is per backend and per region.
 

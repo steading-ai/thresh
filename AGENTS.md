@@ -1,0 +1,44 @@
+# Thresh
+
+Thresh is an independent, serverless CI control plane on AWS that the unmodified Buildkite agent talks to, with one disposable execution environment per job. Start with `docs/architecture.md` for the decisions, `docs/requirements.md` for the numbered requirements, and `docs/specs/README.md` for the agent protocol it implements. Don't edit `docs/specs/`: it is a reviewed artifact.
+
+## Landing work
+
+Each unit of work is a skift node, and its number names the branch. Follow these steps exactly:
+
+1. Branch `thresh-<node number>` from a current `main`.
+2. Commit small, coherent changes with conventional-commit messages.
+3. Run `hk check --all` and the test labels the node names until they pass.
+4. Rebase onto `main` and fast-forward `main` to the branch.
+5. Never push. Never add a remote.
+
+Acceptance criteria are commands. A node is done when each of its criteria runs and passes, not when the code looks finished.
+
+## Layout
+
+| Package | Purpose |
+|---|---|
+| `internal/domain` | domain logic |
+| `internal/store` | only DynamoDB caller |
+| `internal/edge` | `/v3` agent API |
+| `internal/api` | native Connect handlers |
+| `internal/exec` | execution contract and backends |
+| `internal/reactor` | stream event handling |
+| `internal/timers` | deadlines |
+| `internal/pipeline` | pipeline semantics |
+| `internal/scheduler` | scheduling passes and selection policy |
+| `internal/creds` | credentials |
+| `internal/infra/defs` | AWS resource definitions shared by Compose and future IaC |
+| `cmd/thresh` | binary |
+
+## Tests
+
+Specs are Ginkgo. Every spec carries one of these labels:
+
+- `unit`: no container runtime;
+- `integration`: runs against the emulators in the Compose stack;
+- `e2e`: runs the real pinned agent;
+- `load`: synthetic agents at scale;
+- `acceptance`: milestone demonstrations.
+
+Every spec also names the requirement and the protocol operation it covers, with the labels `req:R<n>` (from `docs/requirements.md`) and `op:<operation id>` (from `docs/specs/coverage-manifest.yaml`), for example `Label("unit", "req:R9", "op:job.acquire")`.

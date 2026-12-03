@@ -104,7 +104,7 @@ A scheduling pass reserves capacity for one job attempt in one `TransactWriteIte
 | 1 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `attribute_exists(#limit) AND in_use < #limit` | `in_use + 1` |
 | 2 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
 | 3 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
-| 4 | Update, if the step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(in_use) OR in_use < #limit` | `in_use + 1` and `#limit = <the step's concurrency>`, creating the item on first use |
+| 4 | Update, if the step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(in_use) OR in_use < :concurrency`, where `:concurrency` is the step's current value | `in_use + 1` and `#limit = :concurrency`, creating the item on first use |
 | 5 | Update | `JOB#<jobID>` / `JOB` | `#state = :runnable AND version = :v` | `#state = provisioning`, `env_id`, `version = :v + 1`; removes `runnable_pk`, `runnable_sk` and `runnable_at` |
 | 6 | Put | `ENV#<envID>` / `ENV` | `attribute_not_exists(pk)` | `#state = requested`, `version = 1`, the job ID; `deadline.acquire_window.epoch` and `.due`, and `deadline.env_lifetime.epoch` and `.due` (ADR 0003); `next_due` and `due_pk`; `live_pk` and `reconciled_at`; `parent_pk = JOB#<jobID>` and `parent_sk = ENV#<envID>` |
 | 7 | Update | `SPEND#<yyyy-mm>` / `LEDGER` | `attribute_exists(estimate) AND (attribute_not_exists(#limit) OR estimate < #limit)` | `estimate + <the environment's estimate>` |
@@ -119,9 +119,9 @@ That is at most 9 items, far under the 100-item limit, and each is a few hundred
 - the reconciler, before the month begins;
 - any reservation that finds it missing, after which the reservation retries.
 
-**The concurrency group.** The group's limit follows the step's current `concurrency` value: item 4 sets it on every reservation, so a pipeline edit takes effect at the next reservation.
+**The concurrency group.** Item 4 compares `in_use` with the step's current `concurrency`, not with the stored limit, and stores that value. A condition is evaluated against the item before the update, so comparing with the stored limit would leave a full group stuck at its old limit after a pipeline raised it. Steps that share a group must declare the same `concurrency`. Pipeline upload rejects a step whose value differs from one already stored for its group, rather than letting two pipelines flip the limit between them.
 
-**When a transaction is cancelled.** A failed condition cancels the whole transaction. `CancellationReasons` lists one reason per action, in request order, with `None` for actions that didn't fail ([TransactWriteItems](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html)). The position names the item:
+**When a transaction is cancelled.** A failed condition cancels the whole transaction. `CancellationReasons` lists one reason per action, in request order, with `None` for actions that didn't fail ([TransactWriteItems](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html)). The position names the item. Every action sets `ReturnValuesOnConditionCheckFailure = ALL_OLD`, so a reason also carries the item as stored. An absent item means a missing ledger or counter, which is created and the reservation retried. A present one means the limit was reached:
 - A capacity, concurrency or spending condition leaves the job `runnable` to wait (R14).
 - A job condition means another pass or a cancel got there first.
 - A `TransactionConflict` is retried with jittered backoff.

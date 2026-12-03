@@ -1,0 +1,145 @@
+// Package store is the only caller of DynamoDB. Only the domain and the
+// command wiring import it.
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
+	"github.com/steading-ai/thresh/internal/infra/defs"
+)
+
+// API is the part of the DynamoDB client the store calls, so specs can
+// inject one.
+type API interface {
+	GetItem(ctx context.Context, in *dynamodb.GetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error)
+	PutItem(ctx context.Context, in *dynamodb.PutItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error)
+	UpdateItem(ctx context.Context, in *dynamodb.UpdateItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error)
+	TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
+}
+
+// Item is one item's attributes.
+type Item = map[string]types.AttributeValue
+
+// Key is an item's primary key, as docs/data-model.md lays out.
+type Key struct {
+	PK, SK string
+}
+
+func (k Key) String() string { return k.PK + " / " + k.SK }
+
+func (k Key) attributes() Item {
+	return Item{
+		defs.Thresh.PartitionKey: &types.AttributeValueMemberS{Value: k.PK},
+		defs.Thresh.SortKey:      &types.AttributeValueMemberS{Value: k.SK},
+	}
+}
+
+// KeyOf reads an item's key, or reports that it lacks one.
+func KeyOf(it Item) (Key, error) {
+	pk, ok1 := it[defs.Thresh.PartitionKey].(*types.AttributeValueMemberS)
+	sk, ok2 := it[defs.Thresh.SortKey].(*types.AttributeValueMemberS)
+	if !ok1 || !ok2 {
+		return Key{}, ErrNoKey
+	}
+	return Key{pk.Value, sk.Value}, nil
+}
+
+var (
+	// ErrNotFound reports an item that doesn't exist.
+	ErrNotFound = errors.New("store: no such item")
+	// ErrExists reports a create whose item already exists.
+	ErrExists = errors.New("store: item already exists")
+	// ErrNoKey reports an item without string pk and sk attributes.
+	ErrNoKey = errors.New("store: item has no pk and sk")
+)
+
+// Table is the system-of-record table (docs/adr/0001-dynamodb-system-of-record.md).
+type Table struct {
+	api  API
+	name string
+}
+
+// New returns the table named name, reached through api.
+func New(api API, name string) *Table {
+	return &Table{api: api, name: name}
+}
+
+// Options configures Open.
+type Options struct {
+	// Table is the table's name, defs.Thresh's when empty.
+	Table string
+	// Endpoint overrides DynamoDB's endpoint, such as the local stack's.
+	// When empty, the SDK's configuration decides it, which includes
+	// AWS_ENDPOINT_URL_DYNAMODB.
+	Endpoint string
+}
+
+// Open loads the AWS SDK's default configuration and returns the table it
+// reaches.
+func Open(ctx context.Context, o Options, load ...func(*config.LoadOptions) error) (*Table, error) {
+	cfg, err := config.LoadDefaultConfig(ctx, load...)
+	if err != nil {
+		return nil, fmt.Errorf("store: load AWS configuration: %w", err)
+	}
+	client := dynamodb.NewFromConfig(cfg, func(opts *dynamodb.Options) {
+		if o.Endpoint != "" {
+			opts.BaseEndpoint = aws.String(o.Endpoint)
+		}
+	})
+	name := o.Table
+	if name == "" {
+		name = defs.Thresh.Name
+	}
+	return New(client, name), nil
+}
+
+// Name is the table's name.
+func (t *Table) Name() string { return t.name }
+
+// Get reads the item at key, strongly consistent when consistent is set.
+func (t *Table) Get(ctx context.Context, key Key, consistent bool) (Item, error) {
+	out, err := t.api.GetItem(ctx, &dynamodb.GetItemInput{
+		TableName:      &t.name,
+		Key:            key.attributes(),
+		ConsistentRead: aws.Bool(consistent),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: get %s: %w", key, err)
+	}
+	if len(out.Item) == 0 {
+		return nil, fmt.Errorf("store: get %s: %w", key, ErrNotFound)
+	}
+	return out.Item, nil
+}
+
+// Create writes item, which must carry its key, only if no item has that
+// key.
+func (t *Table) Create(ctx context.Context, item Item) error {
+	key, err := KeyOf(item)
+	if err != nil {
+		return err
+	}
+	_, err = t.api.PutItem(ctx, &dynamodb.PutItemInput{
+		TableName:           &t.name,
+		Item:                item,
+		ConditionExpression: aws.String("attribute_not_exists(#pk)"),
+		ExpressionAttributeNames: map[string]string{
+			"#pk": defs.Thresh.PartitionKey,
+		},
+	})
+	var failed *types.ConditionalCheckFailedException
+	if errors.As(err, &failed) {
+		return fmt.Errorf("store: create %s: %w", key, ErrExists)
+	}
+	if err != nil {
+		return fmt.Errorf("store: create %s: %w", key, err)
+	}
+	return nil
+}

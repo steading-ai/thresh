@@ -72,6 +72,12 @@ func Run(ctx context.Context, c Clients) ([]Changed, error) {
 	return created, nil
 }
 
+// EnsureTable creates t, or makes sure an existing table matches it, as
+// Run does for every table of defs; suites use it for a table of their own.
+func EnsureTable(ctx context.Context, db *dynamodb.Client, t defs.Table) (changed bool, err error) {
+	return table(ctx, db, t)
+}
+
 // table creates t if it doesn't exist, then makes sure it matches t: an
 // existing table gets TTL enabled if it lacks it, and a missing stream or
 // index is an error, because only recreating the table can fix it. It

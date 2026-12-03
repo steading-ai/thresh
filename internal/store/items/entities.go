@@ -1,0 +1,130 @@
+package items
+
+import (
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// Build is a build of a pipeline: `BUILD#<buildID>` / `BUILD`.
+type Build struct {
+	ID         string           `dynamodbav:"id"`
+	PipelineID string           `dynamodbav:"pipeline_id"`
+	Number     uint64           `dynamodbav:"number"`
+	State      state.BuildState `dynamodbav:"state"`
+	Version    state.Version    `dynamodbav:"version"`
+	// JobsOpen counts the build's non-terminal jobs.
+	JobsOpen  int    `dynamodbav:"jobs_open"`
+	Commit    string `dynamodbav:"commit,omitempty"`
+	Branch    string `dynamodbav:"branch,omitempty"`
+	Message   string `dynamodbav:"message,omitempty"`
+	CreatedAt string `dynamodbav:"created_at,omitempty"`
+}
+
+// BuildKey is the key of the build id.
+func BuildKey(id string) store.Key { return store.Key{PK: "BUILD#" + id, SK: "BUILD"} }
+
+// Key implements Keyed.
+func (b Build) Key() store.Key { return BuildKey(b.ID) }
+
+// Parent lists the build under its pipeline, by number.
+func (b Build) Parent() store.Key {
+	return store.Key{PK: "PIPELINE#" + b.PipelineID, SK: "BUILD#" + N10(b.Number)}
+}
+
+// Job is one attempt of a step: `JOB#<jobID>` / `JOB`.
+type Job struct {
+	ID         string         `dynamodbav:"id"`
+	BuildID    string         `dynamodbav:"build_id"`
+	StepID     string         `dynamodbav:"step_id"`
+	Attempt    uint64         `dynamodbav:"attempt"`
+	State      state.JobState `dynamodbav:"state"`
+	Version    state.Version  `dynamodbav:"version"`
+	PipelineID string         `dynamodbav:"pipeline_id"`
+	QueueID    string         `dynamodbav:"queue_id,omitempty"`
+	Priority   int32          `dynamodbav:"priority"`
+	EnvID      string         `dynamodbav:"env_id,omitempty"`
+	// RetryOf is the job this attempt retries.
+	RetryOf     string `dynamodbav:"retry_of,omitempty"`
+	ScheduledAt string `dynamodbav:"scheduled_at,omitempty"`
+}
+
+// JobKey is the key of the job id.
+func JobKey(id string) store.Key { return store.Key{PK: "JOB#" + id, SK: "JOB"} }
+
+// Key implements Keyed.
+func (j Job) Key() store.Key { return JobKey(j.ID) }
+
+// Parent lists the job under its build, by step and attempt.
+func (j Job) Parent() store.Key {
+	return store.Key{PK: "BUILD#" + j.BuildID, SK: "JOB#" + j.StepID + "#" + N10(j.Attempt)}
+}
+
+// Environment is the execution environment of one job attempt:
+// `ENV#<envID>` / `ENV`.
+type Environment struct {
+	ID      string         `dynamodbav:"id"`
+	JobID   string         `dynamodbav:"job_id"`
+	QueueID string         `dynamodbav:"queue_id,omitempty"`
+	State   state.EnvState `dynamodbav:"state"`
+	Version state.Version  `dynamodbav:"version"`
+	VCPU    int            `dynamodbav:"vcpu,omitempty"`
+	Memory  int            `dynamodbav:"memory,omitempty"`
+}
+
+// EnvironmentKey is the key of the environment id.
+func EnvironmentKey(id string) store.Key { return store.Key{PK: "ENV#" + id, SK: "ENV"} }
+
+// Key implements Keyed.
+func (e Environment) Key() store.Key { return EnvironmentKey(e.ID) }
+
+// Parent lists the environment under its job.
+func (e Environment) Parent() store.Key {
+	return store.Key{PK: "JOB#" + e.JobID, SK: "ENV#" + e.ID}
+}
+
+// Agent is an agent registration, created by register:
+// `AGENT#<agentID>` / `AGENT`.
+type Agent struct {
+	ID      string        `dynamodbav:"id"`
+	EnvID   string        `dynamodbav:"env_id"`
+	Name    string        `dynamodbav:"name,omitempty"`
+	Version state.Version `dynamodbav:"version"`
+}
+
+// AgentKey is the key of the agent id.
+func AgentKey(id string) store.Key { return store.Key{PK: "AGENT#" + id, SK: "AGENT"} }
+
+// Key implements Keyed.
+func (a Agent) Key() store.Key { return AgentKey(a.ID) }
+
+// Credential maps a token's hash to its subject: `CRED#<sha256 of token>`
+// / `CRED`. It holds the hash, never the token (R27).
+type Credential struct {
+	// Hash is the token's SHA-256, in lower-case hex.
+	Hash    string `dynamodbav:"hash"`
+	Kind    string `dynamodbav:"kind"`
+	Subject string `dynamodbav:"subject"`
+	Scope   string `dynamodbav:"scope,omitempty"`
+	// EnvID is the environment the credential belongs to, when it
+	// belongs to one.
+	EnvID string `dynamodbav:"env_id,omitempty"`
+	// Expiry is when the credential stops being accepted. It isn't the
+	// table's TTL attribute: an expired credential is refused, then kept.
+	Expiry    string `dynamodbav:"expiry,omitempty"`
+	RevokedAt string `dynamodbav:"revoked_at,omitempty"`
+}
+
+// CredentialKey is the key of the credential whose token hashes to hash.
+func CredentialKey(hash string) store.Key { return store.Key{PK: "CRED#" + hash, SK: "CRED"} }
+
+// Key implements Keyed.
+func (c Credential) Key() store.Key { return CredentialKey(c.Hash) }
+
+// Parent lists the credential under its environment, by kind, or under
+// nothing when it belongs to none.
+func (c Credential) Parent() store.Key {
+	if c.EnvID == "" {
+		return store.Key{}
+	}
+	return store.Key{PK: "ENV#" + c.EnvID, SK: "CRED#" + c.Kind}
+}

@@ -1,0 +1,80 @@
+package items_test
+
+import (
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+func s(it store.Item, name string) string {
+	GinkgoHelper()
+	v, ok := it[name].(*types.AttributeValueMemberS)
+	Expect(ok).To(BeTrue(), "%s isn't a string attribute", name)
+	return v.Value
+}
+
+func keyShape(item string) defs.ItemKey {
+	GinkgoHelper()
+	for _, k := range defs.Items {
+		if k.Item == item {
+			return k
+		}
+	}
+	Fail("no item type " + item)
+	return defs.ItemKey{}
+}
+
+var _ = Describe("The item codecs", Label(testsupport.Unit, testsupport.Req(9)), func() {
+	DescribeTable("key each item as docs/data-model.md does, and list it under its parent",
+		func(v items.Keyed, item, pk, sk, parentPK, parentSK string) {
+			shape := keyShape(item)
+			Expect(shape.SortKey).To(Equal(sk))
+			it, err := items.Encode(v)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s(it, "pk")).To(Equal(pk))
+			Expect(s(it, "sk")).To(Equal(sk))
+			if parentPK == "" {
+				Expect(it).NotTo(HaveKey("parent_pk"))
+				return
+			}
+			Expect(s(it, "parent_pk")).To(Equal(parentPK))
+			Expect(s(it, "parent_sk")).To(Equal(parentSK))
+		},
+		Entry("a build", items.Build{ID: "b1", PipelineID: "p1", Number: 42, State: state.BuildScheduled, Version: 1},
+			"build", "BUILD#b1", "BUILD", "PIPELINE#p1", "BUILD#0000000042"),
+		Entry("a job", items.Job{ID: "j1", BuildID: "b1", StepID: "s1", Attempt: 2, State: state.JobRunnable, Version: 1},
+			"job", "JOB#j1", "JOB", "BUILD#b1", "JOB#s1#0000000002"),
+		Entry("an environment", items.Environment{ID: "e1", JobID: "j1", State: state.EnvRequested, Version: 1},
+			"environment", "ENV#e1", "ENV", "JOB#j1", "ENV#e1"),
+		Entry("an agent", items.Agent{ID: "a1", EnvID: "e1", Version: 1},
+			"agent registration", "AGENT#a1", "AGENT", "", ""),
+		Entry("an environment's credential", items.Credential{Hash: "ab12", Kind: "job", Subject: "j1", EnvID: "e1"},
+			"credential", "CRED#ab12", "CRED", "ENV#e1", "CRED#job"),
+		Entry("an operator's credential", items.Credential{Hash: "cd34", Kind: "native", Subject: "op"},
+			"credential", "CRED#cd34", "CRED", "", ""),
+	)
+
+	It("decodes what it encodes", func() {
+		job := items.Job{
+			ID: "j1", BuildID: "b1", StepID: "s1", Attempt: 1, State: state.JobProvisioning, Version: 4,
+			PipelineID: "p1", QueueID: "q1", Priority: -3, EnvID: "e1", ScheduledAt: items.Time(time.Unix(0, 0)),
+		}
+		it, err := items.Encode(job)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(items.Decode[items.Job](it)).To(Equal(job))
+	})
+
+	It("writes n10 and times in the formats keys sort by", func() {
+		Expect(items.N10(7)).To(Equal("0000000007"))
+		Expect(items.Time(time.Date(2026, 12, 3, 9, 12, 12, 257_400_000, time.FixedZone("x", 3600)))).
+			To(Equal("2026-12-03T08:12:12.257Z"))
+	})
+})

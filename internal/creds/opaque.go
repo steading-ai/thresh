@@ -51,7 +51,10 @@ const agentAttempts = 5
 // registration calls it again: the new token replaces the live one in the
 // same write, so at most one is live (docs/security.md "Acquisition
 // token"). Of concurrent registrations, each that loses rereads and
-// replaces the winner's token.
+// replaces the winner's token. It doesn't check the environment's state:
+// the caller registers only an environment its state machine says is live,
+// since an environment terminated before any registration has no token to
+// refuse a new one with.
 func (s *Service) IssueAgent(ctx context.Context, envID string) (string, error) {
 	for range agentAttempts {
 		previous, err := s.Records.LiveAgent(ctx, envID)

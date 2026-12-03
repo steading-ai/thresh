@@ -33,7 +33,9 @@ type Snapshot struct {
 	BuildID string
 	State   state.BuildState
 	Version state.Version
-	Graph   *dag.Graph
+	// BlockedState is the build's stored blocked_state.
+	BlockedState string
+	Graph        *dag.Graph
 	// Jobs are each node's jobs' latest attempts.
 	Jobs map[dag.ID][]Job
 	// Limited holds the nodes whose steps have a concurrency group, whose
@@ -46,8 +48,6 @@ type JobChange struct {
 	ID          string
 	From        state.Versioned[state.JobState]
 	To          state.JobState
-	Event       state.JobEvent
-	Effects     []state.Effect
 	BecameReady bool
 }
 
@@ -56,16 +56,17 @@ type JobChange struct {
 type Plan struct {
 	BuildID string
 	Build   state.Versioned[state.BuildState]
-	// State and BlockedState are the build's state after the plan.
-	State        state.BuildState
-	BlockedState string
-	Events       []state.BuildEvent
-	Jobs         []JobChange
+	// State and BlockedState are the build's state after the plan, and
+	// WasBlockedState its blocked_state before.
+	State           state.BuildState
+	BlockedState    string
+	WasBlockedState string
+	Jobs            []JobChange
 }
 
 // Empty reports whether the plan changes nothing.
 func (p Plan) Empty() bool {
-	return len(p.Jobs) == 0 && p.State == p.Build.State
+	return len(p.Jobs) == 0 && p.State == p.Build.State && p.BlockedState == p.WasBlockedState
 }
 
 // Store reads builds and writes plans. Write fails with ErrStale when a
@@ -132,7 +133,10 @@ func live(s state.BuildState) bool {
 // A canceling build is only settled, once its jobs have ended through its
 // CancelJobs effect, and an ended build is left as it is.
 func Decide(s Snapshot) (Plan, error) {
-	p := Plan{BuildID: s.BuildID, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version}, State: s.State}
+	p := Plan{
+		BuildID: s.BuildID, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version}, State: s.State,
+		BlockedState: s.BlockedState, WasBlockedState: s.BlockedState,
+	}
 	if !live(s.State) && s.State != state.BuildCanceling {
 		return p, nil
 	}
@@ -175,7 +179,7 @@ func Decide(s Snapshot) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	p.State, p.BlockedState, p.Events = bs.State, bs.BlockedState, bs.Events
+	p.State, p.BlockedState = bs.State, bs.BlockedState
 	if state.Build.Terminal(p.State) && !state.Build.Terminal(s.State) {
 		decided := map[string]bool{}
 		for _, c := range p.Jobs {
@@ -202,13 +206,12 @@ func cancelable(s state.JobState) bool {
 
 func (p *Plan) add(j Job, event state.JobEvent) error {
 	from := state.Versioned[state.JobState]{State: j.State, Version: j.Version}
-	to, effects, err := state.Job.Next(j.State, event)
+	to, _, err := state.Job.Next(j.State, event)
 	if err != nil {
 		return fmt.Errorf("build %s: job %s: %w", p.BuildID, j.ID, err)
 	}
 	p.Jobs = append(p.Jobs, JobChange{
-		ID: j.ID, From: from, To: to, Event: event, Effects: effects,
-		BecameReady: to == state.JobRunnable,
+		ID: j.ID, From: from, To: to, BecameReady: to == state.JobRunnable,
 	})
 	return nil
 }

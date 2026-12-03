@@ -41,11 +41,22 @@ type recording struct {
 	build.Store
 	gate    chan struct{}
 	mu      sync.Mutex
+	arrived int
 	written []build.Plan
 	stale   int
 }
 
+// waiting returns how many Writes have been called.
+func (r *recording) waiting() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.arrived
+}
+
 func (r *recording) Write(ctx context.Context, p build.Plan) error {
+	r.mu.Lock()
+	r.arrived++
+	r.mu.Unlock()
 	if r.gate != nil {
 		<-r.gate
 	}
@@ -146,10 +157,14 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 				if !ok {
 					s = state.JobWaiting
 				}
-				it, err := items.Encode(items.Job{
+				j := items.Job{
 					ID: n.Key, BuildID: "b", StepID: n.Key, Attempt: 1, PipelineID: "p",
 					State: s, Version: state.First, ScheduledAt: items.Time(time.Unix(0, 0)),
-				})
+				}
+				if s == state.JobRunnable {
+					j.SetRunnable(time.Now())
+				}
+				it, err := items.Encode(j)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(t.Create(ctx, it)).To(Succeed())
 			}
@@ -287,9 +302,9 @@ steps:
 			for i := range errs {
 				wg.Go(func() { errs[i] = e.JobEnded(ctx, "b") })
 			}
-			// Both read before either writes: each holds a plan at the
-			// same versions when the gate opens.
-			time.Sleep(time.Second)
+			// Both have read and planned at the same versions before
+			// either writes.
+			Eventually(rec.waiting).WithTimeout(30 * time.Second).Should(Equal(2))
 			close(rec.gate)
 			wg.Wait()
 			Expect(errs).To(HaveEach(Succeed()))
@@ -304,14 +319,18 @@ steps:
 steps:
   - {key: a, command: "false"}
   - {key: slow, command: "sleep 60", cancel_on_build_failing: true}
+  - {key: queued, command: "sleep 60", cancel_on_build_failing: true}
   - {key: b, command: "true", depends_on: a}
   - {key: c, command: "true", depends_on: b}
-`, map[string]state.JobState{"a": state.JobRunning, "slow": state.JobRunning, "c": state.JobPending})
+`, map[string]state.JobState{"a": state.JobRunning, "slow": state.JobRunning, "queued": state.JobRunnable, "c": state.JobPending})
 			finish(ctx, f.table, "a", "1")
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildFailing))
 			Expect(job(ctx, f.table, "b").State).To(Equal(state.JobSkipped))
 			Expect(job(ctx, f.table, "c").State).To(Equal(state.JobSkipped))
 			Expect(job(ctx, f.table, "slow").State).To(Equal(state.JobCanceling))
+			queued := job(ctx, f.table, "queued")
+			Expect(queued.State).To(Equal(state.JobCanceled))
+			Expect([]string{queued.RunnablePK, queued.RunnablePPK, queued.RunnableSK, queued.RunnableAt}).To(HaveEach(BeEmpty()), "a canceled job leaves the provisioner's queue")
 
 			writes := f.rec.writes()
 			Expect(writes).NotTo(BeEmpty())
@@ -319,8 +338,13 @@ steps:
 			for _, c := range writes[0].Jobs {
 				moved[c.ID] = c.To
 			}
-			Expect(moved).To(Equal(map[string]state.JobState{"b": state.JobSkipped, "c": state.JobSkipped, "slow": state.JobCanceling}))
+			Expect(moved).To(Equal(map[string]state.JobState{"b": state.JobSkipped, "c": state.JobSkipped, "slow": state.JobCanceling, "queued": state.JobCanceled}))
 			Expect(writes[0].State).To(Equal(state.BuildFailing))
 			Consistently(func() int { return len(f.rec.writes()) }).WithTimeout(2 * time.Second).Should(Equal(1))
+			// One write moved each item once.
+			for _, id := range []string{"b", "c", "slow", "queued"} {
+				Expect(job(ctx, f.table, id).Version).To(Equal(state.First.Next()), id)
+			}
+			Expect(buildOf(ctx, f.table).Version).To(Equal(state.First.Next()))
 		})
 	})

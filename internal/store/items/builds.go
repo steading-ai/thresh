@@ -92,7 +92,7 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 		return build.Snapshot{}, fmt.Errorf("build %s: the graph has %d nodes and its jobs %d", buildID, len(g.Nodes), len(gi.Nodes))
 	}
 	snap := build.Snapshot{
-		BuildID: buildID, State: b.State, Version: b.Version, Graph: &g,
+		BuildID: buildID, State: b.State, Version: b.Version, BlockedState: b.BlockedState, Graph: &g,
 		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{},
 	}
 	for i, n := range gi.Nodes {
@@ -139,6 +139,10 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		for _, c := range chunk {
 			upd := expression.Set(expression.Name("state"), expression.Value(c.To)).
 				Set(expression.Name("version"), expression.Value(c.From.Version.Next()))
+			// A job leaving runnable leaves the provisioner's queue.
+			if c.From.State == state.JobRunnable && !c.BecameReady {
+				upd = runnableRemove(upd)
+			}
 			if c.BecameReady {
 				j, err := provisionGet[Job](ctx, s.Table, JobKey(c.ID))
 				if err != nil {

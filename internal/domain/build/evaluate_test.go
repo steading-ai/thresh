@@ -130,6 +130,24 @@ steps:
 		Expect(moves(p)).To(Equal(map[string]state.JobState{"gate": state.JobCanceled, "after": state.JobCanceled}))
 	})
 
+	It("writes a blocked build's new blocked_state when nothing else changes", func() {
+		s := snapshot(`
+steps:
+  - {key: risky, block: "Risky?", blocked_state: failed}
+  - {key: safe, block: "Safe?"}
+`, state.BuildBlocked, map[string]build.Job{
+			"risky": {State: state.JobUnblocked},
+			"safe":  {State: state.JobBlocked},
+		})
+		s.BlockedState = "failed"
+		p, err := build.Decide(s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Jobs).To(BeEmpty())
+		Expect(p.State).To(Equal(state.BuildBlocked))
+		Expect(p.BlockedState).To(Equal("passed"))
+		Expect(p.Empty()).To(BeFalse())
+	})
+
 	It("only settles a canceling build, once its jobs have ended", func() {
 		s := snapshot(chain, state.BuildCanceling, map[string]build.Job{
 			"a": {State: state.JobCanceled},

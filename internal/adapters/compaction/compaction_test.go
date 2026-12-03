@@ -21,7 +21,7 @@ func (s *sent) SendMessage(_ context.Context, in *sqs.SendMessageInput, _ ...fun
 	return &sqs.SendMessageOutput{}, nil
 }
 
-var _ = Describe("The compaction queue", Label(testsupport.Unit, testsupport.Req(10)), func() {
+var _ = Describe("The compaction queue", Label(testsupport.Unit, testsupport.Req(10), testsupport.Op("logs.chunk.upload")), func() {
 	It("sends a job's compaction delayed by the edge's timeout", func(ctx SpecContext) {
 		testsupport.ForbidNetwork()
 		api := &sent{}

@@ -41,7 +41,12 @@ var (
 	// LogCompaction carries an ended job's log compaction, each sent with
 	// a delay of EdgeTimeout so every chunk the edge accepted is stored
 	// first (docs/adr/0008-log-storage.md "Compaction").
-	LogCompaction = Queue{Name: "thresh-log-compaction", DeadLetter: LogCompactionDLQ.Name, MaxReceives: 5}
+	// Its visibility timeout is six times the compactor's timeout, as
+	// Lambda recommends for an SQS source.
+	LogCompaction = Queue{
+		Name: "thresh-log-compaction", VisibilityTimeout: 6 * CompactorTimeout,
+		DeadLetter: LogCompactionDLQ.Name, MaxReceives: 5,
+	}
 )
 
 // Queues lists every queue, each dead-letter queue before the queues that
@@ -50,6 +55,9 @@ var Queues = []Queue{SchedulingDLQ, Scheduling, Timers, StreamRecovery, LogCompa
 
 // SchedulerTimeout is the scheduler function's timeout, in seconds.
 const SchedulerTimeout = 60
+
+// CompactorTimeout is the log compactor's timeout, in seconds.
+const CompactorTimeout = 300
 
 // EdgeTimeout is the edge function's timeout, in seconds: at most the HTTP
 // API's 30-second integration timeout

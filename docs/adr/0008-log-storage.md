@@ -212,7 +212,7 @@ At any rate, a chunk of up to 7.75 KiB costs less as a DynamoDB item than as an 
 ## Consequences
 
 - **The data model changes.** The chunk item in `docs/data-model.md` holds either the body or an S3 key, and a log item, `LOG#<jobID>` / `LOG`, records each log's compaction state, keys, length and gaps.
-- **`t-logs-ingest` builds this.** It builds the write path, the stream filter (in `internal/infra/defs` and the streams shim), the delayed compaction, the compactor, the lifecycle rule and the readers. The compactor runs from the reactor on the log item, so a compaction that fails is retried like any stream handler (ADR 0003).
+- **`t-logs-ingest` builds the core.** It builds the write path, the delayed compaction, the compactor, and the reads by offset with their gaps. The reactor enqueues the compaction when a job's item enters a terminal state, and the compaction queue retries a compaction that fails, then holds it in a dead-letter queue. The stream filter (in `internal/infra/defs` and the streams shim), the lifecycle rule, the live read's binary search and `cursor`, a compactor that streams the object rather than holding it whole, and the wiring into the functions are later nodes.
 - **Two paths to test.** The 7 KiB split means two write paths and two read paths. Each is exercised by the chunk sizes a spec picks, and both meet in one item format.
 - **Reads that cost more.** A live log read by a bare offset costs a binary search of about log₂(n) one-item queries. A paging client avoids it by passing the `cursor`.
 - **A compaction deadline.** The chunk expiry gives the compactor two days after the longest job, so a compaction stuck longer than that loses its log. Its failures need an alarm, not just retries.

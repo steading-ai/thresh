@@ -1,0 +1,37 @@
+# BK-AGENT-010 (Dynamic Pipeline Uploads)
+# credential: the job token when the accept response carried one, otherwise the
+# agent access token (exported to the job as BUILDKITE_AGENT_ACCESS_TOKEN).
+- id: pipeline.upload
+  spec: BK-AGENT-010
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/pipelines?async=true
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).UploadPipeline
+    source: api/pipelines.go#L22-L39
+  call_sites:
+    - agent/pipeline_uploader.go#L111-L168
+    - clicommand/pipeline_upload.go#L466-L486
+  tests:
+    - agent/pipeline_uploader_test.go
+    - clicommand/pipeline_upload_test.go
+  gates: []
+  status: verified
+
+- id: pipeline.upload_status
+  spec: BK-AGENT-010
+  kind: http
+  method: GET
+  path: /jobs/{job_id}/pipelines/{uuid}
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).PipelineUploadStatus
+    source: api/pipelines.go#L41-L57
+  call_sites:
+    - agent/pipeline_uploader.go#L170-L217
+    - agent/pipeline_uploader.go#L97-L99
+  tests:
+    - agent/pipeline_uploader_test.go
+  gates: []
+  status: verified

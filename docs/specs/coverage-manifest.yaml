@@ -1,0 +1,1014 @@
+# Coverage manifest for the Buildkite agent control-plane protocol specifications.
+# Built from docs/specs/coverage/*.yaml, one fragment per specification, concatenated in specification order. Edit the fragment, then rebuild this file.
+# Schema and credential vocabulary: CONVENTIONS.md. Upstream baseline: buildkite/agent 1b991151183e6b644b1cb8a1710281e62d161e31 (4.15.0).
+baseline:
+  repository: https://github.com/buildkite/agent
+  commit: 1b991151183e6b644b1cb8a1710281e62d161e31
+  version: 4.15.0
+operations:
+  - id: token.identity
+    spec: BK-AGENT-002
+    kind: http
+    method: GET
+    path: /token
+    credential: registration-token
+    client:
+      symbol: api.(*Client).GetTokenIdentity
+      source: api/token.go#L21-L35
+    call_sites:
+      - internal/e2e/main_test.go#L14-L29
+    tests: []
+    gates:
+      - build-tag:e2e
+    status: verified
+  - id: agent.register
+    spec: BK-AGENT-003
+    kind: http
+    method: POST
+    path: /register
+    credential: registration-token
+    client:
+      symbol: api.(*Client).Register
+      source: api/agents.go#L46-L59
+    call_sites:
+      - core/client.go#L249-L329
+      - clicommand/agent_start.go#L1434-L1477
+      - core/controller.go#L57-L64
+    tests:
+      - core/client_test.go
+      - clicommand/agent_start_test.go
+      - agent/fake_api_server_test.go
+    gates:
+      - '--acquire-job'
+      - '--spawn'
+      - '--spawn-per-cpu'
+      - '--spawn-with-priority'
+      - '--no-feature-reporting'
+      - '--no-command-eval'
+    status: verified
+  - id: agent.connect
+    spec: BK-AGENT-003
+    kind: http
+    method: POST
+    path: /connect
+    credential: agent-access-token
+    client:
+      symbol: api.(*Client).Connect
+      source: api/agents.go#L63-L70
+    call_sites:
+      - core/client.go#L165-L179
+      - agent/agent_worker.go#L475-L477
+      - agent/agent_pool.go#L118
+      - core/controller.go#L70
+    tests:
+      - api/client_test.go#L30-L95
+      - agent/integration/job_environment_integration_test.go#L120
+    gates: []
+    status: verified
+  - id: agent.heartbeat
+    spec: BK-AGENT-003
+    kind: http
+    method: POST
+    path: /heartbeat
+    credential: agent-access-token
+    client:
+      symbol: api.(*Client).Heartbeat
+      source: api/heartbeats.go#L9-L31
+    call_sites:
+      - agent/agent_worker.go#L480-L517
+      - agent/agent_worker_heartbeat.go#L10-L52
+    tests:
+      - agent/agent_worker_test.go
+      - agent/agent_watchdog_test.go
+      - agent/fake_api_server_test.go
+    gates: []
+    status: verified
+  - id: agent.disconnect
+    spec: BK-AGENT-003
+    kind: http
+    method: POST
+    path: /disconnect
+    credential: agent-access-token
+    client:
+      symbol: api.(*Client).Disconnect
+      source: api/agents.go#L75-L82
+    call_sites:
+      - core/client.go#L184-L208
+      - agent/agent_worker.go#L604-L612
+      - agent/agent_pool.go#L125
+      - core/controller.go#L78-L80
+    tests:
+      - agent/agent_worker_test.go
+      - agent/agent_worker_stop_test.go
+    gates: []
+    status: verified
+  - id: agent.stop
+    spec: BK-AGENT-003
+    kind: http
+    method: POST
+    path: /stop
+    credential:
+      - agent-access-token
+      - job-access-token
+    client:
+      symbol: api.(*Client).Stop
+      source: api/agents.go#L84-L97
+    call_sites:
+      - agent/agent_worker.go#L411-L451
+      - clicommand/agent_stop.go#L57-L87
+    tests:
+      - agent/agent_worker_stop_test.go
+      - clicommand/agent_stop_test.go
+    gates:
+      - '--force'
+    status: verified
+  - id: agent.pause
+    spec: BK-AGENT-003
+    kind: http
+    method: POST
+    path: /pause
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).Pause
+      source: api/agents.go#L99-L113
+    call_sites:
+      - clicommand/agent_pause.go#L64-L95
+    tests:
+      - clicommand/agent_pause_test.go
+    gates:
+      - '--note'
+      - '--timeout-in-minutes'
+    status: verified
+  - id: agent.resume
+    spec: BK-AGENT-003
+    kind: http
+    method: POST
+    path: /resume
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).Resume
+      source: api/agents.go#L115-L123
+    call_sites:
+      - clicommand/agent_resume.go#L47-L75
+    tests:
+      - clicommand/agent_resume_test.go
+    gates: []
+    status: verified
+  - id: dispatch.ping
+    spec: BK-AGENT-004
+    kind: http
+    method: GET
+    path: /ping
+    credential: agent-access-token
+    client:
+      symbol: api.(*Client).Ping
+      source: api/pings.go#L15-L31
+    call_sites:
+      - agent/agent_worker_ping.go#L205
+      - agent/agent_worker_ping.go#L257
+      - agent/agent_worker_ping.go#L133
+      - agent/agent_worker_ping.go#L205-L275
+      - agent/agent_worker_action.go#L110-L192
+    tests:
+      - agent/agent_worker_test.go
+      - agent/agent_worker_stop_test.go
+      - agent/fake_api_server_test.go
+      - agent/baton_test.go
+    gates:
+      - ping-mode=auto
+      - ping-mode=poll-only
+    status: verified
+  - id: dispatch.stream_pings
+    spec: BK-AGENT-005
+    kind: grpc
+    method: POST
+    path: /agentedge.v1.AgentEdgeService/StreamPings
+    credential: agent-access-token
+    client:
+      symbol: api.(*Client).StreamPings
+      source: api/pings_streaming.go#L29-L136
+    call_sites:
+      - agent/agent_worker_streaming.go#L15-L315
+      - agent/agent_worker_debouncer.go#L30-L220
+      - agent/agent_worker_action.go#L14-L194
+      - agent/agent_worker.go#L182-L201
+      - agent/agent_worker.go#L320-L386
+    tests:
+      - api/pings_streaming_test.go
+      - agent/agent_worker_test.go
+      - agent/agent_worker_debouncer_test.go
+      - agent/baton_test.go
+      - agent/fake_api_server_test.go
+    gates:
+      - '--ping-mode auto|stream-only (not poll-only)'
+      - '--no-http2 (selects HTTP/1.1)'
+    status: verified
+  - id: job.accept
+    spec: BK-AGENT-006
+    kind: http
+    method: PUT
+    path: /jobs/{job_id}/accept
+    credential: agent-access-token
+    client:
+      symbol: api.(*Client).AcceptJob
+      source: api/jobs.go#L102-L120
+    call_sites:
+      - agent/agent_worker_action.go#L196-L239
+    tests:
+      - agent/agent_worker_stop_test.go
+      - agent/agent_worker_test.go
+      - agent/fake_api_server_test.go
+    gates: []
+    status: verified
+  - id: job.acquire
+    spec: BK-AGENT-006
+    kind: http
+    method: PUT
+    path: /jobs/{job_id}/acquire
+    credential: agent-access-token
+    client:
+      symbol: api.(*Client).AcquireJob
+      source: api/jobs.go#L84-L100
+    call_sites:
+      - core/client.go#L53-L137
+      - agent/agent_worker.go#L519-L545
+      - core/controller.go#L82-L86
+    tests:
+      - agent/agent_worker_test.go
+      - agent/fake_api_server_test.go
+      - clicommand/agent_start_test.go
+    gates:
+      - acquire-job
+      - core-package
+    status: verified
+  - id: job.start
+    spec: BK-AGENT-007
+    kind: http
+    method: PUT
+    path: /jobs/{job_id}/start
+    credential:
+      - job-access-token
+      - agent-access-token
+    client:
+      symbol: api.(*Client).StartJob
+      source: api/jobs.go#L122-L134
+    call_sites:
+      - core/client.go#L331-L360
+      - agent/run_job.go#L94-L101
+      - core/job_controller.go#L55-L59
+    tests:
+      - agent/integration/job_runner_integration_test.go
+    gates: []
+    status: verified
+  - id: job.state
+    spec: BK-AGENT-007
+    kind: http
+    method: GET
+    path: /jobs/{job_id}
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).GetJobState
+      source: api/jobs.go#L66-L82
+    call_sites:
+      - agent/job_runner.go#L1067-L1141
+    tests: []
+    gates: []
+    status: verified
+  - id: job.finish
+    spec: BK-AGENT-007
+    kind: http
+    method: PUT
+    path: /jobs/{job_id}/finish
+    credential:
+      - job-access-token
+      - agent-access-token
+    client:
+      symbol: api.(*Client).FinishJob
+      source: api/jobs.go#L136-L153
+    call_sites:
+      - core/client.go#L210-L242
+      - agent/run_job.go#L557-L632
+      - core/job_controller.go#L61-L64
+    tests:
+      - agent/run_job_test.go
+      - agent/integration/job_runner_integration_test.go
+      - agent/integration/job_verification_integration_test.go
+      - agent/integration/config_allowlisting_integration_test.go
+    gates:
+      - disconnect-after-job
+      - experiment:post-bootstrap-hook
+      - executor:kubernetes
+      - executor:docker
+    status: verified
+  - id: job.promise_failure
+    spec: BK-AGENT-007
+    kind: http
+    method: PUT
+    path: /jobs/{job_id}/promise_failure
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).PromiseFailure
+      source: api/jobs.go#L163-L176
+    call_sites:
+      - api/jobs.go#L178-L203
+      - internal/job/api.go#L131-L152
+      - clicommand/job_promise_failure.go#L160-L178
+    tests:
+      - api/jobs_test.go
+      - jobapi/server_test.go
+    gates: []
+    status: verified
+  - id: job.errors.capture
+    spec: BK-AGENT-007
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/errors
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CaptureJobError
+      source: api/captured_errors.go#L17-L25
+    call_sites:
+      - agent/job_errors.go#L33-L55
+      - internal/job/api.go#L114-L129
+      - clicommand/capture_agent_error.go#L15-L35
+    tests:
+      - api/captured_errors_test.go
+      - agent/job_errors_test.go
+      - jobapi/captured_errors_test.go
+      - clicommand/job_capture_error_test.go
+      - internal/job/api_test.go
+      - internal/job/job_errors_test.go
+    gates:
+      - env:BUILDKITE_CAPTURE_AGENT_ERRORS
+      - env:BUILDKITE_AGENT_JOB_API_CAPTURE_ERROR
+      - local-job-api
+    status: verified
+  - id: job.update
+    spec: BK-AGENT-007
+    kind: http
+    method: PUT
+    path: /jobs/{job_id}
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).UpdateJob
+      source: api/jobs.go#L210-L226
+    call_sites:
+      - clicommand/job_update.go#L82-L97
+    tests:
+      - internal/e2e/job_update_timeout_test.go
+    gates: []
+    status: verified
+  - id: logs.chunk.upload
+    spec: BK-AGENT-008
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/chunks
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).UploadChunk
+      source: api/chunks.go#L22-L46
+    call_sites:
+      - core/client.go#L364-L394
+      - agent/job_runner.go#L226-L248
+      - core/job_controller.go#L36-L53
+    tests:
+      - agent/log_streamer_test.go
+      - agent/integration/job_runner_integration_test.go#L892-L940
+      - agent/integration/test_helpers.go#L177-L208
+      - agent/fake_api_server_test.go#L351-L381
+      - agent/job_log_tmpfile_test.go
+    gates: []
+    status: verified
+  - id: telemetry.otlp.logs.export
+    spec: BK-AGENT-008
+    kind: external-http
+    method: POST
+    path: '{otel.exporter.endpoint}/v1/logs'
+    credential: external
+    client:
+      symbol: job.(*Executor).setupOTLPJobLogger
+      source: internal/job/otlp_job_logger.go#L315-L345
+    call_sites:
+      - internal/job/executor.go#L230-L239
+      - agent/control_plane_job_logs.go#L18-L65
+      - agent/job_runner.go#L860-L870
+    tests:
+      - internal/job/otlp_job_logger_test.go
+      - agent/control_plane_tracing_test.go#L15-L97
+      - agent/job_runner_env_test.go#L294
+    gates:
+      - feature:control-plane-otlp-job-logs
+      - register:otel.enabled
+      - register:otel.job_logs
+      - flag:job-logs-otlp
+    status: partial
+  - id: telemetry.otlp.traces.export
+    spec: BK-AGENT-008
+    kind: external-http
+    method: POST
+    path: '{otel.exporter.endpoint}/v1/traces or {tracing.exporter.endpoint}'
+    credential: external
+    client:
+      symbol: job.InitOTelTracerProvider
+      source: internal/job/tracing.go#L87-L139
+    call_sites:
+      - clicommand/global.go#L686-L730
+      - agent/control_plane_tracing.go#L46-L88
+      - agent/job_runner.go#L839-L858
+    tests:
+      - agent/control_plane_tracing_test.go
+      - internal/job/tracing_test.go
+      - agent/job_runner_env_test.go#L294
+    gates:
+      - feature:control-plane-otlp-tracing
+      - register:otel.enabled
+      - register:tracing
+      - flag:opentelemetry-tracing
+    status: partial
+  - id: artifacts.batch.create
+    spec: BK-AGENT-009
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/artifacts
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CreateArtifacts
+      source: api/artifacts.go#L127-L143
+    call_sites:
+      - internal/artifact/batch_creator.go#L95
+      - internal/artifact/uploader.go#L212-L233
+      - clicommand/artifact_upload.go#L158-L177
+      - internal/job/artifacts.go#L63-L81
+    tests:
+      - clicommand/artifact_errors_test.go
+      - internal/artifact/uploader_test.go
+    gates:
+      - '--no-multipart-artifact-upload / BUILDKITE_NO_MULTIPART_ARTIFACT_UPLOAD (multipart_supported)'
+      - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION (upload_destination)
+      - BUILDKITE_ARTIFACT_PATHS (executor artifact phase)
+    status: verified
+  - id: artifacts.batch.update
+    spec: BK-AGENT-009
+    kind: http
+    method: PUT
+    path: /jobs/{job_id}/artifacts
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).UpdateArtifacts
+      source: api/artifacts.go#L145-L158
+    call_sites:
+      - internal/artifact/uploader.go#L928
+      - clicommand/artifact_upload.go#L158-L177
+    tests:
+      - internal/artifact/uploader_test.go
+    gates: []
+    status: verified
+  - id: artifacts.search
+    spec: BK-AGENT-009
+    kind: http
+    method: GET
+    path: /builds/{build_id}/artifacts/search
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).SearchArtifacts
+      source: api/artifacts.go#L160-L180
+    call_sites:
+      - internal/artifact/searcher.go#L44
+      - internal/artifact/downloader.go#L78-L79
+      - clicommand/artifact_search.go#L139-L140
+      - clicommand/artifact_shasum.go#L111-L112
+    tests:
+      - internal/artifact/searcher_test.go
+      - clicommand/artifact_shasum_test.go
+      - clicommand/artifact_errors_test.go
+    gates:
+      - '--include-retried-jobs / BUILDKITE_AGENT_INCLUDE_RETRIED_JOBS (include_retried_jobs)'
+    status: verified
+  - id: artifacts.storage.upload
+    spec: BK-AGENT-009
+    kind: external-http
+    method: from-instructions
+    path: from-instructions
+    credential: none
+    client:
+      symbol: artifact.(*bkFormUpload).DoWork, artifact.(*bkMultipartUpload).DoWork
+      source: internal/artifact/bk_uploader.go#L131-L301
+    call_sites:
+      - internal/artifact/uploader.go#L795-L801
+      - clicommand/artifact_upload.go#L158-L177
+    tests:
+      - internal/artifact/bk_uploader_test.go
+      - internal/artifact/uploader_test.go
+    gates:
+      - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION empty (Buildkite-hosted storage only)
+      - '--concurrency / BUILDKITE_ARTIFACT_UPLOAD_CONCURRENCY'
+    status: verified
+  - id: artifacts.storage.download
+    spec: BK-AGENT-009
+    kind: external-http
+    method: GET
+    path: from-search-url
+    credential: none
+    client:
+      symbol: artifact.Download.Start
+      source: internal/artifact/download.go#L79-L263
+    call_sites:
+      - internal/artifact/downloader.go#L264-L276
+      - clicommand/artifact_download.go#L104-L120
+    tests:
+      - internal/artifact/download_test.go
+      - internal/artifact/downloader_test.go
+    gates:
+      - upload_destination not s3://, gs://, rt:// or Azure Blob
+    status: verified
+  - id: pipeline.upload
+    spec: BK-AGENT-010
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/pipelines?async=true
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).UploadPipeline
+      source: api/pipelines.go#L22-L39
+    call_sites:
+      - agent/pipeline_uploader.go#L111-L168
+      - clicommand/pipeline_upload.go#L466-L486
+    tests:
+      - agent/pipeline_uploader_test.go
+      - clicommand/pipeline_upload_test.go
+    gates: []
+    status: verified
+  - id: pipeline.upload_status
+    spec: BK-AGENT-010
+    kind: http
+    method: GET
+    path: /jobs/{job_id}/pipelines/{uuid}
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).PipelineUploadStatus
+      source: api/pipelines.go#L41-L57
+    call_sites:
+      - agent/pipeline_uploader.go#L170-L217
+      - agent/pipeline_uploader.go#L97-L99
+    tests:
+      - agent/pipeline_uploader_test.go
+    gates: []
+    status: verified
+  - id: metadata.set
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/data/set
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).SetMetaData
+      source: api/meta_data.go#L26-L36
+    call_sites:
+      - clicommand/meta_data_set.go#L107-L124
+      - internal/job/checkout_metadata.go#L64-L68
+    tests:
+      - clicommand/meta_data_set_test.go
+    gates: []
+    status: verified
+  - id: metadata.set_batch
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/data/set-batch
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).SetMetaDataBatch
+      source: api/meta_data.go#L38-L49
+    call_sites:
+      - clicommand/meta_data_set_batch.go#L123-L146
+    tests:
+      - clicommand/meta_data_set_batch_test.go
+    gates: []
+    status: verified
+  - id: metadata.get
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /{jobs|builds}/{id}/data/get
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).GetMetaData
+      source: api/meta_data.go#L51-L71
+    call_sites:
+      - clicommand/meta_data_get.go#L79-L115
+    tests:
+      - clicommand/meta_data_get_test.go
+    gates: []
+    status: verified
+  - id: metadata.exists
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /{jobs|builds}/{id}/data/exists
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).ExistsMetaData
+      source: api/meta_data.go#L73-L94
+    call_sites:
+      - clicommand/meta_data_exists.go#L73-L96
+      - internal/job/checkout_metadata.go#L32-L37
+    tests:
+      - internal/job/integration/executor_tester.go
+    gates: []
+    status: verified
+  - id: metadata.keys
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /{jobs|builds}/{id}/data/keys
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).MetaDataKeys
+      source: api/meta_data.go#L96-L115
+    call_sites:
+      - clicommand/meta_data_keys.go#L72-L92
+    tests: []
+    gates: []
+    status: verified
+  - id: annotations.create
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/annotations
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).Annotate
+      source: api/annotations.go#L19-L29
+    call_sites:
+      - clicommand/annotate.go#L129-L198
+    tests:
+      - clicommand/annotate_test.go
+    gates: []
+    status: verified
+  - id: annotations.remove
+    spec: BK-AGENT-011
+    kind: http
+    method: DELETE
+    path: /jobs/{job_id}/annotations/{context}?scope={scope}
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).AnnotationRemove
+      source: api/annotations.go#L31-L49
+    call_sites:
+      - clicommand/annotation_remove.go#L73-L92
+    tests: []
+    gates: []
+    status: verified
+  - id: step.export
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /steps/{step_id_or_key}/export
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).StepExport
+      source: api/steps.go#L19-L35
+    call_sites:
+      - clicommand/step_get.go#L77-L105
+    tests: []
+    gates: []
+    status: verified
+  - id: step.update
+    spec: BK-AGENT-011
+    kind: http
+    method: PUT
+    path: /steps/{step_id_or_key}
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).StepUpdate
+      source: api/steps.go#L46-L56
+    call_sites:
+      - clicommand/step_update.go#L114-L145
+    tests: []
+    gates: []
+    status: verified
+  - id: step.cancel
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /steps/{step_id_or_key}/cancel
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).StepCancel
+      source: api/steps.go#L68-L84
+    call_sites:
+      - clicommand/step_cancel.go#L85-L118
+    tests:
+      - clicommand/step_cancel_test.go
+    gates: []
+    status: verified
+  - id: build.cancel
+    spec: BK-AGENT-011
+    kind: http
+    method: POST
+    path: /builds/{build_id}/cancel
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CancelBuild
+      source: api/builds.go#L12-L28
+    call_sites:
+      - clicommand/build_cancel.go#L55-L83
+    tests:
+      - clicommand/build_cancel_test.go
+    gates: []
+    status: verified
+  - id: secrets.get
+    spec: BK-AGENT-012
+    kind: http
+    method: GET
+    path: /jobs/{job_id}/secrets?key={key}
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).GetSecret
+      source: api/secrets.go#L21-L40
+    call_sites:
+      - internal/secrets/secret.go#L94
+      - internal/job/executor.go#L1215
+      - clicommand/secret_get.go#L105
+    tests:
+      - api/secrets_test.go
+      - internal/secrets/secret_test.go
+      - internal/job/integration/secrets_integration_test.go
+    gates:
+      - step.secrets in job payload (BUILDKITE_SECRETS_CONFIG)
+      - buildkite-agent secret get invoked by job code
+    status: verified
+  - id: oidc.token
+    spec: BK-AGENT-012
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/oidc/tokens
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).OIDCToken
+      source: api/oidc.go#L21-L49
+    call_sites:
+      - clicommand/oidc_request_token.go#L164
+    tests:
+      - api/oidc_test.go
+      - api/undecodable_response_test.go
+      - clicommand/oidc_request_token_test.go
+    gates:
+      - buildkite-agent oidc request-token invoked by job code
+    status: verified
+  - id: repository.access_token
+    spec: BK-AGENT-012
+    kind: http
+    method: POST
+    path: /jobs/{job_id}/repository_access_token
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).GenerateRepositoryCredentials
+      source: api/repository_access_token.go#L35-L78
+    call_sites:
+      - clicommand/git_credentials_helper.go#L95
+      - internal/job/checkout_ssh.go#L15-L45
+      - internal/job/executor.go#L408-L454
+      - internal/job/checkout_remote_mirror.go#L253-L269
+      - internal/job/checkout_remote_mirror.go#L296-L304
+      - internal/job/checkout_mirror.go#L379-L404
+      - internal/job/checkout_origin_clonekit.go#L73-L74
+    tests:
+      - api/repository_access_token_test.go
+      - clicommand/git_credentials_helper_test.go
+      - internal/job/executor_test.go
+    gates:
+      - BUILDKITE_USE_REPOSITORY_PROVIDER_GIT_CREDENTIALS=true
+      - BUILDKITE_USE_GITHUB_APP_GIT_CREDENTIALS=true
+      - BUILDKITE_GIT_REMOTE_MIRROR_URL (mirror fetches always use the helper)
+      - experiment origin-clonekit
+    status: verified
+  - id: checkout.clonekit.manifest
+    spec: BK-AGENT-012
+    kind: external-http
+    method: GET
+    path: https://origin.cursor.com/[git/]{owner}/{repo}.git/clone-kit
+    credential: external
+    client:
+      symbol: job.fetchCloneKitManifest
+      source: internal/job/checkout_origin_clonekit.go#L189-L222
+    call_sites:
+      - internal/job/checkout_origin_clonekit.go#L93
+      - internal/job/checkout_mirror.go#L483
+      - internal/job/checkout.go#L382-L383
+    tests:
+      - internal/job/checkout_origin_clonekit_test.go
+      - internal/job/integration/checkout_origin_clonekit_integration_test.go
+    gates:
+      - experiment origin-clonekit
+      - BUILDKITE_GIT_MIRRORS_PATH set, mirror updates not skipped
+      - repository or remote mirror URL on https://origin.cursor.com
+      - first checkout attempt, no existing checkout
+    status: verified
+  - id: checkout.clonekit.file
+    spec: BK-AGENT-012
+    kind: external-http
+    method: GET
+    path: '{manifest files[].url}'
+    credential: none
+    client:
+      symbol: job.downloadCloneKitFile
+      source: internal/job/checkout_origin_clonekit.go#L314-L370
+    call_sites:
+      - internal/job/checkout_origin_clonekit.go#L122
+    tests:
+      - internal/job/checkout_origin_clonekit_test.go
+    gates:
+      - experiment origin-clonekit
+      - valid clonekit manifest
+    status: verified
+  - id: cache.registry.get
+    spec: BK-AGENT-013
+    kind: http
+    method: GET
+    path: /cache_registries/{registry}
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CacheRegistry
+      source: api/cache.go#L228-L248
+    call_sites:
+      - internal/cache/save.go#L144-L172
+    tests:
+      - clicommand/cache_save_test.go
+    gates: []
+    status: verified
+  - id: cache.entry.peek
+    spec: BK-AGENT-013
+    kind: http
+    method: POST
+    path: /cache_registries/{registry}/peek
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CacheEntryPeekExists
+      source: api/cache.go#L250-L270
+    call_sites:
+      - internal/cache/save.go#L95-L127
+    tests:
+      - api/cache_test.go
+      - api/cache_internal_test.go
+      - clicommand/cache_save_test.go
+      - internal/cache/integration_test.go
+    gates: []
+    status: verified
+  - id: cache.entry.create
+    spec: BK-AGENT-013
+    kind: http
+    method: PUT
+    path: /cache_registries/{registry}/store
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CacheEntryCreate
+      source: api/cache.go#L272-L292
+    call_sites:
+      - internal/cache/save.go#L227-L251
+    tests:
+      - api/cache_test.go
+      - clicommand/cache_save_test.go
+      - internal/cache/integration_test.go
+    gates: []
+    status: verified
+  - id: cache.entry.commit
+    spec: BK-AGENT-013
+    kind: http
+    method: PUT
+    path: /cache_registries/{registry}/commit
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CacheEntryCommit
+      source: api/cache.go#L294-L314
+    call_sites:
+      - internal/cache/save.go#L336-L357
+    tests:
+      - api/cache_test.go
+      - clicommand/cache_save_test.go
+      - internal/cache/integration_test.go
+    gates: []
+    status: verified
+  - id: cache.entry.retrieve
+    spec: BK-AGENT-013
+    kind: http
+    method: POST
+    path: /cache_registries/{registry}/retrieve
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CacheEntryRetrieve
+      source: api/cache.go#L316-L337
+    call_sites:
+      - internal/cache/restore.go#L137-L160
+    tests:
+      - api/cache_test.go
+      - internal/cache/restore_test.go
+      - internal/cache/restore_log_test.go
+      - internal/cache/integration_test.go
+      - internal/cache/exec_test.go
+    gates: []
+    status: verified
+  - id: cache.entry.expire
+    spec: BK-AGENT-013
+    kind: http
+    method: POST
+    path: /cache_registries/{registry}/expire
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CacheEntryExpire
+      source: api/cache.go#L339-L361
+    call_sites:
+      - internal/cache/restore.go#L428-L468
+    tests:
+      - api/cache_test.go
+      - internal/cache/restore_test.go
+      - internal/cache/integration_test.go
+    gates: []
+    status: verified
+  - id: cache.entry.confirm
+    spec: BK-AGENT-013
+    kind: http
+    method: POST
+    path: /cache_registries/{registry}/confirm
+    credential: job-access-token
+    client:
+      symbol: api.(*Client).CacheEntryConfirm
+      source: api/cache.go#L363-L384
+    call_sites:
+      - internal/cache/restore.go#L470-L533
+    tests:
+      - api/cache_test.go
+      - internal/cache/restore_test.go
+      - internal/cache/integration_test.go
+    gates: []
+    status: verified
+  - id: cache.blob.upload
+    spec: BK-AGENT-013
+    kind: external-http
+    method: PUT
+    path: '{cache-store-url}/{sha256}'
+    credential: external
+    client:
+      symbol: store.Blob.Upload
+      source: internal/cache/store/blob.go#L15-L29
+    call_sites:
+      - internal/cache/save.go#L287-L315
+    tests:
+      - internal/cache/store/file_test.go
+      - internal/cache/store/nsc_test.go
+      - internal/cache/integration_test.go
+    gates: []
+    status: partial
+  - id: cache.blob.download
+    spec: BK-AGENT-013
+    kind: external-http
+    method: GET
+    path: '{cache-store-url}/{sha256}'
+    credential: external
+    client:
+      symbol: store.Blob.Download
+      source: internal/cache/store/blob.go#L15-L29
+    call_sites:
+      - internal/cache/restore.go#L587-L615
+    tests:
+      - internal/cache/store/s3_test.go
+      - internal/cache/store/nsc_test.go
+      - internal/cache/store/file_test.go
+      - internal/cache/restore_test.go
+    gates: []
+    status: partial
+  - id: cache.blob.stat
+    spec: BK-AGENT-013
+    kind: external-http
+    method: HEAD
+    path: '{cache-store-url}/{sha256}'
+    credential: external
+    client:
+      symbol: store.Blob.Stat
+      source: internal/cache/store/blob.go#L15-L29
+    call_sites:
+      - internal/cache/save.go#L284
+    tests:
+      - internal/cache/store/s3_test.go
+      - internal/cache/store/nsc_test.go
+      - internal/cache/store/file_test.go
+      - internal/cache/integration_test.go
+    gates: []
+    status: partial
+  - id: cache.blob.refresh
+    spec: BK-AGENT-013
+    kind: external-http
+    method: PUT
+    path: '{cache-store-url}/{sha256}'
+    credential: external
+    client:
+      symbol: store.RetentionRefresher.RefreshRetention
+      source: internal/cache/store/blob.go#L31-L37
+    call_sites:
+      - internal/cache/restore.go#L635-L654
+    tests:
+      - internal/cache/store/s3_test.go
+      - internal/cache/store/nsc_test.go
+      - internal/cache/restore_test.go
+    gates: []
+    status: partial

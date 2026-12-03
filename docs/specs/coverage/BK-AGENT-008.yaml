@@ -1,0 +1,69 @@
+- id: logs.chunk.upload
+  spec: BK-AGENT-008
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/chunks
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).UploadChunk
+    source: api/chunks.go#L22-L46
+  call_sites:
+    - core/client.go#L364-L394
+    - agent/job_runner.go#L226-L248
+    - core/job_controller.go#L36-L53
+  tests:
+    - agent/log_streamer_test.go
+    - agent/integration/job_runner_integration_test.go#L892-L940
+    - agent/integration/test_helpers.go#L177-L208
+    - agent/fake_api_server_test.go#L351-L381
+    - agent/job_log_tmpfile_test.go
+  gates: []
+  status: verified
+
+- id: telemetry.otlp.logs.export
+  spec: BK-AGENT-008
+  kind: external-http
+  method: POST # OTLP/HTTP; OTLP/gRPC LogsService/Export when protocol is grpc or unset
+  path: "{otel.exporter.endpoint}/v1/logs"
+  credential: external
+  client:
+    symbol: job.(*Executor).setupOTLPJobLogger
+    source: internal/job/otlp_job_logger.go#L315-L345
+  call_sites:
+    - internal/job/executor.go#L230-L239
+    - agent/control_plane_job_logs.go#L18-L65
+    - agent/job_runner.go#L860-L870
+  tests:
+    - internal/job/otlp_job_logger_test.go
+    - agent/control_plane_tracing_test.go#L15-L97
+    - agent/job_runner_env_test.go#L294
+  gates:
+    - feature:control-plane-otlp-job-logs
+    - register:otel.enabled
+    - register:otel.job_logs
+    - flag:job-logs-otlp
+  status: partial
+
+- id: telemetry.otlp.traces.export
+  spec: BK-AGENT-008
+  kind: external-http
+  method: POST # OTLP/HTTP; OTLP/gRPC TraceService/Export when protocol is grpc or unset
+  path: "{otel.exporter.endpoint}/v1/traces or {tracing.exporter.endpoint}"
+  credential: external
+  client:
+    symbol: job.InitOTelTracerProvider
+    source: internal/job/tracing.go#L87-L139
+  call_sites:
+    - clicommand/global.go#L686-L730
+    - agent/control_plane_tracing.go#L46-L88
+    - agent/job_runner.go#L839-L858
+  tests:
+    - agent/control_plane_tracing_test.go
+    - internal/job/tracing_test.go
+    - agent/job_runner_env_test.go#L294
+  gates:
+    - feature:control-plane-otlp-tracing
+    - register:otel.enabled
+    - register:tracing
+    - flag:opentelemetry-tracing
+  status: partial

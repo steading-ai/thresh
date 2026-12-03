@@ -1,0 +1,200 @@
+- id: cache.registry.get
+  spec: BK-AGENT-013
+  kind: http
+  method: GET
+  path: /cache_registries/{registry}
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CacheRegistry
+    source: api/cache.go#L228-L248
+  call_sites:
+    - internal/cache/save.go#L144-L172
+  tests:
+    - clicommand/cache_save_test.go
+  gates: []
+  status: verified
+
+- id: cache.entry.peek
+  spec: BK-AGENT-013
+  kind: http
+  method: POST
+  path: /cache_registries/{registry}/peek
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CacheEntryPeekExists
+    source: api/cache.go#L250-L270
+  call_sites:
+    - internal/cache/save.go#L95-L127
+  tests:
+    - api/cache_test.go
+    - api/cache_internal_test.go
+    - clicommand/cache_save_test.go
+    - internal/cache/integration_test.go
+  gates: []
+  status: verified
+
+- id: cache.entry.create
+  spec: BK-AGENT-013
+  kind: http
+  method: PUT
+  path: /cache_registries/{registry}/store
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CacheEntryCreate
+    source: api/cache.go#L272-L292
+  call_sites:
+    - internal/cache/save.go#L227-L251
+  tests:
+    - api/cache_test.go
+    - clicommand/cache_save_test.go
+    - internal/cache/integration_test.go
+  gates: []
+  status: verified
+
+- id: cache.entry.commit
+  spec: BK-AGENT-013
+  kind: http
+  method: PUT
+  path: /cache_registries/{registry}/commit
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CacheEntryCommit
+    source: api/cache.go#L294-L314
+  call_sites:
+    - internal/cache/save.go#L336-L357
+  tests:
+    - api/cache_test.go
+    - clicommand/cache_save_test.go
+    - internal/cache/integration_test.go
+  gates: []
+  status: verified
+
+- id: cache.entry.retrieve
+  spec: BK-AGENT-013
+  kind: http
+  method: POST
+  path: /cache_registries/{registry}/retrieve
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CacheEntryRetrieve
+    source: api/cache.go#L316-L337
+  call_sites:
+    - internal/cache/restore.go#L137-L160
+  tests:
+    - api/cache_test.go
+    - internal/cache/restore_test.go
+    - internal/cache/restore_log_test.go
+    - internal/cache/integration_test.go
+    - internal/cache/exec_test.go
+  gates: []
+  status: verified
+
+- id: cache.entry.expire
+  spec: BK-AGENT-013
+  kind: http
+  method: POST
+  path: /cache_registries/{registry}/expire
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CacheEntryExpire
+    source: api/cache.go#L339-L361
+  call_sites:
+    - internal/cache/restore.go#L428-L468
+  tests:
+    - api/cache_test.go
+    - internal/cache/restore_test.go
+    - internal/cache/integration_test.go
+  gates: []
+  status: verified
+
+- id: cache.entry.confirm
+  spec: BK-AGENT-013
+  kind: http
+  method: POST
+  path: /cache_registries/{registry}/confirm
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CacheEntryConfirm
+    source: api/cache.go#L363-L384
+  call_sites:
+    - internal/cache/restore.go#L470-L533
+  tests:
+    - api/cache_test.go
+    - internal/cache/restore_test.go
+    - internal/cache/integration_test.go
+  gates: []
+  status: verified
+
+- id: cache.blob.upload
+  spec: BK-AGENT-013
+  kind: external-http
+  method: PUT
+  path: "{cache-store-url}/{sha256}"
+  credential: external
+  client:
+    symbol: store.Blob.Upload
+    source: internal/cache/store/blob.go#L15-L29
+  call_sites:
+    - internal/cache/save.go#L287-L315
+  tests:
+    - internal/cache/store/file_test.go
+    - internal/cache/store/nsc_test.go
+    - internal/cache/integration_test.go
+  gates: []
+  status: partial
+
+- id: cache.blob.download
+  spec: BK-AGENT-013
+  kind: external-http
+  method: GET
+  path: "{cache-store-url}/{sha256}"
+  credential: external
+  client:
+    symbol: store.Blob.Download
+    source: internal/cache/store/blob.go#L15-L29
+  call_sites:
+    - internal/cache/restore.go#L587-L615
+  tests:
+    - internal/cache/store/s3_test.go
+    - internal/cache/store/nsc_test.go
+    - internal/cache/store/file_test.go
+    - internal/cache/restore_test.go
+  gates: []
+  status: partial
+
+- id: cache.blob.stat
+  spec: BK-AGENT-013
+  kind: external-http
+  method: HEAD
+  path: "{cache-store-url}/{sha256}"
+  credential: external
+  client:
+    symbol: store.Blob.Stat
+    source: internal/cache/store/blob.go#L15-L29
+  call_sites:
+    - internal/cache/save.go#L284
+  tests:
+    - internal/cache/store/s3_test.go
+    - internal/cache/store/nsc_test.go
+    - internal/cache/store/file_test.go
+    - internal/cache/integration_test.go
+  gates: []
+  status: partial
+
+- id: cache.blob.refresh
+  spec: BK-AGENT-013
+  kind: external-http
+  method: PUT
+  path: "{cache-store-url}/{sha256}"
+  credential: external
+  client:
+    symbol: store.RetentionRefresher.RefreshRetention
+    source: internal/cache/store/blob.go#L31-L37
+  call_sites:
+    - internal/cache/restore.go#L635-L654
+  tests:
+    - internal/cache/store/s3_test.go
+    - internal/cache/store/nsc_test.go
+    - internal/cache/restore_test.go
+  gates: []
+  status: partial

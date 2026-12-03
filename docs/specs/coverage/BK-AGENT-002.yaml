@@ -1,0 +1,16 @@
+- id: token.identity
+  spec: BK-AGENT-002
+  kind: http
+  method: GET
+  path: /token
+  credential: registration-token
+  client:
+    symbol: api.(*Client).GetTokenIdentity
+    source: api/token.go#L21-L35
+  call_sites:
+    - internal/e2e/main_test.go#L14-L29
+  # No tests: the only caller is internal/e2e/main_test.go (build tag e2e).
+  tests: []
+  gates:
+    - build-tag:e2e
+  status: verified

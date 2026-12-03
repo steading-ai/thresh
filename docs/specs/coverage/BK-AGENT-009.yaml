@@ -1,0 +1,96 @@
+- id: artifacts.batch.create
+  spec: BK-AGENT-009
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/artifacts
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CreateArtifacts
+    source: api/artifacts.go#L127-L143
+  call_sites:
+    - internal/artifact/batch_creator.go#L95
+    - internal/artifact/uploader.go#L212-L233  # via BatchCreator
+    - clicommand/artifact_upload.go#L158-L177  # via BatchCreator
+    - internal/job/artifacts.go#L63-L81  # via buildkite-agent artifact upload
+  tests:
+    - clicommand/artifact_errors_test.go
+    - internal/artifact/uploader_test.go
+  gates:
+    - --no-multipart-artifact-upload / BUILDKITE_NO_MULTIPART_ARTIFACT_UPLOAD (multipart_supported)
+    - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION (upload_destination)
+    - BUILDKITE_ARTIFACT_PATHS (executor artifact phase)
+  status: verified
+- id: artifacts.batch.update
+  spec: BK-AGENT-009
+  kind: http
+  method: PUT
+  path: /jobs/{job_id}/artifacts
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).UpdateArtifacts
+    source: api/artifacts.go#L145-L158
+  call_sites:
+    - internal/artifact/uploader.go#L928
+    - clicommand/artifact_upload.go#L158-L177  # via Uploader
+  tests:
+    - internal/artifact/uploader_test.go
+  gates: []
+  status: verified
+- id: artifacts.search
+  spec: BK-AGENT-009
+  kind: http
+  method: GET
+  path: /builds/{build_id}/artifacts/search
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).SearchArtifacts
+    source: api/artifacts.go#L160-L180
+  call_sites:
+    - internal/artifact/searcher.go#L44
+    - internal/artifact/downloader.go#L78-L79  # via Searcher
+    - clicommand/artifact_search.go#L139-L140  # via Searcher
+    - clicommand/artifact_shasum.go#L111-L112  # via Searcher
+  tests:
+    - internal/artifact/searcher_test.go
+    - clicommand/artifact_shasum_test.go
+    - clicommand/artifact_errors_test.go
+  gates:
+    - --include-retried-jobs / BUILDKITE_AGENT_INCLUDE_RETRIED_JOBS (include_retried_jobs)
+  status: verified
+- id: artifacts.storage.upload
+  spec: BK-AGENT-009
+  kind: external-http
+  method: from-instructions  # action.method (form upload, POST in practice) or actions[].method (parts, PUT in practice)
+  path: from-instructions    # action.url with path replaced by action.path, or actions[].url verbatim
+  credential: none           # presigned URL; no Authorization header
+  client:
+    symbol: artifact.(*bkFormUpload).DoWork, artifact.(*bkMultipartUpload).DoWork
+    source: internal/artifact/bk_uploader.go#L131-L301
+  call_sites:
+    - internal/artifact/uploader.go#L795-L801
+    - clicommand/artifact_upload.go#L158-L177  # via Uploader
+  tests:
+    - internal/artifact/bk_uploader_test.go
+    - internal/artifact/uploader_test.go
+  gates:
+    - BUILDKITE_ARTIFACT_UPLOAD_DESTINATION empty (Buildkite-hosted storage only)
+    - --concurrency / BUILDKITE_ARTIFACT_UPLOAD_CONCURRENCY
+  status: verified
+- id: artifacts.storage.download
+  spec: BK-AGENT-009
+  kind: external-http
+  method: GET
+  path: from-search-url      # artifacts[].url from artifacts.search
+  credential: none
+  client:
+    symbol: artifact.Download.Start
+    source: internal/artifact/download.go#L79-L263
+  call_sites:
+    - internal/artifact/downloader.go#L264-L276
+    - clicommand/artifact_download.go#L104-L120  # via Downloader
+  tests:
+    - internal/artifact/download_test.go
+    - internal/artifact/downloader_test.go
+  gates:
+    - upload_destination not s3://, gs://, rt:// or Azure Blob
+  status: verified

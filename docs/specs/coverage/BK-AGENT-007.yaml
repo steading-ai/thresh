@@ -1,0 +1,131 @@
+# job-access-token: the job token from the job payload; the job runner falls
+# back to the agent access token when the payload has none
+# (agent/job_runner.go#L191-L197). core.JobController always uses the agent
+# access token for start and finish (core/controller.go#L39-L91).
+- id: job.start
+  spec: BK-AGENT-007
+  kind: http
+  method: PUT
+  path: /jobs/{job_id}/start
+  credential:
+    - job-access-token
+    - agent-access-token
+  client:
+    symbol: api.(*Client).StartJob
+    source: api/jobs.go#L122-L134
+  call_sites:
+    - core/client.go#L331-L360
+    - agent/run_job.go#L94-L101
+    - core/job_controller.go#L55-L59
+  tests:
+    - agent/integration/job_runner_integration_test.go
+  gates: []
+  status: verified
+
+- id: job.state
+  spec: BK-AGENT-007
+  kind: http
+  method: GET
+  path: /jobs/{job_id}
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).GetJobState
+    source: api/jobs.go#L66-L82
+  call_sites:
+    - agent/job_runner.go#L1067-L1141
+  # No upstream test asserts on the poller. Integration and tmpfile test
+  # servers answer GET /jobs/{id} with {"state":"running"} (agent/integration/
+  # test_helpers.go#L170-L175, agent/job_log_tmpfile_test.go#L65-L67), so the
+  # request runs during those tests, but nothing checks it or the cancel
+  # states; agent/agent_worker_test.go does not drive job cancellation.
+  tests: []
+  gates: []
+  status: verified
+
+- id: job.finish
+  spec: BK-AGENT-007
+  kind: http
+  method: PUT
+  path: /jobs/{job_id}/finish
+  credential:
+    - job-access-token
+    - agent-access-token
+  client:
+    symbol: api.(*Client).FinishJob
+    source: api/jobs.go#L136-L153
+  call_sites:
+    - core/client.go#L210-L242
+    - agent/run_job.go#L557-L632
+    - core/job_controller.go#L61-L64
+  tests:
+    - agent/run_job_test.go
+    - agent/integration/job_runner_integration_test.go
+    - agent/integration/job_verification_integration_test.go
+    - agent/integration/config_allowlisting_integration_test.go
+  gates:
+    - disconnect-after-job
+    - experiment:post-bootstrap-hook
+    - executor:kubernetes
+    - executor:docker
+  status: verified
+
+- id: job.promise_failure
+  spec: BK-AGENT-007
+  kind: http
+  method: PUT
+  path: /jobs/{job_id}/promise_failure
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).PromiseFailure
+    source: api/jobs.go#L163-L176
+  call_sites:
+    - api/jobs.go#L178-L203
+    - internal/job/api.go#L131-L152
+    - clicommand/job_promise_failure.go#L160-L178
+  tests:
+    - api/jobs_test.go
+    - jobapi/server_test.go
+  gates: []
+  status: verified
+
+- id: job.errors.capture
+  spec: BK-AGENT-007
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/errors
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CaptureJobError
+    source: api/captured_errors.go#L17-L25
+  call_sites:
+    - agent/job_errors.go#L33-L55
+    - internal/job/api.go#L114-L129
+    - clicommand/capture_agent_error.go#L15-L35 # via local Job API
+  tests:
+    - api/captured_errors_test.go
+    - agent/job_errors_test.go
+    - jobapi/captured_errors_test.go
+    - clicommand/job_capture_error_test.go
+    - internal/job/api_test.go
+    - internal/job/job_errors_test.go
+  gates:
+    - env:BUILDKITE_CAPTURE_AGENT_ERRORS
+    - env:BUILDKITE_AGENT_JOB_API_CAPTURE_ERROR
+    - local-job-api
+  status: verified
+
+- id: job.update
+  spec: BK-AGENT-007
+  kind: http
+  method: PUT
+  path: /jobs/{job_id}
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).UpdateJob
+    source: api/jobs.go#L210-L226
+  call_sites:
+    - clicommand/job_update.go#L82-L97
+  tests:
+    - internal/e2e/job_update_timeout_test.go # e2e build tag, needs a live Buildkite org
+  gates: []
+  status: verified

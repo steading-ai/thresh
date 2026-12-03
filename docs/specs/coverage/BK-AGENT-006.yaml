@@ -1,0 +1,39 @@
+- id: job.accept
+  spec: BK-AGENT-006
+  kind: http
+  method: PUT
+  path: /jobs/{job_id}/accept
+  credential: agent-access-token
+  client:
+    symbol: api.(*Client).AcceptJob
+    source: api/jobs.go#L102-L120
+  call_sites:
+    - agent/agent_worker_action.go#L196-L239
+  tests:
+    - agent/agent_worker_stop_test.go
+    - agent/agent_worker_test.go
+    - agent/fake_api_server_test.go
+  gates: []
+  status: verified
+
+- id: job.acquire
+  spec: BK-AGENT-006
+  kind: http
+  method: PUT
+  path: /jobs/{job_id}/acquire
+  credential: agent-access-token
+  client:
+    symbol: api.(*Client).AcquireJob
+    source: api/jobs.go#L84-L100
+  call_sites:
+    - core/client.go#L53-L137
+    - agent/agent_worker.go#L519-L545
+    - core/controller.go#L82-L86
+  tests:
+    - agent/agent_worker_test.go
+    - agent/fake_api_server_test.go
+    - clicommand/agent_start_test.go
+  gates:
+    - acquire-job
+    - core-package
+  status: verified

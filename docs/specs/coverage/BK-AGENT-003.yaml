@@ -1,0 +1,138 @@
+- id: agent.register
+  spec: BK-AGENT-003
+  kind: http
+  method: POST
+  path: /register
+  credential: registration-token
+  client:
+    symbol: api.(*Client).Register
+    source: api/agents.go#L46-L59
+  call_sites:
+    - core/client.go#L249-L329
+    - clicommand/agent_start.go#L1434-L1477
+    - core/controller.go#L57-L64
+  tests:
+    - core/client_test.go
+    - clicommand/agent_start_test.go
+    - agent/fake_api_server_test.go
+  gates:
+    - --acquire-job
+    - --spawn
+    - --spawn-per-cpu
+    - --spawn-with-priority
+    - --no-feature-reporting
+    - --no-command-eval
+  status: verified
+
+- id: agent.connect
+  spec: BK-AGENT-003
+  kind: http
+  method: POST
+  path: /connect
+  credential: agent-access-token
+  client:
+    symbol: api.(*Client).Connect
+    source: api/agents.go#L63-L70
+  call_sites:
+    - core/client.go#L165-L179
+    - agent/agent_worker.go#L475-L477
+    - agent/agent_pool.go#L118
+    - core/controller.go#L70
+  tests:
+    - api/client_test.go#L30-L95
+    - agent/integration/job_environment_integration_test.go#L120
+  gates: []
+  status: verified
+
+- id: agent.heartbeat
+  spec: BK-AGENT-003
+  kind: http
+  method: POST
+  path: /heartbeat
+  credential: agent-access-token
+  client:
+    symbol: api.(*Client).Heartbeat
+    source: api/heartbeats.go#L9-L31
+  call_sites:
+    - agent/agent_worker.go#L480-L517
+    - agent/agent_worker_heartbeat.go#L10-L52
+  tests:
+    - agent/agent_worker_test.go
+    - agent/agent_watchdog_test.go
+    - agent/fake_api_server_test.go
+  gates: []
+  status: verified
+
+- id: agent.disconnect
+  spec: BK-AGENT-003
+  kind: http
+  method: POST
+  path: /disconnect
+  credential: agent-access-token
+  client:
+    symbol: api.(*Client).Disconnect
+    source: api/agents.go#L75-L82
+  call_sites:
+    - core/client.go#L184-L208
+    - agent/agent_worker.go#L604-L612
+    - agent/agent_pool.go#L125
+    - core/controller.go#L78-L80
+    # uses the registration-time client (agent/agent_worker.go#L208-L229); a ping endpoint switch (agent/agent_worker_ping.go#L252-L264) does not move it
+  tests:
+    - agent/agent_worker_test.go
+    - agent/agent_worker_stop_test.go
+  gates: []
+  status: verified
+
+- id: agent.stop
+  spec: BK-AGENT-003
+  kind: http
+  method: POST
+  path: /stop
+  credential: [agent-access-token, job-access-token] # worker self-report; CLI stop (see the agent.stop section)
+  client:
+    symbol: api.(*Client).Stop
+    source: api/agents.go#L84-L97
+  call_sites:
+    - agent/agent_worker.go#L411-L451
+    - clicommand/agent_stop.go#L57-L87
+  tests:
+    - agent/agent_worker_stop_test.go
+    - clicommand/agent_stop_test.go
+  gates:
+    - --force
+  status: verified
+
+- id: agent.pause
+  spec: BK-AGENT-003
+  kind: http
+  method: POST
+  path: /pause
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).Pause
+    source: api/agents.go#L99-L113
+  call_sites:
+    - clicommand/agent_pause.go#L64-L95
+  tests:
+    - clicommand/agent_pause_test.go
+  gates:
+    - --note
+    - --timeout-in-minutes
+  status: verified
+
+- id: agent.resume
+  spec: BK-AGENT-003
+  kind: http
+  method: POST
+  path: /resume
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).Resume
+    source: api/agents.go#L115-L123
+  call_sites:
+    - clicommand/agent_resume.go#L47-L75
+  tests:
+    - clicommand/agent_resume_test.go
+  gates: []
+  status: verified

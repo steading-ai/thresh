@@ -1,0 +1,109 @@
+- id: secrets.get
+  spec: BK-AGENT-012
+  kind: http
+  method: GET
+  path: /jobs/{job_id}/secrets?key={key}
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).GetSecret
+    source: api/secrets.go#L21-L40
+  call_sites:
+    - internal/secrets/secret.go#L94
+    - internal/job/executor.go#L1215  # via internal/secrets.FetchSecrets
+    - clicommand/secret_get.go#L105  # via internal/secrets.FetchSecrets
+  tests:
+    - api/secrets_test.go
+    - internal/secrets/secret_test.go
+    - internal/job/integration/secrets_integration_test.go
+  gates:
+    - step.secrets in job payload (BUILDKITE_SECRETS_CONFIG)
+    - buildkite-agent secret get invoked by job code
+  status: verified
+
+- id: oidc.token
+  spec: BK-AGENT-012
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/oidc/tokens
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).OIDCToken
+    source: api/oidc.go#L21-L49
+  call_sites:
+    - clicommand/oidc_request_token.go#L164
+  tests:
+    - api/oidc_test.go
+    - api/undecodable_response_test.go
+    - clicommand/oidc_request_token_test.go
+  gates:
+    - buildkite-agent oidc request-token invoked by job code
+  status: verified
+
+- id: repository.access_token
+  spec: BK-AGENT-012
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/repository_access_token
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).GenerateRepositoryCredentials
+    source: api/repository_access_token.go#L35-L78
+  call_sites:
+    - clicommand/git_credentials_helper.go#L95
+    - internal/job/checkout_ssh.go#L15-L45  # via git-credentials-helper subprocess (git credential.helper)
+    - internal/job/executor.go#L408-L454  # via git-credentials-helper subprocess
+    - internal/job/checkout_remote_mirror.go#L253-L269  # via git-credentials-helper subprocess
+    - internal/job/checkout_remote_mirror.go#L296-L304  # via git-credentials-helper subprocess
+    - internal/job/checkout_mirror.go#L379-L404  # via git-credentials-helper subprocess
+    - internal/job/checkout_origin_clonekit.go#L73-L74  # via git-credentials-helper subprocess (git credential fill)
+  tests:
+    - api/repository_access_token_test.go
+    - clicommand/git_credentials_helper_test.go
+    - internal/job/executor_test.go
+  gates:
+    - BUILDKITE_USE_REPOSITORY_PROVIDER_GIT_CREDENTIALS=true
+    - BUILDKITE_USE_GITHUB_APP_GIT_CREDENTIALS=true
+    - BUILDKITE_GIT_REMOTE_MIRROR_URL (mirror fetches always use the helper)
+    - experiment origin-clonekit
+  status: verified
+
+- id: checkout.clonekit.manifest
+  spec: BK-AGENT-012
+  kind: external-http
+  method: GET
+  path: https://origin.cursor.com/[git/]{owner}/{repo}.git/clone-kit
+  credential: external
+  client:
+    symbol: job.fetchCloneKitManifest
+    source: internal/job/checkout_origin_clonekit.go#L189-L222
+  call_sites:
+    - internal/job/checkout_origin_clonekit.go#L93
+    - internal/job/checkout_mirror.go#L483  # via seedOriginCloneKit
+    - internal/job/checkout.go#L382-L383  # via originCloneKitSource eligibility, then mirror clone
+  tests:
+    - internal/job/checkout_origin_clonekit_test.go
+    - internal/job/integration/checkout_origin_clonekit_integration_test.go
+  gates:
+    - experiment origin-clonekit
+    - BUILDKITE_GIT_MIRRORS_PATH set, mirror updates not skipped
+    - repository or remote mirror URL on https://origin.cursor.com
+    - first checkout attempt, no existing checkout
+  status: verified
+
+- id: checkout.clonekit.file
+  spec: BK-AGENT-012
+  kind: external-http
+  method: GET
+  path: '{manifest files[].url}'
+  credential: none
+  client:
+    symbol: job.downloadCloneKitFile
+    source: internal/job/checkout_origin_clonekit.go#L314-L370
+  call_sites:
+    - internal/job/checkout_origin_clonekit.go#L122
+  tests:
+    - internal/job/checkout_origin_clonekit_test.go
+  gates:
+    - experiment origin-clonekit
+    - valid clonekit manifest
+  status: verified

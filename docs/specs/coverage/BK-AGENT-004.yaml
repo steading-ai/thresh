@@ -1,0 +1,24 @@
+- id: dispatch.ping
+  spec: BK-AGENT-004
+  kind: http
+  method: GET
+  path: /ping
+  credential: agent-access-token
+  client:
+    symbol: api.(*Client).Ping
+    source: api/pings.go#L15-L31
+  call_sites:
+    - agent/agent_worker_ping.go#L205
+    - agent/agent_worker_ping.go#L257
+    - agent/agent_worker_ping.go#L133
+    - agent/agent_worker_ping.go#L205-L275
+    - agent/agent_worker_action.go#L110-L192
+  tests:
+    - agent/agent_worker_test.go
+    - agent/agent_worker_stop_test.go
+    - agent/fake_api_server_test.go
+    - agent/baton_test.go
+  gates:
+    - ping-mode=auto
+    - ping-mode=poll-only
+  status: verified

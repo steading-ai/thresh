@@ -1,0 +1,25 @@
+- id: dispatch.stream_pings
+  spec: BK-AGENT-005
+  kind: grpc
+  method: POST
+  path: /agentedge.v1.AgentEdgeService/StreamPings
+  credential: agent-access-token
+  client:
+    symbol: api.(*Client).StreamPings
+    source: api/pings_streaming.go#L29-L136
+  call_sites:
+    - agent/agent_worker_streaming.go#L15-L315
+    - agent/agent_worker_debouncer.go#L30-L220
+    - agent/agent_worker_action.go#L14-L194
+    - agent/agent_worker.go#L182-L201
+    - agent/agent_worker.go#L320-L386
+  tests:
+    - api/pings_streaming_test.go
+    - agent/agent_worker_test.go
+    - agent/agent_worker_debouncer_test.go
+    - agent/baton_test.go
+    - agent/fake_api_server_test.go
+  gates:
+    - "--ping-mode auto|stream-only (not poll-only)"
+    - "--no-http2 (selects HTTP/1.1)"
+  status: verified

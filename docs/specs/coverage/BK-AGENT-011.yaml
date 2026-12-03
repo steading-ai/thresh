@@ -1,0 +1,163 @@
+- id: metadata.set
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/data/set
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).SetMetaData
+    source: api/meta_data.go#L26-L36
+  call_sites:
+    - clicommand/meta_data_set.go#L107-L124
+    - internal/job/checkout_metadata.go#L64-L68  # via buildkite-agent meta-data subprocess
+  tests:
+    - clicommand/meta_data_set_test.go
+  gates: []
+  status: verified
+- id: metadata.set_batch
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/data/set-batch
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).SetMetaDataBatch
+    source: api/meta_data.go#L38-L49
+  call_sites:
+    - clicommand/meta_data_set_batch.go#L123-L146
+  tests:
+    - clicommand/meta_data_set_batch_test.go
+  gates: []
+  status: verified
+- id: metadata.get
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /{jobs|builds}/{id}/data/get
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).GetMetaData
+    source: api/meta_data.go#L51-L71
+  call_sites:
+    - clicommand/meta_data_get.go#L79-L115
+  tests:
+    - clicommand/meta_data_get_test.go
+  gates: []
+  status: verified
+- id: metadata.exists
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /{jobs|builds}/{id}/data/exists
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).ExistsMetaData
+    source: api/meta_data.go#L73-L94
+  call_sites:
+    - clicommand/meta_data_exists.go#L73-L96
+    - internal/job/checkout_metadata.go#L32-L37  # via buildkite-agent meta-data subprocess
+  tests:
+    - internal/job/integration/executor_tester.go
+  gates: []
+  status: verified
+- id: metadata.keys
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /{jobs|builds}/{id}/data/keys
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).MetaDataKeys
+    source: api/meta_data.go#L96-L115
+  call_sites:
+    - clicommand/meta_data_keys.go#L72-L92
+  tests: []  # no upstream test exercises this operation
+  gates: []
+  status: verified
+- id: annotations.create
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /jobs/{job_id}/annotations
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).Annotate
+    source: api/annotations.go#L19-L29
+  call_sites:
+    - clicommand/annotate.go#L129-L198
+  tests:
+    - clicommand/annotate_test.go
+  gates: []
+  status: verified
+- id: annotations.remove
+  spec: BK-AGENT-011
+  kind: http
+  method: DELETE
+  path: /jobs/{job_id}/annotations/{context}?scope={scope}
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).AnnotationRemove
+    source: api/annotations.go#L31-L49
+  call_sites:
+    - clicommand/annotation_remove.go#L73-L92
+  tests: []  # no upstream test exercises this operation
+  gates: []
+  status: verified
+- id: step.export
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /steps/{step_id_or_key}/export
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).StepExport
+    source: api/steps.go#L19-L35
+  call_sites:
+    - clicommand/step_get.go#L77-L105
+  tests: []  # no upstream test exercises this operation
+  gates: []
+  status: verified
+- id: step.update
+  spec: BK-AGENT-011
+  kind: http
+  method: PUT
+  path: /steps/{step_id_or_key}
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).StepUpdate
+    source: api/steps.go#L46-L56
+  call_sites:
+    - clicommand/step_update.go#L114-L145
+  tests: []  # no upstream test exercises this operation
+  gates: []
+  status: verified
+- id: step.cancel
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /steps/{step_id_or_key}/cancel
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).StepCancel
+    source: api/steps.go#L68-L84
+  call_sites:
+    - clicommand/step_cancel.go#L85-L118
+  tests:
+    - clicommand/step_cancel_test.go
+  gates: []
+  status: verified
+- id: build.cancel
+  spec: BK-AGENT-011
+  kind: http
+  method: POST
+  path: /builds/{build_id}/cancel
+  credential: job-access-token
+  client:
+    symbol: api.(*Client).CancelBuild
+    source: api/builds.go#L12-L28
+  call_sites:
+    - clicommand/build_cancel.go#L55-L83
+  tests:
+    - clicommand/build_cancel_test.go
+  gates: []
+  status: verified

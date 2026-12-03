@@ -20,11 +20,11 @@ DynamoDB is the system of record. This is a Thresh-only deviation from the Stead
 
 ### 4. Events
 
-DynamoDB Streams drive a reactor through Lambda event-source mappings, with at-least-once delivery and handlers made idempotent by (entity, version) (R20). Scheduling passes are serialized per queue through an SQS FIFO queue whose message group is the queue ID. That serialization exists for fairness only: correctness comes from the conditional writes. ADR 0003 will record the design.
+DynamoDB Streams drive a reactor through Lambda event-source mappings, with at-least-once delivery and handlers made idempotent by (entity, version) (R20). Scheduling passes are serialized per queue through an SQS FIFO queue whose message group is the queue ID. That serialization exists for fairness only: correctness comes from the conditional writes. [ADR 0003](adr/0003-events-and-deadlines.md) records the design.
 
 ### 5. Deadlines
 
-A `Timers` port uses EventBridge Scheduler one-time schedules for deadlines more than 15 minutes away or ones that must be cancellable, and SQS `DelaySeconds` with an epoch check for shorter ones. A bounded reconciler runs on an EventBridge rule that is enabled only while environments exist (R17, R23). DynamoDB TTL is used only for garbage collection, never for deadlines. ADR 0003 will record the design.
+A `Timers` port uses EventBridge Scheduler one-time schedules for deadlines more than 15 minutes away or ones that must be cancellable, and SQS `DelaySeconds` with an epoch check for shorter ones. A bounded reconciler runs on an EventBridge rule that is enabled only while environments exist (R17, R23). DynamoDB TTL is used only for garbage collection, never for deadlines. [ADR 0003](adr/0003-events-and-deadlines.md) records the design.
 
 ### 6. Ingress
 

@@ -6,7 +6,7 @@ Each ADR records one decision, its context, the alternatives rejected and the co
 |---|---|---|
 | 0001 | DynamoDB as system of record | planned |
 | 0002 | Execution model | planned |
-| 0003 | Events and deadlines | planned |
+| [0003](0003-events-and-deadlines.md) | Events and deadlines | accepted |
 | 0004 | Credentials and isolation | planned |
 | 0005 | Capacity and scheduling | planned |
 | 0006 | Ingress and native API | planned |

@@ -11,7 +11,9 @@
 // environment drains, and Teardown terminates it. The backend reports it
 // terminated or failed: Observe ends it, which releases its slot in the
 // same transaction (R1), and the end lets Fill reserve for the next
-// runnable job of its queue.
+// runnable job, of its queue or of a queue the limit turned away. An
+// environment that failed after the backend accepted it is terminated, to
+// reclaim anything half-created.
 //
 // Every use case reads what it changes and conditions its write on the
 // version it read, so a record delivered twice changes nothing the second
@@ -22,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -64,10 +67,15 @@ type Store interface {
 	// with ErrStale when env moved.
 	Transition(ctx context.Context, env Env, to state.EnvState, ref string) error
 	// End moves env to to, terminated or failed, and releases its slot,
-	// in one write conditioned on env's version; when requeue is set and
-	// env's job is still provisioning for env, the same write moves the
-	// job back to runnable. It fails with ErrStale when env moved.
-	End(ctx context.Context, env Env, to state.EnvState, requeue bool) error
+	// in one write conditioned on env's version; when env's job is still
+	// provisioning for env, the same write moves the job back to
+	// runnable. It fails with ErrStale when env moved.
+	End(ctx context.Context, env Env, to state.EnvState) error
+	// Wait records that queue has runnable jobs the limit turned away,
+	// Waiting lists such queues, and Settle forgets queue.
+	Wait(ctx context.Context, queue string) error
+	Waiting(ctx context.Context) ([]string, error)
+	Settle(ctx context.Context, queue string) error
 }
 
 // Credentials publishes an environment's acquisition token where only the
@@ -119,52 +127,73 @@ func (p *Provisioner) Reserve(ctx context.Context, id string) error {
 	if j.State != state.JobRunnable {
 		return nil
 	}
-	_, err = p.reserve(ctx, j)
+	err = p.reserve(ctx, j)
+	if errors.Is(err, ErrStale) || errors.Is(err, ErrLimit) {
+		return nil
+	}
 	return err
 }
 
-// reserve reports whether it reserved for j. A limit or a moved job is not
-// an error.
-func (p *Provisioner) reserve(ctx context.Context, j Job) (bool, error) {
+// reserve reserves an environment for j. When the limit refuses, it
+// records j's queue as waiting, so a released slot finds it, and returns
+// ErrLimit; when j moved, it returns ErrStale.
+func (p *Provisioner) reserve(ctx context.Context, j Job) error {
 	env := Env{ID: p.NewID(), JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First}
-	switch err := p.Store.Reserve(ctx, j, env); {
-	case err == nil:
-		return true, nil
-	case errors.Is(err, ErrLimit), errors.Is(err, ErrStale):
-		return false, nil
-	default:
-		return false, err
+	err := p.Store.Reserve(ctx, j, env)
+	if errors.Is(err, ErrLimit) {
+		if err := p.Store.Wait(ctx, j.QueueID); err != nil {
+			return err
+		}
 	}
+	return err
 }
 
-// Fill reserves one environment for the first of queue's runnable jobs
-// that can still take one, as when an environment of the queue has ended
-// and released its slot.
+// Fill reserves one environment for the first runnable job that can still
+// take one, as when an environment has ended and released its slot. It
+// tries queue, the ended environment's, and then every queue the limit
+// turned away, and forgets a waiting queue it finds with nothing runnable.
 func (p *Provisioner) Fill(ctx context.Context, queue string) error {
+	waiting, err := p.Store.Waiting(ctx)
+	if err != nil {
+		return err
+	}
+	queues := append([]string{queue}, slices.DeleteFunc(waiting, func(q string) bool { return q == queue })...)
 	n := p.Candidates
 	if n <= 0 {
 		n = 10
 	}
-	jobs, err := p.Store.Runnable(ctx, queue, n)
-	if err != nil {
-		return err
-	}
-	for _, j := range jobs {
-		ok, err := p.reserve(ctx, j)
-		if err != nil || ok {
+	for _, q := range queues {
+		jobs, err := p.Store.Runnable(ctx, q, n)
+		if err != nil {
 			return err
 		}
-		// A refused reservation is either the limit, which refuses every
-		// candidate, or a job another reservation took, which the next
-		// candidate may not be: try the next and let the limit stop it.
+		if len(jobs) == 0 {
+			if err := p.Store.Settle(ctx, q); err != nil {
+				return err
+			}
+			continue
+		}
+		for _, j := range jobs {
+			// ErrStale is a job another reservation took; the next one
+			// may still be free.
+			switch err := p.reserve(ctx, j); {
+			case err == nil, errors.Is(err, ErrLimit):
+				return nil
+			case !errors.Is(err, ErrStale):
+				return err
+			}
+		}
 	}
 	return nil
 }
 
 // Launch provisions environment id if it is still requested. A backend
-// that refuses for now fails the call, so the record is retried (R19); one
-// that refuses outright fails the environment, which releases its slot and
-// returns its job to runnable.
+// that refuses outright, with a CapacityError that isn't retryable, fails
+// the environment, which releases its slot and returns its job to
+// runnable. Any other error fails the call, so the record is retried:
+// Provision is idempotent by environment ID (R19). When the environment
+// was drained or ended while the backend was creating it, Launch
+// terminates what the backend created.
 func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	env, err := p.Store.Env(ctx, id)
 	if err != nil {
@@ -182,13 +211,29 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 		BootstrapCredential: ref, Deadline: p.now().Add(p.Lifetime),
 	})
 	var capacityErr *exec.CapacityError
-	if errors.As(err, &capacityErr) && capacityErr.Retryable {
-		return err
-	}
-	if err != nil {
+	if errors.As(err, &capacityErr) && !capacityErr.Retryable {
 		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
 	}
-	return p.ignoreStale(p.apply(ctx, env, state.EnvProvisionAccepted, h.Ref))
+	if err != nil {
+		return err
+	}
+	err = p.apply(ctx, env, state.EnvProvisionAccepted, h.Ref)
+	if !errors.Is(err, ErrStale) {
+		return err
+	}
+	if env, err = p.Store.Env(ctx, id); err != nil {
+		return err
+	}
+	if env.State == state.EnvDraining || state.Env.Terminal(env.State) {
+		return p.Backend.Terminate(ctx, env.ID)
+	}
+	return nil
+}
+
+// Reclaim terminates environment id, which failed after the backend
+// accepted it, so nothing it half-created keeps running.
+func (p *Provisioner) Reclaim(ctx context.Context, id string) error {
+	return p.Backend.Terminate(ctx, id)
 }
 
 // Teardown terminates environment id if it is draining. The backend's
@@ -228,7 +273,15 @@ func (p *Provisioner) jobEnded(ctx context.Context, id string) error {
 	if _, _, err := state.Env.Next(env.State, state.EnvJobEnded); err != nil {
 		return nil
 	}
-	return p.apply(ctx, env, state.EnvJobEnded, "")
+	if env.State != state.EnvRequested {
+		return p.apply(ctx, env, state.EnvJobEnded, "")
+	}
+	// The backend hasn't been asked for it, so no terminated event will
+	// come: drain it and end it here, and Launch then provisions nothing.
+	if env, err = p.step(ctx, env, state.EnvJobEnded, ""); err != nil {
+		return err
+	}
+	return p.apply(ctx, env, state.EnvTerminateConfirmed, "")
 }
 
 // events maps the backend's events to the environment's.
@@ -295,6 +348,7 @@ func retry(f func() error) error {
 			return err
 		}
 	}
+	// %v, not %w: an error wrapping ErrStale would be taken as done.
 	return fmt.Errorf("provision: still contended after %d attempts: %v", attempts, err)
 }
 
@@ -324,15 +378,14 @@ func (p *Provisioner) apply(ctx context.Context, env Env, e state.EnvEvent, ref 
 	return p.Store.Transition(ctx, env, to, ref)
 }
 
-// end ends env by e, which ends it, and releases its slot. A failure
-// before the job was acquired returns the job to runnable without
-// spending an attempt (docs/adr/0005-capacity-and-scheduling.md, check 4).
+// end ends env by e, which ends it, and releases its slot. An environment
+// that ends before its job was acquired returns the job to runnable.
 func (p *Provisioner) end(ctx context.Context, env Env, e state.EnvEvent) error {
 	to, _, err := state.Env.Next(env.State, e)
 	if err != nil {
 		return err
 	}
-	return p.Store.End(ctx, env, to, to == state.EnvFailed)
+	return p.Store.End(ctx, env, to)
 }
 
 // ignoreStale treats a write another delivery got to first as done.

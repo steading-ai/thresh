@@ -8,9 +8,9 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -50,7 +50,8 @@ func (codec) Decode(key reactor.Key, image map[string]events.DynamoDBAttributeVa
 }
 
 // invoker hands each batch to the reactor in process, as the shim invokes
-// the Lambda, and records every value the global counter's in_use takes.
+// the Lambda, and records in_use at every write of the global counter,
+// including writes that change only its waiting queues.
 type invoker struct {
 	r     *reactor.Reactor
 	mu    sync.Mutex
@@ -91,13 +92,16 @@ func (i *invoker) observed() []int {
 	return append([]int(nil), i.inUse...)
 }
 
-// backend wraps the fake, counting Provision calls, failing the first
-// Provision of the jobs in failOnce, and holding Terminate while held.
+// backend wraps the fake, counting Provision and Terminate calls, refusing
+// the first Provision of the jobs in failOnce, making the environments of
+// the jobs in failLaunch fail after it accepts them, and holding Terminate
+// while held is open.
 type backend struct {
 	*fake.Backend
 	mu         sync.Mutex
 	provisions map[string]int
 	failOnce   map[string]bool
+	failLaunch map[string]bool
 	terminated map[string]int
 	held       chan struct{}
 }
@@ -107,9 +111,13 @@ func (b *backend) Provision(ctx context.Context, spec exec.EnvSpec) (exec.Handle
 	b.provisions[spec.ID]++
 	fail := b.failOnce[spec.JobID]
 	delete(b.failOnce, spec.JobID)
+	if b.failLaunch[spec.JobID] {
+		delete(b.failLaunch, spec.JobID)
+		b.Script(spec.ID, fake.Script{FailReason: "no capacity in zone"})
+	}
 	b.mu.Unlock()
 	if fail {
-		return exec.Handle{}, errors.New("image not found")
+		return exec.Handle{}, &exec.CapacityError{Reason: "vCPU quota exhausted"}
 	}
 	return b.Backend.Provision(ctx, spec)
 }
@@ -198,7 +206,7 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				Store: items.Provisioning{Table: f.table}, Credentials: params{},
 				NewID: newID, Endpoint: "http://edge/v3", Lifetime: time.Hour,
 			}
-			f.backend = &backend{provisions: map[string]int{}, failOnce: map[string]bool{}, terminated: map[string]int{}}
+			f.backend = &backend{provisions: map[string]int{}, failOnce: map[string]bool{}, failLaunch: map[string]bool{}, terminated: map[string]int{}}
 			f.backend.Backend = fake.New(exec.SinkFunc(func(ev exec.Event) {
 				if err := p.Observe(context.Background(), ev); err != nil {
 					log.Error("observe", "event", ev, "err", err)
@@ -222,11 +230,12 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			return f
 		}
 
-		// submit creates n runnable jobs, j01 to jn, in that order.
-		submit := func(ctx context.Context, f *fixture, n int) {
-			for i := 1; i <= n; i++ {
+		// submitIn creates n runnable jobs in queue, j01 to jn, in that
+		// order, after offset others.
+		submitIn := func(ctx context.Context, f *fixture, queue string, offset, n int) {
+			for i := offset + 1; i <= offset+n; i++ {
 				j := items.Job{
-					ID: fmt.Sprintf("j%02d", i), BuildID: "b", StepID: "s", Attempt: 1, PipelineID: "p",
+					ID: fmt.Sprintf("j%02d", i), BuildID: "b", StepID: "s", Attempt: 1, PipelineID: "p", QueueID: queue,
 					State: state.JobRunnable, Version: state.First, UploadOrder: uint64(i),
 					ScheduledAt: items.Time(time.Unix(0, 0)),
 				}
@@ -236,6 +245,9 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				Expect(f.table.Create(ctx, it)).To(Succeed())
 			}
 		}
+
+		// submit creates n runnable jobs, j01 to jn, in the default queue.
+		submit := func(ctx context.Context, f *fixture, n int) { submitIn(ctx, f, "", 0, n) }
 
 		job := func(ctx context.Context, f *fixture, id string) items.Job {
 			GinkgoHelper()
@@ -324,6 +336,43 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			provisions, _ := f.backend.counts()
 			Expect(provisions).To(HaveLen(4))
 			Expect(provisions).To(HaveEach(Equal(1)))
+			var live int
+			for id := range provisions {
+				if !state.Env.Terminal(env(ctx, f, id).State) {
+					live++
+				}
+			}
+			Expect(inUse(ctx, f)).To(Equal(live), "the counter holds exactly the environments that haven't ended")
+		})
+
+		It("fills a slot one queue released with a job another queue was turned away for", func(ctx SpecContext) {
+			f := newFixture(ctx, 1, false)
+			submitIn(ctx, f, "a", 0, 1)
+			Eventually(func() state.JobState { return job(ctx, f, "j01").State }).WithTimeout(30 * time.Second).Should(Equal(state.JobProvisioning))
+			submitIn(ctx, f, "b", 1, 2)
+			Consistently(func() int { return len(reserved(ctx, f, 3)) }).WithTimeout(2 * time.Second).Should(Equal(1))
+
+			finish(ctx, f, "j01")
+			Eventually(func() state.JobState { return job(ctx, f, "j02").State }).WithTimeout(30 * time.Second).Should(Equal(state.JobProvisioning))
+			Consistently(func() state.JobState { return job(ctx, f, "j03").State }).WithTimeout(2 * time.Second).Should(Equal(state.JobRunnable))
+		})
+
+		It("terminates an environment that failed after the backend accepted it, and runs its job again", func(ctx SpecContext) {
+			f := newFixture(ctx, 1, false)
+			f.backend.failLaunch["j01"] = true
+			submit(ctx, f, 1)
+
+			Eventually(func() int { provisions, _ := f.backend.counts(); return len(provisions) }).WithTimeout(30 * time.Second).Should(Equal(2))
+			provisions, _ := f.backend.counts()
+			var failed int
+			for id := range provisions {
+				if env(ctx, f, id).State == state.EnvFailed {
+					failed++
+					Eventually(func() int { _, t := f.backend.counts(); return t[id] }).WithTimeout(30*time.Second).Should(Equal(1), "Terminate reclaims the failed environment")
+				}
+			}
+			Expect(failed).To(Equal(1))
+			Eventually(func() int { return inUse(ctx, f) }).WithTimeout(30 * time.Second).Should(Equal(1))
 		})
 
 		It("fails an environment the backend refuses, releases its slot and returns its job to runnable", func(ctx SpecContext) {
@@ -342,7 +391,7 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				}
 			}
 			Expect(failed).To(Equal(1))
-			Expect(f.invoker.observed()).To(Equal([]int{0, 1, 0, 1}), "reserved, released, reserved again")
+			Expect(slices.Compact(f.invoker.observed())).To(Equal([]int{0, 1, 0, 1}), "reserved, released, reserved again")
 			Eventually(func() state.JobState { return job(ctx, f, "j01").State }).Should(Equal(state.JobProvisioning))
 		})
 

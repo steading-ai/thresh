@@ -34,8 +34,10 @@ func envs(c reactor.Change) (old provision.Env, hadOld bool, cur provision.Env, 
 //   - a job entering a terminal state drains its environment;
 //   - an environment created requested is launched;
 //   - an environment entering draining is terminated;
-//   - an environment ending lets its queue's next runnable job take the
-//     slot it released.
+//   - an environment that failed after the backend accepted it is
+//     terminated;
+//   - an environment ending lets the next runnable job take the slot it
+//     released.
 func Provision(reg *reactor.Registry, p *provision.Provisioner) {
 	reg.Register(reactor.EntityJob, func(c reactor.Change) bool {
 		old, hadOld, cur, ok := jobs(c)
@@ -60,6 +62,12 @@ func Provision(reg *reactor.Registry, p *provision.Provisioner) {
 		return ok && cur.State == state.EnvDraining && (!hadOld || old.State != state.EnvDraining)
 	}, reactor.Conditional(stale, func(ctx context.Context, c reactor.Change) error {
 		return p.Teardown(ctx, c.New.(provision.Env).ID)
+	}))
+	reg.Register(reactor.EntityEnvironment, func(c reactor.Change) bool {
+		old, hadOld, cur, ok := envs(c)
+		return ok && cur.State == state.EnvFailed && hadOld && old.State != state.EnvRequested && old.State != state.EnvFailed
+	}, reactor.Conditional(stale, func(ctx context.Context, c reactor.Change) error {
+		return p.Reclaim(ctx, c.New.(provision.Env).ID)
 	}))
 	reg.Register(reactor.EntityEnvironment, func(c reactor.Change) bool {
 		old, hadOld, cur, ok := envs(c)

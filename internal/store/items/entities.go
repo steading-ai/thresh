@@ -94,7 +94,7 @@ type Job struct {
 	UploadOrder uint64 `dynamodbav:"upload_order,omitempty"`
 	// RunnablePK, RunnablePPK, RunnableSK and RunnableAt put a runnable
 	// job in the runnable indexes (docs/data-model.md); SetRunnable sets
-	// them and every transition out of runnable removes them.
+	// them.
 	RunnablePK  string `dynamodbav:"runnable_pk,omitempty"`
 	RunnablePPK string `dynamodbav:"runnable_ppk,omitempty"`
 	RunnableSK  string `dynamodbav:"runnable_sk,omitempty"`

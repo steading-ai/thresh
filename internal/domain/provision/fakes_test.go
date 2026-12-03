@@ -24,17 +24,48 @@ type store struct {
 	// interfere, when set, runs once before the next Transition, as
 	// another writer moving the environment first.
 	interfere func(envs map[string]provision.Env)
+	// waiting holds the queues the limit turned away; reserves counts
+	// Reserve calls.
+	waiting  map[string]bool
+	reserves int
 }
 
 func newStore(limit int) *store {
-	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit}
+	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}}
 }
 
-func (s *store) addRunnable(id string) {
+func (s *store) addRunnable(id string) { s.addRunnableIn(id, "q") }
+
+func (s *store) addRunnableIn(id, queue string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.jobs[id] = provision.Job{ID: id, QueueID: "q", State: state.JobRunnable, Version: state.First}
+	s.jobs[id] = provision.Job{ID: id, QueueID: queue, State: state.JobRunnable, Version: state.First}
 	s.order = append(s.order, id)
+}
+
+func (s *store) Wait(_ context.Context, queue string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.waiting[queue] = true
+	return nil
+}
+
+func (s *store) Waiting(context.Context) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for q := range s.waiting {
+		out = append(out, q)
+	}
+	slices.Sort(out)
+	return out, nil
+}
+
+func (s *store) Settle(_ context.Context, queue string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.waiting, queue)
+	return nil
 }
 
 func (s *store) job(id string) provision.Job {
@@ -90,6 +121,7 @@ func (s *store) Runnable(_ context.Context, queue string, n int) ([]provision.Jo
 func (s *store) Reserve(_ context.Context, j provision.Job, env provision.Env) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.reserves++
 	if s.inUse >= s.limit {
 		return provision.ErrLimit
 	}
@@ -123,7 +155,7 @@ func (s *store) Transition(_ context.Context, env provision.Env, to state.EnvSta
 	return nil
 }
 
-func (s *store) End(_ context.Context, env provision.Env, to state.EnvState, requeue bool) error {
+func (s *store) End(_ context.Context, env provision.Env, to state.EnvState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cur := s.envs[env.ID]
@@ -133,7 +165,7 @@ func (s *store) End(_ context.Context, env provision.Env, to state.EnvState, req
 	cur.State, cur.Version = to, cur.Version.Next()
 	s.envs[env.ID] = cur
 	s.inUse--
-	if j := s.jobs[env.JobID]; requeue && j.State == state.JobProvisioning && j.EnvID == env.ID {
+	if j := s.jobs[env.JobID]; j.State == state.JobProvisioning && j.EnvID == env.ID {
 		s.jobs[j.ID] = provision.Job{ID: j.ID, QueueID: j.QueueID, State: state.JobRunnable, Version: j.Version.Next()}
 		s.order = append(s.order, j.ID)
 	}
@@ -155,6 +187,9 @@ type backend struct {
 	provisions map[string]int
 	terminates map[string]int
 	err        error
+	// during, when set, runs inside Provision, as another writer acting
+	// while the backend creates the environment.
+	during func()
 }
 
 func newBackend() *backend {
@@ -165,8 +200,15 @@ func (b *backend) Provision(_ context.Context, spec exec.EnvSpec) (exec.Handle, 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.provisions[spec.ID]++
-	if b.err != nil {
-		return exec.Handle{}, b.err
+	err, during := b.err, b.during
+	b.during = nil
+	b.mu.Unlock()
+	if during != nil {
+		during()
+	}
+	b.mu.Lock()
+	if err != nil {
+		return exec.Handle{}, err
 	}
 	return exec.Handle{EnvID: spec.ID, Ref: "ref-" + spec.ID}, nil
 }

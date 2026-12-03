@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
@@ -89,7 +91,7 @@ func runnableRemove(upd expression.UpdateBuilder) expression.UpdateBuilder {
 		Remove(expression.Name("runnable_at"))
 }
 
-// Provisioning keeps the items the provisioner changes: provision.Store.
+// Provisioning implements provision.Store on the table.
 type Provisioning struct {
 	Table *store.Table
 	// Now is the clock; time.Now when nil.
@@ -210,8 +212,12 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 
 // End implements provision.Store with the release transaction's
 // environment, global counter and job items (docs/data-model.md, "Release
-// transaction").
-func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState, requeue bool) error {
+// transaction"). It reads the job first: a job that moves before the write
+// cancels it with an error that isn't ErrStale, so the record is retried
+// against the job's new state. A failed in_use > 0 guard means a counter
+// that was corrupted, and is returned as it is, so the record fails
+// loudly rather than driving the counter negative.
+func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState) error {
 	var tx store.Tx
 	tx.Update(EnvironmentKey(env.ID),
 		expression.
@@ -221,7 +227,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	tx.Update(GlobalCapacityKey,
 		expression.Add(expression.Name(inUse), expression.Value(-1)),
 		expression.Name(inUse).GreaterThan(expression.Value(0)))
-	if requeue {
+	{
 		j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
 		if err != nil {
 			return err
@@ -243,4 +249,45 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		return err
 	}
 	return nil
+}
+
+// waitingQueues is the global counter's attribute naming the queues the
+// limit turned away. A string set can't hold an empty string, which names
+// the default queue, so each member is prefixed.
+const waitingQueues = "waiting"
+
+func waitingMember(queue string) string { return "Q#" + queue }
+
+// Wait implements provision.Store.
+func (s Provisioning) Wait(ctx context.Context, queue string) error {
+	_, err := s.Table.Update(ctx, GlobalCapacityKey,
+		expression.Add(expression.Name(waitingQueues), expression.Value(&types.AttributeValueMemberSS{Value: []string{waitingMember(queue)}})),
+		expression.ConditionBuilder{})
+	return err
+}
+
+// Settle implements provision.Store.
+func (s Provisioning) Settle(ctx context.Context, queue string) error {
+	_, err := s.Table.Update(ctx, GlobalCapacityKey,
+		expression.Delete(expression.Name(waitingQueues), expression.Value(&types.AttributeValueMemberSS{Value: []string{waitingMember(queue)}})),
+		expression.ConditionBuilder{})
+	return err
+}
+
+// Waiting implements provision.Store.
+func (s Provisioning) Waiting(ctx context.Context) ([]string, error) {
+	it, err := s.Table.Get(ctx, GlobalCapacityKey, true)
+	if err != nil {
+		return nil, err
+	}
+	set, _ := it[waitingQueues].(*types.AttributeValueMemberSS)
+	if set == nil {
+		return nil, nil
+	}
+	out := make([]string, 0, len(set.Value))
+	for _, m := range set.Value {
+		out = append(out, strings.TrimPrefix(m, "Q#"))
+	}
+	sort.Strings(out)
+	return out, nil
 }

@@ -94,6 +94,34 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.job("j3").State).To(Equal(state.JobRunnable))
 			Expect(s.used()).To(Equal(1))
 		})
+
+		It("fills a slot another queue released with a job the limit turned away", func() {
+			setup(1)
+			s.addRunnableIn("a1", "a")
+			s.addRunnableIn("b1", "b")
+			env := launched("a1")
+			Expect(p.Reserve(ctx, "b1")).To(Succeed())
+			Expect(s.job("b1").State).To(Equal(state.JobRunnable))
+
+			s.endJob("a1", state.JobFinished)
+			Expect(p.JobEnded(ctx, "a1")).To(Succeed())
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Terminated})).To(Succeed())
+			Expect(p.Fill(ctx, "a")).To(Succeed())
+			Expect(s.job("b1").State).To(Equal(state.JobProvisioning))
+			Expect(p.Fill(ctx, "a")).To(Succeed())
+			Expect(s.waiting).To(BeEmpty(), "queues found with nothing runnable are forgotten")
+		})
+
+		It("stops at the limit rather than trying every candidate", func() {
+			setup(1)
+			for _, id := range []string{"j1", "j2", "j3", "j4"} {
+				s.addRunnable(id)
+			}
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			before := s.reserves
+			Expect(p.Fill(ctx, "q")).To(Succeed())
+			Expect(s.reserves - before).To(Equal(1))
+		})
 	})
 
 	Describe("launching", Label(testsupport.Req(20)), func() {
@@ -123,11 +151,50 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			s.addRunnable("j1")
 			Expect(p.Reserve(ctx, "j1")).To(Succeed())
 			envID := s.job("j1").EnvID
-			b.err = errors.New("no such image")
+			b.err = &exec.CapacityError{Reason: "vCPU quota exhausted"}
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			Expect(s.env(envID).State).To(Equal(state.EnvFailed))
 			Expect(s.used()).To(BeZero())
 			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
+		})
+	})
+
+	Describe("launching, when something else happens", Label(testsupport.Req(1), testsupport.Req(20)), func() {
+		It("fails the call on an error that isn't a refusal, so the record is retried", func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = errors.New("connection reset")
+			Expect(p.Launch(ctx, envID)).To(MatchError("connection reset"))
+			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
+			Expect(s.used()).To(Equal(1))
+		})
+
+		It("ends a requested environment of a job that ended, and then provisions nothing", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			s.endJob("j1", state.JobCanceled)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(BeZero())
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.provisions, envID)).To(BeZero())
+		})
+
+		It("terminates what the backend created when the environment ended meanwhile", func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.during = func() {
+				s.endJob("j1", state.JobCanceled)
+				Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			}
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.terminates, envID)).To(Equal(1))
 		})
 	})
 
@@ -187,6 +254,24 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			}
 			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
 			Expect(s.env(env.ID).State).To(Equal(state.EnvDraining))
+		})
+
+		It("returns the job of an environment lost before acquire to runnable", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Lost, Reason: "spot reclaimed"})).To(Succeed())
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Terminated})).To(Succeed())
+			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
+			Expect(s.used()).To(BeZero())
+		})
+
+		It("terminates an environment that failed after the backend accepted it", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			Expect(p.Reclaim(ctx, env.ID)).To(Succeed())
+			Expect(b.count(b.terminates, env.ID)).To(Equal(1))
 		})
 
 		It("drains an environment whose agent exited, and ends one terminated without draining", func() {

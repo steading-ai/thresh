@@ -60,6 +60,16 @@ linters:
           deny:
             - pkg: github.com/steading-ai/thresh/internal/shim
               desc: internal/domain and internal/store may not import a shim (docs/adr/0007-local-emulation.md)
+        # Scheduling, persistence and the domain see only the
+        # backend-neutral contract in internal/exec, never a backend (R4).
+        no-backend-outside-exec:
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/store/**"
+            - "**/internal/scheduler/**"
+          deny:
+            - pkg: github.com/steading-ai/thresh/internal/exec/
+              desc: only the contract in internal/exec, never a backend or its test packages (R4, docs/adr/0002-execution-model.md)
         # The testing package belongs to test files.
         testing-only-in-tests:
           files:

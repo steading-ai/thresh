@@ -1,0 +1,326 @@
+package integration_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/testkit"
+
+	adapters "github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/pipeline"
+	"github.com/steading-ai/thresh/internal/reactor"
+	"github.com/steading-ai/thresh/internal/reactor/handlers"
+	"github.com/steading-ai/thresh/internal/shim/streams"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/testsupport/stack"
+)
+
+// recording wraps a build.Store, recording each plan it writes and each
+// write a race refused, and holding every Write until gate closes when
+// gate isn't nil.
+type recording struct {
+	build.Store
+	gate    chan struct{}
+	mu      sync.Mutex
+	written []build.Plan
+	stale   int
+}
+
+func (r *recording) Write(ctx context.Context, p build.Plan) error {
+	if r.gate != nil {
+		<-r.gate
+	}
+	err := r.Store.Write(ctx, p)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	switch {
+	case err == nil:
+		r.written = append(r.written, p)
+	case errors.Is(err, build.ErrStale):
+		r.stale++
+	}
+	return err
+}
+
+func (r *recording) writes() []build.Plan {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]build.Plan(nil), r.written...)
+}
+
+var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
+	Label(testsupport.Integration, testsupport.Req(17), testsupport.Req(20), testsupport.Req(30), testsupport.Op("job.finish")), func() {
+		var (
+			db *dynamodb.Client
+			st *dynamodbstreams.Client
+		)
+
+		BeforeAll(func(ctx SpecContext) {
+			endpoints := stack.Use(ctx)
+			cfg := aws.Config{
+				Region:      devstack.Region,
+				Credentials: credentials.NewStaticCredentialsProvider(devstack.AccessKeyID, devstack.SecretAccessKey, ""),
+			}
+			db = dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(endpoints.DynamoDB) })
+			st = dynamodbstreams.NewFromConfig(cfg, func(o *dynamodbstreams.Options) { o.BaseEndpoint = aws.String(endpoints.DynamoDB) })
+		})
+
+		type fixture struct {
+			table *store.Table
+			rec   *recording
+		}
+
+		// newTable makes a per-spec copy of the table.
+		newTable := func(ctx context.Context) (*store.Table, string) {
+			def := defs.Thresh
+			def.Name = testkit.RunName("thresh-dag")
+			_, err := adapters.EnsureTable(ctx, db, def)
+			Expect(err).NotTo(HaveOccurred())
+			DeferCleanup(func(ctx context.Context) {
+				_, err := db.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &def.Name})
+				Expect(err).NotTo(HaveOccurred())
+			})
+			out, err := db.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: &def.Name})
+			Expect(err).NotTo(HaveOccurred())
+			return store.New(db, def.Name), aws.ToString(out.Table.LatestStreamArn)
+		}
+
+		// newFixture makes the table and starts the shim feeding the DAG
+		// handler, redelivering every batch when redeliver is set.
+		newFixture := func(ctx context.Context, redeliver bool) *fixture {
+			table, arn := newTable(ctx)
+			f := &fixture{table: table, rec: &recording{Store: items.Builds{Table: table}}}
+			log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
+			reg := &reactor.Registry{}
+			handlers.DAG(reg, &build.Evaluator{Store: f.rec})
+			inv := &invoker{r: &reactor.Reactor{Codec: codec{}, Registry: reg, Log: log}}
+			cfg := streams.FromMapping(defs.ReactorStream)
+			cfg.OnFailureQueueURL = ""
+			cfg.RedeliverOnce = redeliver
+			shim := streams.New(cfg, arn, "pk", st, nil, inv, log)
+			runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+			done := make(chan struct{})
+			go func() { defer close(done); _ = shim.Run(runCtx) }()
+			DeferCleanup(func() { cancel(); <-done })
+			return f
+		}
+
+		// create writes a running build of yaml, its graph and one job per
+		// step with jobs, named after the step's key, in the state jobs
+		// gives it or waiting.
+		create := func(ctx context.Context, t *store.Table, yaml string, jobs map[string]state.JobState) {
+			GinkgoHelper()
+			p, err := pipeline.Parse(strings.NewReader(yaml))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(pipeline.Validate(p, pipeline.Build{})).To(Succeed())
+			g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
+			Expect(err).NotTo(HaveOccurred())
+			raw, err := json.Marshal(g)
+			Expect(err).NotTo(HaveOccurred())
+			gi := items.BuildGraph{BuildID: "b", Version: state.First, Graph: string(raw), Nodes: make([]items.GraphNode, len(g.Nodes))}
+			for i, n := range g.Nodes {
+				if !n.Kind.HasJobs() {
+					continue
+				}
+				gi.Nodes[i].Jobs = []items.GraphJob{{ID: n.Key}}
+				s, ok := jobs[n.Key]
+				if !ok {
+					s = state.JobWaiting
+				}
+				it, err := items.Encode(items.Job{
+					ID: n.Key, BuildID: "b", StepID: n.Key, Attempt: 1, PipelineID: "p",
+					State: s, Version: state.First, ScheduledAt: items.Time(time.Unix(0, 0)),
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(t.Create(ctx, it)).To(Succeed())
+			}
+			for _, v := range []items.Keyed{gi, items.Build{ID: "b", PipelineID: "p", Number: 1, State: state.BuildRunning, Version: state.First}} {
+				it, err := items.Encode(v)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(t.Create(ctx, it)).To(Succeed())
+			}
+		}
+
+		job := func(ctx context.Context, t *store.Table, id string) items.Job {
+			GinkgoHelper()
+			it, err := t.Get(ctx, items.JobKey(id), true)
+			Expect(err).NotTo(HaveOccurred())
+			j, err := items.Decode[items.Job](it)
+			Expect(err).NotTo(HaveOccurred())
+			return j
+		}
+
+		buildOf := func(ctx context.Context, t *store.Table) items.Build {
+			GinkgoHelper()
+			it, err := t.Get(ctx, items.BuildKey("b"), true)
+			Expect(err).NotTo(HaveOccurred())
+			b, err := items.Decode[items.Build](it)
+			Expect(err).NotTo(HaveOccurred())
+			return b
+		}
+
+		// finish moves running job id to finished with exit, as the edge
+		// does on an accepted finish.
+		finish := func(ctx context.Context, t *store.Table, id, exit string) {
+			GinkgoHelper()
+			j := job(ctx, t, id)
+			_, err := t.Transition(ctx, items.JobKey(id), j.Version, func(m *store.Mutation) {
+				m.Update = expression.Set(expression.Name("state"), expression.Value(state.JobFinished)).
+					Set(expression.Name("finish"), expression.Value(items.JobFinish{ExitStatus: exit}))
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		// start moves runnable job id to running, as provisioning and the
+		// edge would.
+		start := func(ctx context.Context, t *store.Table, id string) {
+			GinkgoHelper()
+			j := job(ctx, t, id)
+			_, err := t.Transition(ctx, items.JobKey(id), j.Version, func(m *store.Mutation) {
+				m.Update = expression.Set(expression.Name("state"), expression.Value(state.JobRunning))
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		stateOf := func(ctx context.Context, t *store.Table, id string) func() state.JobState {
+			return func() state.JobState { return job(ctx, t, id).State }
+		}
+
+		// final is every job's and the build's state and version.
+		type final map[string][2]string
+		snapshot := func(ctx context.Context, t *store.Table, ids ...string) final {
+			out := final{}
+			for _, id := range ids {
+				j := job(ctx, t, id)
+				out[id] = [2]string{string(j.State), fmt.Sprint(j.Version)}
+			}
+			b := buildOf(ctx, t)
+			out["build"] = [2]string{string(b.State), fmt.Sprint(b.Version)}
+			return out
+		}
+
+		const chain = `
+steps:
+  - {key: a, command: "true"}
+  - wait
+  - {key: b, command: "true"}
+  - wait
+  - {key: c, command: "true"}
+`
+
+		// runChain finishes a and then b, each once the rules release it,
+		// and returns the final states once the build has passed.
+		runChain := func(ctx context.Context, f *fixture) final {
+			create(ctx, f.table, chain, map[string]state.JobState{"a": state.JobRunning})
+			finish(ctx, f.table, "a", "0")
+			Eventually(stateOf(ctx, f.table, "b")).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
+			start(ctx, f.table, "b")
+			finish(ctx, f.table, "b", "0")
+			Eventually(stateOf(ctx, f.table, "c")).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
+			start(ctx, f.table, "c")
+			finish(ctx, f.table, "c", "0")
+			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
+			Consistently(func() final { return snapshot(ctx, f.table, "a", "b", "c") }).WithTimeout(2 * time.Second).
+				Should(Equal(snapshot(ctx, f.table, "a", "b", "c")))
+			return snapshot(ctx, f.table, "a", "b", "c")
+		}
+
+		It("releases the step after a wait once the step before it passes, and keeps the build running", func(ctx SpecContext) {
+			f := newFixture(ctx, false)
+			create(ctx, f.table, `
+steps:
+  - {key: a, command: "true"}
+  - wait
+  - {key: b, command: "true"}
+`, map[string]state.JobState{"a": state.JobRunning})
+			finish(ctx, f.table, "a", "0")
+			Eventually(stateOf(ctx, f.table, "b")).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
+			Expect(job(ctx, f.table, "b").RunnablePK).To(Equal(items.RunnablePartition("")))
+			Consistently(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(2 * time.Second).Should(Equal(state.BuildRunning))
+		})
+
+		It("ends at the same job and build states and versions when every record is delivered twice", func(ctx SpecContext) {
+			once := runChain(ctx, newFixture(ctx, false))
+			twice := runChain(ctx, newFixture(ctx, true))
+			Expect(twice).To(Equal(once))
+		})
+
+		It("lets exactly one of two concurrent evaluations of a build write, and ends as one would", func(ctx SpecContext) {
+			yaml := `
+steps:
+  - {key: a, command: "true"}
+  - wait
+  - {key: b, command: "true"}
+  - {key: c, command: "true"}
+`
+			alone, _ := newTable(ctx)
+			create(ctx, alone, yaml, map[string]state.JobState{"a": state.JobRunning})
+			finish(ctx, alone, "a", "0")
+			Expect((&build.Evaluator{Store: items.Builds{Table: alone}}).JobEnded(ctx, "b")).To(Succeed())
+
+			raced, _ := newTable(ctx)
+			create(ctx, raced, yaml, map[string]state.JobState{"a": state.JobRunning})
+			finish(ctx, raced, "a", "0")
+			rec := &recording{Store: items.Builds{Table: raced}, gate: make(chan struct{})}
+			e := &build.Evaluator{Store: rec}
+			var wg sync.WaitGroup
+			errs := make([]error, 2)
+			for i := range errs {
+				wg.Go(func() { errs[i] = e.JobEnded(ctx, "b") })
+			}
+			// Both read before either writes: each holds a plan at the
+			// same versions when the gate opens.
+			time.Sleep(time.Second)
+			close(rec.gate)
+			wg.Wait()
+			Expect(errs).To(HaveEach(Succeed()))
+			Expect(rec.writes()).To(HaveLen(1))
+			Expect(rec.stale).To(Equal(1))
+			Expect(snapshot(ctx, raced, "a", "b", "c")).To(Equal(snapshot(ctx, alone, "a", "b", "c")))
+		})
+
+		It("stops every step downstream of a failure and cancels cancel_on_build_failing jobs in one transaction", func(ctx SpecContext) {
+			f := newFixture(ctx, false)
+			create(ctx, f.table, `
+steps:
+  - {key: a, command: "false"}
+  - {key: slow, command: "sleep 60", cancel_on_build_failing: true}
+  - {key: b, command: "true", depends_on: a}
+  - {key: c, command: "true", depends_on: b}
+`, map[string]state.JobState{"a": state.JobRunning, "slow": state.JobRunning, "c": state.JobPending})
+			finish(ctx, f.table, "a", "1")
+			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildFailing))
+			Expect(job(ctx, f.table, "b").State).To(Equal(state.JobSkipped))
+			Expect(job(ctx, f.table, "c").State).To(Equal(state.JobSkipped))
+			Expect(job(ctx, f.table, "slow").State).To(Equal(state.JobCanceling))
+
+			writes := f.rec.writes()
+			Expect(writes).NotTo(BeEmpty())
+			moved := map[string]state.JobState{}
+			for _, c := range writes[0].Jobs {
+				moved[c.ID] = c.To
+			}
+			Expect(moved).To(Equal(map[string]state.JobState{"b": state.JobSkipped, "c": state.JobSkipped, "slow": state.JobCanceling}))
+			Expect(writes[0].State).To(Equal(state.BuildFailing))
+			Consistently(func() int { return len(f.rec.writes()) }).WithTimeout(2 * time.Second).Should(Equal(1))
+		})
+	})

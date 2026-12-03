@@ -18,34 +18,41 @@ The protocol facts it rests on come from `docs/specs/`:
 
 ## The execution contract
 
+The contract is `internal/exec`, and `internal/exec/contract` is its normative test: a Ginkgo suite every backend's specs run, so every backend keeps the same promises (R5).
+
 ```go
 type Backend interface {
 	// Provision starts the environment spec describes. Idempotent by spec.ID:
-	// a repeat for an environment already provisioning or running succeeds
-	// without starting a second one.
-	Provision(ctx context.Context, spec EnvSpec) error
+	// a repeat for an environment the backend already knows returns the same
+	// Handle without starting a second one.
+	Provision(ctx context.Context, spec EnvSpec) (Handle, error)
 	// Terminate stops an environment. Idempotent: it succeeds for an
 	// environment already terminating, terminated or unknown.
 	Terminate(ctx context.Context, envID string) error
+	// Describe returns the environment's handle, or ErrUnknown.
+	Describe(ctx context.Context, envID string) (Handle, error)
+	// Limits is the backend's rate-limit hint.
+	Limits() Limits
 }
 ```
 
 `Provision` returns once the backend has accepted the request, not once the environment runs. A backend that has no capacity returns `*CapacityError{Retryable: true, RetryAfter: d, Reason: ...}`; a backend that is throttled returns the same type with the throttle's delay. Neither panics, and the scheduler treats both as "try again later", not as a failed attempt.
 
-Every `Provision` call passes through the backend's limiter first: a token bucket sized to the backend's documented rate limits, with jittered exponential backoff on throttling and capacity errors (R19). The limiter's state is per backend and per region.
+`Limits` is a token bucket of `Burst` requests refilling at `Rate` per second, sized to the backend's documented rate limits (R19). The backend refuses a `Provision` beyond it with a retryable `CapacityError` whose `RetryAfter` is the time to the next token, and a repeat for an environment it already has is answered without spending one. The provisioner backs off on that error with jittered exponential backoff. The limiter's state is per backend and per region.
 
-The backend reports lifecycle events to the control plane, which records them as environment transitions:
+The backend reports lifecycle events to the control plane through the `Sink` it is built with, not through return values, and the control plane records them as environment transitions:
 
 | Event | Meaning |
 |---|---|
 | `launched` | the backend created the environment (an instance ID, a task ARN) |
 | `running` | the environment is running the agent's entry point |
 | `exited{code}` | the agent process or the environment exited with `code` |
-| `lost` | the backend no longer knows the environment (its host vanished) |
+| `lost{reason}` | the backend no longer knows the environment (its host vanished) |
 | `interrupted{notice}` | the backend will reclaim the environment, with the notice it gave (Spot's two minutes) |
 | `failed{reason}` | the environment could not be started (image pull, launch error) |
+| `terminated` | the environment is gone after `Terminate`; the domain's `terminate_confirmed` |
 
-Events can arrive late, twice or out of order. Each transition is a conditional write on the environment's state, so a stale event fails its condition and is dropped.
+A backend emits one environment's events in a legal order: `launched` at most once and first, `running` only after it, `failed` never after `running`, nothing but `terminated` after `exited`, `lost` or `failed`, and nothing after `terminated` (`contract.CheckOrder`). Events can still arrive late, twice or out of order at the control plane. Each transition is a conditional write on the environment's state, so a stale event fails its condition and is dropped.
 
 ### `EnvSpec`
 
@@ -54,10 +61,10 @@ Events can arrive late, twice or out of order. Each transition is a conditional 
 | `ID` | the environment ID, a ULID; also the backend's idempotency key |
 | `JobID` | the job attempt the environment exists for |
 | `Queue` | the queue whose template the environment came from |
-| `Resources` | CPU, memory, disk and architecture, from the queue template |
-| `Image` | a container image digest or an AMI ID |
+| `Template` | the queue's environment template: an `Image` (a container image digest or an AMI ID) and `Resources` (CPU, memory, ephemeral disk and architecture) |
 | `BootstrapCredential` | a reference to the acquisition token (a secret ARN or parameter name), never the token itself, so it never appears in logs or backend APIs |
 | `Endpoint` | the edge's `/v3` URL |
+| `Env` | extra environment variables for the agent |
 | `Deadline` | when the environment must be gone whatever happens: the job's timeout plus grace, or the queue's maximum job duration (default 24 hours) for a step with no timeout |
 
 ## Environment states
@@ -202,6 +209,6 @@ This section designs the EC2 backend so the contract is known to fit it; no impl
 
 ## Consequences
 
-- Every backend implements `Provision`, `Terminate`, the six events and the limiter; the container backend is the first.
+- Every backend implements `Provision`, `Terminate`, `Describe`, `Limits` and the seven events, and passes `internal/exec/contract`; the container backend is the first.
 - The edge enforces token scoping (acquisition token per environment and job; agent token for job calls only from the owning environment) and the ping and heartbeat answers above.
 - Deadlines from ADR 0003 (acquire window, accepted-not-started, heartbeat loss, termination grace, teardown grace, environment lifetime) turn the protocol's silent failures into outcomes and make sure every environment is terminated.

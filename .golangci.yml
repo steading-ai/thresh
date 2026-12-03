@@ -38,15 +38,28 @@ linters:
             - pkg: github.com/steading-ai/thresh/internal/store
               desc: only internal/domain and cmd/ may import the store (docs/architecture.md)
         # AWS clients live behind the store and the adapters, so the domain
-        # stays testable without AWS (R4, R34).
+        # stays testable without AWS (R4, R34). The shims model AWS
+        # infrastructure and call AWS APIs as it would
+        # (docs/adr/0007-local-emulation.md "Same code paths").
         aws-only-in-store-and-adapters:
           files:
             - $all
             - "!**/internal/store/**"
             - "!**/internal/adapters/**"
+            - "!**/internal/shim/**"
+            - "!**/cmd/shim-*/**"
           deny:
             - pkg: github.com/aws/aws-sdk-go-v2
               desc: only internal/store and internal/adapters may import the AWS SDK (docs/architecture.md)
+        # A shim stands in for AWS locally; nothing Thresh deploys depends
+        # on one (docs/adr/0007-local-emulation.md "Same code paths").
+        no-shim-in-domain-or-store:
+          files:
+            - "**/internal/domain/**"
+            - "**/internal/store/**"
+          deny:
+            - pkg: github.com/steading-ai/thresh/internal/shim
+              desc: internal/domain and internal/store may not import a shim (docs/adr/0007-local-emulation.md)
         # The testing package belongs to test files.
         testing-only-in-tests:
           files:

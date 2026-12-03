@@ -1,7 +1,10 @@
 # Overlay for `mise run dev:up:offline`: the stack's network is internal,
-# so no container has an outbound route. Docker publishes no ports from an
+# so no emulator has an outbound route. Docker publishes no ports from an
 # internal network, so a gateway on both networks forwards each loopback
 # port to its service, and the host reaches the stack only through it.
+# The gateway is the one container with an outbound route, and it runs
+# only nginx's TCP forwarding; any container added to the stack belongs on
+# the default network alone.
 
 networks:
   default:

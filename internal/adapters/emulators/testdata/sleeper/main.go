@@ -1,8 +1,8 @@
 // Command sleeper is a Lambda custom runtime for the emulator specs. It
 // speaks the Runtime API directly
 // (https://docs.aws.amazon.com/lambda/latest/dg/runtimes-api.html): each
-// invocation sleeps for the event's sleep_ms, then answers with the
-// invocation's request ID.
+// invocation logs "sleeper: invoked" to stderr, sleeps for the event's
+// sleep_ms, then answers with the invocation's request ID.
 package main
 
 import (
@@ -24,6 +24,7 @@ func main() {
 			os.Exit(1)
 		}
 		id := resp.Header.Get("Lambda-Runtime-Aws-Request-Id")
+		fmt.Fprintln(os.Stderr, "sleeper: invoked", id)
 		var event struct {
 			SleepMS int `json:"sleep_ms"`
 		}

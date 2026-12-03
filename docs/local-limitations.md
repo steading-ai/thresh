@@ -73,4 +73,4 @@ ElasticMQ, the local SQS, accepts `DeduplicationScope=messageGroup` and `FifoThr
 
 ## Concurrent invocations of one Lambda container
 
-The Runtime Interface Emulator dies on a second concurrent invocation (`docs/adr/0007-local-emulation.md`), where Lambda would run it in another execution environment or throttle it. Locally a shim queues invocations per replica, so a function's local concurrency is its replica count in `internal/infra/defs` and local runs can't show Lambda's scaling or throttling; "Lambda concurrency, scaling and cold starts" above covers what the deployment epic measures.
+The Runtime Interface Emulator dies on a second concurrent invocation (`docs/adr/0007-local-emulation.md`), where Lambda would run it in another execution environment or throttle it. Locally a shim queues invocations per replica, so a function's local concurrency is its replica count in `internal/infra/defs`, a cap chosen for local runs, and local runs can't show Lambda's scaling or throttling; "Lambda concurrency, scaling and cold starts" above covers what the deployment epic measures.

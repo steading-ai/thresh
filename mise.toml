@@ -72,7 +72,7 @@ description = "Start a local stack, provision it and record its endpoints in .th
 run = "go run ./internal/tools/devstack up"
 
 [tasks."dev:up:offline"]
-description = "Start a local stack whose containers have no outbound route"
+description = "Start a local stack whose emulators have no outbound route, reached through a gateway"
 run = "go run ./internal/tools/devstack up -offline"
 
 [tasks."dev:down"]
@@ -80,5 +80,5 @@ description = "Remove a local stack's containers, networks and volumes"
 run = "go run ./internal/tools/devstack down"
 
 [tasks."dev:provision"]
-description = "Create any missing table, queue or bucket in a running local stack"
+description = "Create or correct the table, queues and bucket in a running local stack"
 run = "go run ./internal/tools/provision"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strconv"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -80,11 +81,68 @@ var _ = Describe("provisioning the local stack", Ordered, Label(testsupport.Inte
 		}
 	})
 
+	It("restores a TTL and a queue attribute that drifted", func(ctx SpecContext) {
+		t := defs.Thresh
+		_, err := c.DynamoDB.UpdateTimeToLive(ctx, &dynamodb.UpdateTimeToLiveInput{
+			TableName:               &t.Name,
+			TimeToLiveSpecification: &ddbtypes.TimeToLiveSpecification{AttributeName: aws.String(t.TTLAttribute), Enabled: aws.Bool(false)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		u, err := c.SQS.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: aws.String(defs.Scheduling.Name)})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = c.SQS.SetQueueAttributes(ctx, &sqs.SetQueueAttributesInput{
+			QueueUrl: u.QueueUrl, Attributes: map[string]string{string(sqstypes.QueueAttributeNameVisibilityTimeout): "30"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		changed, err := provision.Run(ctx, c)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(ConsistOf(
+			provision.Changed{Kind: "table", Name: t.Name},
+			provision.Changed{Kind: "queue", Name: defs.Scheduling.Name},
+		))
+		Expect(queueAttributes(ctx, c.SQS, defs.Scheduling.Name)).To(HaveKeyWithValue(
+			string(sqstypes.QueueAttributeNameVisibilityTimeout), strconv.Itoa(defs.Scheduling.VisibilityTimeout)))
+		again, err := provision.Run(ctx, c)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again).To(BeEmpty())
+	})
+
 	It("makes each bucket", func(ctx SpecContext) {
 		for _, b := range defs.Buckets {
 			_, err := c.S3.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(b.Name)})
 			Expect(err).NotTo(HaveOccurred(), b.Name)
 		}
+	})
+
+	// Last, because it replaces the table with a bare one and back.
+	It("refuses a table that lacks its stream or indexes, which only recreation fixes", func(ctx SpecContext) {
+		t := defs.Thresh
+		_, err := c.DynamoDB.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &t.Name})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dynamodb.NewTableNotExistsWaiter(c.DynamoDB).Wait(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name}, time.Minute)).To(Succeed())
+		_, err = c.DynamoDB.CreateTable(ctx, &dynamodb.CreateTableInput{
+			TableName: &t.Name, BillingMode: ddbtypes.BillingModePayPerRequest,
+			AttributeDefinitions: []ddbtypes.AttributeDefinition{
+				{AttributeName: aws.String(t.PartitionKey), AttributeType: ddbtypes.ScalarAttributeTypeS},
+				{AttributeName: aws.String(t.SortKey), AttributeType: ddbtypes.ScalarAttributeTypeS},
+			},
+			KeySchema: []ddbtypes.KeySchemaElement{
+				{AttributeName: aws.String(t.PartitionKey), KeyType: ddbtypes.KeyTypeHash},
+				{AttributeName: aws.String(t.SortKey), KeyType: ddbtypes.KeyTypeRange},
+			},
+		})
+		Expect(err).NotTo(HaveOccurred())
+
+		_, err = provision.Run(ctx, c)
+		Expect(err).To(MatchError(And(ContainSubstring("stream"), ContainSubstring("no index runnable"))))
+
+		_, err = c.DynamoDB.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &t.Name})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(dynamodb.NewTableNotExistsWaiter(c.DynamoDB).Wait(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name}, time.Minute)).To(Succeed())
+		changed, err := provision.Run(ctx, c)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(changed).To(ContainElement(provision.Changed{Kind: "table", Name: t.Name}))
 	})
 })
 

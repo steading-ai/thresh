@@ -32,6 +32,10 @@ func Use(ctx context.Context) devstack.Endpoints {
 	if project != "" {
 		e, err := devstack.Load(root, project)
 		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		running, err := devstack.Running(ctx, root, project, e.Offline)
+		gomega.Expect(err).NotTo(gomega.HaveOccurred())
+		gomega.Expect(running).To(gomega.BeTrue(),
+			"stack %s is recorded in .thresh but not running; remove it with THRESH_PROJECT=%s mise run dev:down", project, project)
 		return e
 	}
 

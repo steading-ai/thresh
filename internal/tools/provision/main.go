@@ -1,5 +1,6 @@
 // Command provision creates the resources internal/infra/defs describes in
-// a running local stack, and creates nothing that already exists.
+// a running local stack and brings existing ones into line, changing
+// nothing that already matches.
 //
 //	go run ./internal/tools/provision
 //
@@ -37,13 +38,13 @@ func run() int {
 	}
 	created, err := provision.Run(ctx, provision.NewClients(e.Provision(), devstack.Credentials()))
 	for _, c := range created {
-		fmt.Printf("provision: created %s %s\n", c.Kind, c.Name)
+		fmt.Printf("provision: made %s %s match its definition\n", c.Kind, c.Name)
 	}
 	if err != nil {
 		return fail(err)
 	}
 	if len(created) == 0 {
-		fmt.Println("provision: nothing to create")
+		fmt.Println("provision: nothing to change")
 	}
 	return 0
 }

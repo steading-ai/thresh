@@ -34,7 +34,7 @@ var _ = Describe("the Lambda Runtime Interface Emulator", Label(testsupport.Inte
 		out, err := build.CombinedOutput()
 		Expect(err).NotTo(HaveOccurred(), string(out))
 
-		container = docker(ctx, "create", "--publish", "127.0.0.1::8080", devstack.RIEImage, "handler")
+		container = docker(ctx, "create", "--label", "thresh.spec=rie", "--publish", "127.0.0.1::8080", devstack.RIEImage, "handler")
 		DeferCleanup(func(ctx context.Context) { docker(ctx, "rm", "--force", container) })
 		docker(ctx, "cp", bootstrap, container+":/var/runtime/bootstrap")
 		docker(ctx, "start", container)
@@ -55,8 +55,11 @@ var _ = Describe("the Lambda Runtime Interface Emulator", Label(testsupport.Inte
 	It("dies on a second invocation while one is in flight, failing both", func(ctx SpecContext) {
 		var wg sync.WaitGroup
 		var firstErr error
-		wg.Go(func() { _, firstErr = invoke(ctx, invokeURL, 2000) })
-		time.Sleep(500 * time.Millisecond)
+		before := invocations(ctx, container)
+		wg.Go(func() { _, firstErr = invoke(ctx, invokeURL, 5000) })
+		Eventually(func() int { return invocations(ctx, container) }).
+			WithContext(ctx).WithTimeout(4*time.Second).WithPolling(50*time.Millisecond).
+			Should(BeNumerically(">", before), "the first invocation never reached the runtime")
 		_, secondErr := invoke(ctx, invokeURL, 10)
 		wg.Wait()
 
@@ -70,6 +73,12 @@ var _ = Describe("the Lambda Runtime Interface Emulator", Label(testsupport.Inte
 		Expect(string(out)).To(ContainSubstring("panic:"))
 	})
 })
+
+// invocations counts the invocations the sleeper runtime has started.
+func invocations(ctx context.Context, container string) int {
+	out, _ := exec.CommandContext(ctx, "docker", "logs", container).CombinedOutput()
+	return strings.Count(string(out), "sleeper: invoked")
+}
 
 // invoke sends one invocation that sleeps for sleepMS and returns the
 // status, or the error when the emulator answers nothing.

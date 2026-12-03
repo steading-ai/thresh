@@ -19,10 +19,9 @@ func TestEmulators(t *testing.T) {
 
 var endpoints devstack.Endpoints
 
+// Ginkgo skips BeforeSuite when the label filter selects no spec, so unit
+// runs start no stack.
 var _ = BeforeSuite(func(ctx SpecContext) {
-	if !Label("integration").MatchesLabelFilter(GinkgoLabelFilter()) {
-		return
-	}
 	endpoints = stack.Use(ctx)
 }, NodeTimeout(5*60e9))
 

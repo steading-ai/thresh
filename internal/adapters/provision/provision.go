@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -30,21 +31,24 @@ type Clients struct {
 	S3       *s3.Client
 }
 
-// Created names one resource a run created.
-type Created struct {
+// Changed names one resource a run created or brought into line with its
+// definition.
+type Changed struct {
 	Kind, Name string
 }
 
-// Run creates every resource that doesn't exist yet and returns what it
-// created, in order.
-func Run(ctx context.Context, c Clients) ([]Created, error) {
-	var created []Created
+// Run creates every resource that doesn't exist yet, brings an existing
+// one into line with its definition where that needs no recreation, and
+// returns what it changed, in order. A resource that only recreation could
+// fix is an error.
+func Run(ctx context.Context, c Clients) ([]Changed, error) {
+	var created []Changed
 	made, err := table(ctx, c.DynamoDB, defs.Thresh)
 	if err != nil {
 		return created, fmt.Errorf("table %s: %w", defs.Thresh.Name, err)
 	}
 	if made {
-		created = append(created, Created{"table", defs.Thresh.Name})
+		created = append(created, Changed{"table", defs.Thresh.Name})
 	}
 	for _, q := range defs.Queues {
 		made, err := queue(ctx, c.SQS, q)
@@ -52,7 +56,7 @@ func Run(ctx context.Context, c Clients) ([]Created, error) {
 			return created, fmt.Errorf("queue %s: %w", q.Name, err)
 		}
 		if made {
-			created = append(created, Created{"queue", q.Name})
+			created = append(created, Changed{"queue", q.Name})
 		}
 	}
 	for _, b := range defs.Buckets {
@@ -61,22 +65,58 @@ func Run(ctx context.Context, c Clients) ([]Created, error) {
 			return created, fmt.Errorf("bucket %s: %w", b.Name, err)
 		}
 		if made {
-			created = append(created, Created{"bucket", b.Name})
+			created = append(created, Changed{"bucket", b.Name})
 		}
 	}
 	return created, nil
 }
 
-func table(ctx context.Context, db *dynamodb.Client, t defs.Table) (bool, error) {
-	_, err := db.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name})
+// table creates t if it doesn't exist, then makes sure it matches t: an
+// existing table gets TTL enabled if it lacks it, and a missing stream or
+// index is an error, because only recreating the table can fix it. It
+// reports whether it changed anything.
+func table(ctx context.Context, db *dynamodb.Client, t defs.Table) (changed bool, err error) {
+	_, err = db.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name})
 	var missing *ddbtypes.ResourceNotFoundException
 	switch {
-	case err == nil:
-		return false, nil
-	case !errors.As(err, &missing):
+	case errors.As(err, &missing):
+		created, err := createTable(ctx, db, t)
+		if err != nil {
+			return false, err
+		}
+		changed = created
+	case err != nil:
 		return false, err
 	}
 
+	// A table another run is still creating becomes active here.
+	waiter := dynamodb.NewTableExistsWaiter(db)
+	out, err := waiter.WaitForOutput(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name}, tableWait)
+	if err != nil {
+		return changed, err
+	}
+	if err := matches(out.Table, t); err != nil {
+		return changed, err
+	}
+	ttl, err := db.DescribeTimeToLive(ctx, &dynamodb.DescribeTimeToLiveInput{TableName: &t.Name})
+	if err != nil {
+		return changed, err
+	}
+	if d := ttl.TimeToLiveDescription; d != nil && d.TimeToLiveStatus == ddbtypes.TimeToLiveStatusEnabled &&
+		d.AttributeName != nil && *d.AttributeName == t.TTLAttribute {
+		return changed, nil
+	}
+	_, err = db.UpdateTimeToLive(ctx, &dynamodb.UpdateTimeToLiveInput{
+		TableName: &t.Name,
+		TimeToLiveSpecification: &ddbtypes.TimeToLiveSpecification{
+			AttributeName: aws.String(t.TTLAttribute), Enabled: aws.Bool(true),
+		},
+	})
+	return true, err
+}
+
+// createTable reports false when another run created the table first.
+func createTable(ctx context.Context, db *dynamodb.Client, t defs.Table) (bool, error) {
 	attrs := map[string]bool{t.PartitionKey: true, t.SortKey: true}
 	in := &dynamodb.CreateTableInput{
 		TableName:   &t.Name,
@@ -100,24 +140,36 @@ func table(ctx context.Context, db *dynamodb.Client, t defs.Table) (bool, error)
 			AttributeName: aws.String(name), AttributeType: ddbtypes.ScalarAttributeTypeS,
 		})
 	}
-	if _, err := db.CreateTable(ctx, in); err != nil {
-		var inUse *ddbtypes.ResourceInUseException
-		if errors.As(err, &inUse) {
-			return false, nil
+	_, err := db.CreateTable(ctx, in)
+	var inUse *ddbtypes.ResourceInUseException
+	if errors.As(err, &inUse) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// matches reports how an existing table differs from t in what only
+// recreating it can change.
+func matches(got *ddbtypes.TableDescription, t defs.Table) error {
+	var problems []string
+	if s := got.StreamSpecification; s == nil || s.StreamEnabled == nil || !*s.StreamEnabled || string(s.StreamViewType) != t.StreamView {
+		problems = append(problems, "its stream is not "+t.StreamView)
+	}
+	have := map[string]bool{}
+	for _, ix := range got.GlobalSecondaryIndexes {
+		if ix.IndexName != nil {
+			have[*ix.IndexName] = true
 		}
-		return false, err
 	}
-	waiter := dynamodb.NewTableExistsWaiter(db)
-	if err := waiter.Wait(ctx, &dynamodb.DescribeTableInput{TableName: &t.Name}, tableWait); err != nil {
-		return true, err
+	for _, ix := range t.Indexes {
+		if !have[ix.Name] {
+			problems = append(problems, "it has no index "+ix.Name)
+		}
 	}
-	_, err = db.UpdateTimeToLive(ctx, &dynamodb.UpdateTimeToLiveInput{
-		TableName: &t.Name,
-		TimeToLiveSpecification: &ddbtypes.TimeToLiveSpecification{
-			AttributeName: aws.String(t.TTLAttribute), Enabled: aws.Bool(true),
-		},
-	})
-	return true, err
+	if len(problems) > 0 {
+		return fmt.Errorf("the existing table differs from internal/infra/defs (%s); remove the stack and start a new one", strings.Join(problems, ", "))
+	}
+	return nil
 }
 
 func keySchema(partition, sort string) []ddbtypes.KeySchemaElement {
@@ -127,13 +179,51 @@ func keySchema(partition, sort string) []ddbtypes.KeySchemaElement {
 	}
 }
 
+// queue creates d if it doesn't exist, and otherwise sets any attribute
+// that differs from d. It reports whether it changed anything.
 func queue(ctx context.Context, q *sqs.Client, d defs.Queue) (bool, error) {
-	if _, err := q.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: &d.Name}); err == nil {
-		return false, nil
-	} else if !isQueueMissing(err) {
+	attrs, err := queueAttributes(ctx, q, d)
+	if err != nil {
 		return false, err
 	}
+	u, err := q.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: &d.Name})
+	if isQueueMissing(err) {
+		_, err = q.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: &d.Name, Attributes: attrs})
+		return err == nil, err
+	}
+	if err != nil {
+		return false, err
+	}
+	got, err := q.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{
+		QueueUrl: u.QueueUrl, AttributeNames: []sqstypes.QueueAttributeName{sqstypes.QueueAttributeNameAll},
+	})
+	if err != nil {
+		return false, err
+	}
+	fifo := string(sqstypes.QueueAttributeNameFifoQueue)
+	if (got.Attributes[fifo] == "true") != d.FIFO {
+		return false, fmt.Errorf("the existing queue's FIFO setting differs from internal/infra/defs; remove the stack and start a new one")
+	}
+	delete(attrs, fifo)
+	// ElasticMQ accepts but doesn't report the high-throughput attributes
+	// (docs/local-limitations.md), so they can't be compared.
+	delete(attrs, string(sqstypes.QueueAttributeNameDeduplicationScope))
+	delete(attrs, string(sqstypes.QueueAttributeNameFifoThroughputLimit))
+	differ := map[string]string{}
+	for k, v := range attrs {
+		if !sameAttribute(k, got.Attributes[k], v) {
+			differ[k] = v
+		}
+	}
+	if len(differ) == 0 {
+		return false, nil
+	}
+	_, err = q.SetQueueAttributes(ctx, &sqs.SetQueueAttributesInput{QueueUrl: u.QueueUrl, Attributes: differ})
+	return err == nil, err
+}
 
+// queueAttributes returns the attributes d asks for.
+func queueAttributes(ctx context.Context, q *sqs.Client, d defs.Queue) (map[string]string, error) {
 	attrs := map[string]string{}
 	if d.FIFO {
 		attrs[string(sqstypes.QueueAttributeNameFifoQueue)] = "true"
@@ -148,18 +238,35 @@ func queue(ctx context.Context, q *sqs.Client, d defs.Queue) (bool, error) {
 	if d.DeadLetter != "" {
 		arn, err := queueARN(ctx, q, d.DeadLetter)
 		if err != nil {
-			return false, fmt.Errorf("dead-letter queue %s: %w", d.DeadLetter, err)
+			return nil, fmt.Errorf("dead-letter queue %s: %w", d.DeadLetter, err)
 		}
-		policy, err := json.Marshal(map[string]string{
-			"deadLetterTargetArn": arn, "maxReceiveCount": strconv.Itoa(d.MaxReceives),
-		})
+		policy, err := json.Marshal(redrivePolicy{Target: arn, MaxReceives: d.MaxReceives})
 		if err != nil {
-			return false, err
+			return nil, err
 		}
 		attrs[string(sqstypes.QueueAttributeNameRedrivePolicy)] = string(policy)
 	}
-	_, err := q.CreateQueue(ctx, &sqs.CreateQueueInput{QueueName: &d.Name, Attributes: attrs})
-	return err == nil, err
+	return attrs, nil
+}
+
+type redrivePolicy struct {
+	Target      string `json:"deadLetterTargetArn"`
+	MaxReceives int    `json:"maxReceiveCount"`
+}
+
+// sameAttribute compares a queue attribute's value; a redrive policy is
+// compared as JSON, because SQS may write maxReceiveCount as a number or
+// a string.
+func sameAttribute(name, got, want string) bool {
+	if name != string(sqstypes.QueueAttributeNameRedrivePolicy) {
+		return got == want
+	}
+	var g, w struct {
+		Target      string      `json:"deadLetterTargetArn"`
+		MaxReceives json.Number `json:"maxReceiveCount"`
+	}
+	return json.Unmarshal([]byte(got), &g) == nil && json.Unmarshal([]byte(want), &w) == nil &&
+		g.Target == w.Target && g.MaxReceives.String() == w.MaxReceives.String()
 }
 
 func queueARN(ctx context.Context, q *sqs.Client, name string) (string, error) {
@@ -183,12 +290,13 @@ func isQueueMissing(err error) bool {
 
 func bucket(ctx context.Context, c *s3.Client, b defs.Bucket) (bool, error) {
 	_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &b.Name})
+	// BucketAlreadyExists means another account owns the name, which on
+	// AWS is a failure; only BucketAlreadyOwnedByYou means it is ours.
 	var owned *s3types.BucketAlreadyOwnedByYou
-	var exists *s3types.BucketAlreadyExists
 	switch {
 	case err == nil:
 		return true, nil
-	case errors.As(err, &owned), errors.As(err, &exists):
+	case errors.As(err, &owned):
 		return false, nil
 	}
 	return false, err

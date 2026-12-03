@@ -7,15 +7,17 @@ type Function struct {
 	Name string
 	// LocalReplicas is how many containers run it in the Compose stack.
 	// The Runtime Interface Emulator serves one invocation at a time
-	// (docs/adr/0007-local-emulation.md), so this caps the invocations
-	// in flight; a shim never sends more.
+	// (docs/adr/0007-local-emulation.md), so this caps the invocations in
+	// flight; a shim sends each replica, by its container name, at most
+	// one at a time.
 	LocalReplicas int
 }
 
-// Functions lists every function. The counts follow the concurrency each
-// gets on AWS: the reactor's stream mapping runs ParallelizationFactor 10
-// per shard, the scheduler one invocation per active FIFO message group,
-// and the request-serving functions one per request in flight.
+// Functions lists every function. The replica counts are caps chosen for
+// local runs, not AWS's concurrency: on AWS the reactor runs up to
+// ParallelizationFactor 10 per stream shard, the scheduler one invocation
+// per active FIFO message group, and the request-serving functions one per
+// request in flight. Locally, work beyond the cap waits in the shim.
 var Functions = []Function{
 	{Name: "edge", LocalReplicas: 8},
 	{Name: "api", LocalReplicas: 2},

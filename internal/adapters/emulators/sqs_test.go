@@ -120,11 +120,14 @@ var _ = Describe("ElasticMQ", Label(testsupport.Integration, testsupport.Req(34)
 		url := newQueue(ctx, false, nil)
 		out, err := q.SendMessageBatch(ctx, &sqs.SendMessageBatchInput{QueueUrl: &url, Entries: []sqstypes.SendMessageBatchRequestEntry{
 			{Id: aws.String("now"), MessageBody: aws.String("now")},
-			{Id: aws.String("later"), MessageBody: aws.String("later"), DelaySeconds: 3},
+			{Id: aws.String("later"), MessageBody: aws.String("later"), DelaySeconds: 5},
 		}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(out.Failed).To(BeEmpty())
-		Expect(receiveBodies(ctx, q, url, 2)).To(Equal([]string{"now"}))
+		now, err := q.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: &url, MaxNumberOfMessages: 10})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(now.Messages).To(HaveLen(1))
+		Expect(*now.Messages[0].Body).To(Equal("now"))
 		Eventually(func() []string { return receiveBodies(ctx, q, url, 1) }).
 			WithContext(ctx).WithTimeout(10 * time.Second).Should(Equal([]string{"later"}))
 	})
@@ -173,9 +176,10 @@ var _ = Describe("ElasticMQ", Label(testsupport.Integration, testsupport.Req(34)
 				g.Expect(out.Messages).To(HaveLen(1))
 			}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
 		}
-		// As on AWS, the move happens on a receive attempt once the
-		// message is visible again, so keep attempting until it arrives;
-		// the source queue must never deliver it a third time.
+		// ElasticMQ moves the message on a receive attempt once it is
+		// visible again, so keep attempting until it arrives; the source
+		// queue must never deliver it a third time, which fails the spec
+		// at once rather than being retried.
 		var moved []string
 		Eventually(func(g Gomega) {
 			out, err := q.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: &url, WaitTimeSeconds: 1})

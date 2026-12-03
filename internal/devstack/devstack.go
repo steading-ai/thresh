@@ -120,11 +120,21 @@ func Root() (string, error) {
 
 // Up starts the stack for project, waits until every service is healthy,
 // provisions it, and records its endpoints in .thresh/<project>/endpoints.env.
-// Offline adds compose.offline.yaml.
+// Offline adds compose.offline.yaml. When it fails after starting
+// containers, it leaves them for inspection; its error names the project,
+// which Down removes.
 func Up(ctx context.Context, root, project string, offline bool) (Endpoints, error) {
-	if !projectName.MatchString(project) {
-		return Endpoints{}, fmt.Errorf("devstack: %q is not a Compose project name (lowercase letters, digits, - and _)", project)
+	if err := validate(project); err != nil {
+		return Endpoints{}, err
 	}
+	e, err := up(ctx, root, project, offline)
+	if err != nil {
+		return e, fmt.Errorf("devstack: stack %s: %w", project, err)
+	}
+	return e, nil
+}
+
+func up(ctx context.Context, root, project string, offline bool) (Endpoints, error) {
 	if _, err := compose(ctx, root, project, offline, "up", "--detach", "--wait", "--quiet-pull"); err != nil {
 		return Endpoints{}, err
 	}
@@ -156,22 +166,20 @@ func Up(ctx context.Context, root, project string, offline bool) (Endpoints, err
 		return e, err
 	}
 	if _, err := provision.Run(ctx, provision.NewClients(e.Provision(), Credentials())); err != nil {
-		return e, fmt.Errorf("devstack: provision: %w", err)
+		return e, fmt.Errorf("provision: %w", err)
 	}
 	return e, nil
 }
 
 // Down removes project's containers, networks and volumes, and its
-// directory under .thresh.
+// directory under .thresh. It names both Compose files whatever mode the
+// stack started in, so the offline gateway's network goes too even when
+// the endpoints file is missing.
 func Down(ctx context.Context, root, project string) error {
-	if !projectName.MatchString(project) {
-		return fmt.Errorf("devstack: %q is not a Compose project name", project)
+	if err := validate(project); err != nil {
+		return err
 	}
-	offline := false
-	if e, err := Load(root, project); err == nil {
-		offline = e.Offline
-	}
-	if _, err := compose(ctx, root, project, offline, "down", "--volumes", "--remove-orphans"); err != nil {
+	if _, err := compose(ctx, root, project, true, "down", "--volumes", "--remove-orphans"); err != nil {
 		return err
 	}
 	if current, err := Current(root); err == nil && current == project {
@@ -198,8 +206,29 @@ func Current(root string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
+// Running reports whether every service of project's stack is running.
+func Running(ctx context.Context, root, project string, offline bool) (bool, error) {
+	if err := validate(project); err != nil {
+		return false, err
+	}
+	out, err := compose(ctx, root, project, offline, "ps", "--services", "--status", "running")
+	if err != nil {
+		return false, err
+	}
+	running := strings.Fields(out)
+	for _, p := range ports {
+		if !slices.Contains(running, p.service) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
 // Load reads the endpoints Up recorded for project.
 func Load(root, project string) (Endpoints, error) {
+	if err := validate(project); err != nil {
+		return Endpoints{}, err
+	}
 	data, err := os.ReadFile(EnvFile(root, project))
 	if err != nil {
 		return Endpoints{}, fmt.Errorf("devstack: no stack %q in this checkout (run mise run dev:up): %w", project, err)
@@ -240,6 +269,13 @@ func Images(ctx context.Context, root string) ([]string, error) {
 	return slices.Compact(images), nil
 }
 
+func validate(project string) error {
+	if !projectName.MatchString(project) {
+		return fmt.Errorf("devstack: %q is not a Compose project name (lowercase letters, digits, - and _)", project)
+	}
+	return nil
+}
+
 func write(root string, e Endpoints) error {
 	if err := os.MkdirAll(dir(root, e.Project), 0o755); err != nil {
 		return err
@@ -251,17 +287,19 @@ func dir(root, project string) string { return filepath.Join(root, ".thresh", pr
 
 func currentFile(root string) string { return filepath.Join(root, ".thresh", "current") }
 
+// compose runs the docker-compose that mise.toml pins, not whichever
+// Compose plugin the Docker installation carries.
 func compose(ctx context.Context, root, project string, offline bool, args ...string) (string, error) {
-	full := []string{"compose", "--project-name", project, "--file", filepath.Join(root, "compose.yaml")}
+	full := []string{"--project-name", project, "--file", filepath.Join(root, "compose.yaml")}
 	if offline {
 		full = append(full, "--file", filepath.Join(root, "compose.offline.yaml"))
 	}
-	cmd := exec.CommandContext(ctx, "docker", append(full, args...)...)
+	cmd := exec.CommandContext(ctx, "docker-compose", append(full, args...)...)
 	cmd.Dir = root
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("docker compose %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("docker-compose %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
 }

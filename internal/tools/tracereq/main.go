@@ -8,12 +8,14 @@
 // arguments of Label, Labels literals and append, strconv.Itoa, and calls
 // to functions of the module whose body is a single return, such as
 // testsupport.Req. A part of a label it can't evaluate, such as a field of
-// a parameter, is passed over.
+// a parameter, is passed over; the report lists the arguments of Label
+// calls and Labels literals it couldn't evaluate.
 //
 // It always fails on a req: or op: label that is malformed or names an ID
 // that doesn't exist. With -strict it also fails while a requirement, or an
-// operation whose disposition is supported, has no spec. A pending spec
-// covers nothing.
+// operation whose disposition is supported, has no spec. A pending spec, one
+// in a pending container included, covers nothing. A table whose entries
+// are declared outside it, such as in a variable, counts as one spec.
 package main
 
 import (
@@ -112,4 +114,7 @@ func writeTable(w io.Writer, rep Coverage) {
 	}
 	_ = tw.Flush()
 	say(w, "\n%d of %d requirements and %d of %d supported operations have a spec.\n", reqsCovered, reqs, opsCovered, ops)
+	if len(rep.Unresolved) > 0 {
+		say(w, "These label arguments can't be read without running the code, so they are neither checked nor credited: %s\n", strings.Join(rep.Unresolved, ", "))
+	}
 }

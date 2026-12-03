@@ -162,7 +162,7 @@ func (s *scanner) eval(e ast.Expr, f *file, en *env, depth int) (value, bool) {
 		} else if at, ok := e.Type.(*ast.ArrayType); !ok || !isIdent(at.Elt, "string") {
 			return value{}, false
 		}
-		return value{kind: k, list: s.strings(e.Elts, f, en, depth, false)}, true
+		return value{kind: k, list: s.labelArgs(e.Elts, f, en, depth, false)}, true
 	case *ast.CallExpr:
 		return s.evalCall(e, f, en, depth)
 	}
@@ -172,7 +172,7 @@ func (s *scanner) eval(e ast.Expr, f *file, en *env, depth int) (value, bool) {
 func (s *scanner) evalCall(call *ast.CallExpr, f *file, en *env, depth int) (value, bool) {
 	switch {
 	case s.isGinkgo(f, call.Fun, "Label"):
-		return value{kind: kindLabels, list: s.strings(call.Args, f, en, depth, call.Ellipsis.IsValid())}, true
+		return value{kind: kindLabels, list: s.labelArgs(call.Args, f, en, depth, call.Ellipsis.IsValid())}, true
 	case isIdent(call.Fun, "append") && !s.shadowed("append", f, en) && len(call.Args) > 0:
 		base, ok := s.eval(call.Args[0], f, en, depth)
 		if !ok || (base.kind != kindLabels && base.kind != kindList) {
@@ -234,6 +234,17 @@ func (s *scanner) inline(fd funcDecl, call *ast.CallExpr, f *file, en *env, dept
 		v.list[i].pos = at
 	}
 	return v, true
+}
+
+// labelArgs evaluates the members of a Label call or a label list, and
+// records each it can't evaluate.
+func (s *scanner) labelArgs(args []ast.Expr, f *file, en *env, depth int, spread bool) []label {
+	for _, a := range args {
+		if _, ok := s.eval(a, f, en, depth); !ok {
+			s.unresolved = append(s.unresolved, s.position(a.Pos()))
+		}
+	}
+	return s.strings(args, f, en, depth, spread)
 }
 
 // strings evaluates the members of a list: strings, and with spread the
@@ -303,16 +314,27 @@ func (s *scanner) function(fun ast.Expr, f *file, en *env) (funcDecl, bool) {
 }
 
 // imported returns the module package x names as an import of f, or nil.
+// The name is the import's alias, or else the package's declared name,
+// which its import path only suggests.
 func (s *scanner) imported(f *file, x ast.Expr) *pkg {
 	id, ok := x.(*ast.Ident)
 	if !ok {
 		return nil
 	}
-	ip, ok := f.imports[id.Name]
-	if !ok {
-		return nil
+	if ip, ok := f.imports[id.Name]; ok {
+		if pk := s.pkgOf(ip); pk != nil && (f.aliased[id.Name] || pk.name == id.Name) {
+			return pk
+		}
 	}
-	return s.pkgOf(ip)
+	for name, ip := range f.imports {
+		if f.aliased[name] {
+			continue
+		}
+		if pk := s.pkgOf(ip); pk != nil && pk.name == id.Name {
+			return pk
+		}
+	}
+	return nil
 }
 
 // isGinkgo reports whether e names Ginkgo's name in f.

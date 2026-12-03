@@ -54,6 +54,8 @@ type file struct {
 	path string // slash-separated, relative to the root
 	// imports maps each import's name in the file to its path.
 	imports map[string]string
+	// aliased are the import names written in the file.
+	aliased map[string]bool
 	// ginkgo is the name Ginkgo is imported as: "." when dot-imported, and
 	// "" when it isn't imported.
 	ginkgo string
@@ -61,6 +63,7 @@ type file struct {
 
 // pkg is the package-level declarations of one package.
 type pkg struct {
+	name   string
 	values map[string]binding
 	funcs  map[string]funcDecl
 }
@@ -81,6 +84,9 @@ type scanner struct {
 	files  []*file
 	specs  []spec
 	labels []label
+	// unresolved are the arguments of Label calls and Labels literals that
+	// can't be evaluated.
+	unresolved []token.Position
 }
 
 // scan parses every Go file under root, skipping testdata, vendor and
@@ -99,6 +105,12 @@ func scan(root string) (*scanner, error) {
 		if d.IsDir() {
 			if p != root && (name == "testdata" || name == "vendor" || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_")) {
 				return filepath.SkipDir
+			}
+			if p != root {
+				// A directory with its own go.mod is another module.
+				if _, err := os.Stat(filepath.Join(p, "go.mod")); err == nil {
+					return filepath.SkipDir
+				}
 			}
 			return nil
 		}
@@ -134,7 +146,7 @@ func modulePath(gomod string) (string, error) {
 func (s *scanner) parse(p string) error {
 	af, err := parser.ParseFile(s.fset, p, nil, parser.SkipObjectResolution)
 	if err != nil {
-		return err
+		return fmt.Errorf("can't parse %s, so can't read its labels: %w", p, err)
 	}
 	rel, err := filepath.Rel(s.root, p)
 	if err != nil {
@@ -144,10 +156,10 @@ func (s *scanner) parse(p string) error {
 	key := [2]string{path.Dir(rel), af.Name.Name}
 	pk := s.pkgs[key]
 	if pk == nil {
-		pk = &pkg{values: map[string]binding{}, funcs: map[string]funcDecl{}}
+		pk = &pkg{name: af.Name.Name, values: map[string]binding{}, funcs: map[string]funcDecl{}}
 		s.pkgs[key] = pk
 	}
-	f := &file{ast: af, pkg: pk, path: rel, imports: map[string]string{}}
+	f := &file{ast: af, pkg: pk, path: rel, imports: map[string]string{}, aliased: map[string]bool{}}
 	for _, im := range af.Imports {
 		ip, _ := strconv.Unquote(im.Path.Value)
 		name := path.Base(ip)
@@ -158,6 +170,7 @@ func (s *scanner) parse(p string) error {
 		}
 		if im.Name != nil {
 			name = im.Name.Name
+			f.aliased[name] = true
 		}
 		f.imports[name] = ip
 		if ip == ginkgoPath {
@@ -200,13 +213,13 @@ func (s *scanner) walkFile(f *file) {
 		switch d := d.(type) {
 		case *ast.FuncDecl:
 			if d.Body != nil {
-				s.walk(d.Body, f, newEnv(nil, f, d.Type, d.Body), nil)
+				s.walk(d.Body, f, newEnv(nil, f, d.Type, d.Body), nil, false)
 			}
 		case *ast.GenDecl:
 			for _, sp := range d.Specs {
 				if vs, ok := sp.(*ast.ValueSpec); ok {
 					for _, v := range vs.Values {
-						s.walk(v, f, nil, nil)
+						s.walk(v, f, nil, nil, false)
 					}
 				}
 			}
@@ -215,25 +228,33 @@ func (s *scanner) walkFile(f *file) {
 }
 
 // walk finds the Ginkgo containers and specs under n, which inherit the
-// labels inherited.
-func (s *scanner) walk(n ast.Node, f *file, en *env, inherited []label) {
+// labels inherited, and are pending if a container around them is.
+func (s *scanner) walk(n ast.Node, f *file, en *env, inherited []label, pending bool) {
 	ast.Inspect(n, func(n ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.FuncLit:
-			s.walk(n.Body, f, newEnv(en, f, n.Type, n.Body), inherited)
+			s.walk(n.Body, f, newEnv(en, f, n.Type, n.Body), inherited, pending)
 			return false
 		case *ast.CallExpr:
-			name, pending := ginkgoFunc(f, n.Fun)
+			name, pends := ginkgoFunc(f, n.Fun)
 			r := roles[name]
 			if r == notGinkgo {
 				return true
 			}
-			labels := append(append([]label{}, inherited...), s.decorators(n, f, en)...)
+			own, decorated := s.decorators(n, f, en)
+			labels := append(append([]label{}, inherited...), own...)
+			pends = pending || pends || decorated
 			if r == leaf {
-				s.specs = append(s.specs, spec{pos: s.position(n.Pos()), labels: labels, pending: pending})
+				s.specs = append(s.specs, spec{pos: s.position(n.Pos()), labels: labels, pending: pends})
 			}
+			before := len(s.specs)
 			for _, a := range n.Args {
-				s.walk(a, f, en, labels)
+				s.walk(a, f, en, labels, pends)
+			}
+			// A table whose entries are declared elsewhere, such as in a
+			// variable, stands for them: its labels reach every entry.
+			if (name == "DescribeTable" || name == "DescribeTableSubtree") && len(s.specs) == before {
+				s.specs = append(s.specs, spec{pos: s.position(n.Pos()), labels: labels, pending: pends})
 			}
 			return false
 		}
@@ -242,14 +263,20 @@ func (s *scanner) walk(n ast.Node, f *file, en *env, inherited []label) {
 }
 
 // decorators returns the labels among a container's or spec's arguments,
-// and records each for checking.
-func (s *scanner) decorators(call *ast.CallExpr, f *file, en *env) []label {
+// recording each for checking, and whether the Pending decorator is among
+// them.
+func (s *scanner) decorators(call *ast.CallExpr, f *file, en *env) ([]label, bool) {
 	var out []label
+	pending := false
 	for i, a := range call.Args {
 		if i == 0 {
 			continue // the description
 		}
 		if _, ok := a.(*ast.FuncLit); ok {
+			continue
+		}
+		if s.isGinkgo(f, a, "Pending") {
+			pending = true
 			continue
 		}
 		v, ok := s.eval(a, f, en, 0)
@@ -258,7 +285,7 @@ func (s *scanner) decorators(call *ast.CallExpr, f *file, en *env) []label {
 		}
 	}
 	s.labels = append(s.labels, out...)
-	return out
+	return out, pending
 }
 
 // ginkgoFunc returns the name of the Ginkgo function fun calls, without a

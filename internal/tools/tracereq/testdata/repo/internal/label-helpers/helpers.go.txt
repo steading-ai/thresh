@@ -1,0 +1,5 @@
+// Package helpers is a fixture: a package whose name isn't its directory's.
+package helpers
+
+// Finish is the label naming job.finish.
+func Finish() string { return "op:job.finish" }

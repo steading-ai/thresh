@@ -27,6 +27,10 @@ type Coverage struct {
 	Uncovered []string `json:"uncovered"`
 	// Problems are the malformed and unknown labels, as file:line: message.
 	Problems []string `json:"problems"`
+	// Unresolved are the arguments of Label calls and Labels literals that
+	// tracereq can't evaluate, as file:line, so it neither checks nor
+	// credits them.
+	Unresolved []string `json:"unresolved"`
 }
 
 // ID is one requirement or operation and the specs that cover it.
@@ -61,7 +65,12 @@ func trace(root string) (Coverage, error) {
 		return Coverage{}, err
 	}
 
-	rep := Coverage{Uncovered: []string{}, Problems: []string{}}
+	rep := Coverage{Uncovered: []string{}, Problems: []string{}, Unresolved: []string{}}
+	for _, p := range s.unresolved {
+		rep.Unresolved = append(rep.Unresolved, fmt.Sprintf("%s:%d", p.Filename, p.Line))
+	}
+	slices.Sort(rep.Unresolved)
+	rep.Unresolved = slices.Compact(rep.Unresolved)
 	known := map[string]bool{}
 	for _, r := range reqs {
 		known["req:"+r] = true

@@ -107,11 +107,11 @@ var _ = Describe("tracereq", Label(testsupport.Unit, testsupport.Req(37)), func(
 		Expect(coveredBy(report(root), "R1")).To(Equal([]string{at(root, specs, "spec: inherited"), at(root, specs, "spec: nested")}))
 	})
 
-	It("reads labels on an It, an Entry, and in package-level variables", func() {
+	It("reads labels on an It, an Entry, in package-level variables, and from a package named unlike its directory", func() {
 		rep := report(root)
 		Expect(coveredBy(rep, "job.acquire")).To(Equal([]string{at(root, specs, "spec: operation")}))
 		Expect(coveredBy(rep, "R2")).To(Equal([]string{at(root, specs, "spec: held")}))
-		Expect(coveredBy(rep, "job.finish")).To(Equal([]string{at(root, specs, "spec: finish")}))
+		Expect(coveredBy(rep, "job.finish")).To(Equal([]string{at(root, specs, "spec: finish"), at(root, specs, "spec: helper")}))
 		Expect(coveredBy(rep, "R3")).To(Equal([]string{at(root, specs, "spec: entry")}))
 	})
 
@@ -121,10 +121,31 @@ var _ = Describe("tracereq", Label(testsupport.Unit, testsupport.Req(37)), func(
 		Expect(coveredBy(rep, "R4")).To(BeEmpty())
 	})
 
-	It("lists the uncovered requirements and supported operations, and credits a pending spec with nothing", func() {
+	It("lists the uncovered requirements and supported operations, crediting nothing to a pending spec, a Pending decorator or a pending container", func() {
 		rep := report(root)
 		Expect(rep.Uncovered).To(Equal([]string{"R4"}))
 		Expect(rep.Problems).To(BeEmpty())
+	})
+
+	It("credits a table's labels to the table when its entries are declared outside it", func() {
+		Expect(coveredBy(report(root), "R5")).To(Equal([]string{at(root, specs, "spec: table")}))
+	})
+
+	It("leaves a nested module alone", func() {
+		Expect(report(root).Problems).To(BeEmpty())
+	})
+
+	It("names the file it can't parse", func() {
+		Expect(os.WriteFile(filepath.Join(root, "specs", "broken.go"), []byte("package specs_test\nfunc {"), 0o644)).To(Succeed())
+		status, _, errOut := tracereq("-root", root)
+		Expect(status).To(Equal(2))
+		Expect(errOut).To(ContainSubstring("can't parse " + filepath.Join(root, "specs", "broken.go")))
+	})
+
+	It("lists a Label argument it can't evaluate", func() {
+		Expect(report(root).Unresolved).To(Equal([]string{at(root, specs, "label: unresolved")}))
+		_, out, _ := tracereq("-root", root)
+		Expect(out).To(ContainSubstring("neither checked nor credited: " + at(root, specs, "label: unresolved")))
 	})
 
 	It("passes with uncovered IDs, and fails with -strict, naming them", func() {
@@ -141,7 +162,7 @@ var _ = Describe("tracereq", Label(testsupport.Unit, testsupport.Req(37)), func(
 		Expect(status).To(Equal(0))
 		Expect(out).To(MatchRegexp(`(?m)^R4\s+requirement\s+UNCOVERED\s*$`))
 		Expect(out).To(MatchRegexp(`(?m)^agent\.pause\s+operation \(inapplicable\)\s+covered\s+shared/shared\.go:\d+$`))
-		Expect(out).To(ContainSubstring("3 of 4 requirements and 2 of 2 supported operations have a spec."))
+		Expect(out).To(ContainSubstring("4 of 5 requirements and 2 of 2 supported operations have a spec."))
 	})
 
 	DescribeTable("fails on a bad label, naming its file, line and ID",

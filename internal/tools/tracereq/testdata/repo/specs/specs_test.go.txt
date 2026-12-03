@@ -3,6 +3,7 @@ package specs_test
 import (
 	. "github.com/onsi/ginkgo/v2"
 
+	"example.test/fixture/internal/label-helpers"
 	"example.test/fixture/internal/testsupport"
 )
 
@@ -11,6 +12,15 @@ var held = Label(testsupport.Unit, testsupport.Req(2))
 
 // finish is one label held in a package-level variable.
 var finish = testsupport.Op("job.finish")
+
+// entries are a table's entries, declared outside it.
+var entries = []TableEntry{Entry("one", 1), Entry("two", 2)}
+
+// built makes a label only running it would show.
+func built() string {
+	n := 4
+	return testsupport.Req(n)
+}
 
 var _ = Describe("a container labelled R1", Label(testsupport.Unit, testsupport.Req(1)), func() {
 	It("inherits R1", func() {}) // spec: inherited
@@ -23,8 +33,16 @@ var _ = Describe("specs labelled themselves", func() {
 	It("names an operation", Label(testsupport.Unit, testsupport.Op("job.acquire")), func() {}) // spec: operation
 	It("takes a variable", held, func() {})                                                   // spec: held
 	It("takes a variable in Label", Label(testsupport.Unit, finish), func() {})               // spec: finish
+	It("takes a helper from a package named unlike its directory", Label(testsupport.Unit, helpers.Finish()), func() {}) // spec: helper
 	PIt("is pending, so covers nothing", Label(testsupport.Unit, testsupport.Req(4)))
+	It("is decorated Pending, so covers nothing", Label(testsupport.Unit, testsupport.Req(4)), Pending, func() {})
+	It("has a label built at run time", Label(testsupport.Unit, built()), func() {}) // label: unresolved
+	DescribeTable("a table of entries declared elsewhere", Label(testsupport.Unit, testsupport.Req(5)), func(int) {}, entries) // spec: table
 	DescribeTable("a table", func(int) {},
 		Entry("an entry", Label(testsupport.Unit, "req:R3"), 1), // spec: entry
 	)
+})
+
+var _ = PDescribe("a pending container", Label(testsupport.Unit, testsupport.Req(4)), func() {
+	It("is pending with it, so covers nothing", func() {})
 })

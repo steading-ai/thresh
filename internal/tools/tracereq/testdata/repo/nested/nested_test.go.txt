@@ -1,0 +1,6 @@
+package nested_test
+
+import . "github.com/onsi/ginkgo/v2"
+
+// This module is another one, so its labels aren't read.
+var _ = It("names an ID that doesn't exist", Label("req:R99"), func() {})

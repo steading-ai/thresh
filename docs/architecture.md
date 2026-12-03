@@ -16,7 +16,7 @@ A runnable job causes exactly one execution environment to be provisioned for it
 
 ### 3. Persistence
 
-DynamoDB is the system of record. This is a Thresh-only deviation from the Steading wiki's PostgreSQL commitment, approved explicitly by Ivy, because Thresh exists to use AWS serverless and cost-effective managed services. Every state change is a conditional write, and a capacity reservation is one `TransactWriteItems` (R12). ADR 0001 will record the decision, and `docs/data-model.md`, written alongside it, the table design.
+DynamoDB is the system of record. This is a Thresh-only deviation from the Steading wiki's PostgreSQL commitment, approved explicitly by Ivy, because Thresh exists to use AWS serverless and cost-effective managed services. Every state change is a conditional write, and a capacity reservation is one `TransactWriteItems` (R12). [ADR 0001](adr/0001-dynamodb-system-of-record.md) records the decision, and [`docs/data-model.md`](data-model.md) the table design.
 
 ### 4. Events
 

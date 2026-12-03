@@ -6,7 +6,7 @@ Status: accepted
 
 Thresh schedules from events and never polls, and an idle deployment runs no compute (R17, R23). Every handler tolerates at-least-once delivery (R20). Abandoned jobs are found by deadlines and resolved through the retry rules (R21). `docs/architecture.md` decisions 4 and 5 outline the design; this ADR fixes the mechanisms the reactor, the timers, the scheduler and their local emulation implement.
 
-DynamoDB is the system of record (ADR 0001, planned). Every state change Thresh cares about is a write to its table, so the table's stream is the one source of events. Correctness comes from conditional writes and transactions on that table, never from the order or uniqueness of event delivery. The same holds for deadlines: a deadline is an attribute on the item it guards, and timers are only the fast way to notice that it is due.
+DynamoDB is the system of record ([ADR 0001](0001-dynamodb-system-of-record.md)). Every state change Thresh cares about is a write to its table, so the table's stream is the one source of events. Correctness comes from conditional writes and transactions on that table, never from the order or uniqueness of event delivery. The same holds for deadlines: a deadline is an attribute on the item it guards, and timers are only the fast way to notice that it is due.
 
 ## Reactor
 
@@ -52,7 +52,7 @@ FIFO queues allow 300 transactions per second per API action per partition, and 
 
 A message that keeps failing would block its whole group, because FIFO preserves order. The mapping reports batch item failures, the queue's redrive policy moves a message to a FIFO DLQ after 5 receives, and the visibility timeout is at least six times the function's timeout, as Lambda recommends ([SQS configuration](https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html)). A Lambda on that DLQ re-enqueues activity checks (below) with a fresh deduplication ID, because a lost check could leave the reconciler disabled with nothing left to enable it, and leaves scheduling messages to the DLQ alarm. For a scheduling message, the next event for that queue enqueues a fresh pass, and the reconciler's sweep enqueues one for any queue whose oldest runnable job has waited too long (R16).
 
-**Correctness never depends on this serialization.** A pass reserves capacity and budget with conditional transactions (ADR 0001, planned). Two passes for one queue running at once, which a visibility-timeout expiry can cause, produce at most one successful reservation per unit of capacity; the loser's transaction fails and it moves on. Serialization exists so passes don't waste work contending, and so a queue's jobs are considered in a stable order (R16). A pass with nothing runnable is a cheap no-op, so extra triggers are harmless.
+**Correctness never depends on this serialization.** A pass reserves capacity and budget with conditional transactions (`docs/data-model.md`, "Reservation transaction"). Two passes for one queue running at once, which a visibility-timeout expiry can cause, produce at most one successful reservation per unit of capacity; the loser's transaction fails and it moves on. Serialization exists so passes don't waste work contending, and so a queue's jobs are considered in a stable order (R16). A pass with nothing runnable is a cheap no-op, so extra triggers are harmless.
 
 ## Timers
 
@@ -135,6 +135,6 @@ Stream polling costs nothing: Lambda polls each shard 4 times per second ([with-
 ## Consequences
 
 - The reactor, scheduler, timers and reconciler share one rule: write state and intent conditionally, then act, and treat a failed condition on a repeat as success.
-- Deadline attributes and `next_due` are part of the item schema ADR 0001 defines, and only the guarded transitions write them.
+- Deadline attributes and `next_due` are part of the item schema `docs/data-model.md` defines, and only the guarded transitions write them.
 - `Timers` has two adapters behind one port, and the local stack emulates both. Shard splits and lineage can't be exercised locally; `docs/local-limitations.md` will record that.
 - A stream range the recovery Lambda can't read within 24 hours is repaired only by the reconciler's sweep; the recovery-queue alarm is part of the deployment.

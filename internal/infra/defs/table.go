@@ -1,0 +1,72 @@
+package defs
+
+// Table describes a DynamoDB table: its keys, stream, TTL attribute and
+// global secondary indexes. Every key attribute is a string.
+type Table struct {
+	Name         string
+	PartitionKey string
+	SortKey      string
+	// StreamView is the stream's view type.
+	StreamView string
+	// TTLAttribute holds an item's expiry, in epoch seconds.
+	TTLAttribute string
+	Indexes      []Index
+}
+
+// Index is a global secondary index with ALL projection.
+type Index struct {
+	Name         string
+	PartitionKey string
+	SortKey      string
+}
+
+// ItemKey is the key shape of one item type, as docs/data-model.md writes
+// it: literal text with placeholders in angle brackets.
+type ItemKey struct {
+	Item         string
+	PartitionKey string
+	SortKey      string
+}
+
+// Thresh is the system-of-record table (docs/adr/0001-dynamodb-system-of-record.md).
+var Thresh = Table{
+	Name:         "thresh",
+	PartitionKey: "pk",
+	SortKey:      "sk",
+	StreamView:   "NEW_AND_OLD_IMAGES",
+	TTLAttribute: "expires_at",
+	Indexes: []Index{
+		{Name: "by_parent", PartitionKey: "parent_pk", SortKey: "parent_sk"},
+		{Name: "runnable", PartitionKey: "runnable_pk", SortKey: "runnable_sk"},
+		{Name: "due", PartitionKey: "due_pk", SortKey: "next_due"},
+		{Name: "live_envs", PartitionKey: "live_pk", SortKey: "reconciled_at"},
+	},
+}
+
+// Items lists every item type's key shape, in docs/data-model.md's order.
+var Items = []ItemKey{
+	{"organization config", "ORG", "CONFIG"},
+	{"cluster", "CLUSTER#<clusterID>", "CLUSTER"},
+	{"queue", "QUEUE#<queueID>", "QUEUE"},
+	{"pipeline", "PIPELINE#<pipelineID>", "PIPELINE"},
+	{"limit", "CAPACITY#<scope>", "COUNTER"},
+	{"capacity counter", "CAPACITY#<scope>", "COUNTER"},
+	{"concurrency group", "CONCURRENCY#<group>", "COUNTER"},
+	{"activity shard", "ACTIVITY#<0-15>", "COUNTER"},
+	{"build", "BUILD#<buildID>", "BUILD"},
+	{"step", "BUILD#<buildID>", "STEP#<stepID>"},
+	{"job", "JOB#<jobID>", "JOB"},
+	{"environment", "ENV#<envID>", "ENV"},
+	{"agent registration", "AGENT#<agentID>", "AGENT"},
+	{"credential", "CRED#<sha256 of token>", "CRED"},
+	{"log chunk index", "LOG#<jobID>", "CHUNK#<n10 sequence>"},
+	{"artifact", "BUILD#<buildID>", "ARTIFACT#<artifactID>"},
+	{"artifact batch", "BUILD#<buildID>", "ARTIFACTBATCH#<batchID>"},
+	{"meta-data entry", "BUILD#<buildID>", "META#<key>"},
+	{"annotation", "BUILD#<buildID>", "ANNOTATION#<context>"},
+	{"pipeline upload", "UPLOAD#<uuid>", "UPLOAD"},
+	{"idempotency receipt", "RECEIPT#<scope>#<key>", "RECEIPT"},
+	{"spending ledger", "SPEND#<yyyy-mm>", "LEDGER"},
+	{"spending reservation", "SPEND#<yyyy-mm>", "RESERVATION#<envID>"},
+	{"timer epoch", "the guarded item's `pk`", "the guarded item's `sk`"},
+}

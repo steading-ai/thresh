@@ -1,0 +1,30 @@
+package specs_test
+
+import (
+	. "github.com/onsi/ginkgo/v2"
+
+	"example.test/fixture/internal/testsupport"
+)
+
+// held is labels held in a package-level variable.
+var held = Label(testsupport.Unit, testsupport.Req(2))
+
+// finish is one label held in a package-level variable.
+var finish = testsupport.Op("job.finish")
+
+var _ = Describe("a container labelled R1", Label(testsupport.Unit, testsupport.Req(1)), func() {
+	It("inherits R1", func() {}) // spec: inherited
+	When("nested", func() {
+		It("inherits R1 two containers down", func() {}) // spec: nested
+	})
+})
+
+var _ = Describe("specs labelled themselves", func() {
+	It("names an operation", Label(testsupport.Unit, testsupport.Op("job.acquire")), func() {}) // spec: operation
+	It("takes a variable", held, func() {})                                                   // spec: held
+	It("takes a variable in Label", Label(testsupport.Unit, finish), func() {})               // spec: finish
+	PIt("is pending, so covers nothing", Label(testsupport.Unit, testsupport.Req(4)))
+	DescribeTable("a table", func(int) {},
+		Entry("an entry", Label(testsupport.Unit, "req:R3"), 1), // spec: entry
+	)
+})

@@ -1,0 +1,11 @@
+package bad_test
+
+import (
+	. "github.com/onsi/ginkgo/v2"
+
+	"example.test/fixture/internal/testsupport"
+)
+
+var _ = Describe("a bad label", func() {
+	It("names what doesn't exist", Label(testsupport.Unit, "req:12"), func() {}) // spec: bad
+})

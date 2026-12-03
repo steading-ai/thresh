@@ -1,0 +1,13 @@
+// Package testsupport is a fixture: the label helpers of Thresh's own.
+package testsupport
+
+import "strconv"
+
+// Unit is a test label.
+const Unit = "unit"
+
+// Req is the label naming requirement Rn.
+func Req(n int) string { return "req:R" + strconv.Itoa(n) }
+
+// Op is the label naming an operation.
+func Op(id string) string { return "op:" + id }

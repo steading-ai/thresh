@@ -81,6 +81,8 @@ Specs are Ginkgo and Gomega. Each carries one label from `AGENTS.md`, and a task
 
 `internal/testsupport` holds the label constants and the `Req` and `Op` helpers for the `req:R<n>` and `op:<id>` labels.
 
+`go run ./internal/tools/tracereq` reports which specs cover each requirement of `docs/requirements.md` and each operation of `docs/compatibility/matrix.yaml`, by their `req:` and `op:` labels; a label on a container covers the specs inside it (R37). `-o json` prints the report as JSON, and `-q` prints only problems. It fails on a malformed label or one naming an ID that doesn't exist, and `hk` runs it that way on every commit. `mise run trace:strict` also fails while a requirement, or an operation whose disposition is `supported`, has no spec; milestone nodes and the final acceptance run it. tracereq reads labels from the syntax tree, evaluating constants, variables and helpers such as `testsupport.Req`; a label built from something only known at run time, such as a parameter, isn't seen.
+
 ## Workshop and the file proxy
 
 Thresh uses Workshop (`github.com/steading-ai/workshop`, a local-only repository at `~/src/github.com/steading-ai/workshop`) only at tagged versions, through a file-system Go module proxy. `mise.toml` sets:

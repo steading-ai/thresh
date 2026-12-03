@@ -54,6 +54,10 @@ run = "go tool ginkgo -r --label-filter=e2e"
 description = "Synthetic agents at scale"
 run = "go tool ginkgo -r --label-filter=load"
 
+[tasks."trace:strict"]
+description = "Fail unless every requirement and supported operation has a spec (R37)"
+run = "go run ./internal/tools/tracereq -strict"
+
 [tasks.fetch]
 description = "The one-time network step: modules, the agent tarballs, the agent image's packages and every container image"
 run = [

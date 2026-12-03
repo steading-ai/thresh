@@ -1,0 +1,25 @@
+// Package shared is a fixture: a suite declared outside a test file, as
+// Thresh's execution contract is.
+package shared
+
+import (
+	"github.com/onsi/ginkgo/v2"
+
+	"example.test/fixture/internal/testsupport"
+)
+
+// Backend is not Ginkgo; its Describe declares nothing.
+type Backend struct{}
+
+// Describe is not Ginkgo's.
+func (Backend) Describe(string, ...any) {}
+
+// Declare declares the suite, adding its caller's labels.
+func Declare(extra ginkgo.Labels) bool {
+	labels := append(ginkgo.Labels{testsupport.Unit, testsupport.Op("agent.pause")}, extra...)
+	return ginkgo.Describe("a shared suite", labels, func() {
+		ginkgo.It("covers agent.pause", func() { // spec: shared
+			Backend{}.Describe("not a container", ginkgo.Label(testsupport.Req(4)))
+		})
+	})
+}

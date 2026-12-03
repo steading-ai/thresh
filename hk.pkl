@@ -17,6 +17,13 @@ steps {
         glob = List("compose*.yaml")
         check = "go run ./internal/tools/pincheck {{files}}"
     }
+    // Every req: and op: label names a requirement or operation that
+    // exists (R37). It reads the whole module, whichever files are selected;
+    // `mise run trace:strict` also requires each to have a spec.
+    ["tracereq"] {
+        glob = List("**/*.go", "docs/requirements.md", "docs/compatibility/matrix.yaml")
+        check = "go run ./internal/tools/tracereq -q"
+    }
 }
 
 hooks {
@@ -29,7 +36,7 @@ hooks {
             ["test-unit"] {
                 glob = List("**/*.go", "go.mod", "go.sum")
                 check = "go tool ginkgo -r --label-filter=unit"
-                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl", "compose-pins")
+                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl", "compose-pins", "tracereq")
             }
         }
     }

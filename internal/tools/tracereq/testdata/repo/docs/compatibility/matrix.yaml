@@ -1,0 +1,8 @@
+# A fixture for tracereq's specs.
+operations:
+  - id: job.acquire
+    disposition: supported
+  - id: job.finish
+    disposition: supported
+  - id: agent.pause
+    disposition: inapplicable

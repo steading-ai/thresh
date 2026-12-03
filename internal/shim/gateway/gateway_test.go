@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -25,6 +26,7 @@ import (
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/infra/defs/routes"
 	"github.com/steading-ai/thresh/internal/shim/gateway"
+	"github.com/steading-ai/thresh/internal/shim/streams"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -144,7 +146,11 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 			gotCode, gotHeader, gotBody := call(viaShim)
 			Expect(gotCode).To(Equal(wantCode))
 			Expect(gotBody).To(Equal(wantBody))
-			Expect(gotHeader.Get("Content-Type")).To(Equal(wantHeader.Get("Content-Type")))
+			for _, h := range []http.Header{gotHeader, wantHeader} {
+				h.Del("Date")
+				h.Del("Content-Length")
+			}
+			Expect(gotHeader).To(Equal(wantHeader))
 		},
 		Entry("a protobuf call", "application/proto", must(proto.Marshal(&threshv1.GetBuildRequest{BuildId: "B1"}))),
 		Entry("a JSON call", "application/json", []byte(`{"build_id":"B1"}`)),
@@ -206,7 +212,7 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 		Eventually(stopped).Should(BeClosed())
 	})
 
-	It("answers 504 when an HTTP API route's function runs past the 30-second integration timeout", func(ctx SpecContext) {
+	It("answers 504 when an HTTP API route's function runs past the 30-second integration timeout", Label(testsupport.Op("job.start")), func(ctx SpecContext) {
 		gw.Functions["edge"] = httpAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			select {
 			case <-r.Context().Done():
@@ -223,7 +229,7 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 		Expect(time.Since(start)).To(BeNumerically("~", routes.HTTPAPITimeout, 2*time.Second))
 	}, SpecTimeout(time.Minute))
 
-	It("refuses a body over the payload limit with 413 without invoking the function", func(ctx SpecContext) {
+	It("refuses a body over the payload limit with 413 without invoking the function", Label(testsupport.Op("logs.chunk.upload")), func(ctx SpecContext) {
 		gw.MaxBody = 1024
 		invoked := false
 		gw.Functions["edge"] = httpAPI(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { invoked = true }), nil)
@@ -235,7 +241,7 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 		Expect(invoked).To(BeFalse())
 	})
 
-	DescribeTable("answers for itself when the integration fails",
+	DescribeTable("answers for itself when the integration fails", Label(testsupport.Op("token.identity")),
 		func(ctx SpecContext, function gateway.Invoker, want int) {
 			if function != nil {
 				gw.Functions["edge"] = function
@@ -252,7 +258,7 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 		Entry("no function for the route", nil, http.StatusInternalServerError),
 	)
 
-	It("treats a payload 2.0 response without a statusCode as a JSON body", func(ctx SpecContext) {
+	It("treats a payload 2.0 response without a statusCode as a JSON body", Label(testsupport.Op("token.identity")), func(ctx SpecContext) {
 		gw.Functions["edge"] = gateway.Func(func(context.Context, events.APIGatewayV2HTTPRequest) (map[string]string, error) {
 			return map[string]string{"hello": "world"}, nil
 		})
@@ -263,6 +269,42 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(resp.Header.Get("Content-Type")).To(Equal("application/json"))
 		Expect(io.ReadAll(resp.Body)).To(MatchJSON(`{"hello":"world"}`))
+	})
+
+	It("gives the function the path as sent, still escaped, with the host and forwarding headers", Label(testsupport.Op("logs.chunk.upload")), func(ctx SpecContext) {
+		var path string
+		var host string
+		rec := &recorded[events.APIGatewayV2HTTPRequest]{}
+		gw.Functions["edge"] = httpAPI(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			path, host = r.URL.Path, r.Host
+			w.WriteHeader(http.StatusNoContent)
+		}), rec)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v3/jobs/a%20b%3Fc/chunks", nil)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		_ = resp.Body.Close()
+		Expect(resp.StatusCode).To(Equal(http.StatusNoContent))
+		Expect(rec.last.RawPath).To(Equal("/v3/jobs/a%20b%3Fc/chunks"))
+		Expect(rec.last.RequestContext.HTTP.Path).To(Equal("/v3/jobs/a b?c/chunks"))
+		Expect(path).To(Equal("/v3/jobs/a b?c/chunks"))
+		Expect(host).To(Equal(strings.TrimPrefix(server.URL, "http://")))
+		Expect(rec.last.Headers).To(HaveKeyWithValue("x-forwarded-for", "127.0.0.1"))
+		Expect(rec.last.Headers).To(HaveKeyWithValue("x-forwarded-proto", "http"))
+	})
+
+	It("answers 500 for a stream that sends nothing before the idle timeout, and cancels it", Label(testsupport.Req(33)), func(ctx SpecContext) {
+		gw.StreamIdle = 200 * time.Millisecond
+		stopped := make(chan struct{})
+		gw.Streams["api"] = lambdahttp.RESTStream(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			<-r.Context().Done()
+			close(stopped)
+		}))
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/stream/thresh.v1.EventService/WatchEvents", nil)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		_ = resp.Body.Close()
+		Expect(resp.StatusCode).To(Equal(http.StatusInternalServerError))
+		Eventually(stopped).Should(BeClosed())
 	})
 
 	It("answers 404 for a path no route serves", func(ctx SpecContext) {
@@ -281,3 +323,37 @@ func must[T any](v T, err error) T {
 	}
 	return v
 }
+
+var _ = Describe("Invoking a function under the emulator", Label(testsupport.Unit, testsupport.Req(34)), func() {
+	It("lets a call give up while it waits for a replica, but not once a replica has taken it", func(ctx SpecContext) {
+		release := make(chan struct{})
+		var calls, finished atomic.Int32
+		replica := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			<-release
+			finished.Add(1)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		DeferCleanup(replica.Close)
+		pool := streams.NewPool([]string{replica.URL})
+
+		taken, cancelTaken := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() {
+			_, err := pool.Invoke(taken, []byte(`{}`))
+			done <- err
+		}()
+		Eventually(calls.Load).Should(Equal(int32(1)))
+		cancelTaken()
+
+		waiting, cancelWaiting := context.WithCancel(ctx)
+		cancelWaiting()
+		_, err := pool.Invoke(waiting, []byte(`{}`))
+		Expect(err).To(MatchError(context.Canceled))
+
+		close(release)
+		Eventually(done).Should(Receive(BeNil()))
+		Expect(finished.Load()).To(Equal(int32(1)))
+		Consistently(calls.Load).Should(Equal(int32(1)))
+	})
+})

@@ -52,7 +52,7 @@ func exit() int {
 func run(ctx context.Context, cfg gateway.Config, lg *log.Logger) error {
 	gw := &gateway.Gateway{Routes: routes.Routes, Functions: map[string]gateway.Invoker{}, Streams: map[string]gateway.StreamHandler{}, Log: lg}
 	for name, urls := range cfg.FunctionURLs {
-		gw.Functions[name] = gateway.Hold(streams.NewPool(urls))
+		gw.Functions[name] = streams.NewPool(urls)
 	}
 	// API Gateway's own limits are enforced by the Gateway; these only
 	// keep a stalled client from holding a connection.

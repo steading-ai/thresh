@@ -141,7 +141,7 @@ func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, in
 
 // read decides what a response means for the records it answers.
 func (s *Shim) read(response []byte, records []types.Record) result {
-	if functionError(response) {
+	if FunctionError(response) {
 		return result{complete: true, functionError: true}
 	}
 	if !s.cfg.ReportBatchItemFailures {

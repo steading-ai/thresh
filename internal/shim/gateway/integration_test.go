@@ -40,7 +40,7 @@ var _ = Describe("The gateway shim with the emulator", Ordered, Label(testsuppor
 		docker(ctx, "start", c)
 		port := strings.Split(docker(ctx, "port", c, "8080"), "\n")[0]
 		pool := streams.NewPool([]string{"http://" + port + "/2015-03-31/functions/function/invocations"})
-		server = httptest.NewServer(&gateway.Gateway{Routes: routes.Routes, Functions: map[string]gateway.Invoker{"edge": gateway.Hold(pool)}})
+		server = httptest.NewServer(&gateway.Gateway{Routes: routes.Routes, Functions: map[string]gateway.Invoker{"edge": pool}})
 		DeferCleanup(server.Close)
 	})
 

@@ -22,7 +22,9 @@ type Invoker interface {
 // Emulator. The emulator serves one invocation at a time and dies on a
 // second (docs/adr/0007-local-emulation.md), so Pool sends each replica's
 // URL at most one invocation at a time and makes the rest wait for a free
-// replica.
+// replica. Cancelling ctx ends a wait for a replica, but not an invocation
+// a replica has taken: the replica stays taken until the function
+// answers, as it is still running.
 type Pool struct {
 	free   chan string
 	client *http.Client
@@ -47,7 +49,7 @@ func (p *Pool) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 		return nil, ctx.Err()
 	}
 	defer func() { p.free <- url }()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(context.WithoutCancel(ctx), http.MethodPost, url, bytes.NewReader(payload))
 	if err != nil {
 		return nil, err
 	}
@@ -66,13 +68,13 @@ func (p *Pool) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 	return body, nil
 }
 
-// functionError reports whether a response is a function error. The
+// FunctionError reports whether a response is a function error. The
 // emulator answers one with status 200 and no X-Amz-Function-Error
 // header, which the Invoke API would set
 // (https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html), so the
 // body tells it from a result: an errorType, or the plain-text line the
 // emulator sends when the function times out.
-func functionError(response []byte) bool {
+func FunctionError(response []byte) bool {
 	if bytes.HasPrefix(bytes.TrimSpace(response), []byte("Task timed out after")) {
 		return true
 	}

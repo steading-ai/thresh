@@ -20,14 +20,13 @@ import (
 	"github.com/steading-ai/workshop/log"
 
 	"github.com/steading-ai/thresh/internal/infra/defs/routes"
+	"github.com/steading-ai/thresh/internal/shim/streams"
 )
 
 // Invoker invokes a function with an event and returns its response, as
 // the Lambda Invoke API does. A function error is a response, not an
-// error.
-type Invoker interface {
-	Invoke(ctx context.Context, payload []byte) ([]byte, error)
-}
+// error. streams.Pool is the one for functions under the emulator.
+type Invoker = streams.Invoker
 
 // StreamHandler serves a REST STREAM route in process: the Lambda handler
 // lambdahttp.RESTStream returns.
@@ -60,7 +59,9 @@ const (
 )
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	route, path, ok := routes.Match(g.Routes, r.Method, r.URL.Path)
+	// Routes match the path as sent, still escaped, which is the rawPath
+	// a payload 2.0 event carries.
+	route, path, ok := routes.Match(g.Routes, r.Method, r.URL.EscapedPath())
 	if !ok {
 		reply(w, http.StatusNotFound, msgNotFound)
 		return
@@ -176,7 +177,31 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, route routes.Ro
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), maxDur)
 	defer cancel()
-	resp, err := h(ctx, event)
+	// The handler returns once it has sent its metadata; until then the
+	// idle and duration limits apply to it too.
+	ready := make(chan started, 1)
+	go func() {
+		resp, err := h(ctx, event)
+		ready <- started{resp, err}
+	}()
+	first := time.NewTimer(idle)
+	var s started
+	select {
+	case s = <-ready:
+		first.Stop()
+	case <-first.C:
+		cancel()
+		g.fail(r.Context(), w, route, errors.New("the stream sent nothing before the idle timeout"))
+		go closeLate(ready)
+		return
+	case <-ctx.Done():
+		go closeLate(ready)
+		if r.Context().Err() == nil {
+			g.fail(r.Context(), w, route, errors.New("the stream sent nothing before its time limit"))
+		}
+		return
+	}
+	resp, err := s.resp, s.err
 	if err != nil {
 		g.fail(r.Context(), w, route, err)
 		return
@@ -246,6 +271,23 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, route routes.Ro
 	}
 }
 
+// started is what a stream handler returned.
+type started struct {
+	resp *events.APIGatewayProxyStreamingResponse
+	err  error
+}
+
+// closeLate closes the body of a stream the gateway gave up on before the
+// handler returned it, so the handler's request is cancelled.
+func closeLate(ready <-chan started) {
+	s := <-ready
+	if s.resp != nil {
+		if c, ok := s.resp.Body.(io.Closer); ok {
+			_ = c.Close()
+		}
+	}
+}
+
 // fail answers 500, as API Gateway does when the integration fails, and
 // logs why without the request's contents.
 func (g *Gateway) fail(ctx context.Context, w http.ResponseWriter, route routes.Route, err error) {
@@ -268,23 +310,11 @@ func reply(w http.ResponseWriter, status int, body string) {
 	_, _ = io.WriteString(w, body)
 }
 
-// functionError reports whether a response is a Lambda function error.
-func functionError(out []byte) bool {
-	if bytes.HasPrefix(bytes.TrimSpace(out), []byte("Task timed out after")) {
-		return true
-	}
-	var e struct {
-		ErrorType    *string `json:"errorType"`
-		ErrorMessage *string `json:"errorMessage"`
-	}
-	return json.Unmarshal(out, &e) == nil && (e.ErrorType != nil || e.ErrorMessage != nil)
-}
-
 // decodeHTTPAPI reads a payload 2.0 response. A response with no
 // statusCode is the body of a 200 JSON response
 // (https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html).
 func decodeHTTPAPI(out []byte) (response, error) {
-	if functionError(out) {
+	if streams.FunctionError(out) {
 		return response{failure: true}, nil
 	}
 	var probe map[string]json.RawMessage
@@ -305,13 +335,16 @@ func decodeHTTPAPI(out []byte) (response, error) {
 	for _, c := range res.Cookies {
 		header.Add("Set-Cookie", c)
 	}
+	if header.Get("Content-Type") == "" {
+		header.Set("Content-Type", "application/json")
+	}
 	body, err := decodeBody(res.Body, res.IsBase64Encoded)
 	return response{status: res.StatusCode, header: header, body: body}, err
 }
 
 // decodeREST reads a REST API proxy response.
 func decodeREST(out []byte) (response, error) {
-	if functionError(out) {
+	if streams.FunctionError(out) {
 		return response{failure: true}, nil
 	}
 	var res events.APIGatewayProxyResponse

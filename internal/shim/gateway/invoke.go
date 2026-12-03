@@ -25,16 +25,3 @@ func (f funcInvoker[E, R]) Invoke(ctx context.Context, payload []byte) ([]byte, 
 	}
 	return json.Marshal(r)
 }
-
-// Hold invokes inv without letting the client's request cancel the
-// invocation. The Runtime Interface Emulator takes one invocation at a
-// time and dies on a second (docs/adr/0007-local-emulation.md), so a
-// replica must stay taken until it answers, even after the gateway has
-// answered 504.
-func Hold(inv Invoker) Invoker { return held{inv} }
-
-type held struct{ inv Invoker }
-
-func (h held) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
-	return h.inv.Invoke(context.WithoutCancel(ctx), payload)
-}

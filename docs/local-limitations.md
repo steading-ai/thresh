@@ -16,7 +16,7 @@ The native API's streaming procedures carry protobuf request bodies (`applicatio
 
 ## API Gateway quotas and timeouts
 
-The local gateway shim routes and builds events as API Gateway does, and enforces the HTTP API's 30-second integration timeout (`504`) and 10 MB payload limit (`413`) and the REST STREAM 15-minute stream and 5-minute idle timeouts, but not throttling, the REST STREAM bandwidth limit, or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). Handlers are written to those limits (`docs/adr/0006-ingress-and-native-api.md`); the deployment epic exercises a request near each.
+The local gateway shim routes and builds events as API Gateway does, and enforces the HTTP API's 30-second integration timeout (`504`) and 10 MB payload limit (`413`) and the REST STREAM 15-minute stream and 5-minute idle timeouts, but not throttling, the REST STREAM bandwidth limit, Lambda's 6 MB limit on a synchronous invocation's payload, which a base64-encoded body near the 10 MB limit passes, or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). Handlers are written to those limits (`docs/adr/0006-ingress-and-native-api.md`); the deployment epic exercises a request near each.
 
 ## Lambda concurrency, scaling and cold starts
 

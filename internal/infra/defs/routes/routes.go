@@ -17,7 +17,8 @@ type Integration string
 // The integrations.
 const (
 	// HTTPAPI is an HTTP API Lambda proxy integration with payload format
-	// 2.0
+	// 2.0. Whether it delivers a gzip request body intact is unverified:
+	// docs/local-limitations.md "Gzip request bodies through the HTTP API"
 	// (https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-develop-integrations-lambda.html).
 	HTTPAPI Integration = "http-api-v2"
 	// RESTBuffered is a REST API Lambda proxy integration with a buffered

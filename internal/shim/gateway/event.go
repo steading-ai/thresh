@@ -56,7 +56,12 @@ func (in inbound) httpAPIEvent() events.APIGatewayV2HTTPRequest {
 	if in.route.Path != routes.Default {
 		routeKey = in.route.Method + " " + in.route.Path
 	}
-	headers := map[string]string{}
+	headers := map[string]string{
+		"host":              in.r.Host,
+		"x-forwarded-for":   sourceIP(in.r),
+		"x-forwarded-port":  port(in.r),
+		"x-forwarded-proto": "http",
+	}
 	var cookies []string
 	for k, vs := range in.r.Header {
 		if strings.EqualFold(k, "Cookie") {
@@ -69,7 +74,12 @@ func (in inbound) httpAPIEvent() events.APIGatewayV2HTTPRequest {
 			}
 			continue
 		}
-		headers[strings.ToLower(k)] = strings.Join(vs, ",")
+		k = strings.ToLower(k)
+		if k == "x-forwarded-for" {
+			headers[k] = strings.Join(vs, ",") + ", " + sourceIP(in.r)
+			continue
+		}
+		headers[k] = strings.Join(vs, ",")
 	}
 	body, b64 := encodeBody(in.body, in.r.Header, false)
 	e := events.APIGatewayV2HTTPRequest{
@@ -95,7 +105,7 @@ func (in inbound) httpAPIEvent() events.APIGatewayV2HTTPRequest {
 			TimeEpoch:    in.now.UnixMilli(),
 			HTTP: events.APIGatewayV2HTTPRequestContextHTTPDescription{
 				Method:    in.r.Method,
-				Path:      in.path,
+				Path:      decoded(in.path),
 				Protocol:  in.r.Proto,
 				SourceIP:  sourceIP(in.r),
 				UserAgent: in.r.UserAgent(),
@@ -103,6 +113,24 @@ func (in inbound) httpAPIEvent() events.APIGatewayV2HTTPRequest {
 		},
 	}
 	return e
+}
+
+// decoded returns path with its escapes undone, or path itself when it
+// holds an invalid one.
+func decoded(path string) string {
+	p, err := url.PathUnescape(path)
+	if err != nil {
+		return path
+	}
+	return p
+}
+
+// port returns the port the client connected to.
+func port(r *http.Request) string {
+	if _, p, err := net.SplitHostPort(r.Host); err == nil {
+		return p
+	}
+	return "80"
 }
 
 // restEvent builds a REST API Lambda proxy event
@@ -118,15 +146,16 @@ func (in inbound) restEvent() events.APIGatewayProxyRequest {
 		single[k] = vs[len(vs)-1]
 	}
 	body, b64 := encodeBody(in.body, in.r.Header, binaryMedia(in.r.Header.Get("Content-Type")))
+	headers["Host"] = in.r.Host
 	return events.APIGatewayProxyRequest{
 		Resource:                        in.route.Path,
-		Path:                            in.path,
+		Path:                            decoded(in.path),
 		HTTPMethod:                      in.r.Method,
 		Headers:                         headers,
 		MultiValueHeaders:               map[string][]string(in.r.Header.Clone()),
 		QueryStringParameters:           single,
 		MultiValueQueryStringParameters: map[string][]string(query),
-		PathParameters:                  proxy(in.route.Path, in.path),
+		PathParameters:                  proxy(in.route.Path, decoded(in.path)),
 		Body:                            body,
 		IsBase64Encoded:                 b64,
 		RequestContext: events.APIGatewayProxyRequestContext{

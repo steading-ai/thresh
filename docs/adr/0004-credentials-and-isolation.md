@@ -10,7 +10,7 @@ Thresh runs untrusted job code, one job per disposable environment, and the envi
 - it registers with a registration token, which may be a job acquisition token, then uses the agent access token from registration;
 - its job runner switches to the job token from acquire and exports it to job processes as `BUILDKITE_AGENT_ACCESS_TOKEN` (`docs/specs/002-authentication-and-credentials.md` "Credential terms", "Job token", "Credential matrix").
 
-What the agent leaves open, the server decides: the job token's lifetime and reach (Q-002-04, Q-002-05, Q-011-04), which secrets a job may read (Q-012-11), and the OIDC issuer (Q-012-04). Upstream Buildkite lets a job token create, read and update meta-data and annotations and upload and download artifacts for any job in the same cluster (`buildkite/docs` `pages/agent/self_hosted/tokens.md` L382-L386). Thresh has to choose its own answers, sign tokens, store secrets and give jobs AWS identity, without idle cost (R17) and with a local stand-in for every piece (R34).
+What the agent leaves open, the server decides: the job token's lifetime and reach (Q-002-04, Q-002-05, Q-011-04), which secrets a job may read (Q-012-11), and the OIDC issuer (Q-012-04). Upstream Buildkite lets a job token create, read and update meta-data, create, update and remove annotations, and upload and download artifacts for any job in the same cluster (`buildkite/docs` `pages/agent/self_hosted/tokens.md` L382-L386). Thresh has to choose its own answers, sign tokens, store secrets and give jobs AWS identity, without idle cost (R17) and with a local stand-in for every piece (R34).
 
 ## Decision
 
@@ -19,17 +19,18 @@ What the agent leaves open, the server decides: the job token's lifetime and rea
 1. **Four credential kinds, each as narrow as the protocol allows.**
    - The acquisition token covers one environment and one job, and is spent once the job is acquired.
    - The agent access token covers one environment.
-   - The job token covers one job attempt, until its outcome, with a 15-minute grace for `finish` only.
+   - The job token covers one job attempt, until its outcome, then `finish` only until the environment is terminated.
    - A native API token carries one of `read`, `submit` and `operate`.
 
    Tokens carry the upstream prefixes (`bkjat_`, `bkaa_`, `bkaj_`) so the unmodified agent redacts them from job logs by prefix. They are stored only as SHA-256 hashes.
 2. **Agent and job tokens are opaque and looked up on every request.** A state change revokes them with one conditional write to the credential item, and the next request sees it.
 3. **The acquisition token is a signed JWT, and is also looked up.** The JWT keeps the upstream format, and lets the edge reject a forgery before it reads DynamoDB. The lookup makes it revocable and enforces single use. A repeated registration before acquire replaces the access token, because the agent retries a registration whose response was lost.
-4. **A job token reaches only its own job and its own build, plus read-only access to the build that triggered it.** That is narrower than upstream. A denial answers `403` whether or not the target exists.
+4. **A job token reaches only its own job and its own build, plus read-only access to the build that triggered it, and its cluster's caches.** That is narrower than upstream. A denial answers `403` whether or not the target exists, except where a spec requires a miss to be a `404` (cache).
 5. **One key port signs everything.** In AWS it is a KMS `ECC_NIST_P256` key (ES256); locally, a file-backed P-256 key per Compose project. The edge publishes JWKS and OpenID discovery.
 6. **Secrets are SSM Parameter Store `SecureString` standard parameters**, readable by a job when they belong to its pipeline or to its queue's cluster.
-7. **Workload identity is a credential endpoint backed by `AssumeRole`.** The edge serves the job's STS session to the AWS SDKs' container credential provider, authenticated by the job token. The session carries a session policy narrowed to the job and session tags naming it. Serving rather than handing over credentials is forced by role chaining: sessions assumed from a Lambda last at most an hour, so long jobs need refresh, and the SDKs refresh from a credential endpoint on their own.
+7. **Workload identity is a credential endpoint backed by `AssumeRole`.** The edge serves the job's STS session to the AWS SDKs' container credential provider, authenticated by the job token. The session carries a session policy narrowed to the job and session tags naming it. Serving rather than handing over credentials follows from role chaining: sessions assumed from a Lambda last at most an hour (inferred; see `docs/security.md`), so a job longer than that needs refresh, and the SDKs refresh from a credential endpoint on their own.
 8. **Authentication is the application's.** One middleware serves both API Gateway APIs, and neither API uses an authorizer. Both default `execute-api` endpoints are disabled.
+9. **R24 as read here.** "Usable once for registration" means one live registration: a replay before acquire replaces it, and acquire spends the token. "While it is active" for the job token includes the `finish`-only window until termination, which R8's replay rule requires.
 
 ## Consequences
 

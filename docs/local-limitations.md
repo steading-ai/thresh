@@ -74,3 +74,11 @@ ElasticMQ, the local SQS, accepts `DeduplicationScope=messageGroup` and `FifoThr
 ## Concurrent invocations of one Lambda container
 
 The Runtime Interface Emulator dies on a second concurrent invocation (`docs/adr/0007-local-emulation.md`), where Lambda would run it in another execution environment or throttle it. Locally a shim queues invocations per replica, so a function's local concurrency is its replica count in `internal/infra/defs`, a cap chosen for local runs, and local runs can't show Lambda's scaling or throttling; "Lambda concurrency, scaling and cold starts" above covers what the deployment epic measures.
+
+## Environments reading their acquisition token
+
+An environment reads its acquisition token from the SSM parameter its `EnvSpec.BootstrapCredential` names (`docs/security.md` "Acquisition token"). On AWS it signs that request with its bootstrap identity, which may read only its own parameter. Locally an environment holds no credentials: the image's entrypoint sends the request with a SigV4 credential scope and no signature, which Moto accepts because it routes by the scope and authorizes everything. So the local stack shows neither that a bootstrap identity can read its own parameter nor that it can't read another's. The EC2 backend, built in the deployment epic, proves both before relying on them.
+
+## Container resource limits
+
+The container backend applies a template's CPU and memory as container limits, but not its ephemeral disk: Docker can cap a container's writable layer only on some storage drivers (<https://docs.docker.com/reference/cli/docker/container/run/#storage-opt>). A job that fills its disk locally fills the host's. The EC2 backend sizes the instance's volume from the template.

@@ -70,6 +70,17 @@ linters:
           deny:
             - pkg: github.com/steading-ai/thresh/internal/exec/
               desc: only the contract in internal/exec, never a backend or its test packages (R4, docs/adr/0002-execution-model.md)
+        # The container runtime client belongs to the container backend
+        # alone, so no other package can start or inspect containers (R4).
+        docker-only-in-exec-local:
+          files:
+            - $all
+            - "!**/internal/exec/local/**"
+          deny:
+            - pkg: github.com/moby/moby
+              desc: only internal/exec/local may use the container runtime client (docs/adr/0002-execution-model.md)
+            - pkg: github.com/docker/docker
+              desc: only internal/exec/local may use the container runtime client (docs/adr/0002-execution-model.md)
         # The testing package belongs to test files.
         testing-only-in-tests:
           files:

@@ -150,7 +150,8 @@ type Event struct {
 	Ref string
 	// Code is the exit code, set on Exited.
 	Code int
-	// Reason says why, set on Lost and Failed.
+	// Reason says why: set on Lost and Failed, and on Exited when the
+	// backend knows more than the code, such as running out of memory.
 	Reason string
 	// NoticeAt is when the backend will reclaim the environment, set on
 	// Interrupted.

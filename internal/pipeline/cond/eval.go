@@ -8,8 +8,8 @@ import (
 // Context resolves an expression's variables for one evaluation.
 type Context interface {
 	// Var returns the value of a variable Variables lists: a string, an
-	// integer of any Go integer type, a bool, a []string, or nil when the
-	// build has no value for it.
+	// int, int32 or int64, a bool, a []string, or nil when the build has
+	// no value for it. Any other type is an evaluation error.
 	Var(name string) any
 	// Env returns the build's environment variable name, and whether it
 	// is set, for build.env(name).
@@ -59,14 +59,12 @@ type node interface {
 }
 
 type literal struct {
-	at int
-	v  value
+	v value
 }
 
 func (n *literal) eval(*evaluator) (value, error) { return n.v, nil }
 
 type array struct {
-	at    int
 	elems []node
 }
 
@@ -117,8 +115,7 @@ func (n *env) eval(ev *evaluator) (value, error) {
 }
 
 type not struct {
-	at int
-	x  node
+	x node
 }
 
 func (n *not) eval(ev *evaluator) (value, error) {
@@ -130,7 +127,6 @@ func (n *not) eval(ev *evaluator) (value, error) {
 }
 
 type logical struct {
-	at   int
 	or   bool
 	l, r node
 }
@@ -151,7 +147,6 @@ func (n *logical) eval(ev *evaluator) (value, error) {
 }
 
 type equality struct {
-	at   int
 	not  bool
 	l, r node
 }

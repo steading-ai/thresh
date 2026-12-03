@@ -144,7 +144,7 @@ operations:
     disposition: supported
     milestone: M2
     owner: t-pipeline-upload
-    note: "Step `if` expressions and `branches` filters are evaluated at upload by internal/pipeline/cond. Where Buildkite's pages are silent Thresh chooses: only false and null are false; an unknown variable, a notification-only variable in a step, a chained comparison or =~ and includes on a variable of the wrong type are refused at upload; i is the only regex flag; array literals and computed build.env names are accepted; * in a branch pattern matches across /. docs/conditionals.md \"Where Thresh differs from Buildkite\" gives each."
+    note: "Until t-pipeline-upload lands, nothing evaluates step `if` expressions or `branches` filters; internal/pipeline/cond will. It differs from Buildkite where the pages are silent, each reason in docs/conditionals.md \"Where Thresh differs from Buildkite\": only false and null are false; unknown or notification-only variables, chained comparisons and operators on operands of the wrong type are refused at upload; i is the only trailing regex flag; a pattern over 1000 compiled instructions, a string escape other than \\\\ \" ' n t r, and an expression over 4096 bytes or 64 levels deep are refused; array literals and computed build.env names are accepted; a wrong type only evaluation reveals is an error, not false; * in a branch pattern matches across /."
     tests: []
   - id: pipeline.upload_status
     disposition: supported

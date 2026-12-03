@@ -145,6 +145,10 @@ var _ = Describe("the examples on Buildkite's conditionals page", labels, func()
 			`!build.pull_request.draft`,
 			example{vars: map[string]any{"build.pull_request.draft": true}, want: false},
 			example{vars: map[string]any{"build.pull_request.draft": false}, want: true}),
+		Entry(`command_step.md "Command step attributes" L165: the if attribute's example`,
+			`build.message != "skip me"`,
+			example{vars: map[string]any{"build.message": "ship it"}, want: true},
+			example{vars: map[string]any{"build.message": "skip me"}, want: false}),
 		Entry(page+` "Example expressions" L622: merge queue builds targeting main`,
 			`build.merge_queue.base_branch == "main"`,
 			example{vars: map[string]any{"build.merge_queue.base_branch": "main"}, want: true},
@@ -199,9 +203,9 @@ var _ = Describe("parse errors", labels, func() {
 			Expect([]int{pe.Line, pe.Column}).To(Equal([]int{line, column}), pe.Error())
 			Expect(pe.Message).To(ContainSubstring(message))
 		},
-		Entry("an unknown variable", `build.branch == "main" && build.nope`, cond.UnknownVariable, 1, 27, "unknown variable build.nope"),
+		Entry("an unknown variable", `build.branch == "main" && build.nope`, cond.UnknownVariable, 1, 27, "build.nope"),
 		Entry("a variable only notifications have", `build.state == "passed"`, cond.UnknownVariable, 1, 1, "build.state"),
-		Entry("an unknown function", `build.envs("A")`, cond.UnknownVariable, 1, 1, "unknown function"),
+		Entry("an unknown function", `build.envs("A")`, cond.UnknownVariable, 1, 1, "build.envs is not a function"),
 		Entry("an unclosed string", `build.branch == "main`, cond.UnclosedString, 1, 17, "no closing"),
 		Entry("an unclosed string on its line", "build.branch == 'main\n|| true", cond.UnclosedString, 1, 17, "end of the line"),
 		Entry("an invalid regex", `build.branch =~ /(unclosed/`, cond.InvalidRegex, 1, 17, "missing closing )"),
@@ -220,6 +224,10 @@ var _ = Describe("parse errors", labels, func() {
 		Entry("a dangling operator", `build.branch ==`, cond.Syntax, 1, 16, "expected a value"),
 		Entry("a trailing value", `true false`, cond.Syntax, 1, 6, "expected an operator"),
 		Entry("an unknown character", `build.branch = "main"`, cond.Syntax, 1, 14, `unexpected character "="`),
+		Entry("a match on a comparison, ! binding tighter", `!build.branch =~ /x/`, cond.TypeMismatch, 1, 15, "is a boolean"),
+		Entry("includes on build.env", `build.env("A") includes 1`, cond.TypeMismatch, 1, 16, "build.env(...) is a string"),
+		Entry("a pattern starting with // that isn't closed", `build.branch =~ // c`, cond.Syntax, 1, 20, "expected an operator"),
+		Entry("a pattern that compiles too large", "build.message =~ /"+strings.Repeat(`\pL{100}`, 20)+"/", cond.InvalidRegex, 1, 18, "instructions, over the limit of 1000"),
 		Entry("a column counted in characters", `"é" == build.nope`, cond.UnknownVariable, 1, 8, "build.nope"),
 	)
 })
@@ -244,7 +252,28 @@ var _ = Describe("bounds", labels, func() {
 		Expect(errors.As(err, &pe)).To(BeTrue())
 	})
 
-	It("refuses a pattern over 4096 characters", func() {
+	It("reads // right after =~ as an empty pattern, and a ] first in a class as a literal", func() {
+		for expr, want := range map[string]bool{
+			`build.branch =~ //`:         true,
+			`build.branch =~ /[]/]/`:     true,
+			`build.branch =~ /^[^]a]+$/`: false,
+		} {
+			e, err := cond.Parse(expr, cond.Options{})
+			Expect(err).NotTo(HaveOccurred(), expr)
+			Expect(e.Eval(cond.MapContext{Vars: map[string]any{"build.branch": "a/]"}})).To(Equal(want), expr)
+		}
+	})
+
+	It("keeps a long match on the largest pattern it accepts fast", func() {
+		e, err := cond.Parse("build.message =~ /"+strings.Repeat(`\pL{100}`, 4)+"x/", cond.Options{})
+		Expect(err).NotTo(HaveOccurred())
+		start := time.Now()
+		_, err = e.Eval(cond.MapContext{Vars: map[string]any{"build.message": strings.Repeat("é", 100000)}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(time.Since(start)).To(BeNumerically("<", time.Second))
+	})
+
+	It("refuses a pattern over 4096 bytes", func() {
 		_, err := cond.Parse("build.branch =~ /"+strings.Repeat("a", 4097)+"/", cond.Options{MaxLength: 10000})
 		var pe *cond.ParseError
 		Expect(errors.As(err, &pe)).To(BeTrue())
@@ -273,6 +302,8 @@ var _ = Describe("MatchBranches", labels, func() {
 				Expect(cond.MatchBranches(strings.Fields(patterns), b)).To(BeFalse(), "%q should not match %q", patterns, b)
 			}
 		},
+		Entry(branchPage+` "Pipeline-level branch filtering" L11: the pattern in the screenshot`, "main stable-* !unstable",
+			[]string{"main", "stable-2"}, []string{"unstable", "feature"}),
 		Entry(branchPage+` "Step-level branch filtering"`, "main feature/* !feature/beta release/*",
 			[]string{"main", "feature/login", "release/v2"}, []string{"feature/beta", "staging"}),
 		Entry(branchPage+` "Branch pattern examples": main`, "main", []string{"main"}, []string{"mainline", "x-main"}),

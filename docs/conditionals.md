@@ -50,7 +50,7 @@ A notification's `if` may also use `build.state`, `pipeline.started_failing`, `p
 
 ## Regular expressions
 
-Patterns run on Go's `regexp` (RE2), which matches in time linear in the input, so a condition can't stall an upload. Parse refuses what Buildkite documents as unsupported: lookahead, lookbehind, backreferences, atomic groups, possessive quantifiers, conditionals, named groups, a pattern over 4096 characters and a repetition count over 100.
+Patterns run on Go's `regexp` (RE2), whose matching time grows with the input's length times the compiled pattern's size, never exponentially. Parse refuses what Buildkite documents as unsupported: lookahead, lookbehind, backreferences, atomic groups, possessive quantifiers, conditionals, named groups, a pattern over 4096 bytes and a repetition count over 100. It also refuses a pattern that compiles to more than `cond.MaxProgram` (1000) instructions, which bounds the cost of each match.
 
 ## Limits
 
@@ -66,7 +66,10 @@ Buildkite's evaluator isn't public, so where the pages are silent Thresh chooses
 
 - **Truth.** The pages don't say which values are false. Thresh treats only `false` and `null` as false, so `!""` is false.
 - **Errors at upload.** Thresh refuses at upload an unknown variable, a variable a step's `if` can't use (`build.state` and the notification-only variables), a regular expression on the left of `=~`, a chained comparison, and `=~` on a variable that isn't a string or `includes` on one that isn't an array. The pages don't say when Buildkite reports these.
-- **Regular expression flags.** Only `i` is accepted, the one flag the pages use.
+- **Regular expression flags.** After the closing `/`, only `i` is accepted, the one flag the pages use. RE2's inline flags inside the pattern, such as `(?s)` or `(?m)`, are accepted.
+- **Pattern size.** A pattern compiling to more than 1000 instructions is refused, a limit the pages don't have.
+- **String escapes.** A string may escape only `\`, `"`, `'`, `n`, `t` and `r`, and may not span lines; the pages show no escapes.
+- **Expression size.** An expression is at most 4096 bytes and 64 levels deep, limits the pages don't have.
 - **Array literals and computed environment names.** `[...]` and `build.env(expression)` are accepted, though the pages show neither.
 - **Wrong types at evaluation.** `build.env` of a value that isn't a string, or a match or `includes` on a value of the wrong type that only evaluation reveals, is an evaluation error rather than false.
 - **`*` in branch patterns** matches across `/`, so `features/*` matches `features/a/b`; the page's examples don't say either way.

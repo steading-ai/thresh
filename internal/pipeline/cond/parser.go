@@ -21,6 +21,12 @@ const (
 	maxRepetition = 100
 )
 
+// MaxProgram is the most instructions a pattern may compile to. RE2's
+// matching time grows with the program's size times the input's, so the
+// cap bounds the cost of each match; a pattern like \pL{100} repeated
+// hundreds of times would otherwise take seconds over a long message.
+const MaxProgram = 1000
+
 // Options adjusts Parse.
 type Options struct {
 	// Scope decides the variables the expression may use.
@@ -123,7 +129,7 @@ func (p *parser) or() (node, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &logical{at: t.off, or: true, l: left, r: right}
+		left = &logical{or: true, l: left, r: right}
 	}
 }
 
@@ -142,7 +148,7 @@ func (p *parser) and() (node, error) {
 		if err != nil {
 			return nil, err
 		}
-		left = &logical{at: t.off, l: left, r: right}
+		left = &logical{l: left, r: right}
 	}
 }
 
@@ -163,7 +169,7 @@ func (p *parser) comparison() (node, error) {
 		if err != nil {
 			return nil, err
 		}
-		n = &equality{at: t.off, not: t.kind == tokNe, l: left, r: right}
+		n = &equality{not: t.kind == tokNe, l: left, r: right}
 	case t.kind == tokMatch || t.kind == tokNoMatch:
 		_, _ = p.take()
 		if err := p.wants(left, String, t); err != nil {
@@ -210,6 +216,10 @@ func (p *parser) wants(n node, want Type, op token) error {
 		}
 	case *array:
 		got, what = Array, "the array"
+	case *not, *logical, *equality, *match, *includes:
+		got, what = Boolean, "the comparison or logical expression"
+	case *env:
+		got, what = String, envFunction+"(...)"
 	default:
 		return nil
 	}
@@ -234,7 +244,7 @@ func (p *parser) regex() (*regexp.Regexp, error) {
 	}
 	bad := func(msg string) error { return p.lex.fail(InvalidRegex, off, msg) }
 	if len(pattern) > maxPattern {
-		return nil, bad("the pattern is over " + strconv.Itoa(maxPattern) + " characters")
+		return nil, bad("the pattern is over " + strconv.Itoa(maxPattern) + " bytes")
 	}
 	prefix := ""
 	for _, f := range flags {
@@ -249,6 +259,11 @@ func (p *parser) regex() (*regexp.Regexp, error) {
 	}
 	if msg := unsupported(tree); msg != "" {
 		return nil, bad(msg)
+	}
+	if prog, err := syntax.Compile(tree.Simplify()); err != nil {
+		return nil, bad(err.Error())
+	} else if len(prog.Inst) > MaxProgram {
+		return nil, bad("the pattern compiles to " + strconv.Itoa(len(prog.Inst)) + " instructions, over the limit of " + strconv.Itoa(MaxProgram))
 	}
 	re, err := regexp.Compile(prefix + pattern)
 	if err != nil {
@@ -290,7 +305,7 @@ func (p *parser) unary() (node, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &not{at: t.off, x: x}, nil
+	return &not{x: x}, nil
 }
 
 func (p *parser) primary() (node, error) {
@@ -300,13 +315,13 @@ func (p *parser) primary() (node, error) {
 	}
 	switch t.kind {
 	case tokString:
-		return &literal{at: t.off, v: t.text}, nil
+		return &literal{v: t.text}, nil
 	case tokInt:
 		n, err := strconv.ParseInt(t.text, 10, 64)
 		if err != nil {
 			return nil, p.lex.fail(Syntax, t.off, "the integer "+t.text+" is out of range")
 		}
-		return &literal{at: t.off, v: n}, nil
+		return &literal{v: n}, nil
 	case tokLParen:
 		if err := p.enter(t.off); err != nil {
 			return nil, err
@@ -335,7 +350,7 @@ func (p *parser) array(open token) (node, error) {
 		return nil, err
 	}
 	defer p.leave()
-	a := &array{at: open.off}
+	a := &array{}
 	if t, err := p.peek(); err != nil {
 		return nil, err
 	} else if t.kind == tokRBrack {
@@ -365,11 +380,11 @@ func (p *parser) array(open token) (node, error) {
 func (p *parser) name(first token) (node, error) {
 	switch first.text {
 	case "true":
-		return &literal{at: first.off, v: true}, nil
+		return &literal{v: true}, nil
 	case "false":
-		return &literal{at: first.off, v: false}, nil
+		return &literal{v: false}, nil
 	case "null":
-		return &literal{at: first.off, v: nil}, nil
+		return &literal{v: nil}, nil
 	}
 	path := first.text
 	for {
@@ -394,7 +409,7 @@ func (p *parser) name(first token) (node, error) {
 		return nil, err
 	} else if t.kind == tokLParen {
 		if path != envFunction {
-			return nil, p.lex.fail(UnknownVariable, first.off, "unknown function "+path+"; the only function is "+envFunction+"(name)")
+			return nil, p.lex.fail(UnknownVariable, first.off, path+" is not a function; the only function is "+envFunction+"(name)")
 		}
 		_, _ = p.take()
 		arg, err := p.or()
@@ -409,7 +424,7 @@ func (p *parser) name(first token) (node, error) {
 		return &env{at: first.off, arg: arg}, nil
 	}
 	if _, ok := p.vars[path]; !ok {
-		return nil, p.lex.fail(UnknownVariable, first.off, "unknown variable "+path)
+		return nil, p.lex.fail(UnknownVariable, first.off, path)
 	}
 	return &variable{at: first.off, name: path}, nil
 }

@@ -33,6 +33,8 @@ var tokenNames = map[tokenKind]string{
 	tokEq: `"=="`, tokNe: `"!="`, tokMatch: `"=~"`, tokNoMatch: `"!~"`, tokAnd: `"&&"`, tokOr: `"||"`, tokNot: `"!"`,
 }
 
+var singles = map[byte]tokenKind{'.': tokDot, ',': tokComma, '(': tokLParen, ')': tokRParen, '[': tokLBrack, ']': tokRBrack, '!': tokNot}
+
 type token struct {
 	kind tokenKind
 	off  int
@@ -100,8 +102,7 @@ func (l *lexer) next() (token, error) {
 		return token{kind: tokOr, off: start}, nil
 	}
 	c := l.src[l.off]
-	single := map[byte]tokenKind{'.': tokDot, ',': tokComma, '(': tokLParen, ')': tokRParen, '[': tokLBrack, ']': tokRBrack, '!': tokNot}
-	if k, ok := single[c]; ok {
+	if k, ok := singles[c]; ok {
 		l.off++
 		return token{kind: k, off: start}, nil
 	}
@@ -161,7 +162,10 @@ func (l *lexer) str(quote byte) (token, error) {
 // regex reads a /pattern/flags literal, returning the pattern as written
 // and the flags.
 func (l *lexer) regex() (pattern, flags string, off int, err error) {
-	l.skip()
+	// Only whitespace: // here starts an empty pattern, not a comment.
+	for l.off < len(l.src) && strings.IndexByte(" \t\r\n", l.src[l.off]) >= 0 {
+		l.off++
+	}
 	off = l.off
 	if l.off >= len(l.src) || l.src[l.off] != '/' {
 		return "", "", off, l.fail(Syntax, off, "=~ and !~ take a regular expression literal, such as /^main$/, on their right")
@@ -176,8 +180,15 @@ func (l *lexer) regex() (pattern, flags string, off int, err error) {
 			continue
 		case c == '\n':
 			return "", "", off, l.fail(InvalidRegex, off, "the regular expression has no closing / before the end of the line")
-		case c == '[':
+		case c == '[' && !class:
 			class = true
+			// A ] first in a class, after any ^, is a literal ].
+			if l.off+1 < len(l.src) && l.src[l.off+1] == '^' {
+				l.off++
+			}
+			if l.off+1 < len(l.src) && l.src[l.off+1] == ']' {
+				l.off++
+			}
 		case c == ']':
 			class = false
 		case c == '/' && !class:

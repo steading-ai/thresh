@@ -82,6 +82,7 @@ var _ = Describe("Dispatcher", Label(testsupport.Unit, testsupport.Req(23), test
 		failing.Register("job_timeout", jobs.handler())
 		failing.Register("job_expiry", timers.Handler{
 			Epoch: func(context.Context, string) (int64, error) { return 0, errors.New("table unavailable") },
+			Fire:  func(context.Context, timers.Fired) error { return nil },
 		})
 		resp, err := failing.HandleSQS(ctx, events.SQSEvent{Records: []events.SQSMessage{
 			{MessageId: "good", Body: `{"kind":"job_timeout","entity":"J","epoch":` + strconv.FormatInt(epoch, 10) + `}`},
@@ -96,6 +97,10 @@ var _ = Describe("Dispatcher", Label(testsupport.Unit, testsupport.Req(23), test
 			events.SQSBatchItemFailure{ItemIdentifier: "erring"},
 		))
 		Expect(jobs.Applied()).To(HaveLen(1))
+	})
+
+	It("refuses a handler missing Epoch or Fire when it is registered", func() {
+		Expect(func() { d.Register("job_expiry", timers.Handler{Fire: jobs.handler().Fire}) }).To(PanicWith(ContainSubstring("needs Epoch and Fire")))
 	})
 
 	It("runs a reconciler pass for the reconciler's own message", Label(testsupport.Req(17)), func(ctx SpecContext) {
@@ -168,19 +173,69 @@ var _ = Describe("The reconciler", Label(testsupport.Unit, testsupport.Req(23), 
 		Expect(rep[0].Cursor).To(BeEmpty(), "the sweep reached the end")
 	})
 
-	It("keeps the cursor it had when a sweep fails", func(ctx SpecContext) {
-		cursors := timers.MemoryCursors{"items": "b"}
-		r.Cursors = cursors
-		r.Steps = []timers.Step{failing{}}
+	It("moves past a run of items that need no repair instead of starting over", func(ctx SpecContext) {
+		step.healthy = map[string]bool{"a": true, "b": true, "c": true, "d": true}
+		rep, err := r.Pass(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rep).To(Equal([]timers.StepReport{{Step: "items", Handled: 3, Cursor: ""}}))
+		Expect(step.seen).To(Equal([]string{"e", "f", "g"}))
+	})
+
+	It("stops a step that makes no progress, keeping its cursor", func(ctx SpecContext) {
+		s := &stuck{}
+		cursors := timers.MemoryCursors{"stuck": "x"}
+		r.Steps, r.Cursors = []timers.Step{s}, cursors
+		rep, err := r.Pass(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.calls).To(Equal(1))
+		Expect(rep).To(Equal([]timers.StepReport{{Step: "stuck", Cursor: "x"}}))
+		Expect(cursors).To(Equal(timers.MemoryCursors{"stuck": "x"}))
+	})
+
+	It("gives each step a share of the budget, so a slow step can't starve the next", func(ctx SpecContext) {
+		slow := &items{name: "slow", keys: []string{"a", "b", "c", "d", "e", "f"}, clock: c, cost: time.Second}
+		fast := &items{name: "fast", keys: []string{"x", "y"}, clock: c}
+		r.Steps, r.PageSize, r.Budget = []timers.Step{slow, fast}, 100, 4*time.Second
+		rep, err := r.Pass(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rep).To(Equal([]timers.StepReport{
+			{Step: "slow", Handled: 2, Cursor: "b", OutOfTime: true},
+			{Step: "fast", Handled: 2, Cursor: ""},
+		}))
+	})
+
+	It("hands each sweep a context that ends with the step's share of the budget", func(ctx SpecContext) {
+		var got time.Time
+		r.Now = time.Now
+		r.Budget = time.Minute
+		r.Steps = []timers.Step{stepFunc(func(ctx context.Context) {
+			got, _ = ctx.Deadline()
+		})}
 		_, err := r.Pass(ctx)
-		Expect(err).To(MatchError(ContainSubstring("reconciler step items")))
-		Expect(cursors).To(Equal(timers.MemoryCursors{"items": "b"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeTemporally("~", time.Now().Add(time.Minute), 5*time.Second))
+	})
+
+	It("saves a failing step's progress and still runs the steps after it", func(ctx SpecContext) {
+		step.failAt = "e"
+		after := &items{name: "after", keys: []string{"x"}, clock: c}
+		cursors := timers.MemoryCursors{}
+		r.Steps, r.Cursors, r.PageSize = []timers.Step{step, after}, cursors, 100
+		rep, err := r.Pass(ctx)
+		Expect(err).To(MatchError(ContainSubstring("reconciler step items: a poison item")))
+		Expect(rep[0].Handled).To(Equal(4))
+		Expect(rep[0].Cursor).To(Equal("d"))
+		Expect(rep[1]).To(Equal(timers.StepReport{Step: "after", Handled: 1, Cursor: ""}))
+		Expect(cursors).To(HaveKeyWithValue("items", "d"))
 	})
 })
 
-type failing struct{}
+// stepFunc is a reconciler step that calls f once and reaches its end.
+type stepFunc func(ctx context.Context)
 
-func (failing) Name() string { return "items" }
-func (failing) Sweep(context.Context, string, int) (string, int, error) {
-	return "", 0, errors.New("index unavailable")
+func (stepFunc) Name() string { return "func" }
+
+func (f stepFunc) Sweep(ctx context.Context, _ string, _ int) (string, int, error) {
+	f(ctx)
+	return "", 0, nil
 }

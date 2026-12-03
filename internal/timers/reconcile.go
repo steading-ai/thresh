@@ -3,6 +3,7 @@ package timers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -39,7 +40,8 @@ func DisarmReconciler(ctx context.Context, s Schedules) error {
 // Step is one part of a reconciler pass, such as firing overdue
 // deadlines. Sweep handles up to limit items after cursor, and returns
 // where the next call should start, or "" once it has reached the end,
-// and how many items it handled.
+// and how many items it handled. A sweep may handle none and still move
+// the cursor on, as a filtered index page does.
 type Step interface {
 	Name() string
 	Sweep(ctx context.Context, cursor string, limit int) (next string, n int, err error)
@@ -51,8 +53,9 @@ type Cursors interface {
 	SetCursor(ctx context.Context, step, cursor string) error
 }
 
-// Reconciler runs its steps, each bounded by PageSize items and every one
-// by Budget, and resumes each step next pass where this one stopped.
+// Reconciler runs its steps, each bounded by PageSize items and by its
+// share of Budget, and resumes each step next pass where this one
+// stopped.
 type Reconciler struct {
 	Steps    []Step
 	Cursors  Cursors
@@ -68,8 +71,10 @@ type StepReport struct {
 	Handled int
 	// Cursor is where the next pass resumes, or "" to start over.
 	Cursor string
-	// OutOfTime is set when the budget ended the step.
+	// OutOfTime is set when the step's share of the budget ended it.
 	OutOfTime bool
+	// Err is why the step stopped early, if it failed.
+	Err error
 }
 
 func (r *Reconciler) now() time.Time {
@@ -79,41 +84,66 @@ func (r *Reconciler) now() time.Time {
 	return r.Now()
 }
 
-// Pass runs one reconciler pass. A step that reaches its end starts over
-// next pass; one stopped by its page size or the budget resumes from its
-// cursor.
+// Pass runs one reconciler pass. Each step gets an equal share of what is
+// left of the budget, so a slow step can't starve the steps after it, and
+// its sweeps run under a context ending with that share. A step that
+// reaches its end starts over next pass; one stopped by its page size,
+// its share of the budget, a sweep that made no progress or an error
+// resumes from where it got to. A failed step doesn't stop the others;
+// Pass returns every step's error together.
 func (r *Reconciler) Pass(ctx context.Context) ([]StepReport, error) {
-	deadline := r.now().Add(r.Budget)
+	end := r.now().Add(r.Budget)
 	reports := make([]StepReport, 0, len(r.Steps))
-	for _, s := range r.Steps {
-		rep := StepReport{Step: s.Name()}
-		cursor, err := r.Cursors.Cursor(ctx, s.Name())
-		if err != nil {
-			return reports, err
-		}
-		for rep.Handled < r.PageSize {
-			if !r.now().Before(deadline) {
-				rep.OutOfTime = true
-				break
-			}
-			next, n, err := s.Sweep(ctx, cursor, r.PageSize-rep.Handled)
-			if err != nil {
-				return reports, fmt.Errorf("reconciler step %s: %w", s.Name(), err)
-			}
-			rep.Handled += n
-			cursor = next
-			if next == "" || n == 0 {
-				cursor = ""
-				break
-			}
-		}
-		rep.Cursor = cursor
-		if err := r.Cursors.SetCursor(ctx, s.Name(), cursor); err != nil {
-			return reports, err
+	var errs []error
+	for i, s := range r.Steps {
+		share := end.Sub(r.now()) / time.Duration(len(r.Steps)-i)
+		rep := r.step(ctx, s, r.now().Add(share))
+		if rep.Err != nil {
+			errs = append(errs, fmt.Errorf("reconciler step %s: %w", s.Name(), rep.Err))
 		}
 		reports = append(reports, rep)
 	}
-	return reports, nil
+	return reports, errors.Join(errs...)
+}
+
+// step runs one step until deadline and saves where it got to.
+func (r *Reconciler) step(ctx context.Context, s Step, deadline time.Time) StepReport {
+	rep := StepReport{Step: s.Name()}
+	start, err := r.Cursors.Cursor(ctx, s.Name())
+	if err != nil {
+		rep.Err = err
+		return rep
+	}
+	sweepCtx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	cursor := start
+	for rep.Handled < r.PageSize {
+		if !r.now().Before(deadline) {
+			rep.OutOfTime = true
+			break
+		}
+		next, n, err := s.Sweep(sweepCtx, cursor, r.PageSize-rep.Handled)
+		if err != nil {
+			rep.Err = err
+			break
+		}
+		rep.Handled += n
+		if next == cursor {
+			// No progress: try again from here next pass.
+			break
+		}
+		cursor = next
+		if next == "" {
+			break
+		}
+	}
+	rep.Cursor = cursor
+	if cursor != start {
+		if err := r.Cursors.SetCursor(ctx, s.Name(), cursor); err != nil {
+			rep.Err = errors.Join(rep.Err, err)
+		}
+	}
+	return rep
 }
 
 // MemoryCursors keeps cursors in memory, for a reconciler whose cursors

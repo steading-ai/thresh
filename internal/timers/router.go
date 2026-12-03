@@ -9,20 +9,24 @@ import (
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
 )
 
 // MaxDelay is the longest deadline an SQS delay can hold
 // (docs/adr/0003-events-and-deadlines.md, "Timers").
 const MaxDelay = 15 * time.Minute
 
-// SchedulerKinds are the kinds that use Scheduler at any distance: they
-// are long and usually end disarmed, so Disarm must be able to cancel
-// them (docs/adr/0003-events-and-deadlines.md, the table of deadlines).
-var SchedulerKinds = map[Kind]bool{
-	"job_timeout":    true,
-	"job_expiry":     true,
-	"env_lifetime":   true,
-	"build_lifetime": true,
+// IsSchedulerKind reports whether kind uses Scheduler at any distance:
+// those kinds are long and usually end disarmed, so Disarm must be able
+// to cancel them (docs/adr/0003-events-and-deadlines.md, the table of
+// deadlines).
+func IsSchedulerKind(kind Kind) bool {
+	switch state.TimerKind(kind) {
+	case state.JobTimeoutTimer, state.JobExpiryTimer, state.EnvLifetimeTimer, state.BuildLifetimeTimer:
+		return true
+	}
+	return false
 }
 
 // Mechanism is how a deadline is armed.
@@ -38,7 +42,7 @@ const (
 // Scheduler for a Scheduler kind or a deadline beyond MaxDelay, and an SQS
 // delay otherwise.
 func Route(kind Kind, at, now time.Time) Mechanism {
-	if SchedulerKinds[kind] || at.Sub(now) > MaxDelay {
+	if IsSchedulerKind(kind) || at.Sub(now) > MaxDelay {
 		return Scheduler
 	}
 	return SQSDelay
@@ -73,7 +77,7 @@ func (r *Router) Arm(ctx context.Context, kind Kind, entityID string, epoch int6
 // an SQS delay can't be cancelled, and an SQS kind armed beyond MaxDelay
 // fires at an epoch the Dispatcher then ignores.
 func (r *Router) Disarm(ctx context.Context, kind Kind, entityID string) error {
-	if SchedulerKinds[kind] {
+	if IsSchedulerKind(kind) {
 		return r.Scheduler.Disarm(ctx, kind, entityID)
 	}
 	return r.Delay.Disarm(ctx, kind, entityID)
@@ -96,8 +100,12 @@ type Dispatcher struct {
 	Log        *slog.Logger
 }
 
-// Register sets the handler for kind.
+// Register sets the handler for kind. A handler needs both Epoch and
+// Fire.
 func (d *Dispatcher) Register(kind Kind, h Handler) {
+	if h.Epoch == nil || h.Fire == nil {
+		panic(fmt.Sprintf("timers: the handler for %s needs Epoch and Fire", kind))
+	}
 	if d.handlers == nil {
 		d.handlers = map[Kind]Handler{}
 	}

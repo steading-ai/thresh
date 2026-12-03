@@ -1,6 +1,6 @@
 # Architecture
 
-Thresh is an independent, serverless CI control plane on AWS that the unmodified Buildkite agent talks to. Every runnable job gets its own disposable execution environment, which runs the pinned agent for exactly that job and is then destroyed. This page is the map: each decision in one paragraph, with the specification it rests on. The ADRs indexed in `docs/adr/README.md` carry the rationale and the rejected alternatives, and `docs/requirements.md` holds the numbered requirements (R1–R37) that tests trace to.
+Thresh is an independent, serverless CI control plane on AWS that the unmodified Buildkite agent talks to. Every runnable job gets its own disposable execution environment, which runs the pinned agent for exactly that job and is then destroyed. This page is the map: each decision in one paragraph, with the specification it rests on. The ADRs indexed in `docs/adr/README.md` are planned to carry the rationale and the rejected alternatives; a decision below names the ADR that will record it, and `docs/requirements.md` holds the numbered requirements (R1–R37) that tests trace to.
 
 The agent's wire protocol is specified in `docs/specs/` at agent v4.15.0 (commit `1b991151`). Its index is `docs/specs/README.md`, its 55 operations are listed in `docs/specs/coverage-manifest.yaml`, and its open questions are in `docs/specs/016-open-questions.md`.
 
@@ -8,23 +8,23 @@ The agent's wire protocol is specified in `docs/specs/` at agent v4.15.0 (commit
 
 ### 1. Execution model
 
-A runnable job causes exactly one execution environment to be provisioned for it. The environment runs the pinned, unmodified `buildkite-agent` v4.15.0 with `start --acquire-job <job-id> --ping-mode poll-only`, using a per-environment job acquisition token as its registration token (`docs/specs/006-job-acquisition.md`, `docs/specs/003-agent-lifecycle.md`). It is destroyed when the job completes, is cancelled or fails unrecoverably. The control plane drives teardown from the job's server-side outcome, never from the agent exiting. Job and environment lifecycles are separate state machines (R1, R2). `job.accept` and `StreamPings` are excluded, because nothing is dispatched (`docs/specs/004-dispatch-polling.md`, `docs/specs/005-dispatch-streaming.md`). `agent.pause` and `agent.resume` are inapplicable, because in acquire-job mode pause affects only the dispatch loop that runs after the job. ADR 0002 records the design.
+A runnable job causes exactly one execution environment to be provisioned for it. The environment runs the pinned, unmodified `buildkite-agent` v4.15.0 with `start --acquire-job <job-id> --ping-mode poll-only`, using a per-environment job acquisition token as its registration token (`docs/specs/006-job-acquisition.md`, `docs/specs/003-agent-lifecycle.md`). It is destroyed when the job completes, is cancelled or fails unrecoverably. The control plane drives teardown from the job's server-side outcome, never from the agent exiting. Job and environment lifecycles are separate state machines (R1, R2). `job.accept` and `StreamPings` are excluded, because nothing is dispatched (`docs/specs/004-dispatch-polling.md`, `docs/specs/005-dispatch-streaming.md`). `agent.pause` and `agent.resume` are inapplicable, because in acquire-job mode pause affects only the dispatch loop that runs after the job. ADR 0002 will record the design.
 
 ### 2. Backend-neutral execution contract
 
-`internal/exec` defines `Backend` — `Provision`, idempotent by environment ID, and `Terminate`, idempotent — and the environment lifecycle events. The backends are `local` (containers through the Docker or Podman API) and `synthetic` (load-test agents that speak the real HTTP protocol). An EC2 Fleet backend (instant fleets, Spot with an On-Demand fallback request) is designed in ADR 0002 and not implemented. No domain package imports a backend (R4, R5).
+`internal/exec` defines `Backend` — `Provision`, idempotent by environment ID, and `Terminate`, idempotent — and the environment lifecycle events. The backends are `local` (containers through the Docker or Podman API) and `synthetic` (load-test agents that speak the real HTTP protocol). An EC2 Fleet backend (instant fleets, Spot with an On-Demand fallback request) is to be designed in ADR 0002, and is not implemented. No domain package imports a backend (R4, R5).
 
 ### 3. Persistence
 
-DynamoDB is the system of record. This is a Thresh-only deviation from the Steading wiki's PostgreSQL commitment, approved explicitly by Ivy, because Thresh exists to use AWS serverless and cost-effective managed services. Every state change is a conditional write, and a capacity reservation is one `TransactWriteItems` (R12). ADR 0001 and `docs/data-model.md` record the design.
+DynamoDB is the system of record. This is a Thresh-only deviation from the Steading wiki's PostgreSQL commitment, approved explicitly by Ivy, because Thresh exists to use AWS serverless and cost-effective managed services. Every state change is a conditional write, and a capacity reservation is one `TransactWriteItems` (R12). ADR 0001 will record the decision, and `docs/data-model.md`, written alongside it, the table design.
 
 ### 4. Events
 
-DynamoDB Streams drive a reactor through Lambda event-source mappings, with at-least-once delivery and handlers made idempotent by (entity, version) (R20). Scheduling passes are serialized per queue through an SQS FIFO queue whose message group is the queue ID. That serialization exists for fairness only: correctness comes from the conditional writes. ADR 0003 records the design.
+DynamoDB Streams drive a reactor through Lambda event-source mappings, with at-least-once delivery and handlers made idempotent by (entity, version) (R20). Scheduling passes are serialized per queue through an SQS FIFO queue whose message group is the queue ID. That serialization exists for fairness only: correctness comes from the conditional writes. ADR 0003 will record the design.
 
 ### 5. Deadlines
 
-A `Timers` port uses EventBridge Scheduler one-time schedules for deadlines more than 15 minutes away or ones that must be cancellable, and SQS `DelaySeconds` with an epoch check for shorter ones. A bounded reconciler runs on a schedule that exists only while environments exist (R17, R23). DynamoDB TTL is used only for garbage collection, never for deadlines. ADR 0003 records the design.
+A `Timers` port uses EventBridge Scheduler one-time schedules for deadlines more than 15 minutes away or ones that must be cancellable, and SQS `DelaySeconds` with an epoch check for shorter ones. A bounded reconciler runs on an EventBridge rule that is enabled only while environments exist (R17, R23). DynamoDB TTL is used only for garbage collection, never for deadlines. ADR 0003 will record the design.
 
 ### 6. Ingress
 
@@ -33,15 +33,15 @@ One Regional custom domain (TLS 1.2) has two API mappings:
 - an API Gateway HTTP API for the agent edge `/v3/*` (`docs/specs/001-transport-and-conventions.md`) and the unary Connect routes;
 - an API Gateway REST API in STREAM response-transfer mode for the streaming Connect routes.
 
-Both invoke Go Lambda functions built on `provided.al2023`. Authentication happens in the application, identically behind both (`docs/specs/002-authentication-and-credentials.md`). ADR 0006 records the design and its open risk.
+Both invoke Go Lambda functions built on `provided.al2023`. Authentication happens in the application, identically behind both (`docs/specs/002-authentication-and-credentials.md`). ADR 0006 will record the design.
 
 ### 7. Native API
 
-Protobuf Connect services in `proto/thresh/v1` are the authoritative contract (R29). The `thresh` CLI and MCP server are generated by Workshop's `protoc-gen-surface`. Access is split into three token scopes, `read`, `submit` and `operate` (R31). There is no RBAC. ADR 0006 records the design.
+Protobuf Connect services in `proto/thresh/v1` are the authoritative contract (R29). The `thresh` CLI and MCP server are generated by Workshop's `protoc-gen-surface`. Access is split into three token scopes, `read`, `submit` and `operate` (R31). There is no RBAC. ADR 0006 will record the design.
 
 ### 8. Logs
 
-Log chunks are deduplicated on (job, `sequence`) and ordered by `offset` (R10, `docs/specs/008-job-logs.md`). The storage path is decided by a measured spike and recorded in ADR 0008.
+Log chunks are deduplicated on (job, `sequence`) and ordered by `offset` (R10, `docs/specs/008-job-logs.md`). The storage path is decided by a measured spike and will be recorded in ADR 0008.
 
 ### 9. Tenancy
 
@@ -49,7 +49,7 @@ The deployment is the tenant. The organization slug and ID are fixed configurati
 
 ### 10. Local system
 
-Docker Compose runs the same handlers and AWS SDK clients against DynamoDB Local or ExtendDB, ElasticMQ, an S3-compatible store, Moto (STS) and a local git server. Thresh-owned shims model the Streams event-source mapping, EventBridge Scheduler and the API Gateway front. No AWS credentials or connectivity are used (R34). LocalStack is not used, because it requires an auth token. ADR 0007 and `docs/local-limitations.md` record the design and what it cannot validate (R35).
+Docker Compose runs the same handlers and AWS SDK clients against DynamoDB Local or ExtendDB, ElasticMQ, an S3-compatible store, Moto (STS) and a local git server. Thresh-owned shims model the Streams event-source mapping, EventBridge Scheduler and the API Gateway front. No AWS credentials or connectivity are used (R34). LocalStack is not used, because it requires an auth token. ADR 0007 will record the design, and `docs/local-limitations.md`, written alongside it, what local emulation cannot validate (R35).
 
 ### 11. Workshop
 
@@ -83,8 +83,9 @@ flowchart LR
   user --> http --> api --> domain
   user --> rest --> api
   domain --> ddb --> streams --> reactor
-  reactor --> fifo --> sched --> domain
-  reactor --> prov --> backend --> env
+  reactor --> fifo --> sched -- reservation --> domain
+  sched -. reservation event .-> prov
+  prov --> backend --> env
   env --> agent
   reactor --> timers --> reactor
   domain --> s3

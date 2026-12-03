@@ -48,3 +48,24 @@ func (s *Service) RevokeAgentToken(ctx context.Context, envID string) error {
 	}
 	return nil
 }
+
+// SpendAcquisitions spends envID's acquisition tokens once its agent has
+// acquired its job, after which a registration with one is refused
+// (docs/security.md "Acquisition token"). A token already spent or revoked
+// stays as it is.
+func (s *Service) SpendAcquisitions(ctx context.Context, envID string) error {
+	records, err := s.Records.ByEnvironment(ctx, envID, KindAcquisition)
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	for _, r := range records {
+		if r.Revocation != "" {
+			continue
+		}
+		if err := s.Records.Revoke(ctx, r.Hash, Spent, now); err != nil && !errors.Is(err, ErrTokenRevoked) {
+			return err
+		}
+	}
+	return nil
+}

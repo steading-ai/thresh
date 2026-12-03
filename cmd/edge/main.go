@@ -21,7 +21,9 @@ import (
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/keys"
 	"github.com/steading-ai/thresh/internal/domain/agent"
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/edge"
+	"github.com/steading-ai/thresh/internal/edge/jobs"
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -39,6 +41,8 @@ type settings struct {
 	PingInterval     int      `config:"ping_interval"`
 	Heartbeat        int      `config:"heartbeat_interval"`
 	JobStatus        int      `config:"job_status_interval"`
+	ChunksInterval   int      `config:"chunks_interval_seconds"`
+	LogMaxSize       uint64   `config:"log_max_size_bytes"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -52,6 +56,8 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "ping_interval", Default: "10", Usage: "seconds between an agent's pings; positive"},
 	{Name: "heartbeat_interval", Default: "60", Usage: "seconds between an agent's heartbeats; positive"},
 	{Name: "job_status_interval", Default: "5", Usage: "seconds between an agent's job-state polls; positive"},
+	{Name: "chunks_interval_seconds", Default: "1", Usage: "seconds between an agent's log chunk uploads; positive"},
+	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns, in bytes"},
 }}
 
 func main() {
@@ -117,5 +123,16 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.ChunksInterval <= 0 {
+		return nil, fmt.Errorf("edge: chunks_interval_seconds must be positive, got %d", s.ChunksInterval)
+	}
+	jobs.Register(rt, jobs.Options{Jobs: &job.Service{
+		Store:  items.Jobs{Table: t},
+		Tokens: svc,
+		Org: job.Org{
+			Slug: s.Organization, ChunksMaxSizeBytes: job.ChunksMaxSizeBytes,
+			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: s.LogMaxSize,
+		},
+	}})
 	return rt, nil
 }

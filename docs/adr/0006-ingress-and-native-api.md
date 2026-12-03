@@ -32,6 +32,8 @@ One Regional custom domain with the TLS 1.2 security policy carries every route.
 | Mapping | API | Routes | Lambda |
 |---|---|---|---|
 | none (the domain root) | HTTP API | `ANY /v3/{proxy+}` | edge, which serves the agent protocol under `/v3` (`docs/specs/001-transport-and-conventions.md`) |
+| | | `GET /.well-known/{proxy+}` | edge: OpenID discovery and JWKS (`docs/security.md` "Keys") |
+| | | `GET /env/credentials` | edge: a job's AWS credentials for the SDKs' container credential provider (`docs/security.md` "Workload identity") |
 | | | `$default` | API: every unary Connect procedure, and `/dev/*` when enabled |
 | `stream` | REST API, Regional endpoint, STREAM transfer mode | `ANY /{proxy+}` | API, streaming entry |
 
@@ -39,7 +41,7 @@ A client calls unary procedures at `https://<domain>/` and server-streaming proc
 
 The REST API's endpoint type is Regional: its idle timeout is 5 minutes there and 30 seconds on edge-optimized endpoints ([transfer mode](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html)). It lists `application/proto` and `application/connect+proto` as binary media types, so protobuf bodies reach the Lambda unaltered; whether that holds under STREAM transfer mode is **unverified** and recorded in `docs/local-limitations.md`.
 
-Both APIs disable their default `execute-api` endpoints, so the custom domain is the only way in. Authentication happens in the application, identically for every route (`docs/specs/002-authentication-and-credentials.md` for the agent edge; `docs/security.md`, which ADR 0004 will establish, for the native API), so no route depends on an API Gateway authorizer.
+Both APIs disable their default `execute-api` endpoints, so the custom domain is the only way in. Authentication happens in the application, identically for every route (`docs/specs/002-authentication-and-credentials.md` for the agent edge; [`docs/security.md`](../security.md) and [ADR 0004](0004-credentials-and-isolation.md) for both), so no route depends on an API Gateway authorizer.
 
 ## Lambda entry points
 

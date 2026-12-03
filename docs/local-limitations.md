@@ -38,6 +38,14 @@ ExtendDB deletes expired items within 60 seconds (<https://github.com/ExtendDB/e
 
 Moto's STS issues credentials for any role, and ExtendDB's dev build skips SigV4 verification (<https://docs.getmoto.org/en/latest/docs/server_mode.html>, <https://github.com/ExtendDB/extenddb>). No local request is ever denied, so neither the IAM policies nor the session policies that scope a job's credentials (`docs/security.md`, ADR 0004) are evaluated. The deployment epic proves each policy by a request it must allow and one it must deny.
 
+## KMS signing
+
+The Compose stack signs with a file-backed P-256 key instead of KMS (`docs/security.md` "Keys"). KMS's request quota, its latency, key policies and rotation are not exercised locally. The deployment epic signs and verifies a token with the KMS key, and rotates it once with both keys published.
+
+## Container credential provider over HTTPS
+
+Jobs fetch AWS credentials from the edge's `GET /env/credentials` through the SDKs' container credential provider (`docs/security.md` "Workload identity"). Locally the gateway shim serves it over `https` with a Compose-generated CA, since `aws-sdk-go-v2` refuses an `http` full URI on a non-loopback host. API Gateway's certificate, and SDKs other than Go, are not exercised. The deployment epic runs a job that refreshes its credentials past an hour.
+
 ## EventBridge Scheduler timing and retries
 
 The local Scheduler shim fires a one-time schedule at its time and delivers once. EventBridge Scheduler has 60-second precision and retries failed deliveries by its retry policy (<https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html>, <https://docs.aws.amazon.com/scheduler/latest/APIReference/API_RetryPolicy.html>). Deadlines tolerate late and repeated firing by design: the timers handler ignores a firing whose epoch is stale (`docs/adr/0003-events-and-deadlines.md`). The deployment epic measures real lateness.

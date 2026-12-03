@@ -33,7 +33,7 @@ One Regional custom domain (TLS 1.2) carries two APIs, the HTTP API at the domai
 - an API Gateway HTTP API for the agent edge `/v3/*` (`docs/specs/001-transport-and-conventions.md`) and the unary Connect routes;
 - an API Gateway REST API in STREAM response-transfer mode for the streaming Connect routes.
 
-Both invoke Go Lambda functions built on `provided.al2023`. Authentication happens in the application, identically behind both (`docs/specs/002-authentication-and-credentials.md`). [ADR 0006](adr/0006-ingress-and-native-api.md) records the design.
+Both invoke Go Lambda functions built on `provided.al2023`. Authentication happens in the application, identically behind both (`docs/specs/002-authentication-and-credentials.md`). [ADR 0006](adr/0006-ingress-and-native-api.md) records the design. [ADR 0004](adr/0004-credentials-and-isolation.md) and [`docs/security.md`](security.md) fix the credentials, what a job may reach, the keys, the secrets and workload identity.
 
 ### 7. Native API
 

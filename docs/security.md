@@ -1,0 +1,148 @@
+# Security
+
+Thresh runs untrusted job code in disposable environments and gives each environment credentials. This document is the policy every edge, native-API, credential and backend node implements: the threat model, the credentials, what a job may reach, the keys, the secrets and workload identity. [ADR 0004](adr/0004-credentials-and-isolation.md) records why. It serves requirements R24 to R28 in `docs/requirements.md`.
+
+## Threat model
+
+### Assets
+
+- **Job state**: builds, steps, jobs, their outcomes and exit statuses.
+- **Logs**: a job's output, which may contain whatever the job printed.
+- **Artifacts and meta-data**, and annotations.
+- **Secrets**: cluster and pipeline secrets served through `secrets.get`.
+- **Signing keys**: the keys that sign acquisition tokens and OIDC tokens.
+- **Capacity and spending**: the counters and ledger in `docs/data-model.md`. Exhausting them denies service to every other pipeline.
+
+### Actors
+
+- **Job code in one environment.** It is untrusted. It holds that job's job token (exported as `BUILDKITE_AGENT_ACCESS_TOKEN`), and it can read anything the environment holds, including the agent's process memory.
+- **A compromised environment.** It holds everything the job holds plus the agent access token and, before registration, the acquisition token.
+- **A native-API client**, holding one token with scope `read`, `submit` or `operate`.
+- **The operator**, who deploys Thresh, issues native-API tokens and holds AWS access. The operator is trusted.
+
+### Trust boundaries
+
+- **The API Gateway ingress.** Every request from outside AWS arrives through the custom domain. Nothing behind it trusts a request that the application's authentication middleware has not resolved to a credential.
+- **Environment to edge.** An environment is outside the control plane's trust. It reaches the control plane only through the edge, with the credentials below.
+- **Control plane to AWS APIs.** Control-plane Lambdas call AWS with their execution roles. An environment's AWS calls use only the workload identity described below, never a control-plane role.
+
+## Credentials
+
+Every opaque token is its prefix followed by 32 random bytes in unpadded base64url (43 characters). The body sits inside the agent redactor's accepted alphabet and its 24-to-2,048-byte length window, so the unmodified agent redacts the token from job logs by prefix alone (`docs/specs/002-authentication-and-credentials.md` "Token formats"). Thresh stores every token only as its SHA-256 hash, in the credential item `CRED#<sha256 of token>` (`docs/data-model.md`), with its subject, scope, expiry and, once revoked, `revoked_at`.
+
+| Credential | Format and prefix | Scope | Lifetime | Storage at rest | Revocation trigger | Operations |
+|---|---|---|---|---|---|---|
+| Acquisition token | `bkjat_` then a compact JWS, ES256, signed through the key port; claims `sub` (environment), `job`, `jti`, `exp` | one environment and one job | from `Provision` until the environment's boot deadline (the acquire window) | hash of the whole token; the plaintext only in the delivery parameter below, deleted at registration | the environment's agent acquires the job, the environment enters `draining` or `failed` | `agent.register` only |
+| Agent access token | `bkaa_`, opaque | one environment, through its one registered agent | from registration until the environment is `terminated` or `failed` | hash | the environment is `terminated` or `failed`; a repeated registration replaces it | connect, disconnect, heartbeat, ping, acquire, the graceful-stop report; job lifecycle calls only for the environment's own job (ADR 0002) |
+| Job token | `bkaj_`, opaque | one job attempt | from acquire until the job's outcome; then `finish` only, for a 15-minute grace | hash | the job reaches an outcome (with the grace for `finish`); the environment is `terminated` | the job-scoped operations in [Isolation](#isolation), and the workload-identity endpoint |
+| Native API token | `thr_`, opaque | one of `read`, `submit`, `operate` | explicit expiry set by the operator at issue | hash | the operator revokes it; it expires | the native API procedures its scope allows (ADR 0006) |
+
+### Acquisition token
+
+The acquisition token is a JWT because the upstream format is one (`bkjat_`, "a JWT, up to several hundred bytes") and because the edge can reject a forged or expired token by its signature before it reads DynamoDB. It is still looked up by hash on every use, so revocation never depends on expiry.
+
+It reaches the environment by reference, never by value, because user data, task definitions and environment listings are readable by more than the environment. The control plane writes it to an SSM Parameter Store SecureString parameter, `/thresh/env/<envID>/acquisition-token`, and the backend passes only the parameter's name (`EnvSpec.BootstrapCredential`, ADR 0002). The environment reads it with its bootstrap identity: on EC2, an instance profile whose policy allows `ssm:GetParameter` on the parameter named for its own instance (**unverified**: that the `ec2:SourceInstanceARN` policy variable can name the resource; the EC2 backend is designed, not built); locally, the Compose stack's Moto SSM, which authorizes everything. The parameter is deleted when the environment registers, and when it is torn down.
+
+**Registration is usable once, with one exception for a lost response.** The agent retries `register` for up to five minutes and sends no deduplication handle (`docs/specs/014-error-handling-and-reliability.md` "What a retry can replay"), so a registration whose response was lost arrives again with the same token. Until the environment's agent acquires its job, a repeated registration with the same token returns the same agent with a new access token and revokes the previous access token; at most one access token per environment is ever live. Once the job is acquired, the token is spent: registration answers `401` and the agent exits 1 (`docs/specs/002-authentication-and-credentials.md` "Registration token"). Registration for any other job, or once the environment is `draining` or its job has an outcome, answers the `422` whose message is exactly `Job is not eligible for job acquisition registration`, so the agent exits 27 (ADR 0002).
+
+### Agent access token
+
+It stays valid through `draining`, because the edge answers the draining environment's pings with `disconnect` in a `2xx` (ADR 0002), and the agent has no way to refresh a token (`docs/specs/002-authentication-and-credentials.md` "Agent access token"). It is revoked when the environment is `terminated` or `failed`.
+
+### Job token
+
+Thresh issues a job token on every acquire, so job code never holds the agent access token (Q-002-06). The token is valid from acquire until the job reaches an outcome. That resolves Q-002-04 for Thresh: an outcome revokes it.
+
+**The `finish` exception.** A `finish` retried after its response was lost must still succeed (`docs/specs/014-error-handling-and-reliability.md` "What a retry can replay", Q-007-04). For 15 minutes after the job's outcome the token is accepted for `job.finish` on its own job and nothing else. An identical replay answers `200`; a `finish` with a different body answers `422`. After the grace, `finish` answers `401` like every other operation. The grace covers the agent's roughly ten minutes of `finish` retries on `429` and `5xx` (`docs/specs/007-job-execution-lifecycle.md` job.finish).
+
+Every other job-token call after the outcome answers `401`. For `pipeline.upload`, that is the status whose remedy text tells the user to "run the upload in the job the token belongs to, while it is running" (`docs/specs/002-authentication-and-credentials.md` "Job token", `docs/specs/010-pipeline-uploads.md`).
+
+### Native API token
+
+The operator issues it with `threshctl` or `OperatorService` (ADR 0006), with one scope and an explicit expiry. A token carries exactly one scope, and each scope implies the ones before it: `read`, then `submit`, then `operate` (ADR 0006, R31). A call outside the scope fails with Connect `permission_denied` before any state is read. There is no RBAC.
+
+## Isolation
+
+A job token may reach exactly the following. Everything else is denied.
+
+1. **Its own job.** Its lifecycle (`start`, `finish`, `job.state`, captured errors, promise failure), its log chunks, `job.update`, its job-scoped annotations, artifact upload to its own job, its OIDC tokens and repository credentials, and the stop report for its own environment's agent.
+2. **Its own build.** Build-scoped meta-data (get, set, exists, keys), build-scoped annotations, artifact search and download across the build, `step.get`, `step.update` and `step.cancel` on steps of the build, and `build.cancel` of the build.
+3. **The build that triggered its build**, read only: that build's artifacts (search and download) and meta-data (get, exists, keys).
+4. **Secrets** its pipeline and cluster permit, under [Secrets](#secrets) (Q-012-11).
+
+This deliberately narrows Buildkite's default, which lets a job token create, read and update meta-data and annotations and upload and download artifacts for any job in the same cluster (`buildkite/docs` `pages/agent/self_hosted/tokens.md` L382-L386). It answers Q-002-05 and Q-011-04 for Thresh: another job of the same build is reachable only through build-scoped data, and other builds only through the trigger link, read only.
+
+**Denials answer `403`, never `404`.** The edge authorizes by the identifiers in the request before it looks anything up, so an identifier outside the policy answers `403` whether or not it exists, and a `404` never reveals whether another build's object exists. A `404` is answered only inside the policy, where the operation's spec requires it: for example, `metadata.get` on a key its own build never set (`docs/specs/011-build-metadata-annotations-steps.md`). One consequence is documented, not avoided: `metadata.set_batch` retries every status except `401` and `404` for about 233 s, so a denied cross-build batch fails only after that budget (`docs/specs/011-build-metadata-annotations-steps.md`, retry table).
+
+**Every node that adds an agent-edge or native-API operation includes at least one negative-authorization acceptance criterion: a wrong credential kind, another job's token, an expired or revoked token, or an insufficient scope.** `thresh#74` adds the suite that runs those negatives across every job-scoped operation (R25).
+
+## Keys
+
+One key port, in `internal/creds`, holds every signing key (R26):
+
+```go
+type Keys interface {
+	// Sign returns an ES256 JWS signature over payload with the key keyID.
+	Sign(ctx context.Context, keyID string, payload []byte) ([]byte, error)
+	// PublicKeys lists every key that may have signed a live token.
+	PublicKeys(ctx context.Context) ([]PublicKey, error)
+}
+
+type PublicKey struct {
+	ID  string
+	Key *ecdsa.PublicKey
+}
+```
+
+- **In AWS**: a KMS asymmetric key with key spec `ECC_NIST_P256` and signing algorithm `ECDSA_SHA_256`, which is JWS ES256. `Sign` calls KMS `Sign`. ECC `Sign` and `Verify` share a quota of 1,000 requests per second per account and Region (<https://docs.aws.amazon.com/kms/latest/developerguide/requests-per-second.html>), and each key costs $1 a month (<https://aws.amazon.com/kms/pricing/>). Edges verify against the cached public key, never with KMS `Verify`.
+- **Rotation** adds a new key, publishes both public keys, switches signing to the new one, and removes the old key after the longest-lived token it signed has expired.
+- **Locally**: a file-backed provider that generates a P-256 key on first use and keeps it in the Compose project's volume, so each Compose project has its own key.
+
+The edge serves `GET /.well-known/openid-configuration` and `GET /.well-known/jwks.json` at the domain root (ADR 0006). The JWKS lists every public key the port reports. OIDC tokens use the same port; their claims are `thresh#72`'s (Q-012-04).
+
+## Secrets
+
+Secrets live in SSM Parameter Store as `SecureString` standard parameters, which carry no charge (<https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html>), encrypted with the account's AWS-managed `aws/ssm` key. Locally they live in Moto's SSM (ADR 0007).
+
+A secret belongs to a cluster, `/thresh/secrets/cluster/<clusterID>/<key>`, or to a pipeline, `/thresh/secrets/pipeline/<pipelineID>/<key>`. A job may read a key from its own pipeline, or from the cluster of its queue; a pipeline key shadows a cluster key of the same name. That is the policy Q-012-11 asks for: `secrets.get` may request any key at runtime, so a step's declared `secrets` decide what the agent fetches automatically, never what the job may read. Any key outside the policy answers `403`, whether or not it exists.
+
+### Redaction
+
+Thresh never logs a token, a secret value or a request or response body (R27):
+
+- the structured logger drops fields on a deny-list (`authorization`, `token`, `access_token`, `secret`, `value`, `body`) before they are written;
+- error values never carry a credential or a body;
+- tests set sentinel values for every token and secret and assert that no captured log line contains them.
+
+The agent's prefix-based redaction covers job logs for the `bk…_` tokens above.
+
+## Workload identity
+
+An environment obtains AWS credentials for its job through STS, scoped to that job (R28):
+
+- **The role.** A deployment-configured job-runner role carries what jobs may do in AWS. Thresh narrows it per job and never widens it.
+- **The call.** The control plane calls `AssumeRole` on the job-runner role with:
+  - a session policy that limits Thresh-owned resources to the job's own S3 prefixes (`jobs/<jobID>/`) and its parameters;
+  - session tags `thresh:job`, `thresh:pipeline` and `thresh:queue`, for operator policies that key on them;
+  - `DurationSeconds` the smaller of 3,600 and the job's remaining timeout, and at least 900.
+- **The limits** (<https://docs.aws.amazon.com/STS/latest/APIReference/API_AssumeRole.html>):
+  - session policies, inline and managed together, are at most 2,048 characters of plaintext, with up to 10 managed policy ARNs;
+  - at most 50 session tags;
+  - `DurationSeconds` is 900 to 43,200, capped by the role's maximum session duration;
+  - **role chaining caps a session at one hour**, and a request for more fails. A Lambda's execution role is itself an assumed role (<https://docs.aws.amazon.com/lambda/latest/dg/lambda-intro-execution-role.html>), so every `AssumeRole` from the control plane is role chaining, and no session outlives an hour (<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_terms-and-concepts.html>).
+- **The quota.** STS allows 600 requests per second per account and Region, shared with other STS calls (<https://docs.aws.amazon.com/IAM/latest/UserGuide/reference_iam-quotas.html>). The endpoint caches a job's session until 5 minutes before it expires.
+
+**Delivery and refresh.** Because a session lasts at most an hour, a job longer than that needs fresh credentials, and so the credentials are served, not handed over. The job's environment from the acquire response sets `AWS_CONTAINER_CREDENTIALS_FULL_URI` to the edge's `GET /env/credentials` and `AWS_CONTAINER_AUTHORIZATION_TOKEN` to `Token <job token>`. The AWS SDKs' container credential provider calls the endpoint and refreshes before expiry by itself. The endpoint authenticates the job token like any other edge route and returns the job's current session in the provider's JSON shape. `aws-sdk-go-v2` `config` v1.32.17 accepts an `https` full URI on any host and restricts only `http` URIs to loopback and container addresses (`resolve_credentials.go`, `resolveLocalHTTPCredProvider`); other SDKs' rules are **unverified**.
+
+Credentials end with the job: once its token is revoked the endpoint answers `401`, and the session already issued expires within the hour. Presigned S3 URLs signed with temporary credentials expire when those credentials do (<https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html>), so a URL the control plane signs lasts no longer than its signing Lambda's session, whatever expiry it asks for.
+
+Locally, Moto's STS issues the credentials and accepts any policy, so no session policy is evaluated. The gateway shim must also serve the endpoint over `https`, with a certificate from a CA the Compose stack generates and the environment trusts, because the Go SDK refuses an `http` full URI on a Compose service name. Both are in `docs/local-limitations.md`.
+
+## Ingress authentication
+
+The HTTP API and the REST API (STREAM) hand every request to the same application authentication middleware; neither uses an API Gateway authorizer. The custom domain is the only public entry point: both APIs disable their default `execute-api` endpoints (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-disable-default-endpoint.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-disable-default-endpoint.html>). The middleware:
+
+1. reads `Authorization: Token <credential>` (the agent's scheme) or `Authorization: Bearer <credential>` (native clients);
+2. classifies the credential by prefix, and rejects with `401` a prefix the route does not accept;
+3. hashes it and reads its credential item with a consistent read, and rejects with `401` one that is missing, expired or revoked;
+4. passes the resolved subject and scope to the handler, which authorizes the operation's identifiers under [Isolation](#isolation).

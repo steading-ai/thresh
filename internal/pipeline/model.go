@@ -7,6 +7,8 @@
 // that library's types.
 package pipeline
 
+import "slices"
+
 // Pipeline is one parsed pipeline document.
 type Pipeline struct {
 	Env   map[string]string `json:"env,omitempty"`
@@ -142,6 +144,23 @@ type ManualRetry struct {
 type SoftFail struct {
 	All          bool         `json:"all,omitempty"`
 	ExitStatuses []ExitStatus `json:"exit_statuses,omitempty"`
+}
+
+// Allows reports whether a job that exited with code soft fails: soft
+// fails on every non-zero exit, or on the listed ones (soft_fail.md).
+func (s *SoftFail) Allows(code int) bool {
+	if s == nil || code == 0 {
+		return false
+	}
+	if s.All {
+		return true
+	}
+	for _, es := range s.ExitStatuses {
+		if es.Any || slices.Contains(es.Codes, code) {
+			return true
+		}
+	}
+	return false
 }
 
 // Skip marks a step skipped, with an optional reason.

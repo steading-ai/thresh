@@ -1,0 +1,228 @@
+package build
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/pipeline"
+	"github.com/steading-ai/thresh/internal/pipeline/dag"
+)
+
+// ErrStale reports a plan computed from versions that are no longer the
+// items'.
+var ErrStale = errors.New("build: stale versions")
+
+// Job is what the evaluation reads of a job's latest attempt.
+type Job struct {
+	ID      string
+	State   state.JobState
+	Version state.Version
+	// ExitStatus is a finished job's exit status, as the agent reported
+	// it.
+	ExitStatus string
+	// SoftFail is the job's soft_fail, which a matrix combination may set
+	// apart from its step's.
+	SoftFail *pipeline.SoftFail
+}
+
+// Snapshot is a build as the evaluation reads it, strongly consistent.
+type Snapshot struct {
+	BuildID string
+	State   state.BuildState
+	Version state.Version
+	Graph   *dag.Graph
+	// Jobs are each node's jobs' latest attempts.
+	Jobs map[dag.ID][]Job
+	// Limited holds the nodes whose steps have a concurrency group, whose
+	// ready jobs take state.JobLimit (R15).
+	Limited map[dag.ID]bool
+}
+
+// JobChange is one job transition a plan writes.
+type JobChange struct {
+	ID          string
+	From        state.Versioned[state.JobState]
+	To          state.JobState
+	Event       state.JobEvent
+	Effects     []state.Effect
+	BecameReady bool
+}
+
+// Plan is what one evaluation writes: its job transitions and the build's
+// new state, each conditioned on the version the snapshot read.
+type Plan struct {
+	BuildID string
+	Build   state.Versioned[state.BuildState]
+	// State and BlockedState are the build's state after the plan.
+	State        state.BuildState
+	BlockedState string
+	Events       []state.BuildEvent
+	Jobs         []JobChange
+}
+
+// Empty reports whether the plan changes nothing.
+func (p Plan) Empty() bool {
+	return len(p.Jobs) == 0 && p.State == p.Build.State
+}
+
+// Store reads builds and writes plans. Write fails with ErrStale when a
+// version it conditions on has moved.
+type Store interface {
+	Snapshot(ctx context.Context, buildID string) (Snapshot, error)
+	Write(ctx context.Context, p Plan) error
+}
+
+// Evaluator re-evaluates a build's steps when one of its jobs ends, as
+// docs/dependencies.md states the rules.
+type Evaluator struct {
+	Store Store
+	// Attempts bounds the re-reads after lost races; 10 when zero.
+	Attempts int
+}
+
+// JobEnded re-evaluates buildID: it reads the build, decides every job the
+// rules now settle and the build's state, and writes them in one plan. A
+// plan that loses a race to another write is read and decided again.
+func (e *Evaluator) JobEnded(ctx context.Context, buildID string) error {
+	attempts := e.Attempts
+	if attempts == 0 {
+		attempts = 10
+	}
+	for range attempts {
+		s, err := e.Store.Snapshot(ctx, buildID)
+		if err != nil {
+			return err
+		}
+		p, err := Decide(s)
+		if err != nil {
+			return err
+		}
+		if p.Empty() {
+			return nil
+		}
+		err = e.Store.Write(ctx, p)
+		if !errors.Is(err, ErrStale) {
+			return err
+		}
+	}
+	return fmt.Errorf("build %s: %w after %d attempts", buildID, ErrStale, attempts)
+}
+
+// live reports whether a build in s releases work.
+func live(s state.BuildState) bool {
+	switch s {
+	case state.BuildScheduled, state.BuildRunning, state.BuildFailing, state.BuildBlocked:
+		return true
+	}
+	return false
+}
+
+// Decide plans what the rules decide for s:
+//   - each node's decision applies to its pending and waiting jobs, and a
+//     Defer to its pending ones alone, so every event is one the job
+//     machine accepts;
+//   - a ready job whose step has a concurrency group is limited instead;
+//   - cancel_on_build_failing cancels the node's unfinished jobs;
+//   - a build that ends failed cancels the jobs left blocked, or waiting
+//     behind them, so no job of an ended build stays unfinished.
+//
+// A canceling build is only settled, once its jobs have ended through its
+// CancelJobs effect, and an ended build is left as it is.
+func Decide(s Snapshot) (Plan, error) {
+	p := Plan{BuildID: s.BuildID, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version}, State: s.State}
+	if !live(s.State) && s.State != state.BuildCanceling {
+		return p, nil
+	}
+	states := dag.States{}
+	for id, jobs := range s.Jobs {
+		for _, j := range jobs {
+			states[id] = append(states[id], status(j))
+		}
+	}
+	ev, err := dag.Evaluate(s.Graph, states)
+	if err != nil {
+		return Plan{}, err
+	}
+	if live(s.State) {
+		for id, d := range ev.Decisions {
+			for _, j := range s.Jobs[id] {
+				if j.State != state.JobPending && (d == dag.Defer || j.State != state.JobWaiting) {
+					continue
+				}
+				event := d.Event()
+				if d == dag.Ready && s.Limited[id] {
+					event = state.JobLimit
+				}
+				if err := p.add(j, event); err != nil {
+					return Plan{}, err
+				}
+			}
+		}
+		for _, id := range ev.Cancel {
+			for _, j := range s.Jobs[id] {
+				if cancelable(j.State) {
+					if err := p.add(j, state.JobCancel); err != nil {
+						return Plan{}, err
+					}
+				}
+			}
+		}
+	}
+	bs, err := ev.Build(s.State)
+	if err != nil {
+		return Plan{}, err
+	}
+	p.State, p.BlockedState, p.Events = bs.State, bs.BlockedState, bs.Events
+	if state.Build.Terminal(p.State) && !state.Build.Terminal(s.State) {
+		decided := map[string]bool{}
+		for _, c := range p.Jobs {
+			decided[c.ID] = true
+		}
+		for _, jobs := range s.Jobs {
+			for _, j := range jobs {
+				if !decided[j.ID] && cancelable(j.State) {
+					if err := p.add(j, state.JobCancel); err != nil {
+						return Plan{}, err
+					}
+				}
+			}
+		}
+	}
+	return p, nil
+}
+
+// cancelable reports whether a job in s takes a cancel: one that hasn't
+// ended and isn't being stopped already.
+func cancelable(s state.JobState) bool {
+	return !state.Job.Terminal(s) && s != state.JobCanceling && s != state.JobTimingOut
+}
+
+func (p *Plan) add(j Job, event state.JobEvent) error {
+	from := state.Versioned[state.JobState]{State: j.State, Version: j.Version}
+	to, effects, err := state.Job.Next(j.State, event)
+	if err != nil {
+		return fmt.Errorf("build %s: job %s: %w", p.BuildID, j.ID, err)
+	}
+	p.Jobs = append(p.Jobs, JobChange{
+		ID: j.ID, From: from, To: to, Event: event, Effects: effects,
+		BecameReady: to == state.JobRunnable,
+	})
+	return nil
+}
+
+// status maps a job to the status the rules read.
+func status(j Job) dag.Status {
+	exit := dag.ExitFailed
+	if code, err := strconv.Atoi(j.ExitStatus); err == nil {
+		switch {
+		case code == 0:
+			exit = dag.ExitPassed
+		case j.SoftFail.Allows(code):
+			exit = dag.ExitSoftFailed
+		}
+	}
+	return dag.StatusOf(j.State, exit)
+}

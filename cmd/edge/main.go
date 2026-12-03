@@ -42,7 +42,7 @@ type settings struct {
 	Heartbeat        int      `config:"heartbeat_interval"`
 	JobStatus        int      `config:"job_status_interval"`
 	ChunksInterval   int      `config:"chunks_interval_seconds"`
-	LogMaxSize       uint64   `config:"log_max_size_bytes"`
+	LogMaxSize       int64    `config:"log_max_size_bytes"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -126,12 +126,15 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	if s.ChunksInterval <= 0 {
 		return nil, fmt.Errorf("edge: chunks_interval_seconds must be positive, got %d", s.ChunksInterval)
 	}
+	if s.LogMaxSize <= 0 {
+		return nil, fmt.Errorf("edge: log_max_size_bytes must be positive, got %d", s.LogMaxSize)
+	}
 	jobs.Register(rt, jobs.Options{Jobs: &job.Service{
 		Store:  items.Jobs{Table: t},
 		Tokens: svc,
 		Org: job.Org{
 			Slug: s.Organization, ChunksMaxSizeBytes: job.ChunksMaxSizeBytes,
-			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: s.LogMaxSize,
+			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: uint64(s.LogMaxSize),
 		},
 	}})
 	return rt, nil

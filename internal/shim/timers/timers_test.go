@@ -1,0 +1,234 @@
+package timers_test
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/scheduler"
+	"github.com/aws/aws-sdk-go-v2/service/scheduler/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/shim/timers"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+const queueArn = "arn:aws:sqs:us-east-1:000000000000:thresh-timers"
+
+var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(21)), func() {
+	var (
+		fake *fakeSQS
+		cfg  timers.Config
+		shim *timers.Shim
+		api  *scheduler.Client
+	)
+
+	// start makes a shim over cfg and runs it until the spec ends.
+	start := func() {
+		GinkgoHelper()
+		var err error
+		shim, err = timers.New(cfg, fake, discard)
+		Expect(err).NotTo(HaveOccurred())
+		api = client(shim.Handler(), "http://scheduler.test")
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- shim.Run(ctx) }()
+		DeferCleanup(func() {
+			cancel()
+			Eventually(done).Should(Receive(BeNil()))
+		})
+	}
+
+	BeforeEach(func() {
+		testsupport.ForbidNetwork()
+		fake = &fakeSQS{}
+		cfg = timers.Config{Region: "us-east-1", RetryInterval: 50 * time.Millisecond}
+	})
+
+	It("sends a due schedule's input to its queue once, then deletes it", func(ctx SpecContext) {
+		start()
+		due := whole(time.Now())
+		out, err := api.CreateSchedule(ctx, oneTime("job-timeout-01J0JOB", queueArn, `{"kind":"job_timeout","epoch":2}`, due))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(aws.ToString(out.ScheduleArn)).To(Equal("arn:aws:scheduler:us-east-1:000000000000:schedule/default/job-timeout-01J0JOB"))
+
+		got, err := api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("job-timeout-01J0JOB")})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.ActionAfterCompletion).To(Equal(types.ActionAfterCompletionDelete))
+		Expect(aws.ToString(got.Target.Input)).To(Equal(`{"kind":"job_timeout","epoch":2}`))
+		Expect(got.CreationDate).NotTo(BeNil())
+
+		Eventually(fake.Sent).WithTimeout(3 * time.Second).Should(HaveLen(1))
+		s := fake.Sent()[0]
+		Expect(s.queueURL).To(Equal("http://sqs/000000000000/thresh-timers"))
+		Expect(s.body).To(Equal(`{"kind":"job_timeout","epoch":2}`))
+		Expect(s.at).To(BeTemporally(">=", due))
+		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("job-timeout-01J0JOB")})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		Consistently(fake.Sent).WithTimeout(300 * time.Millisecond).Should(HaveLen(1))
+	})
+
+	It("keeps a schedule whose ActionAfterCompletion is NONE, and fires it once", func(ctx SpecContext) {
+		start()
+		in := oneTime("keep", queueArn, "x", time.Now())
+		in.ActionAfterCompletion = types.ActionAfterCompletionNone
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(2 * time.Second).Should(HaveLen(1))
+		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("keep")})
+		Expect(err).NotTo(HaveOccurred())
+		Consistently(fake.Sent).WithTimeout(300 * time.Millisecond).Should(HaveLen(1))
+	})
+
+	It("delivers nothing for a schedule deleted before it is due, and refuses a second delete", func(ctx SpecContext) {
+		start()
+		_, err := api.CreateSchedule(ctx, oneTime("build-lifetime-01J0BLD", queueArn, "x", whole(time.Now()).Add(time.Second)))
+		Expect(err).NotTo(HaveOccurred())
+		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String("build-lifetime-01J0BLD")})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String("build-lifetime-01J0BLD")})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		Consistently(fake.Sent).WithTimeout(2500 * time.Millisecond).Should(BeEmpty())
+	})
+
+	It("refuses a duplicate name, but answers a retry with the same client token as the first", func(ctx SpecContext) {
+		start()
+		in := oneTime("dup", queueArn, "x", time.Now().Add(time.Hour))
+		in.ClientToken = aws.String("token-1")
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		in.ClientToken = aws.String("token-2")
+		_, err = api.CreateSchedule(ctx, in)
+		Expect(errorCode(err)).To(Equal("ConflictException"))
+	})
+
+	It("moves a schedule's due time on update, as Arm does after ConflictException, and refuses to update a missing one", func(ctx SpecContext) {
+		start()
+		_, err := api.CreateSchedule(ctx, oneTime("moved", queueArn, `{"epoch":1}`, time.Now().Add(time.Hour)))
+		Expect(err).NotTo(HaveOccurred())
+		c := oneTime("moved", queueArn, `{"epoch":2}`, time.Now())
+		_, err = api.UpdateSchedule(ctx, &scheduler.UpdateScheduleInput{
+			Name: c.Name, ScheduleExpression: c.ScheduleExpression, FlexibleTimeWindow: c.FlexibleTimeWindow,
+			Target: c.Target, ActionAfterCompletion: c.ActionAfterCompletion,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(2 * time.Second).Should(HaveLen(1))
+		Expect(fake.Sent()[0].body).To(Equal(`{"epoch":2}`))
+
+		_, err = api.UpdateSchedule(ctx, &scheduler.UpdateScheduleInput{
+			Name: aws.String("absent"), ScheduleExpression: c.ScheduleExpression, FlexibleTimeWindow: c.FlexibleTimeWindow, Target: c.Target,
+		})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+	})
+
+	It("reads an at() expression in its time zone", func(ctx SpecContext) {
+		start()
+		ny, err := time.LoadLocation("America/New_York")
+		Expect(err).NotTo(HaveOccurred())
+		due := whole(time.Now())
+		in := oneTime("zoned", queueArn, "x", due)
+		in.ScheduleExpression = aws.String("at(" + due.In(ny).Format("2006-01-02T15:04:05") + ")")
+		in.ScheduleExpressionTimezone = aws.String("America/New_York")
+		_, err = api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(3 * time.Second).Should(HaveLen(1))
+		Expect(fake.Sent()[0].at).To(BeTemporally("~", due, 500*time.Millisecond))
+	})
+
+	It("adds the firing delay to every due time", func(ctx SpecContext) {
+		cfg.FiringDelay = 1500 * time.Millisecond
+		start()
+		due := whole(time.Now())
+		_, err := api.CreateSchedule(ctx, oneTime("late", queueArn, "x", due))
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(4 * time.Second).Should(HaveLen(1))
+		Expect(fake.Sent()[0].at).To(BeTemporally(">=", due.Add(cfg.FiringDelay)))
+	})
+
+	It("tries a send SQS refuses again until it succeeds", func(ctx SpecContext) {
+		fake.fail = 3
+		start()
+		_, err := api.CreateSchedule(ctx, oneTime("retried", queueArn, "x", time.Now()))
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(3 * time.Second).Should(HaveLen(1))
+		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("retried")})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+	})
+
+	It("fires schedules created before a restart, from its state file", func(ctx SpecContext) {
+		cfg.StateFile = filepath.Join(GinkgoT().TempDir(), "schedules.json")
+		first, err := timers.New(cfg, fake, discard)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = client(first.Handler(), "http://scheduler.test").CreateSchedule(ctx, oneTime("survivor", queueArn, `{"epoch":7}`, whole(time.Now())))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.StateFile).To(BeAnExistingFile())
+
+		start()
+		Eventually(fake.Sent).WithTimeout(3 * time.Second).Should(HaveLen(1))
+		Expect(fake.Sent()[0].body).To(Equal(`{"epoch":7}`))
+		// The shim saves after it sends, so a crash between the two fires
+		// the schedule again: at least once, as Scheduler delivers.
+		Eventually(func() (string, error) {
+			data, err := os.ReadFile(cfg.StateFile)
+			return string(data), err
+		}).Should(Equal("[]"))
+	})
+
+	It("sends a FIFO target's message group", func(ctx SpecContext) {
+		start()
+		in := oneTime("fifo", "arn:aws:sqs:us-east-1:000000000000:q.fifo", "x", time.Now())
+		in.Target.SqsParameters = &types.SqsParameters{MessageGroupId: aws.String("g1")}
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(2 * time.Second).Should(HaveLen(1))
+		Expect(fake.Sent()[0].group).To(Equal("g1"))
+	})
+
+	DescribeTable("refuses what the shim doesn't model, with ValidationException",
+		func(ctx SpecContext, change func(*scheduler.CreateScheduleInput)) {
+			start()
+			in := oneTime("refused", queueArn, "x", time.Now().Add(time.Hour))
+			change(in)
+			_, err := api.CreateSchedule(ctx, in)
+			Expect(errorCode(err)).To(Equal("ValidationException"))
+			Expect(fake.Sent()).To(BeEmpty())
+		},
+		Entry("a rate expression", func(in *scheduler.CreateScheduleInput) { in.ScheduleExpression = aws.String("rate(5 minutes)") }),
+		Entry("a target that isn't an SQS queue", func(in *scheduler.CreateScheduleInput) {
+			in.Target.Arn = aws.String("arn:aws:lambda:us-east-1:000000000000:function:f")
+		}),
+		Entry("an unknown time zone", func(in *scheduler.CreateScheduleInput) { in.ScheduleExpressionTimezone = aws.String("Mars/Olympus") }),
+		Entry("a name Scheduler refuses", func(in *scheduler.CreateScheduleInput) { in.Name = aws.String("has space") }),
+		Entry("no input to send", func(in *scheduler.CreateScheduleInput) { in.Target.Input = nil }),
+	)
+
+	It("answers a schedule group other than default as missing", func(ctx SpecContext) {
+		start()
+		in := oneTime("grouped", queueArn, "x", time.Now().Add(time.Hour))
+		in.GroupName = aws.String("other")
+		_, err := api.CreateSchedule(ctx, in)
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+	})
+})
+
+var _ = Describe("FromEnv", Label(testsupport.Unit), func() {
+	It("defaults to :9090, memory and no delay, and reads a delay", func() {
+		cfg, err := timers.FromEnv(func(string) string { return "" })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Listen).To(Equal(":9090"))
+		Expect(cfg.StateFile).To(BeEmpty())
+		Expect(cfg.FiringDelay).To(BeZero())
+		env := map[string]string{timers.EnvFiringDelay: "60s"}
+		cfg, err = timers.FromEnv(func(k string) string { return env[k] })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.FiringDelay).To(Equal(time.Minute))
+		env[timers.EnvFiringDelay] = "soon"
+		_, err = timers.FromEnv(func(k string) string { return env[k] })
+		Expect(err).To(MatchError(ContainSubstring("SHIM_FIRING_DELAY")))
+	})
+})

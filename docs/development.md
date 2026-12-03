@@ -42,6 +42,10 @@ If `dev:up` fails after starting containers, it leaves them for inspection and p
 
 Two runs of `ginkgo` in the same checkout at once collide: it builds each suite's test binary in the package directory. Run concurrent suites from separate worktrees.
 
+### The scheduler shim
+
+Every stack runs `shim-timers`, the stand-in for EventBridge Scheduler (`docs/adr/0007-local-emulation.md`), and `endpoints.env` points `AWS_ENDPOINT_URL_SCHEDULER` at it, so the Scheduler SDK client reaches it with no code of its own. `dev:up` builds it into `.thresh/bin` with the profiles' commands. It keeps its schedules in the stack's `timers` volume, so they survive a restart of its container, and fires each to its SQS target. `THRESH_SCHEDULER_FIRING_DELAY=60s mise run dev:up` makes every schedule fire a minute late, Scheduler's worst case. What it doesn't model is in `docs/local-limitations.md`.
+
 ### The reactor profile
 
 `mise run dev:up -- -profile reactor` adds the reactor, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, and `shim-streams`, the stand-in for its event-source mapping (`docs/adr/0007-local-emulation.md`), which feeds them the table's stream. `dev:up` first builds both for Linux into `.thresh/bin`, which `compose.yaml` mounts into their containers, so the profile runs this checkout's code. `docker-compose -p <project> --profile reactor logs shim-streams` shows what the shim reads and discards. `dev:down` removes every profile's services. The containers mount the binaries, so after rebuilding them for a running stack, restart the services with `docker-compose -p <project> --profile reactor restart reactor shim-streams`. Setting `SHIM_REDELIVER_ONCE=true` in the shim's environment delivers every batch twice, to exercise idempotency.

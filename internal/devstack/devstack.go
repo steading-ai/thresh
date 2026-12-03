@@ -37,8 +37,8 @@ const (
 type Endpoints struct {
 	Project string
 	Offline bool
-	// AWS service endpoints, as URLs.
-	DynamoDB, SQS, S3, STS, SSM string
+	// AWS service endpoints, as URLs. Scheduler is the scheduler shim.
+	DynamoDB, SQS, S3, STS, SSM, Scheduler string
 	// Git is the git daemon's base URL; repositories are below it, such
 	// as Git + "/fixture.git".
 	Git string
@@ -66,6 +66,7 @@ func (e Endpoints) Env() []string {
 		"AWS_ENDPOINT_URL_S3=" + e.S3,
 		"AWS_ENDPOINT_URL_STS=" + e.STS,
 		"AWS_ENDPOINT_URL_SSM=" + e.SSM,
+		"AWS_ENDPOINT_URL_SCHEDULER=" + e.Scheduler,
 		"THRESH_GIT_URL=" + e.Git,
 	}
 }
@@ -88,6 +89,7 @@ var ports = []struct{ service, port, scheme string }{
 	{"s3", "7070", "http"},
 	{"moto", "5000", "http"},
 	{"git", "9418", "git"},
+	{"shim-timers", "9090", "http"},
 }
 
 // projectName is what Compose accepts as a project name.
@@ -119,12 +121,15 @@ func Root() (string, error) {
 	}
 }
 
-// Profiles maps each Compose profile to the commands under cmd/ its
-// services run. Up builds them for Linux into .thresh/bin, which
-// compose.yaml mounts into the services' containers.
-var Profiles = map[string][]string{
-	"reactor": {"reactor", "shim-streams"},
-}
+// Base lists the commands under cmd/ that every stack runs, and Profiles
+// those each Compose profile adds. Up builds them for Linux into
+// .thresh/bin, which compose.yaml mounts into the services' containers.
+var (
+	Base     = []string{"shim-timers"}
+	Profiles = map[string][]string{
+		"reactor": {"reactor", "shim-streams"},
+	}
+)
 
 // Up starts the stack for project, waits until every service is healthy,
 // provisions it, and records its endpoints in .thresh/<project>/endpoints.env.
@@ -136,14 +141,16 @@ func Up(ctx context.Context, root, project string, offline bool, profiles ...str
 	if err := validate(project); err != nil {
 		return Endpoints{}, err
 	}
+	cmds := slices.Clone(Base)
 	for _, p := range profiles {
-		cmds, ok := Profiles[p]
+		pc, ok := Profiles[p]
 		if !ok {
 			return Endpoints{}, fmt.Errorf("devstack: unknown profile %q", p)
 		}
-		if err := build(ctx, root, cmds); err != nil {
-			return Endpoints{}, err
-		}
+		cmds = append(cmds, pc...)
+	}
+	if err := build(ctx, root, cmds); err != nil {
+		return Endpoints{}, err
 	}
 	e, err := up(ctx, root, project, offline, profiles)
 	if err != nil {
@@ -160,6 +167,34 @@ func up(ctx context.Context, root, project string, offline bool, profiles []stri
 	if _, err := compose(ctx, root, project, offline, args...); err != nil {
 		return Endpoints{}, err
 	}
+	e, err := discover(ctx, root, project, offline)
+	if err != nil {
+		return e, err
+	}
+	if _, err := provision.Run(ctx, provision.NewClients(e.Provision(), Credentials())); err != nil {
+		return e, fmt.Errorf("provision: %w", err)
+	}
+	return e, nil
+}
+
+// Restart restarts one of project's services and records the stack's
+// endpoints again, as a restarted container publishes new ports.
+func Restart(ctx context.Context, root, project string, offline bool, service string) (Endpoints, error) {
+	if err := validate(project); err != nil {
+		return Endpoints{}, err
+	}
+	if _, err := compose(ctx, root, project, offline, "--profile", "*", "restart", service); err != nil {
+		return Endpoints{}, err
+	}
+	if _, err := compose(ctx, root, project, offline, "--profile", "*", "up", "--wait", "--no-recreate", "--no-deps", service); err != nil {
+		return Endpoints{}, err
+	}
+	return discover(ctx, root, project, offline)
+}
+
+// discover reads the host ports of project's services and records them
+// in its endpoints file.
+func discover(ctx context.Context, root, project string, offline bool) (Endpoints, error) {
 	e := Endpoints{Project: project, Offline: offline}
 	for _, p := range ports {
 		service := p.service
@@ -182,15 +217,11 @@ func up(ctx context.Context, root, project string, offline bool, profiles []stri
 			e.STS, e.SSM = url, url
 		case "git":
 			e.Git = url
+		case "shim-timers":
+			e.Scheduler = url
 		}
 	}
-	if err := write(root, e); err != nil {
-		return e, err
-	}
-	if _, err := provision.Run(ctx, provision.NewClients(e.Provision(), Credentials())); err != nil {
-		return e, fmt.Errorf("provision: %w", err)
-	}
-	return e, nil
+	return e, write(root, e)
 }
 
 // Down removes project's containers, networks and volumes, and its
@@ -263,14 +294,15 @@ func Load(root, project string) (Endpoints, error) {
 		}
 	}
 	return Endpoints{
-		Project:  vars["THRESH_PROJECT"],
-		Offline:  vars["THRESH_OFFLINE"] == "1",
-		DynamoDB: vars["AWS_ENDPOINT_URL_DYNAMODB"],
-		SQS:      vars["AWS_ENDPOINT_URL_SQS"],
-		S3:       vars["AWS_ENDPOINT_URL_S3"],
-		STS:      vars["AWS_ENDPOINT_URL_STS"],
-		SSM:      vars["AWS_ENDPOINT_URL_SSM"],
-		Git:      vars["THRESH_GIT_URL"],
+		Project:   vars["THRESH_PROJECT"],
+		Offline:   vars["THRESH_OFFLINE"] == "1",
+		DynamoDB:  vars["AWS_ENDPOINT_URL_DYNAMODB"],
+		SQS:       vars["AWS_ENDPOINT_URL_SQS"],
+		S3:        vars["AWS_ENDPOINT_URL_S3"],
+		STS:       vars["AWS_ENDPOINT_URL_STS"],
+		SSM:       vars["AWS_ENDPOINT_URL_SSM"],
+		Scheduler: vars["AWS_ENDPOINT_URL_SCHEDULER"],
+		Git:       vars["THRESH_GIT_URL"],
 	}, sc.Err()
 }
 
@@ -326,7 +358,7 @@ func compose(ctx context.Context, root, project string, offline bool, args ...st
 	return stdout.String(), nil
 }
 
-// BinDir is where Up builds the commands profiles run.
+// BinDir is where Up builds the commands the stack runs.
 func BinDir(root string) string { return filepath.Join(root, ".thresh", "bin") }
 
 // build compiles each of cmds for Linux on the host's architecture, which

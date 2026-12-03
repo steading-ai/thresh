@@ -135,6 +135,36 @@ services:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
 
+  shim-timers:
+    # The stand-in for EventBridge Scheduler (docs/adr/0007-local-emulation.md,
+    # shim 2), in every stack: dev:up builds it into .thresh/bin first, and
+    # endpoints.env points AWS_ENDPOINT_URL_SCHEDULER at it. The same al2023
+    # image as the reactor, for its base system.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    entrypoint: ["/usr/local/bin/shim-timers"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin/shim-timers:/usr/local/bin/shim-timers:ro
+      - timers:/data
+    environment:
+      <<: *aws
+      SHIM_LISTEN: ":9090"
+      SHIM_STATE_FILE: /data/schedules.json
+      # 60s runs the stack at Scheduler's worst-case lateness.
+      SHIM_FIRING_DELAY: ${THRESH_SCHEDULER_FIRING_DELAY:-0s}
+    ports: ["127.0.0.1::9090"]
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/shim-timers", "-healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      sqs: {condition: service_healthy}
+
+volumes:
+  # The scheduler shim's schedules, kept across a restart of its container.
+  timers: {}
+
 configs:
   # Makes /srv/git/fixture.git with one commit on main, built in a working
   # tree the disposable container keeps. The author, the committer and

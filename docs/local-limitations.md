@@ -48,7 +48,9 @@ Jobs fetch AWS credentials from the edge's `GET /env/credentials` through the SD
 
 ## EventBridge Scheduler timing and retries
 
-The local Scheduler shim fires a one-time schedule at its time and delivers once. EventBridge Scheduler has 60-second precision and retries failed deliveries by its retry policy (<https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html>, <https://docs.aws.amazon.com/scheduler/latest/APIReference/API_RetryPolicy.html>). Deadlines tolerate late and repeated firing by design: the timers handler ignores a firing whose epoch is stale (`docs/adr/0003-events-and-deadlines.md`). The deployment epic measures real lateness.
+The local Scheduler shim fires a one-time schedule at its time plus a fixed firing delay, 0 s unless `THRESH_SCHEDULER_FIRING_DELAY` sets it when the stack starts, and delivers once. EventBridge Scheduler has 60-second precision and retries failed deliveries by its retry policy (<https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html>, <https://docs.aws.amazon.com/scheduler/latest/APIReference/API_RetryPolicy.html>). The shim instead retries a refused send every second until it succeeds, with no retry limit, maximum age or dead-letter queue. `THRESH_SCHEDULER_FIRING_DELAY=60s` runs a stack at Scheduler's worst-case lateness, but no setting reproduces its spread within the minute. Deadlines tolerate late and repeated firing by design: the timers handler ignores a firing whose epoch is stale (`docs/adr/0003-events-and-deadlines.md`). The deployment epic measures real lateness.
+
+The shim serves only `CreateSchedule`, `UpdateSchedule`, `DeleteSchedule` and `GetSchedule`, in the default schedule group, with `at()` expressions, SQS targets and a `Target.Input`; it refuses anything else with `ValidationException`. IAM is not evaluated, so a target's `RoleArn` is accepted unread. A restarted shim container publishes a new host port, so a spec that restarts it takes the stack's endpoints from `devstack.Restart`.
 
 ## EC2 Fleet capacity, Spot and API rate limits
 

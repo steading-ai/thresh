@@ -28,7 +28,8 @@ var (
 		VisibilityTimeout: 6 * SchedulerTimeout,
 		DeadLetter:        SchedulingDLQ.Name, MaxReceives: 5,
 	}
-	// Timers carries the deadlines armed with SQS DelaySeconds.
+	// Timers carries fired deadlines: those armed with SQS DelaySeconds,
+	// and the Scheduler schedules that target it.
 	Timers = Queue{Name: "thresh-timers"}
 	// StreamRecovery receives the shard and sequence-number range of a
 	// stream batch the reactor discarded.

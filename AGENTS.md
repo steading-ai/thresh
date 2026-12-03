@@ -39,6 +39,7 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 | `internal/shim` | local stand-ins for AWS behaviour with no emulator (ADR 0007) |
 | `cmd/edge`, `cmd/api`, `cmd/reactor`, `cmd/scheduler`, `cmd/timers` | Lambda entry points |
 | `cmd/shim-streams` | the local DynamoDB Streams event-source mapping |
+| `cmd/shim-timers` | the local EventBridge Scheduler |
 | `cmd/threshctl` | operator and development command line |
 | `cmd/thresh` | the native CLI and MCP server |
 

@@ -22,6 +22,9 @@ type Backend interface {
 	//
 	// A backend without capacity, or one throttled by its own limits or
 	// its provider's, returns a *CapacityError and starts nothing.
+	// An environment it accepts but can't start, such as one whose image
+	// won't pull, is reported as a Failed event; any other error is for a
+	// spec the backend can never accept.
 	Provision(ctx context.Context, spec EnvSpec) (Handle, error)
 	// Terminate stops an environment. It is idempotent: it succeeds for an
 	// environment already terminating, terminated or unknown.

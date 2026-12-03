@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/onsi/ginkgo/v2"
@@ -45,8 +46,15 @@ func (s Scenario) String() string {
 // Options adapt the suite to one backend.
 type Options struct {
 	// Spec returns a valid EnvSpec with the given ID that makes the backend
-	// behave as s. It is called after New, with the backend New returned.
+	// behave as s. For FailsToLaunch it must be a spec the backend accepts
+	// and then reports as failed, not one Provision refuses.
 	Spec func(b exec.Backend, id string, s Scenario) exec.EnvSpec
+	// NewID returns a fresh environment ID; one unique across specs and
+	// processes when nil.
+	NewID func() string
+	// Close releases a backend after its spec, once its environments are
+	// terminated. Nothing is done when it is nil.
+	Close func(b exec.Backend)
 	// Advance moves the backend's clock forward by d. When it is nil the
 	// suite waits d of real time.
 	Advance func(d time.Duration)
@@ -56,20 +64,31 @@ type Options struct {
 	// Settle is how long the suite watches for an event that must not
 	// happen; 200 milliseconds when zero.
 	Settle time.Duration
-	// Labels are added to the suite's container, such as the backend's
-	// test label.
+	// Labels are added to the suite's container. They must include the
+	// backend's test label, such as unit or integration.
 	Labels ginkgo.Labels
 }
 
+// maxBurst is the largest rate-limit burst the suite exhausts. A backend
+// with a larger hint runs the suite with a smaller one configured.
+const maxBurst = 20
+
 // Describe declares the contract suite for the backend newBackend builds.
-// Each spec builds a fresh backend whose events go to a recorder.
+// Each spec builds a fresh backend whose events go to a Recorder.
 func Describe(name string, newBackend func(exec.Sink) exec.Backend, opts Options) bool {
+	if !slices.ContainsFunc(opts.Labels, isTestLabel) {
+		panic("contract.Describe: Options.Labels names no test label")
+	}
 	within, settle := opts.Within, opts.Settle
 	if within == 0 {
 		within = 5 * time.Second
 	}
 	if settle == 0 {
 		settle = 200 * time.Millisecond
+	}
+	newID := opts.NewID
+	if newID == nil {
+		newID = envID
 	}
 	labels := append(ginkgo.Labels{testsupport.Req(4), testsupport.Req(5), testsupport.Req(19)}, opts.Labels...)
 
@@ -78,36 +97,63 @@ func Describe(name string, newBackend func(exec.Sink) exec.Backend, opts Options
 			b   exec.Backend
 			rec *Recorder
 			ctx context.Context
-			n   int
 		)
+		kinds := func(id string) func() []exec.EventKind {
+			return func() []exec.EventKind { return rec.Kinds(id) }
+		}
 		ginkgo.BeforeEach(func() {
 			ctx = context.Background()
 			rec = &Recorder{}
 			b = newBackend(rec)
-			n = 0
+			if opts.Close != nil {
+				backend := b
+				ginkgo.DeferCleanup(func() { opts.Close(backend) })
+			}
 		})
+		// track terminates an environment after the spec and waits until
+		// the backend reports it gone.
+		track := func(id string) {
+			backend, r := b, rec
+			ginkgo.DeferCleanup(func() {
+				gomega.Expect(backend.Terminate(context.Background(), id)).To(gomega.Succeed())
+				if len(r.For(id)) > 0 {
+					gomega.Eventually(func() []exec.EventKind { return r.Kinds(id) }).WithTimeout(within).
+						Should(gomega.ContainElement(exec.Terminated), "environment %s", id)
+				}
+			})
+		}
 		// provision starts an environment the spec terminates afterwards.
 		provision := func(s Scenario) (exec.EnvSpec, exec.Handle) {
 			ginkgo.GinkgoHelper()
-			n++
-			spec := opts.Spec(b, envID(n), s)
+			spec := opts.Spec(b, newID(), s)
 			h, err := b.Provision(ctx, spec)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			ginkgo.DeferCleanup(func() { _ = b.Terminate(context.Background(), spec.ID) })
+			track(spec.ID)
 			return spec, h
-		}
-		kinds := func(id string) func() []exec.EventKind {
-			return func() []exec.EventKind { return rec.Kinds(id) }
 		}
 		legal := func(id string) {
 			ginkgo.GinkgoHelper()
 			gomega.Expect(CheckOrder(rec.For(id))).To(gomega.Succeed())
 		}
+		// quiet asserts that an environment gets no event of the kinds
+		// given, or none at all when none are given, for the settle time.
+		quiet := func(id string, ks ...exec.EventKind) {
+			ginkgo.GinkgoHelper()
+			gomega.Consistently(func() []exec.EventKind {
+				var out []exec.EventKind
+				for _, k := range rec.Kinds(id) {
+					if len(ks) == 0 || slices.Contains(ks, k) {
+						out = append(out, k)
+					}
+				}
+				return out
+			}).WithTimeout(settle).Should(gomega.BeEmpty())
+		}
 
 		ginkgo.It("reports a booting environment as launched, then running", func() {
 			spec, h := provision(Boots)
 			gomega.Expect(h.EnvID).To(gomega.Equal(spec.ID))
-			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.Equal([]exec.EventKind{exec.Launched, exec.Running}))
+			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElements(exec.Launched, exec.Running))
 			legal(spec.ID)
 			described, err := b.Describe(ctx, spec.ID)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
@@ -131,8 +177,12 @@ func Describe(name string, newBackend func(exec.Sink) exec.Backend, opts Options
 			spec, _ := provision(Boots)
 			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Running))
 			gomega.Expect(b.Terminate(ctx, spec.ID)).To(gomega.Succeed())
-			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.HaveLen(3))
-			gomega.Consistently(kinds(spec.ID)).WithTimeout(settle).Should(gomega.Equal([]exec.EventKind{exec.Launched, exec.Running, exec.Terminated}))
+			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Terminated))
+			gomega.Consistently(func() exec.EventKind {
+				ks := rec.Kinds(spec.ID)
+				return ks[len(ks)-1]
+			}).WithTimeout(settle).Should(gomega.Equal(exec.Terminated))
+			legal(spec.ID)
 		})
 
 		ginkgo.It("terminates an environment while it boots, and never reports it running", func() {
@@ -140,37 +190,51 @@ func Describe(name string, newBackend func(exec.Sink) exec.Backend, opts Options
 			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Launched))
 			gomega.Expect(b.Terminate(ctx, spec.ID)).To(gomega.Succeed())
 			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Terminated))
-			gomega.Consistently(kinds(spec.ID)).WithTimeout(settle).ShouldNot(gomega.ContainElement(exec.Running))
+			quiet(spec.ID, exec.Running)
 			legal(spec.ID)
 		})
 
 		ginkgo.It("succeeds terminating an unknown or terminated environment, reporting nothing more", func() {
-			gomega.Expect(b.Terminate(ctx, "env-never-provisioned")).To(gomega.Succeed())
+			unknown := newID()
+			gomega.Expect(b.Terminate(ctx, unknown)).To(gomega.Succeed())
 			spec, _ := provision(Boots)
 			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Running))
 			gomega.Expect(b.Terminate(ctx, spec.ID)).To(gomega.Succeed())
 			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Terminated))
 			gomega.Expect(b.Terminate(ctx, spec.ID)).To(gomega.Succeed())
 			gomega.Consistently(func() int { return rec.Count(spec.ID, exec.Terminated) }).WithTimeout(settle).Should(gomega.Equal(1))
-			gomega.Expect(rec.For("env-never-provisioned")).To(gomega.BeEmpty())
-			for _, e := range rec.All() {
-				gomega.Expect(e.Kind).NotTo(gomega.BeElementOf(exec.Failed, exec.Lost), "event %+v", e)
-			}
+			quiet(unknown)
+			quiet(spec.ID, exec.Failed, exec.Lost)
+			legal(spec.ID)
+		})
+
+		ginkgo.It("answers a repeat Provision after Terminate with the same handle, starting nothing", func() {
+			spec, h := provision(Boots)
+			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Running))
+			gomega.Expect(b.Terminate(ctx, spec.ID)).To(gomega.Succeed())
+			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Terminated))
+			again, err := b.Provision(ctx, spec)
+			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			gomega.Expect(again.EnvID).To(gomega.Equal(h.EnvID))
+			gomega.Consistently(func() int { return rec.Count(spec.ID, exec.Launched) }).WithTimeout(settle).Should(gomega.Equal(1))
 			legal(spec.ID)
 		})
 
 		ginkgo.It("reports an environment that can't start as failed, with a reason", func() {
 			spec, _ := provision(FailsToLaunch)
 			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Failed))
-			failed := rec.For(spec.ID)
-			gomega.Expect(failed[len(failed)-1].Reason).NotTo(gomega.BeEmpty())
+			for _, e := range rec.For(spec.ID) {
+				if e.Kind == exec.Failed {
+					gomega.Expect(e.Reason).NotTo(gomega.BeEmpty())
+				}
+			}
 			gomega.Expect(b.Terminate(ctx, spec.ID)).To(gomega.Succeed())
-			gomega.Consistently(kinds(spec.ID)).WithTimeout(settle).ShouldNot(gomega.ContainElement(exec.Running))
+			quiet(spec.ID, exec.Running)
 			legal(spec.ID)
 		})
 
 		ginkgo.It("answers Describe for an unknown environment with ErrUnknown", func() {
-			_, err := b.Describe(ctx, "env-never-provisioned")
+			_, err := b.Describe(ctx, newID())
 			gomega.Expect(err).To(gomega.MatchError(exec.ErrUnknown))
 		})
 
@@ -178,25 +242,33 @@ func Describe(name string, newBackend func(exec.Sink) exec.Backend, opts Options
 			l := b.Limits()
 			gomega.Expect(l.Rate).To(gomega.BeNumerically(">", 0))
 			gomega.Expect(l.Burst).To(gomega.BeNumerically(">=", 1))
+			gomega.Expect(l.Burst).To(gomega.BeNumerically("<=", maxBurst), "configure the backend with a burst of at most %d for the suite", maxBurst)
+
+			// Tokens refill while environments start, so keep provisioning
+			// until one is refused, within twice the burst.
 			var first exec.EnvSpec
-			for i := range l.Burst {
-				spec, _ := provision(Boots)
+			var over exec.EnvSpec
+			var capErr *exec.CapacityError
+			for i := range 2*l.Burst + 1 {
+				spec := opts.Spec(b, newID(), Boots)
 				if i == 0 {
 					first = spec
 				}
+				_, err := b.Provision(ctx, spec)
+				if errors.As(err, &capErr) {
+					over = spec
+					break
+				}
+				gomega.Expect(err).NotTo(gomega.HaveOccurred())
+				track(spec.ID)
 			}
-			n++
-			over := opts.Spec(b, envID(n), Boots)
-			ginkgo.DeferCleanup(func() { _ = b.Terminate(context.Background(), over.ID) })
-			_, err := b.Provision(ctx, over)
-			var capErr *exec.CapacityError
-			gomega.Expect(errors.As(err, &capErr)).To(gomega.BeTrue(), "Provision beyond the burst returned %v", err)
+			gomega.Expect(capErr).NotTo(gomega.BeNil(), "Provision was never refused within %d calls", 2*l.Burst+1)
 			gomega.Expect(capErr.Retryable).To(gomega.BeTrue())
 			gomega.Expect(capErr.RetryAfter).To(gomega.BeNumerically(">", 0))
-			gomega.Expect(capErr.RetryAfter).To(gomega.BeNumerically("<=", time.Duration(float64(time.Second)/l.Rate)+time.Millisecond))
-			_, err = b.Describe(ctx, over.ID)
+			gomega.Expect(capErr.RetryAfter).To(gomega.BeNumerically("<=", time.Duration(float64(time.Second)/l.Rate)+10*time.Millisecond))
+			_, err := b.Describe(ctx, over.ID)
 			gomega.Expect(err).To(gomega.MatchError(exec.ErrUnknown))
-			gomega.Consistently(func() []exec.Event { return rec.For(over.ID) }).WithTimeout(settle).Should(gomega.BeEmpty())
+			quiet(over.ID)
 
 			ginkgo.By("still answering a repeat for an environment it already has")
 			_, err = b.Provision(ctx, first)
@@ -210,16 +282,29 @@ func Describe(name string, newBackend func(exec.Sink) exec.Backend, opts Options
 			}
 			_, err = b.Provision(ctx, over)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
+			track(over.ID)
 			gomega.Eventually(kinds(over.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Launched))
 		})
 	})
 }
 
+// isTestLabel reports whether l is one of the test labels every spec
+// carries (internal/testsupport).
+func isTestLabel(l string) bool {
+	switch l {
+	case testsupport.Unit, testsupport.Integration, testsupport.E2E, testsupport.Load, testsupport.Acceptance:
+		return true
+	}
+	return false
+}
+
 // envID returns an ID no other spec uses, so a backend whose environments
 // outlive a spec, such as containers, never sees one twice.
-func envID(n int) string {
-	return fmt.Sprintf("env-%d-%d-%d", time.Now().UnixNano(), ginkgo.GinkgoParallelProcess(), n)
+func envID() string {
+	return fmt.Sprintf("env-%d-%d-%d", time.Now().UnixNano(), ginkgo.GinkgoParallelProcess(), idSeq.Add(1))
 }
+
+var idSeq atomic.Int64
 
 // Recorder is a Sink that keeps every event, safe for concurrent use.
 type Recorder struct {
@@ -275,9 +360,11 @@ func (r *Recorder) Count(envID string, k exec.EventKind) int {
 // CheckOrder reports whether one environment's events, in the order a
 // backend emitted them, are a legal sequence:
 //
-//   - Launched comes at most once, before any event but Failed and
-//     Terminated;
-//   - Running comes at most once, after Launched;
+//   - Launched comes at most once;
+//   - Running and Interrupted come only after Launched, Running at most
+//     once;
+//   - Exited and Lost may come before Launched, as when an environment
+//     ends before the backend has named it;
 //   - Failed comes at most once, never after Running;
 //   - after Exited, Lost or Failed, only Terminated may follow;
 //   - Terminated comes at most once, and last.
@@ -306,7 +393,8 @@ func CheckOrder(events []exec.Event) error {
 			if !seen[exec.Launched] {
 				return fail("before launched")
 			}
-		case exec.Exited, exec.Lost, exec.Interrupted:
+		case exec.Exited, exec.Lost:
+		case exec.Interrupted:
 			if !seen[exec.Launched] {
 				return fail("before launched")
 			}

@@ -35,6 +35,40 @@ var _ = Describe("Bucket", Label(testsupport.Unit, testsupport.Req(19)), func() 
 		Expect(ok).To(BeTrue())
 	})
 
+	It("refills nothing when the clock steps backwards and returns", func() {
+		b := exec.NewBucket(exec.Limits{Rate: 1, Burst: 2}, clock.Now)
+		for range 2 {
+			ok, _ := b.Take()
+			Expect(ok).To(BeTrue())
+		}
+		clock.Advance(-10 * time.Second)
+		ok, _ := b.Take()
+		Expect(ok).To(BeFalse())
+		clock.Advance(10 * time.Second)
+		ok, wait := b.Take()
+		Expect(ok).To(BeFalse())
+		Expect(wait).To(Equal(time.Second))
+	})
+
+	It("takes a burst below 1 as 1", func() {
+		b := exec.NewBucket(exec.Limits{Rate: 1}, clock.Now)
+		ok, _ := b.Take()
+		Expect(ok).To(BeTrue())
+		ok, wait := b.Take()
+		Expect(ok).To(BeFalse())
+		Expect(wait).To(Equal(time.Second))
+	})
+
+	It("reports a negative wait when it never refills", func() {
+		b := exec.NewBucket(exec.Limits{Burst: 1}, clock.Now)
+		ok, _ := b.Take()
+		Expect(ok).To(BeTrue())
+		clock.Advance(time.Hour)
+		ok, wait := b.Take()
+		Expect(ok).To(BeFalse())
+		Expect(wait).To(BeNumerically("<", 0))
+	})
+
 	It("refills no further than its burst", func() {
 		b := exec.NewBucket(exec.Limits{Rate: 1000, Burst: 2}, clock.Now)
 		clock.Advance(time.Hour)

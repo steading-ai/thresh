@@ -27,6 +27,8 @@ var _ = Describe("CheckOrder", Label(testsupport.Unit, testsupport.Req(5)), func
 		Entry("a failed launch", exec.Failed, exec.Terminated),
 		Entry("failure after launch", exec.Launched, exec.Failed),
 		Entry("loss while booting", exec.Launched, exec.Lost, exec.Terminated),
+		Entry("exit before the backend named the environment", exec.Exited, exec.Terminated),
+		Entry("loss before launch", exec.Lost),
 	)
 	DescribeTable("refuses",
 		func(want string, kinds ...exec.EventKind) {
@@ -37,7 +39,8 @@ var _ = Describe("CheckOrder", Label(testsupport.Unit, testsupport.Req(5)), func
 		Entry("anything after terminated", "follows terminated", exec.Launched, exec.Terminated, exec.Running),
 		Entry("failure after running", "failed: after running", exec.Launched, exec.Running, exec.Failed),
 		Entry("running after exit", "follows exited", exec.Launched, exec.Exited, exec.Running),
-		Entry("exit before launch", "exited: before launched", exec.Exited),
+		Entry("interruption before launch", "interrupted: before launched", exec.Interrupted),
+		Entry("anything but terminated after loss", "follows lost", exec.Lost, exec.Launched),
 		Entry("an unknown kind", "unknown kind", exec.EventKind("rebooted")),
 	)
 })

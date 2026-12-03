@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 
 	"github.com/aws/aws-lambda-go/events"
 )
@@ -49,7 +50,7 @@ func (r *Reactor) Handle(ctx context.Context, ev events.DynamoDBEvent) (events.D
 func (r *Reactor) dispatch(ctx context.Context, c Change) (err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			err = fmt.Errorf("handler panicked: %v", p)
+			err = fmt.Errorf("handler panicked: %v\n%s", p, debug.Stack())
 		}
 	}()
 	return r.Registry.Dispatch(ctx, c)

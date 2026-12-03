@@ -17,6 +17,7 @@ import (
 	"sync"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
 	awskms "github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/kms/types"
 
@@ -44,6 +45,16 @@ type Keys struct {
 // ones whose tokens may still be live, during a rotation.
 func New(api API, ids ...string) *Keys {
 	return &Keys{api: api, ids: ids}
+}
+
+// Open returns the port over the KMS keys ids, with a client from the
+// default AWS configuration.
+func Open(ctx context.Context, ids ...string) (*Keys, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("kms: AWS configuration: %w", err)
+	}
+	return New(awskms.NewFromConfig(cfg), ids...), nil
 }
 
 // Sign implements keys.Keys. It sends KMS the SHA-256 digest of payload,

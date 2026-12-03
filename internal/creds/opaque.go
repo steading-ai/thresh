@@ -119,20 +119,34 @@ const (
 
 // VerifyJob returns the record of a job token accepted for use on jobID.
 func (s *Service) VerifyJob(ctx context.Context, token, jobID string, use Use) (Record, error) {
-	r, err := s.lookup(ctx, token, PrefixJob, KindJob)
+	r, finishOnly, err := s.ResolveJob(ctx, token)
 	if err != nil {
 		return Record{}, err
 	}
 	if r.JobID != jobID {
 		return Record{}, ErrWrongJob
 	}
-	switch {
-	case r.Revocation == "":
-	case r.Revocation == Outcome && use == UseFinish:
-	default:
+	if finishOnly && use != UseFinish {
 		return Record{}, ErrTokenRevoked
 	}
 	return r, nil
+}
+
+// ResolveJob returns the record of a job token that is still accepted
+// for something, and whether that is finish alone: true once the job has
+// an outcome, until its environment is terminated.
+func (s *Service) ResolveJob(ctx context.Context, token string) (r Record, finishOnly bool, err error) {
+	r, err = s.lookup(ctx, token, PrefixJob, KindJob)
+	if err != nil {
+		return Record{}, false, err
+	}
+	switch r.Revocation {
+	case "":
+		return r, false, nil
+	case Outcome:
+		return r, true, nil
+	}
+	return Record{}, false, ErrTokenRevoked
 }
 
 // lookup finds the record of an opaque token of kind.

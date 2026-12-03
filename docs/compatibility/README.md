@@ -2,6 +2,8 @@
 
 [`matrix.yaml`](matrix.yaml) says what Thresh does with every operation of the agent protocol, so no part of it is left out without a decision (R6 in `docs/requirements.md`). It has one entry per operation of [`docs/specs/coverage-manifest.yaml`](../specs/coverage-manifest.yaml), in the manifest's order. The `unit` specs in `internal/compat` fail when the two disagree, so an operation the manifest gains fails the build until the matrix answers it.
 
+[`open-questions.md`](open-questions.md) classes every open question of [`docs/specs/016-open-questions.md`](../specs/016-open-questions.md) by what Thresh does about it and which node owns it, and [`decisions.md`](decisions.md) holds the decisions nodes write that no other document holds. The same `unit` specs check the triage against the index.
+
 ## Fields
 
 - `id`: the manifest's operation ID.

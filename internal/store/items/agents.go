@@ -33,7 +33,7 @@ func (a Agents) Env(ctx context.Context, id string) (agent.Env, error) {
 	if err != nil {
 		return agent.Env{}, err
 	}
-	return agent.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version, AgentID: e.AgentID}, nil
+	return agent.Env{ID: e.ID, JobID: e.JobID, State: e.State, Version: e.Version, AgentID: e.AgentID}, nil
 }
 
 // Job implements agent.Store, with a strongly consistent read.
@@ -96,8 +96,9 @@ func (a Agents) Transition(ctx context.Context, env agent.Env, to state.EnvState
 	return err
 }
 
-// Connected implements agent.Store. The agent item's version is left
-// alone: connection isn't a state the reactor acts on.
+// Connected implements agent.Store. The write is deliberately
+// unconditioned and leaves the agent item's version alone: connection
+// isn't a state the reactor acts on (docs/data-model.md).
 func (a Agents) Connected(ctx context.Context, agentID string, connected bool, at time.Time) error {
 	when := "disconnected_at"
 	if connected {
@@ -113,8 +114,9 @@ func (a Agents) Connected(ctx context.Context, agentID string, connected bool, a
 	return err
 }
 
-// Heartbeat implements agent.Store, recording it on the environment
-// without moving its version.
+// Heartbeat implements agent.Store. The write is deliberately
+// unconditioned and leaves the environment's version alone, so a
+// heartbeat never races a state transition (docs/data-model.md).
 func (a Agents) Heartbeat(ctx context.Context, envID string, at time.Time) error {
 	_, err := a.Table.Update(ctx, EnvironmentKey(envID),
 		expression.Set(expression.Name("heartbeat_at"), expression.Value(Time(at))),

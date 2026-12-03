@@ -20,7 +20,6 @@ import (
 type Env struct {
 	ID      string
 	JobID   string
-	QueueID string
 	State   state.EnvState
 	Version state.Version
 	// AgentID is the agent its first registration created.

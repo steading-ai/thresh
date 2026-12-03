@@ -177,7 +177,7 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 			Expect(store.heartbeats).NotTo(HaveKey("env-1"))
 		})
 
-		It("tells the agent to disconnect on ping, never with a job or pause, and drains the environment", Label(testsupport.Op("dispatch.ping")), func() {
+		It("tells the agent to disconnect on ping, never with a job or pause, and drains the environment", Label(testsupport.Op("dispatch.ping"), testsupport.Req(1)), func() {
 			for range 2 {
 				rec := do(http.MethodGet, "/ping", agentToken, "")
 				Expect(rec.Code).To(Equal(http.StatusOK))
@@ -186,7 +186,7 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 			Expect(store.env("env-1").State).To(Equal(state.EnvDraining))
 		})
 
-		It("drains the environment on stop from the agent or its job, and answers a repeat 2xx", Label(testsupport.Op("agent.stop")), func() {
+		It("drains the environment on stop from the agent or its job, and answers a repeat 2xx", Label(testsupport.Op("agent.stop"), testsupport.Req(8)), func() {
 			job, err := svc.IssueJob(ctx, "env-1", "job-1")
 			Expect(err).NotTo(HaveOccurred())
 			Expect(do(http.MethodPost, "/stop", job, `{"force":true}`).Code).To(Equal(http.StatusOK))
@@ -225,7 +225,7 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 		})
 	})
 
-	It("answers no message that ends in a suffix the agent retries on", func() {
+	It("answers no message that ends in a suffix the agent retries on", Label(testsupport.Op("agent.register"), testsupport.Req(24)), func() {
 		suffixes := []string{
 			"connection refused", "connection reset by peer", "connection timed out", "operation timed out",
 			"no such host", "remote error: handshake failure", "unexpected EOF", "EOF", "http2: client connection lost",
@@ -237,7 +237,7 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 		}
 	})
 
-	It("refuses intervals that aren't positive", func() {
+	It("refuses intervals that aren't positive", Label(testsupport.Op("agent.register"), testsupport.Req(24)), func() {
 		err := lifecycle.Register(edge.New(edge.Options{Credentials: svc}), lifecycle.Options{Intervals: lifecycle.Intervals{Ping: 10, Heartbeat: 0, JobStatus: 5}})
 		Expect(err).To(MatchError(ContainSubstring("positive")))
 	})

@@ -18,8 +18,8 @@ The AWS facts it rests on:
 | HTTP APIs have a 30-second integration timeout and a 10 MB payload limit, neither adjustable | <https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html> |
 | "Response streaming is only supported for REST APIs", and it "works for all REST API endpoint types" | <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html> |
 | A streaming REST integration uses the URI `…/2021-11-15/functions/<arn>/response-streaming-invocations`; a stream lasts up to 15 minutes, with an idle timeout of 5 minutes on Regional endpoints and 30 seconds on edge-optimized ones; bandwidth is limited to 2 MB/s after the first 10 MB; request streaming isn't supported; the function writes JSON metadata, then 8 null bytes within the first 16 KB, then the body | <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode-lambda.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-streaming-lambda-configure.html> |
-| HTTP APIs cost $1.00 per million requests for the first 300 million a month, REST APIs $3.50 per million for the first 333 million (us-east-1) | <https://aws.amazon.com/api-gateway/pricing/> |
-| HTTP and REST API stages can be mapped to one custom domain, which must be Regional with the TLS 1.2 policy for HTTP APIs; WebSocket APIs can't share a domain with either | <https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-mappings.html> |
+| HTTP APIs cost $1.00 per million requests for the first 300 million a month, REST APIs $3.50 per million for the first 333 million (us-east-1); the pricing page gives these only in worked examples | <https://aws.amazon.com/api-gateway/pricing/> |
+| HTTP and REST API stages can be mapped to one custom domain, which must be Regional with the TLS 1.2 policy for HTTP APIs; WebSocket APIs can't share a domain with either; API Gateway strips the mapping's path before invoking the API | <https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-mappings.html> |
 | Lambda supports response streaming on Node.js managed runtimes; a custom runtime streams by setting `Lambda-Runtime-Function-Response-Mode: streaming` and `Transfer-Encoding: chunked` on its Runtime API response | <https://docs.aws.amazon.com/lambda/latest/dg/configuration-response-streaming.html>, <https://docs.aws.amazon.com/lambda/latest/dg/runtimes-custom.html> |
 | Lambda's timeout is at most 30 minutes; synchronous payloads are at most 6 MB each way; a streamed response is at most 200 MB | <https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html> |
 | SnapStart doesn't support OS-only runtimes such as `provided.al2023` | <https://docs.aws.amazon.com/lambda/latest/dg/snapstart.html> |
@@ -27,30 +27,31 @@ The AWS facts it rests on:
 
 ## Topology
 
-One Regional custom domain with the TLS 1.2 security policy carries every route, through API mappings:
+One Regional custom domain with the TLS 1.2 security policy carries every route. API Gateway strips an API mapping's path before invoking the API ([mappings](https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-mappings.html)), and Connect addresses a procedure by its full path, `/<package>.<Service>/<Method>`, so routing by service is done with routes inside one HTTP API, not with mappings:
 
-| Mapping | API | Lambda | Why |
+| Mapping | API | Routes | Lambda |
 |---|---|---|---|
-| `v3` | HTTP API | edge | the agent edge is the high-volume path, and every agent call is short and unary |
-| `thresh.v1.BuildService`, `thresh.v1.JobService`, `thresh.v1.ArtifactService`, `thresh.v1.CapacityService`, `thresh.v1.OperatorService` | HTTP API | API | unary Connect procedures at the HTTP API's price |
-| `thresh.v1.LogService`, `thresh.v1.EventService` | REST API stage, STREAM transfer mode | API, streaming entry | these services hold the streaming procedures, and API Gateway streams only through REST |
-| `dev` | HTTP API | API | the development submission route, off by default (below) |
+| none (the domain root) | HTTP API | `ANY /v3/{proxy+}` | edge, which serves the agent protocol under `/v3` (`docs/specs/001-transport-and-conventions.md`) |
+| | | `$default` | API: every unary Connect procedure, and `/dev/*` when enabled |
+| `stream` | REST API, Regional endpoint, STREAM transfer mode | `ANY /{proxy+}` | API, streaming entry |
 
-Connect addresses a procedure as `/<package>.<Service>/<Method>`, so mapping by service name sends each service's procedures to one API. `LogService`'s unary `GetLog` goes through the REST stage with its streaming sibling; it pays the REST price, which is acceptable for a read a person or agent issues, not the agent edge. Whether an API mapping key may contain the dots of a service name is **unverified**; if it may not, the streaming services move under a `stream` mapping and clients use that prefix as their base URL for them.
+A client calls unary procedures at `https://<domain>/` and server-streaming procedures at `https://<domain>/stream`, where the stripped mapping leaves the Lambda the same `/<package>.<Service>/<Method>` path. The generated clients choose the base URL from the procedure's streaming kind, so no service is split by hand. Only `WatchLog` and `WatchEvents` stream today; every other procedure, `GetLog` included, pays the HTTP API's price.
 
-Both APIs disable their default `execute-api` endpoints, so the custom domain is the only way in. Authentication happens in the application, identically for every route (`docs/security.md`, which ADR 0004 will establish), so no route depends on an API Gateway authorizer.
+The REST API's endpoint type is Regional: its idle timeout is 5 minutes there and 30 seconds on edge-optimized endpoints ([transfer mode](https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html)). It lists `application/proto` and `application/connect+proto` as binary media types, so protobuf bodies reach the Lambda unaltered; whether that holds under STREAM transfer mode is **unverified** and recorded in `docs/local-limitations.md`.
+
+Both APIs disable their default `execute-api` endpoints, so the custom domain is the only way in. Authentication happens in the application, identically for every route (`docs/specs/002-authentication-and-credentials.md` for the agent edge; `docs/security.md`, which ADR 0004 will establish, for the native API), so no route depends on an API Gateway authorizer.
 
 ## Lambda entry points
 
 Each binary mode is an `http.Handler` wrapped by Workshop's `lambdahttp` adapter:
 
-- **payload v2** for HTTP API routes: the edge and the unary API;
-- **REST proxy, buffered**, available for REST routes that don't stream;
-- **REST proxy, STREAM**, for the streaming services: the handler's writes become the streamed body after the metadata prelude.
+- **payload v2** for the HTTP API: the edge, the unary API and `/dev`;
+- **REST proxy, STREAM** for the `stream` mapping: the handler's writes become the streamed body after the metadata prelude;
+- **REST proxy, buffered** is supported by the adapter but unused by this topology.
 
 The domain and API code see only `http.Handler`. Locally, the gateway shim invokes the same entry points with the same event shapes, so local and deployed code paths match.
 
-Streaming procedures live within the REST STREAM limits: the server ends a `Watch` stream before 15 minutes with its last `cursor`, and sends a heartbeat message (a response carrying only the current `cursor`) at least every 60 seconds, so neither the 15-minute limit nor the 5-minute idle timeout cuts a stream mid-message. A client resumes with `after` (Workshop ADR 0002, decision 3).
+Streaming procedures live within the REST STREAM limits. The server ends a `Watch` stream after at most 14 minutes, under the 15-minute stream limit and well under the Lambda's own 30-minute timeout, with its last `cursor`. It sends a heartbeat message (a response carrying only the current `cursor`) at least every 60 seconds, under the Regional 5-minute idle timeout. A client resumes with `after` (Workshop ADR 0002, decision 3).
 
 ## The Go streaming risk
 
@@ -72,13 +73,13 @@ Seven services, designed around Thresh's domain rather than Buildkite's REST API
 | `BuildService` | `GetBuild`, `ListBuilds` | read |
 | | `SubmitBuild`, `CancelBuild`, `RetryJob`, `UnblockStep` | submit |
 | `JobService` | `GetJob`, `ListJobs`, `GetJobGraph` | read |
-| `LogService` | `GetLog` (a byte range from an offset), `WatchLog` (stream) | read |
+| `LogService` | `GetLog` (a bounded byte range), `WatchLog` (stream) | read |
 | `EventService` | `WatchEvents` (stream, resumable) | read |
 | `ArtifactService` | `ListArtifacts`, `GetArtifactDownloadUrl` | read |
 | `CapacityService` | `GetLimits`, `GetUsage`, `GetSpendingEstimate` | read |
-| `OperatorService` | pipelines, clusters and queues (`Get`, `List`, `Create`, `Update`, `Delete`), `SetLimits`, `SetPrices`, `ListEnvironments`, `TerminateEnvironment`, tokens (`CreateToken`, `ListTokens`, `RevokeToken`) | operate |
+| `OperatorService` | `GetPipeline`, `ListPipelines`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `GetCluster`, `ListClusters`, `CreateCluster`, `UpdateCluster`, `DeleteCluster`, `GetQueue`, `ListQueues`, `CreateQueue`, `UpdateQueue`, `DeleteQueue`, `SetLimits`, `SetPrices`, `GetEnvironment`, `ListEnvironments`, `TerminateEnvironment`, `CreateToken`, `ListTokens`, `RevokeToken` | operate |
 
-`GetLog`'s offset is a byte position in the job's log, returned with the next offset, not a page token: a log is one ordered byte stream, and its position means the same thing to `GetLog` and `WatchLog`. `CancelBuild`, `TerminateEnvironment`, the `Delete` operations and `RevokeToken` are destructive in Workshop's sense and carry its destructive marker; `WatchLog` and `WatchEvents` opt in to bounded MCP tools.
+`GetLog` is a range read, not a paged `List`: it takes an `int64 offset` into the job's log and a `max_bytes` clamped to a declared maximum, as `page_size` is (R32), and returns the bytes, the next offset and a `cursor`. `WatchLog` resumes from an opaque `after` like every `Watch`; a log cursor happens to encode a byte offset, and the `cursor` from `GetLog` is valid as `after`, so a client can read the log so far and then follow it. `CancelBuild`, `TerminateEnvironment`, the `Delete` operations and `RevokeToken` are destructive in Workshop's sense and carry its destructive marker; `WatchLog` and `WatchEvents` opt in to bounded MCP tools.
 
 ### Scopes (R31)
 
@@ -92,11 +93,11 @@ Each scope implies those before it. This is not role-based access control: a tok
 
 ### The development submission route
 
-`/dev/*` submits a single-step pipeline before `BuildService` exists, so the agent path can be exercised end to end early. It is enabled only by configuration, off by default, and requires an operate token. Once `BuildService.SubmitBuild` lands it is removed, or kept for tests only.
+`/dev/*` submits a single-step pipeline before `BuildService` exists, so the agent path can be exercised end to end early. It is enabled only by configuration, off by default, and requires an operate token. Until `OperatorService` can issue tokens, the first operate token is created out of band by `threshctl` with the deployer's AWS credentials, which ADR 0004 will specify. Once `BuildService.SubmitBuild` lands it is removed, or kept for tests only.
 
 ### Interval knobs
 
-The edge reads `heartbeat_interval`, `job_status_interval` and `chunks_interval_seconds` from operator configuration and returns them to agents. Configuration validation refuses zero or negative values, because the agent panics on a non-positive interval (`docs/specs/003-agent-lifecycle.md` "Zero or invalid intervals").
+The edge reads `heartbeat_interval`, `job_status_interval` and `chunks_interval_seconds` from operator configuration and returns them to agents. Configuration validation refuses zero or negative values: the agent panics on a non-positive `heartbeat_interval` or `job_status_interval` (`docs/specs/003-agent-lifecycle.md` "Zero or invalid intervals"), and silently falls back to 1 second for a non-positive `chunks_interval_seconds` (`docs/specs/008-job-logs.md`), which an operator wouldn't intend.
 
 ## Rejected alternatives
 
@@ -106,6 +107,6 @@ The edge reads `heartbeat_interval`, `job_status_interval` and `chunks_interval_
 
 ## Consequences
 
-- The agent edge and the unary API cost HTTP API prices; only log and event reads pay REST prices.
+- The agent edge and every unary procedure cost HTTP API prices; only the two `Watch` procedures pay REST prices.
 - Streaming procedures depend on fallback (a) or (b) until a deployment proves `aws-lambda-go` streams; `docs/local-limitations.md` records the risk, since the local stack can't exercise it.
 - Whether an HTTP API passes a gzip-encoded request body to Lambda intact is **unverified**; `docs/local-limitations.md` records it, and the deployment epic must prove log-chunk upload before relying on it.

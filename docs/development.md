@@ -18,7 +18,7 @@ Development uses the network once, to fill local caches; everything after that w
 mise run fetch
 ```
 
-`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). It pulls every image `compose.yaml` and `compose.offline.yaml` name, and the Lambda emulator image, each by digest.
+`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). It pulls every image `compose.yaml` and `compose.offline.yaml` name, the Lambda emulator image, and the busybox image the container backend's specs run in place of the agent, each by digest.
 
 ## The agent image
 
@@ -71,7 +71,7 @@ Specs are Ginkgo and Gomega. Each carries one label from `AGENTS.md`, and a task
 | Task | Label | Needs |
 |---|---|---|
 | `mise run test:unit` | `unit` | nothing; specs call `testsupport.ForbidNetwork` to stay off the network |
-| `mise run test:integration` | `integration` | the Compose stack (`mise run dev:up`); the agent image specs need `mise run image:agent` |
+| `mise run test:integration` | `integration` | the Compose stack (`mise run dev:up`); the agent image specs and the container backend's token spec need `mise run image:agent` |
 | `mise run test:e2e` | `e2e` | the Compose stack and the agent image |
 | `mise run test:load` | `load` | the Compose stack |
 

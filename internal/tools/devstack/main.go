@@ -82,7 +82,7 @@ func run() int {
 		if err != nil {
 			return fail(err)
 		}
-		for _, image := range append(images, devstack.RIEImage) {
+		for _, image := range append(images, devstack.RIEImage, devstack.StandInImage) {
 			cmd := exec.CommandContext(ctx, "docker", "pull", "--quiet", image)
 			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 			if err := cmd.Run(); err != nil {

@@ -156,9 +156,12 @@ var _ = Describe("Timers against the stack", Ordered, Label(testsupport.Integrat
 	It("keeps one reconciler schedule however often it is armed, and none once disarmed", Label(testsupport.Req(17)), func(ctx SpecContext) {
 		DeferCleanup(func(ctx context.Context) { _ = timers.DisarmReconciler(ctx, sched) })
 		Expect(timers.ArmReconciler(ctx, sched, 5*time.Minute)).To(Succeed())
+		first, err := schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(timers.ReconcilerSchedule)})
+		Expect(err).NotTo(HaveOccurred())
 		Expect(timers.ArmReconciler(ctx, sched, 5*time.Minute)).To(Succeed())
 		got, err := schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(timers.ReconcilerSchedule)})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(got.LastModificationDate).To(Equal(first.LastModificationDate), "arming again leaves the schedule, and its interval, alone")
 		Expect(aws.ToString(got.ScheduleExpression)).To(Equal("rate(5 minutes)"))
 		Expect(aws.ToString(got.Target.Input)).To(MatchJSON(`{"kind":"reconcile"}`))
 

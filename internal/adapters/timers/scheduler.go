@@ -23,6 +23,7 @@ import (
 // SchedulerAPI is what Scheduler calls of the Scheduler client.
 type SchedulerAPI interface {
 	CreateSchedule(ctx context.Context, in *scheduler.CreateScheduleInput, opts ...func(*scheduler.Options)) (*scheduler.CreateScheduleOutput, error)
+	GetSchedule(ctx context.Context, in *scheduler.GetScheduleInput, opts ...func(*scheduler.Options)) (*scheduler.GetScheduleOutput, error)
 	UpdateSchedule(ctx context.Context, in *scheduler.UpdateScheduleInput, opts ...func(*scheduler.Options)) (*scheduler.UpdateScheduleOutput, error)
 	DeleteSchedule(ctx context.Context, in *scheduler.DeleteScheduleInput, opts ...func(*scheduler.Options)) (*scheduler.DeleteScheduleOutput, error)
 }
@@ -34,7 +35,14 @@ type Scheduler struct {
 	// Queue is the timers queue's ARN, and Role the role Scheduler
 	// assumes to send to it.
 	Queue, Role string
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
 }
+
+// MinLead is how far ahead Arm sets a one-time schedule at the least, so
+// a deadline already due, as a re-arm after a delayed stream record finds
+// it, is never sent as a time in the past.
+const MinLead = 5 * time.Second
 
 var (
 	_ timers.Timers    = Scheduler{}
@@ -55,7 +63,8 @@ func Name(kind timers.Kind, entityID string) (string, error) {
 }
 
 // Arm implements timers.Timers. A one-time schedule fires at a whole
-// second, so at is rounded up to one.
+// second, so at is rounded up to one, and no sooner than MinLead from
+// now.
 func (s Scheduler) Arm(ctx context.Context, kind timers.Kind, entityID string, epoch int64, at time.Time) error {
 	name, err := Name(kind, entityID)
 	if err != nil {
@@ -64,6 +73,13 @@ func (s Scheduler) Arm(ctx context.Context, kind timers.Kind, entityID string, e
 	input, err := json.Marshal(timers.Fired{Kind: kind, Entity: entityID, Epoch: epoch})
 	if err != nil {
 		return err
+	}
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	if earliest := now().Add(MinLead); at.Before(earliest) {
+		at = earliest
 	}
 	expr := "at(" + at.UTC().Add(time.Second-1).Truncate(time.Second).Format("2006-01-02T15:04:05") + ")"
 	return s.put(ctx, name, expr, string(input), types.ActionAfterCompletionDelete)
@@ -79,14 +95,27 @@ func (s Scheduler) Disarm(ctx context.Context, kind timers.Kind, entityID string
 }
 
 // EnsureRate implements timers.Schedules. Scheduler's rate() counts whole
-// minutes at least, so every is rounded up to one.
+// minutes at least, so every is rounded up to one. A schedule already
+// there with the same expression and input is left alone, since updating
+// it would restart its interval; one that differs is updated.
 func (s Scheduler) EnsureRate(ctx context.Context, name string, every time.Duration, input string) error {
 	minutes := max(1, int(math.Ceil(every.Minutes())))
 	unit := "minutes"
 	if minutes == 1 {
 		unit = "minute"
 	}
-	return s.put(ctx, name, fmt.Sprintf("rate(%d %s)", minutes, unit), input, types.ActionAfterCompletionNone)
+	expr := fmt.Sprintf("rate(%d %s)", minutes, unit)
+	cur, err := s.API.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})
+	var missing *types.ResourceNotFoundException
+	switch {
+	case errors.As(err, &missing):
+	case err != nil:
+		return fmt.Errorf("timers: read schedule %s: %w", name, err)
+	case aws.ToString(cur.ScheduleExpression) == expr && cur.Target != nil && aws.ToString(cur.Target.Input) == input &&
+		aws.ToString(cur.Target.Arn) == s.Queue && cur.State != types.ScheduleStateDisabled:
+		return nil
+	}
+	return s.put(ctx, name, expr, input, types.ActionAfterCompletionNone)
 }
 
 // Delete implements timers.Schedules.

@@ -36,6 +36,15 @@ func (f *fakeScheduler) CreateSchedule(_ context.Context, in *scheduler.CreateSc
 	return &scheduler.CreateScheduleOutput{}, nil
 }
 
+func (f *fakeScheduler) GetSchedule(_ context.Context, in *scheduler.GetScheduleInput, _ ...func(*scheduler.Options)) (*scheduler.GetScheduleOutput, error) {
+	f.calls = append(f.calls, "get "+aws.ToString(in.Name))
+	c, ok := f.byName[aws.ToString(in.Name)]
+	if !ok {
+		return nil, &types.ResourceNotFoundException{Message: aws.String("missing")}
+	}
+	return &scheduler.GetScheduleOutput{Name: c.Name, ScheduleExpression: c.ScheduleExpression, Target: c.Target, State: types.ScheduleStateEnabled}, nil
+}
+
 func (f *fakeScheduler) UpdateSchedule(_ context.Context, in *scheduler.UpdateScheduleInput, _ ...func(*scheduler.Options)) (*scheduler.UpdateScheduleOutput, error) {
 	f.calls = append(f.calls, "update "+aws.ToString(in.Name))
 	f.byName[aws.ToString(in.Name)] = &scheduler.CreateScheduleInput{
@@ -72,7 +81,7 @@ var _ = Describe("The Scheduler adapter", Label(testsupport.Unit, testsupport.Re
 	BeforeEach(func() {
 		testsupport.ForbidNetwork()
 		api = &fakeScheduler{byName: map[string]*scheduler.CreateScheduleInput{}}
-		s = adapter.Scheduler{API: api, Queue: "arn:aws:sqs:us-east-1:000000000000:thresh-timers", Role: "arn:aws:iam::000000000000:role/timers"}
+		s = adapter.Scheduler{API: api, Queue: "arn:aws:sqs:us-east-1:000000000000:thresh-timers", Role: "arn:aws:iam::000000000000:role/timers", Now: func() time.Time { return t0 }}
 	})
 
 	It("creates a one-time schedule named for the kind and entity that deletes itself and sends the Fired message", func(ctx SpecContext) {
@@ -100,6 +109,21 @@ var _ = Describe("The Scheduler adapter", Label(testsupport.Unit, testsupport.Re
 		Expect(s.Disarm(ctx, "build_lifetime", "01J0BLD")).To(Succeed())
 		Expect(s.Disarm(ctx, "build_lifetime", "01J0BLD")).To(Succeed())
 		Expect(api.byName).To(BeEmpty())
+	})
+
+	It("sets a deadline already due MinLead ahead, rather than in the past", func(ctx SpecContext) {
+		Expect(s.Arm(ctx, "env_lifetime", "01J0ENV", 3, t0.Add(-time.Hour))).To(Succeed())
+		Expect(aws.ToString(api.byName["env_lifetime-01J0ENV"].ScheduleExpression)).To(Equal("at(2026-12-03T12:00:05)"))
+	})
+
+	It("leaves the reconciler's schedule alone when it is ensured again, so its interval doesn't restart", Label(testsupport.Req(17)), func(ctx SpecContext) {
+		Expect(s.EnsureRate(ctx, timers.ReconcilerSchedule, 5*time.Minute, `{"kind":"reconcile"}`)).To(Succeed())
+		Expect(s.EnsureRate(ctx, timers.ReconcilerSchedule, 5*time.Minute, `{"kind":"reconcile"}`)).To(Succeed())
+		Expect(api.calls).To(Equal([]string{"get thresh-reconciler", "create thresh-reconciler", "get thresh-reconciler"}))
+
+		Expect(s.EnsureRate(ctx, timers.ReconcilerSchedule, 10*time.Minute, `{"kind":"reconcile"}`)).To(Succeed())
+		Expect(api.calls[3:]).To(Equal([]string{"get thresh-reconciler", "create thresh-reconciler", "update thresh-reconciler"}))
+		Expect(aws.ToString(api.byName[timers.ReconcilerSchedule].ScheduleExpression)).To(Equal("rate(10 minutes)"))
 	})
 
 	It("refuses an entity that would make a name Scheduler refuses", func(ctx SpecContext) {

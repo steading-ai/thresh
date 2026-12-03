@@ -33,23 +33,29 @@ Every service in `compose.yaml` stands in for one AWS service and is reached onl
 
 DynamoDB Local remains the fallback if ExtendDB fails a store spec that DynamoDB Local passes. Switching is a change to `compose.yaml` and nothing else, and the switch records which limitations it adds.
 
-ElasticMQ's JSON protocol, which the AWS SDK for Go v2 uses for SQS, is not documented in its README. `thresh#16` proves every SQS call Thresh makes against it before anything depends on it.
+ElasticMQ's JSON protocol, which the AWS SDK for Go v2 uses for SQS, is not documented in its README. Until an integration spec exercises each SQS operation Thresh calls (`SendMessage`, `SendMessageBatch`, `ReceiveMessage`, `DeleteMessage`, `ChangeMessageVisibility`, and the FIFO and DLQ attributes), ElasticMQ's fidelity for them is **unverified**; `thresh#16` carries that criterion.
 
-Each Lambda binary runs in its own container under the Lambda Runtime Interface Emulator, started through the same `lambda.Start` entry point it uses on AWS. Nothing calls a handler function directly.
+Each Lambda binary runs in its own container under the Lambda Runtime Interface Emulator, started through the same `lambda.Start` entry point it uses on AWS, and the shims invoke it through the emulator's invoke endpoint. The only exception is the one `thresh#43` may need for streaming, below.
+
+The emulator runs one invocation at a time, as a Lambda execution environment does; whether it queues or refuses a concurrent request is **unverified**. AWS runs concurrent invocations of the reactor (`ParallelizationFactor` 10 in ADR 0003) and of the scheduler (one per FIFO message group), so the Compose stack runs several replicas of each function's service, reached by the service name, and a shim never has more invocations of a function in flight than it has replicas. `thresh#16` fixes the replica counts and proves the emulator's behaviour under a concurrent request.
+
+## S3 store
+
+Decided by `thresh#15`. The spike runs the pinned agent's artifact uploader, presigned POST and multipart included, against each candidate (Garage, versitygw, SeaweedFS and s3proxy) and records the choice and its evidence here.
 
 ## Shims
 
 Three AWS behaviours have no trustworthy emulator, so Thresh owns a shim for each. A shim models AWS infrastructure, never Thresh logic: it calls the same handler entry points and AWS APIs the deployed system uses, and is tested against the AWS documentation for the behaviour it models.
 
-1. **Streams event-source mapping** (`thresh#31`). It polls each shard of the table's stream through the DynamoDB Streams API and invokes the reactor with the batch, from `TRIM_HORIZON`. It honours the settings in ADR 0003: at-least-once delivery, `ReportBatchItemFailures`, bisecting a failed batch, the retry limit and the on-failure destination.
-2. **EventBridge Scheduler** (`thresh#35`). It serves the `CreateSchedule`, `GetSchedule` and `DeleteSchedule` subset that ADR 0003's timers use, called by the real AWS SDK client with an endpoint override. It fires one-time `at()` schedules to SQS targets and honours `ActionAfterCompletion=DELETE`. Moto's Scheduler isn't used because it never fires.
-3. **API Gateway front** (`thresh#43`). It accepts HTTP on the routes in ADR 0006 and turns each request into the payload v2 event for the HTTP API routes or the REST proxy event for the `stream` mapping. It then invokes the Lambda through the emulator. Whether the emulator streams a response is unverified. If it can't, `thresh#43` serves the streaming route by running that entry point's `http.Handler` in process through Workshop's `lambdahttp` adapter, and `docs/local-limitations.md` already records that local streams can't detect the deployed gap.
+1. **Streams event-source mapping** (`thresh#31`). It polls each shard of the table's stream through the DynamoDB Streams API and invokes the reactor with batches, honouring every event-source mapping setting in ADR 0003's table: `TRIM_HORIZON`, `ReportBatchItemFailures`, bisecting a failed batch, 5 retries, no record-age limit, `ParallelizationFactor` 10 with order kept per partition key, `BatchSize` 100 and no batching window. Delivery is at least once. A discarded batch sends its shard ID and sequence-number range to the stream recovery queue, as Lambda's on-failure destination does, not the records.
+2. **EventBridge Scheduler** (`thresh#35`). It serves the `CreateSchedule`, `UpdateSchedule` and `DeleteSchedule` subset that ADR 0003's timers use (create, and update on `ConflictException`), answering `ConflictException` for a duplicate name and `ResourceNotFoundException` for a missing one, called by the real AWS SDK client with an endpoint override. It fires one-time `at()` schedules to SQS targets and honours `ActionAfterCompletion=DELETE`. Moto's Scheduler isn't used because it never fires.
+3. **API Gateway front** (`thresh#43`). It accepts HTTP on the routes in ADR 0006 and turns each request into the payload v2 event for the HTTP API routes or the REST proxy event for the `stream` mapping. It then invokes the Lambda through the emulator. Whether the emulator streams a response is unverified. If it can't, `thresh#43` serves the streaming route by running that entry point's `http.Handler` in process through Workshop's `lambdahttp` adapter. That path skips `lambda.Start` and the Runtime API, which is exactly where the deployed streaming risk lies, so `docs/local-limitations.md` records that local streams can't detect it.
 
 ## Same code paths
 
 - AWS SDK clients take their endpoints and region from configuration. Local configuration points them at the stack with fixed dummy credentials; deployed configuration leaves the endpoints unset.
 - There is no `if local` branch in `internal/domain`, `internal/store` or any handler. A behaviour that differs locally is either an emulator limitation, recorded in `docs/local-limitations.md`, or a shim, which models AWS.
-- depguard keeps emulator- and shim-specific code out of `internal/domain` and `internal/store`: the shims live in their own commands under `cmd/` and their own packages, which neither of those imports. The shims take resource names from `internal/infra/defs`, the definitions shared by Compose and future IaC.
+- Shim code lives in `cmd/shim-streams`, `cmd/shim-timers`, `cmd/shim-gateway` and `internal/shim/...`. Two depguard rules in `.golangci.yml` keep it apart: `internal/domain` and `internal/store` may not import `internal/shim`, and the shim packages are exempt from the rule that confines the AWS SDK to `internal/store` and `internal/adapters`, because a shim talks to AWS APIs as AWS infrastructure would, not as Thresh. The first shim node to land (`thresh#31`, `thresh#35` or `thresh#43`) adds both rules. The shims take resource names from `internal/infra/defs`, the definitions shared by Compose and future IaC.
 
 ## Pinning and the offline rule
 

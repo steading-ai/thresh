@@ -4,7 +4,7 @@ What the local stack can't show about the deployed system. Each entry says what 
 
 ## Go response streaming on Lambda
 
-Lambda streams a custom runtime's response only when the runtime sets `Lambda-Runtime-Function-Response-Mode: streaming` on its Runtime API response (<https://docs.aws.amazon.com/lambda/latest/dg/runtimes-custom.html>). `aws-lambda-go` v1.55.1 sets no such header, so whether the native API's streaming procedures stream behind an API Gateway REST STREAM integration is unverified; if they don't, those procedures don't work on AWS. The local gateway shim can serve streams regardless, so local specs can't detect the gap. The deployment epic verifies it and, if needed, chooses one of two fallbacks recorded in `docs/adr/0006-ingress-and-native-api.md`: (a) a streaming-aware Runtime API client in Workshop's `lambdahttp` adapter, or (b) a sidecar in the style of Lambda Web Adapter.
+Lambda streams a custom runtime's response only when the runtime sets `Lambda-Runtime-Function-Response-Mode: streaming` on its Runtime API response (<https://docs.aws.amazon.com/lambda/latest/dg/runtimes-custom.html>). `aws-lambda-go` v1.55.1 sets no such header, so whether the native API's streaming procedures stream behind an API Gateway REST STREAM integration is unverified; if they don't, those procedures don't work on AWS. The local gateway shim may serve streams in process, skipping the Runtime API (`docs/adr/0007-local-emulation.md`), so local specs can't detect the gap. The deployment epic verifies it and, if needed, chooses one of two fallbacks recorded in `docs/adr/0006-ingress-and-native-api.md`: (a) a streaming-aware Runtime API client in Workshop's `lambdahttp` adapter, or (b) a sidecar in the style of Lambda Web Adapter.
 
 ## Gzip request bodies through the HTTP API
 
@@ -16,15 +16,15 @@ The native API's streaming procedures carry protobuf request bodies (`applicatio
 
 ## API Gateway quotas and timeouts
 
-The local gateway shim routes and builds events as API Gateway does, but enforces none of its limits: the HTTP API's 30-second integration timeout and 10 MB payload limit, the REST STREAM 15-minute stream and 5-minute idle timeouts, throttling, or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode-lambda.html>). Handlers are written to those limits (`docs/adr/0006-ingress-and-native-api.md`); the deployment epic exercises a request near each.
+The local gateway shim routes and builds events as API Gateway does, but enforces none of its limits: the HTTP API's 30-second integration timeout and 10 MB payload limit, the REST STREAM 15-minute stream and 5-minute idle timeouts, throttling, or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). Handlers are written to those limits (`docs/adr/0006-ingress-and-native-api.md`); the deployment epic exercises a request near each.
 
 ## Lambda concurrency, scaling and cold starts
 
-Each function runs locally as one container under the Runtime Interface Emulator, which "does _not_ emulate Lambda's orchestration" (<https://github.com/aws/aws-lambda-runtime-interface-emulator>). So the local stack shows nothing of the 1,000 concurrent executions a new account gets, the scaling limit of 1,000 execution environments per function every 10 seconds, throttled invocations, or cold-start latency (<https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html>). The `load` label measures Thresh's own behaviour at scale; the deployment epic measures these limits against a real account.
+Each function runs locally as one container under the Runtime Interface Emulator, which "does _not_ emulate Lambda's orchestration" (<https://github.com/aws/aws-lambda-runtime-interface-emulator>). So the local stack shows nothing of the default quota of 1,000 concurrent executions (new accounts start lower), the scaling limit of 1,000 execution environments per function every 10 seconds, throttled invocations, or cold-start latency (<https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html>). The `load` label measures Thresh's own behaviour at scale; the deployment epic measures these limits against a real account.
 
 ## DynamoDB throughput, partitions and transactions
 
-ExtendDB stores tables in SQLite. It has no partitions, so no per-partition throttling, no adaptive capacity and no `ProvisionedThroughputExceededException` (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/burst-adaptive-capacity.html>). It answers `TransactionConflictException` only while a `TransactWriteItems` holds an item (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>), and DynamoDB Local never does (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html>), so the local stack under-reports conflicts. The deployment epic runs the `load` label against a real table to prove hot-key and conflict behaviour.
+ExtendDB's dev image stores tables in SQLite (<https://github.com/ExtendDB/extenddb>) and models none of DynamoDB's per-partition throttling or adaptive capacity (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/burst-adaptive-capacity.html>), so the local stack never raises the throttling errors a hot key causes on AWS. It answers `TransactionConflictException` only while a `TransactWriteItems` holds an item (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>), and DynamoDB Local never does (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html>), so the local stack under-reports conflicts. The deployment epic runs the `load` label against a real table to prove hot-key and conflict behaviour.
 
 ## DynamoDB Streams shards and retention
 
@@ -40,7 +40,7 @@ Moto's STS issues credentials for any role, and ExtendDB's dev build skips SigV4
 
 ## EventBridge Scheduler timing and retries
 
-The local Scheduler shim fires a one-time schedule at its time and delivers once. EventBridge Scheduler has 60-second precision and retries failed deliveries by its retry policy (<https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html>, <https://docs.aws.amazon.com/scheduler/latest/UserGuide/managing-schedule-retry-policy.html>). Deadlines tolerate late and repeated firing by design: the timers handler ignores a firing whose epoch is stale (`docs/adr/0003-events-and-deadlines.md`). The deployment epic measures real lateness.
+The local Scheduler shim fires a one-time schedule at its time and delivers once. EventBridge Scheduler has 60-second precision and retries failed deliveries by its retry policy (<https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html>, <https://docs.aws.amazon.com/scheduler/latest/APIReference/API_RetryPolicy.html>). Deadlines tolerate late and repeated firing by design: the timers handler ignores a firing whose epoch is stale (`docs/adr/0003-events-and-deadlines.md`). The deployment epic measures real lateness.
 
 ## EC2 Fleet capacity, Spot and API rate limits
 

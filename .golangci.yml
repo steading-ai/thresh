@@ -28,8 +28,9 @@ linters:
     depguard:
       rules:
         # Only the domain reaches the store; the commands wire them together.
-        # The specs in internal/reactor/integration write real items through
-        # the store and read them back through the streams shim.
+        # The specs in internal/reactor/integration and
+        # internal/reactor/handlers/integration write real items through the
+        # store and read them back through the streams shim.
         store-only-from-domain:
           files:
             - $all
@@ -37,6 +38,7 @@ linters:
             - "!**/internal/store/**"
             - "!**/cmd/**"
             - "!**/internal/reactor/integration/*_test.go"
+            - "!**/internal/reactor/handlers/integration/*_test.go"
           deny:
             - pkg: github.com/steading-ai/thresh/internal/store
               desc: only internal/domain and cmd/ may import the store (docs/architecture.md)
@@ -52,6 +54,7 @@ linters:
             - "!**/internal/shim/**"
             - "!**/cmd/shim-*/**"
             - "!**/internal/reactor/integration/*_test.go"
+            - "!**/internal/reactor/handlers/integration/*_test.go"
           deny:
             - pkg: github.com/aws/aws-sdk-go-v2
               desc: only internal/store and internal/adapters may import the AWS SDK (docs/architecture.md)

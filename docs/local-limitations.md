@@ -53,3 +53,15 @@ The local Scheduler shim fires a one-time schedule at its time and delivers once
 ## EC2 Fleet capacity, Spot and API rate limits
 
 The local stack runs no EC2 backend. Capacity shortages, Spot interruptions and rebalance recommendations, the RunInstances token bucket and vCPU quotas exist only on AWS (<https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/instant-fleet.html>, <https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/spot-instance-termination-notices.html>, <https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-throttling.html>, <https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-instance-quotas.html>). Backend specs drive `*CapacityError` from a fake (`docs/adr/0002-execution-model.md`); the EC2 backend's own epic proves the rest.
+
+## S3 behaviour beyond what the spike measured
+
+The local S3 store, versitygw (`docs/adr/0007-local-emulation.md` "S3 store"), was checked against the agent's three upload forms, download, and five refusals: an oversized POST, a tampered signature, an expired URL, a URL used with the wrong method, and a key outside a POST policy's prefix. Everything else is unverified locally:
+
+- **Credentials.** versitygw accepts only the accounts it was started with. Presigned URLs signed with STS session credentials, as Lambda functions sign them on AWS (`docs/adr/0004-credentials-and-isolation.md`), and their expiry with the session, can't be exercised; locally the functions sign with the store's fixed credentials.
+- **Policies.** IAM policies, session policies and bucket policies aren't evaluated, so the job-scoped S3 access ADR 0004 relies on is untested locally.
+- **POST policy conditions** other than `bucket`, `starts-with $key` and `content-length-range`, and the checksum headers (`x-amz-checksum-*`, `Content-MD5`) on PUT and UploadPart.
+- **Addressing.** Only path-style URLs were used; virtual-hosted-style URLs, which AWS recommends, were not.
+- **Limits.** Part-size limits, the 10,000-part maximum and request-rate throttling.
+
+The deployment epic runs the artifact acceptance specs against a real bucket with the deployed roles before relying on these.

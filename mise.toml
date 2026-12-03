@@ -55,11 +55,12 @@ description = "Synthetic agents at scale"
 run = "go tool ginkgo -r --label-filter=load"
 
 [tasks.fetch]
-description = "The one-time network step: modules, the agent tarballs and the agent image's packages"
+description = "The one-time network step: modules, the agent tarballs, the agent image's packages and the local S3 store's image"
 run = [
   "go mod download",
   "go run ./internal/tools/depguardprobe",
   "images/agent/fetch.sh",
+  "go run ./internal/tools/s3spike/cmd/s3spike -pull",
 ]
 
 [tasks."image:agent"]

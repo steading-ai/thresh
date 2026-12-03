@@ -27,7 +27,7 @@ Every service in `compose.yaml` stands in for one AWS service and is reached onl
 |---|---|---|
 | DynamoDB and DynamoDB Streams | ExtendDB, `extenddb/extenddb-dev` | it raises transaction conflicts, which Thresh's conditional writes must handle, deletes expired items within a minute, and gives streams more than one shard, so per-shard ordering is exercised; DynamoDB Local never raises transaction conflicts and documents its shards as ephemeral |
 | SQS, standard and FIFO | ElasticMQ v1.7.1 | FIFO with message groups and deduplication, delay, visibility timeout and dead-letter queues, as ADR 0003 uses them |
-| S3 | Decided by `thresh#15`, the spike that runs the real agent's artifact uploader against the candidates | the agent's presigned uploads must work unmodified |
+| S3 | versitygw v1.11.0 | the pinned agent's form POST, presigned PUT, multipart and download all work against it unmodified, it refuses what AWS refuses with AWS's status codes, and it is an Apache-2.0 single binary that starts in a tenth of a second; see [S3 store](#s3-store) |
 | STS and SSM | Moto 5.2.6 | credential vending (`docs/security.md`, ADR 0004) and parameter reads go through real clients |
 | a git host | `git daemon` in a container, serving bare repositories read-only | jobs check out code, and the agent's checkout runs unmodified |
 
@@ -41,7 +41,32 @@ The emulator runs one invocation at a time, as a Lambda execution environment do
 
 ## S3 store
 
-Decided by `thresh#15`. The spike runs the pinned agent's artifact uploader, presigned POST and multipart included, against each candidate (Garage, versitygw, SeaweedFS and s3proxy) and records the choice and its evidence here.
+The stand-in is **versitygw**, `versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5`, Apache-2.0, run with its POSIX backend.
+
+`thresh#15` ran the pinned agent (v4.15.0, the `thresh-agent` image) against each candidate on 2026-12-03, each at its latest release and pinned by the digest `docker buildx imagetools inspect` reported. A throwaway stub of `/v3` (`internal/tools/s3spike`) issued each kind of upload instruction the agent accepts (`docs/specs/009-artifacts.md` "artifacts.storage.upload") for a 12.6 MB file:
+
+- **Form POST**: one presigned POST with a POST policy whose key is `jobs/<id>/${artifact:path}`, limited by `starts-with` and `content-length-range`.
+- **PUT**: one action holding a presigned PutObject URL.
+- **Multipart**: two presigned UploadPart URLs; the stub completes the upload when the agent reports the part ETags.
+- **Download**: `artifact download` of each upload through a presigned GET from `artifacts.search`, compared by SHA-256, after a presigned HEAD confirmed the stored size.
+
+Each store then had to refuse five requests that AWS refuses and that Thresh's isolation relies on (`docs/security.md`): a POST over its `content-length-range`, a PUT with a tampered signature, a PUT with an expired URL, a GET with a URL presigned for PUT, and a POST of a key outside the policy's `starts-with` prefix.
+
+| Store | Image | Licence | Form POST | PUT | Multipart | Download | Refused | Ready | Image size |
+|---|---|---|---|---|---|---|---|---|---|
+| Garage | `dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013` | AGPL-3.0 | pass | pass | pass | pass | 5 of 5 | 0.6 s | 94 MB |
+| versitygw | `versity/versitygw:v1.11.0@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5` | Apache-2.0 | pass | pass | pass | pass | 5 of 5 | 0.1 s | 112 MB |
+| SeaweedFS | `chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d` | Apache-2.0 | pass | pass | pass | pass | 5 of 5 | 2.7 s | 1071 MB |
+| s3proxy | `andrewgaul/s3proxy:s3proxy-4.3.0@sha256:5158d3f0ffb7412b44017819219e2b261bfad2ea2e94d845ce6306a40a30fc1b` | Apache-2.0 | pass | pass | pass | pass | 5 of 5 | 0.7 s | 1398 MB |
+
+"Ready" is the time from `docker run` until the store answered and its bucket existed. Every candidate passed every form, so the choice rests on the rest:
+
+- **How it refuses.** versitygw, SeaweedFS and s3proxy answer an expired URL and a failed policy condition with `403`, as AWS's `AccessDenied` is (<https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html>), and an oversized POST with `400 EntityTooLarge`. Garage answers all three with `400` and its own messages, so a handler that branches on the status would behave differently locally. The spike didn't send these requests to AWS itself.
+- **Setup.** versitygw takes its credentials as flags and needs nothing else. Garage needs a layout assignment, a key import and a bucket grant through its CLI before it serves a request, and SeaweedFS an identities file.
+- **Footprint.** versitygw and Garage are single binaries of about 100 MB; SeaweedFS and s3proxy images are ten times larger.
+- **Licence.** AGPL would have been acceptable for a development dependency that is never distributed, but Apache-2.0 needs no such argument.
+
+`go run ./internal/tools/s3spike/cmd/s3spike` reruns the comparison and prints the table; `go test ./internal/tools/s3spike/... --ginkgo.label-filter=integration` reproduces versitygw's run. The stub stays only until `thresh#24` builds the real artifact handlers. What versitygw is not known to do as AWS does is in `docs/local-limitations.md`.
 
 ## Shims
 
@@ -78,4 +103,4 @@ Three AWS behaviours have no trustworthy emulator, so Thresh owns a shim for eac
 
 - Local runs exercise every Thresh code path except what `docs/local-limitations.md` lists, and the deployment epic must validate each of those before a deployment relies on it.
 - The three shims are Thresh code that models AWS. When AWS behaviour changes, a shim can drift from it unnoticed, so each shim cites the AWS documentation it follows.
-- The S3 stand-in is open until `thresh#15` lands, and the spike records its choice in this ADR.
+- The S3 stand-in is versitygw, chosen by measurement; a later release that changes its answers shows up in the spike's integration spec.

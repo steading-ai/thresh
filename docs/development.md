@@ -18,7 +18,7 @@ Development uses the network once, to fill local caches; everything after that w
 mise run fetch
 ```
 
-`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). As the Compose stack arrives, it also pulls the container images by digest.
+`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). It pulls the local S3 store's image, versitygw, by the digest `internal/tools/s3spike` pins (`docs/adr/0007-local-emulation.md`), and as the Compose stack arrives it pulls the other container images the same way.
 
 ## The agent image
 

@@ -1,0 +1,16 @@
+# Architecture decision records
+
+Each ADR records one decision, its context, the alternatives rejected and the consequences. `docs/architecture.md` summarizes them all on one page.
+
+| ADR | Decision | Status |
+|---|---|---|
+| 0001 | DynamoDB as system of record | planned |
+| 0002 | Execution model | planned |
+| 0003 | Events and deadlines | planned |
+| 0004 | Credentials and isolation | planned |
+| 0005 | Capacity and scheduling | planned |
+| 0006 | Ingress and native API | planned |
+| 0007 | Local emulation | planned |
+| 0008 | Log storage | planned |
+
+A planned ADR is written at `docs/adr/NNNN-<slug>.md`, and its row here then links to it and records its status.

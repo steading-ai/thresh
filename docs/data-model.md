@@ -44,7 +44,8 @@ A second table would need a second stream and a second event-source mapping.
 | pipeline | `PIPELINE#<pipelineID>` | `PIPELINE` | carries `next_build_number`, incremented by a conditional update |
 | limit | `CAPACITY#<scope>` | `COUNTER` | not an item: a limit is the `limit` attribute of its scope's capacity counter, so one condition can compare the two |
 | capacity counter | `CAPACITY#<scope>` | `COUNTER` | `<scope>` is `GLOBAL`, `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts environments from reservation until they end (R11); created with `in_use = 0` in the transaction that creates its queue or pipeline |
-| fair share | `SHARE#<queueID>` | `PIPELINE#<pipelineID>` | the pipeline's environments in the queue (`envs`) and `since`, the round it was last served or first seen eligible (ADR 0005, "Fairness"); created by the scheduling pass that first sees the pipeline eligible |
+| fair share | `SHARE#<queueID>` | `PIPELINE#<pipelineID>` | the pipeline's environments in the queue (`envs`), its runnable jobs in the queue (`runnable`, changed by every transition into or out of `runnable`), `since` and `eligible` (ADR 0005, "Fairness"); created by the first update that touches it |
+| executing counter | `EXECUTING#<scope>` | `COUNTER` | `<scope>` is `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts jobs from `acquired` until terminal (R11), updated in the acquire transaction and in every transition from `acquired`, `running`, `canceling` or `timing_out` into `finished`, `lost`, `canceled` or `timed_out`; it limits nothing |
 | concurrency group | `CONCURRENCY#<group>` | `COUNTER` | Buildkite `concurrency_group`; `in_use` and `limit` as for capacity (R15) |
 | activity shard | `ACTIVITY#<0-15>` | `COUNTER` | the 16 shards counting non-terminal builds and environments (ADR 0003) |
 | build | `BUILD#<buildID>` | `BUILD` | `jobs_open` counts its non-terminal jobs; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
@@ -72,6 +73,8 @@ Every index is a GSI with string keys and `ALL` projection. An index's key attri
 |---|---|---|---|
 | `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); credentials of an environment (`ENV#<id>`, `CRED#<kind>`); queues of a cluster; and the organization's clusters, queues, pipelines and operator tokens (`ORG#CLUSTERS`, `ORG#QUEUES`, `ORG#PIPELINES`, `ORG#TOKENS`) |
 | `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by `<n10 2147483647 minus priority>#<scheduled_at>#<n10 upload order>#<jobID>`, Buildkite's dispatch order (ADR 0005, "Fairness"); set when a job becomes `runnable` and removed at every transition out |
+| `runnable_pipeline` | `runnable_ppk` | `runnable_sk` | a pass's head of each pipeline: `RUNNABLE#<queueID>#<pipelineID>`, in the `runnable` index's order; set and removed with the `runnable` keys |
+| `limited` | `limited_pk` | `limited_sk` | a concurrency group's waiting jobs: `LIMITED#<group>`, by `scheduled_at`, upload order and job ID ("Concurrency slot") |
 | `runnable_age` | `runnable_pk` | `runnable_at` | the reconciler's starvation check (R16): the oldest runnable job of a queue, whatever its priority, with a `Query` limited to one item |
 | `due` | `due_pk` | `next_due` | the reconciler's deadline sweep: `DUE#<0-15>` by a hash of the item's ID, sorted by the earliest due time across the item's deadlines (ADR 0003) |
 | `live_envs` | `live_pk` | `reconciled_at` | the reconciler's environment pass and `ListEnvironments` of live environments: `LIVE#<0-15>`, non-terminal environments by when each was last reconciled (ADR 0003) |
@@ -102,49 +105,60 @@ A scheduling pass reserves capacity for one job attempt in one `TransactWriteIte
 
 | # | Action | Item | Condition | Effect |
 |---|---|---|---|---|
-| 1 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `attribute_exists(#limit) AND in_use < #limit` | `in_use + 1` |
+| 1 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `attribute_exists(#limit) AND in_use < #limit`, and `vcpu_free >= :vcpu AND memory_free >= :memory` when those limits are set | `in_use + 1`; `vcpu_free - :vcpu` and `memory_free - :memory` when set |
 | 2 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1`, `rounds + 1` (ADR 0005, "Fairness") |
 | 3 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
-| 4 | Update, if the step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(in_use) OR in_use < :concurrency`, where `:concurrency` is the step's current value | `in_use + 1` and `#limit = :concurrency`, creating the item on first use |
-| 5 | Update | `JOB#<jobID>` / `JOB` | `#state = :runnable AND version = :v` | `#state = provisioning`, `env_id`, `version = :v + 1`; removes `runnable_pk`, `runnable_sk` and `runnable_at` |
-| 6 | Put | `ENV#<envID>` / `ENV` | `attribute_not_exists(pk)` | `#state = requested`, `version = 1`, the job ID; `deadline.acquire_window.epoch` and `.due`, and `deadline.env_lifetime.epoch` and `.due` (ADR 0003); `next_due` and `due_pk`; `live_pk` and `reconciled_at`; `parent_pk = JOB#<jobID>` and `parent_sk = ENV#<envID>` |
-| 7 | Update | `SPEND#<yyyy-mm>` / `LEDGER` | `attribute_exists(estimate) AND (attribute_not_exists(#limit) OR estimate < #limit)` | `estimate + <the environment's estimate>` |
-| 8 | Put | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_not_exists(pk)` | the environment's estimate |
-| 9 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | none | `#count + 1` (ADR 0003) |
-| 10 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | none | `envs + 1`, `since = :round`, the round the pass read (ADR 0005) |
+| 4 | Update | `JOB#<jobID>` / `JOB` | `#state = :runnable AND version = :v` | `#state = provisioning`, `env_id`, `version = :v + 1`; removes `runnable_pk`, `runnable_ppk`, `runnable_sk` and `runnable_at` |
+| 5 | Put | `ENV#<envID>` / `ENV` | `attribute_not_exists(pk)` | `#state = requested`, `version = 1`, the job ID; the template's `vcpu` and `memory`; `deadline.acquire_window.epoch` and `.due`, and `deadline.env_lifetime.epoch` and `.due` (ADR 0003); `next_due` and `due_pk`; `live_pk` and `reconciled_at`; `parent_pk = JOB#<jobID>` and `parent_sk = ENV#<envID>` |
+| 6 | Update | `SPEND#<yyyy-mm>` / `LEDGER` | `attribute_exists(estimate) AND (attribute_not_exists(#limit) OR estimate < #limit)` | `estimate + <the environment's estimate>` |
+| 7 | Put | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_not_exists(pk)` | the environment's estimate |
+| 8 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | none | `#count + 1` (ADR 0003) |
+| 9 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `attribute_not_exists(since) OR since <= :round`, where `:round` is the queue's `rounds` the pass read, plus one | `envs = if_not_exists(envs, 0) + 1`, `runnable - 1`, `since = :round` (ADR 0005, "Fairness") |
 
-That is at most 10 items, far under the 100-item limit, and each is a few hundred bytes, far under 4 MB. At 2 write units per KB per item, a reservation costs about 20 write units. When the global limit also bounds vCPUs or memory, item 1 also conditions on `vcpu_free >= :vcpu AND memory_free >= :memory` and subtracts the environment template's size (ADR 0005, "Limits").
+That is 9 items, far under the 100-item limit, and each is a few hundred bytes, far under 4 MB. At 2 write units per KB per item, a reservation costs about 18 write units.
 
-**Limits.** The global limit is required (R12), so item 1 requires one. The other limits are optional, so their conditions pass when no limit is set. A condition is checked before its increment. A limit of 10 allows the 10th reservation, when `in_use` is 9, and refuses the 11th. The spending condition works the same way, so the last reservation under the spending limit can overshoot it by one environment's estimate. R18 says the limit is an estimate, so this is acceptable.
+**Limits.** The global limit is required (R12), so item 1 requires one. The other limits are optional, so their conditions pass when no limit is set. A condition is checked before its increment. A limit of 10 allows the 10th reservation, when `in_use` is 9, and refuses the 11th. The spending condition works the same way, so the last reservation under the spending limit can overshoot it by one environment's estimate. R18 says the limit is an estimate, so this is acceptable. vCPU and memory limits are kept as headroom, `vcpu_free` and `memory_free`, because a condition can compare but not add; changing such a limit updates `#limit` and adds the difference to the headroom in one update.
 
 **The ledger.** The month's ledger is created with `estimate = 0` and the organization's spending limit, by a `Put` conditioned on `attribute_not_exists(pk)`. Two actors create it:
 - the reconciler, before the month begins;
 - any reservation that finds it missing, after which the reservation retries.
 
-**The concurrency group.** Item 4 compares `in_use` with the step's current `concurrency`, not with the stored limit, and stores that value. A condition is evaluated against the item before the update, so comparing with the stored limit would leave a full group stuck at its old limit after a pipeline raised it. Steps that share a group must declare the same `concurrency`. Pipeline upload rejects a step whose value differs from one already stored for its group, rather than letting two pipelines flip the limit between them.
-
 **When a transaction is cancelled.** A failed condition cancels the whole transaction. `CancellationReasons` lists one reason per action, in request order, with `None` for actions that didn't fail ([TransactWriteItems](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html)). The position names the item. Every action sets `ReturnValuesOnConditionCheckFailure = ALL_OLD`, so a reason also carries the item as stored. An absent item means a missing ledger or counter, which is created and the reservation retried. A present one means the limit was reached:
-- A capacity, concurrency or spending condition leaves the job `runnable` to wait (R14).
+- A capacity or spending condition leaves the job `runnable` to wait (R14).
+- A share condition means a concurrent pass for the queue served the pipeline at a later round; the pass re-reads the round and retries.
 - A job condition means another pass or a cancel got there first.
 - A `TransactionConflict` is retried with jittered backoff.
 
 ## Release transaction
 
-An environment holds its capacity, concurrency slot, spending reservation and activity count until it ends. ADR 0002 has two ends, `terminated` and `failed`, and both release the same way. Holding the concurrency slot until the environment ends, rather than until the job ends, is deliberate. An environment serves exactly one job (R1), so the difference is the teardown grace, and one release path is simpler than two. Every action targets a different item.
+An environment holds its capacity, spending reservation, activity count and fair share until it ends. ADR 0002 has two ends, `terminated` and `failed`, and both release the same way. A concurrency slot is the job's, not the environment's, and is released by the job's terminal transition ("Concurrency slot" below). Every action targets a different item.
 
 | # | Action | Item | Condition | Effect |
 |---|---|---|---|---|
 | 1 | Update | `ENV#<envID>` / `ENV` | `#state = :from AND version = :v`, where `:from` is a state ADR 0002 allows to reach the end state | `#state = terminated` or `failed`, `version = :v + 1`; removes `live_pk`, `reconciled_at`, `due_pk`, `next_due` and every `deadline.<kind>.due` |
-| 2 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `in_use > 0` | `in_use - 1` |
+| 2 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `in_use > 0` | `in_use - 1`; `vcpu_free +` and `memory_free +` the environment's `vcpu` and `memory` when those limits are set |
 | 3 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `in_use > 0` | `in_use - 1` |
 | 4 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `in_use > 0` | `in_use - 1` |
-| 5 | Update, if the job's step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `in_use > 0` | `in_use - 1` |
-| 6 | Update | `SPEND#<yyyy-mm of the reservation>` / `LEDGER` | none | `estimate + (actual cost − reserved estimate)`; a `failed` environment that never launched has an actual cost of 0 |
-| 7 | Delete | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_exists(pk)` | |
-| 8 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | `#count > 0` | `#count - 1` |
-| 9 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `envs > 0` | `envs - 1` |
+| 5 | Update | `SPEND#<yyyy-mm of the reservation>` / `LEDGER` | none | `estimate + (actual cost − reserved estimate)`; a `failed` environment that never launched has an actual cost of 0 |
+| 6 | Delete | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_exists(pk)` | |
+| 7 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | `#count > 0` | `#count - 1` |
+| 8 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `envs > 0` | `envs - 1` |
 
 Item 1's condition makes the release happen once: a second attempt finds the environment already ended and is cancelled. The `> 0` guards can then only fail if a counter was corrupted, and the transaction refuses rather than driving the counter negative.
+
+## Concurrency slot
+
+A job whose step has a `concurrency_group` takes a slot in it before it becomes runnable, as `docs/state-machines.md` gives it: `limiting` or `limited` to `runnable` on `slot_acquired`, in one transaction.
+
+| # | Action | Item | Condition | Effect |
+|---|---|---|---|---|
+| 1 | Update | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(in_use) OR in_use < :concurrency`, where `:concurrency` is the step's current value | `in_use + 1` and `#limit = :concurrency`, creating the item on first use |
+| 2 | Update | `JOB#<jobID>` / `JOB` | `#state IN (:limiting, :limited) AND version = :v` | `#state = runnable`, `version = :v + 1`; sets the `runnable` keys and `runnable_ppk`; removes `limited_pk` and `limited_sk` |
+| 3 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | none | `runnable = if_not_exists(runnable, 0) + 1` |
+
+The job's transition into any terminal state releases the slot in the same transaction, with `in_use - 1` conditioned on `in_use > 0` (`ReleaseConcurrency`). A job waiting for a slot is `limited`, with `limited_pk = LIMITED#<group>` and `limited_sk = <scheduled_at>#<n10 upload order>#<jobID>`, so a freed slot is offered to the oldest waiting job under `ordered` and to the highest-priority, then oldest, under `eager` (ADR 0005, "Interplay").
+
+Item 1 compares `in_use` with the step's current `concurrency`, not with the stored limit, and stores that value. A condition is evaluated against the item before the update, so comparing with the stored limit would leave a full group stuck at its old limit after a pipeline raised it. Steps that share a group must declare the same `concurrency`. Pipeline upload rejects a step whose value differs from one already stored for its group, rather than letting two pipelines flip the limit between them.
 
 ## Hot keys
 

@@ -34,11 +34,24 @@ var (
 	// StreamRecovery receives the shard and sequence-number range of a
 	// stream batch the reactor discarded.
 	StreamRecovery = Queue{Name: "thresh-stream-recovery"}
+	// LogCompactionDLQ holds compactions that failed five times; its
+	// depth alarms, since a log not compacted before its chunks expire
+	// is lost (docs/adr/0008-log-storage.md "Consequences").
+	LogCompactionDLQ = Queue{Name: "thresh-log-compaction-dlq"}
+	// LogCompaction carries an ended job's log compaction, each sent with
+	// a delay of EdgeTimeout so every chunk the edge accepted is stored
+	// first (docs/adr/0008-log-storage.md "Compaction").
+	LogCompaction = Queue{Name: "thresh-log-compaction", DeadLetter: LogCompactionDLQ.Name, MaxReceives: 5}
 )
 
 // Queues lists every queue, each dead-letter queue before the queues that
 // use it, so they can be created in order.
-var Queues = []Queue{SchedulingDLQ, Scheduling, Timers, StreamRecovery}
+var Queues = []Queue{SchedulingDLQ, Scheduling, Timers, StreamRecovery, LogCompactionDLQ, LogCompaction}
 
 // SchedulerTimeout is the scheduler function's timeout, in seconds.
 const SchedulerTimeout = 60
+
+// EdgeTimeout is the edge function's timeout, in seconds: at most the HTTP
+// API's 30-second integration timeout
+// (docs/adr/0006-ingress-and-native-api.md).
+const EdgeTimeout = 30

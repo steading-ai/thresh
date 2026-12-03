@@ -1,0 +1,106 @@
+package handlers_test
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/aws/aws-lambda-go/events"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/log"
+
+	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/reactor"
+	"github.com/steading-ai/thresh/internal/reactor/handlers"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+type queue struct{ jobs []string }
+
+func (q *queue) Enqueue(_ context.Context, jobID string) error {
+	q.jobs = append(q.jobs, jobID)
+	return nil
+}
+
+var _ = Describe("The log handlers", Label(testsupport.Unit, testsupport.Req(10)), func() {
+	It("asks for a job's log to be compacted when the job enters a terminal state, and only then", func(ctx SpecContext) {
+		q := &queue{}
+		reg := &reactor.Registry{}
+		handlers.Logs(reg, q)
+		change := func(from, to state.JobState) reactor.Change {
+			c := reactor.Change{Entity: reactor.EntityJob, New: provision.Job{ID: "J", State: to}}
+			if from != "" {
+				c.Old = provision.Job{ID: "J", State: from}
+			}
+			return c
+		}
+		for _, c := range []reactor.Change{
+			change(state.JobAcquired, state.JobRunning),
+			change(state.JobRunning, state.JobFinished),
+			change(state.JobFinished, state.JobFinished),
+			change(state.JobCanceling, state.JobCanceled),
+		} {
+			Expect(reg.Dispatch(ctx, c)).To(Succeed())
+		}
+		Expect(q.jobs).To(Equal([]string{"J", "J"}))
+	})
+
+	It("compacts each message's job's log, and reports only the messages that fail", func(ctx SpecContext) {
+		s := &logStore{}
+		svc := &logs.Service{Store: s, Blobs: s}
+		resp, err := handlers.Compact(svc, log.Discard())(ctx, events.SQSEvent{Records: []events.SQSMessage{
+			{MessageId: "ok", Body: `{"job_id":"J"}`},
+			{MessageId: "garbled", Body: `{`},
+			{MessageId: "empty", Body: `{}`},
+			{MessageId: "failing", Body: `{"job_id":"BROKEN"}`},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(ConsistOf(
+			events.SQSBatchItemFailure{ItemIdentifier: "garbled"},
+			events.SQSBatchItemFailure{ItemIdentifier: "empty"},
+			events.SQSBatchItemFailure{ItemIdentifier: "failing"},
+		))
+		Expect(s.compacted).To(Equal([]string{"J"}))
+	})
+})
+
+// logStore is a logs.Store and logs.Blobs holding no chunks, whose
+// chunks for the job BROKEN can't be read.
+type logStore struct{ compacted []string }
+
+func (s *logStore) Job(context.Context, string) (logs.Job, error) {
+	return logs.Job{}, logs.ErrNotFound
+}
+
+func (s *logStore) PutChunk(context.Context, string, logs.Chunk, time.Time) error {
+	return nil
+}
+
+func (s *logStore) Chunk(context.Context, string, uint64) (logs.Chunk, error) {
+	return logs.Chunk{}, logs.ErrNotFound
+}
+
+func (s *logStore) Chunks(_ context.Context, jobID string) ([]logs.Chunk, error) {
+	if jobID == "BROKEN" {
+		return nil, errors.New("table unavailable")
+	}
+	return nil, nil
+}
+
+func (s *logStore) Log(context.Context, string) (logs.Log, error) {
+	return logs.Log{}, logs.ErrNotFound
+}
+
+func (s *logStore) PutLog(_ context.Context, jobID string, _ logs.Log) error {
+	s.compacted = append(s.compacted, jobID)
+	return nil
+}
+func (s *logStore) Create(context.Context, string, []byte) error { return nil }
+func (s *logStore) Put(context.Context, string, []byte) error    { return nil }
+func (s *logStore) Get(context.Context, string) ([]byte, error)  { return nil, nil }
+func (s *logStore) GetRange(context.Context, string, uint64, uint64) ([]byte, error) {
+	return nil, nil
+}

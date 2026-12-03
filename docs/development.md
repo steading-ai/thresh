@@ -18,13 +18,33 @@ Development uses the network once, to fill local caches; everything after that w
 mise run fetch
 ```
 
-`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). It pulls the local S3 store's image, versitygw, by the digest `internal/tools/s3spike` pins (`docs/adr/0007-local-emulation.md`), and as the Compose stack arrives it pulls the other container images the same way.
+`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). It pulls every image `compose.yaml` and `compose.offline.yaml` name, and the Lambda emulator image, each by digest.
 
 ## The agent image
 
 `mise run image:agent` builds the execution environment image (`images/agent`) for the host architecture from that cache with `docker build --network=none`, tags it `thresh-agent:<agent version>-<content hash>`, and writes the tag to `images/agent/TAG`, which git ignores. `images/agent/VERSIONS` records what the image pins and when it was checked; the `Dockerfile` pins the same values, and a unit spec keeps them in step. `images/agent/APK.lock` pins the Alpine packages by SHA-256 for both architectures: `fetch` fails when the repositories serve a different set, `THRESH_UPDATE_APK_LOCK=1 mise run fetch` accepts the new set and rewrites the lock for review, and `image:agent` refuses a cache that doesn't match it. Fetching the other architecture's packages needs a Docker that can run its containers; without one, `fetch` skips it with a warning.
 
 The image's integration specs reach a stub edge on the host through `host.docker.internal` (mapped with `--add-host host.docker.internal:host-gateway`), which needs Docker 20.10 or later and no firewall rule blocking containers from the host.
+
+## The local stack
+
+`compose.yaml` runs a stand-in for each AWS service Thresh uses, plus a git server with a fixture repository. `docs/adr/0007-local-emulation.md` records which stand-in and why. Every image is pinned by digest, and `hk check` fails on one that isn't.
+
+```bash
+mise run dev:up          # start a stack, provision it, record its endpoints
+mise run test:integration
+mise run dev:down        # remove its containers, networks and volumes
+```
+
+`dev:up` starts a Compose project with a new name, waits until every service is healthy, creates the table, queues and bucket that `internal/infra/defs` describes (`mise run dev:provision` does that alone, and creates nothing that exists), and writes the endpoints to `.thresh/<project>/endpoints.env`. Ports are chosen by Docker on loopback, so stacks never collide. The file uses the AWS SDKs' own variables, `AWS_ENDPOINT_URL_<SERVICE>` with the region and credentials, so `set -a; . .thresh/<project>/endpoints.env` points any SDK client or the AWS CLI at the stack. Every service accepts AWS's documented example key pair, `AKIAIOSFODNN7EXAMPLE`. `THRESH_GIT_URL` is the git daemon's base URL; the fixture is `$THRESH_GIT_URL/fixture.git`.
+
+A stack started without a name becomes the checkout's current stack, which `dev:down`, `dev:provision` and the integration specs use when `THRESH_PROJECT` is unset. Set `THRESH_PROJECT` to run several named stacks at once, and pass the same name to each command. An integration suite run with no stack at all starts one for itself and removes it when it ends (`internal/testsupport/stack`).
+
+Two runs of `ginkgo` in the same checkout at once collide: it builds each suite's test binary in the package directory. Run concurrent suites from separate worktrees.
+
+### Offline
+
+`mise run dev:up:offline` starts the same stack with `compose.offline.yaml`, whose network is `internal: true`, so no container has an outbound route. Docker publishes no ports from an internal network, so an nginx gateway, on that network and an ordinary one, forwards each loopback port to its service. Endpoints, specs and `dev:down` work as for any stack. Later milestones use this task to prove a feature works with no network.
 
 ## The offline rule
 

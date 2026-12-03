@@ -1,0 +1,92 @@
+# The local stand-ins for AWS (docs/adr/0007-local-emulation.md). Every
+# image is pinned by digest, with its version in a comment; `mise run fetch`
+# pulls them. Ports publish on loopback with a port Docker chooses, and no
+# service has a fixed container name, so stacks with different project
+# names run side by side. `mise run dev:up` starts a stack and records its
+# ports; compose.offline.yaml cuts the stack off from the network.
+#
+# Every service accepts AWS's documented example key pair
+# (AKIAIOSFODNN7EXAMPLE), the one credential ExtendDB's dev image seeds.
+
+name: thresh
+
+services:
+  dynamodb:
+    # extenddb/extenddb-dev 1.1.0, in memory, so a stack starts empty.
+    image: extenddb/extenddb-dev@sha256:599486b1c2729e2898bb9b1e734112dca6c083c3683be5249967536fbaecb51a
+    environment:
+      EXTENDDB__STORAGE__SQLITE__PATH: ":memory:"
+    ports: ["127.0.0.1::18080"]
+    healthcheck:
+      test: ["CMD", "extenddb", "healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  sqs:
+    # softwaremill/elasticmq-native 1.7.1
+    image: softwaremill/elasticmq-native@sha256:e4580ab9ad1bd5cd37b4ba04911bc5ccc8cd2d9ab4de56ece65acee71c24e05c
+    ports: ["127.0.0.1::9324"]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9324/?Action=ListQueues"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  s3:
+    # versity/versitygw v1.11.0, chosen by thresh#15 (ADR 0007 "S3 store").
+    image: versity/versitygw@sha256:8319a530d08d537426e2f855bae5280709795dc73a3f0c347973ef915d6343c5
+    entrypoint: ["sh", "-c"]
+    command:
+      - mkdir -p /data && exec versitygw --access AKIAIOSFODNN7EXAMPLE --secret wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY --port :7070 posix /data
+    ports: ["127.0.0.1::7070"]
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "7070"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  moto:
+    # motoserver/moto 5.2.6, serving STS and SSM.
+    image: motoserver/moto@sha256:344e076f31ad1f5ff1ec4492f741e7d42911d1c7a1ef9b1590f56c340b968513
+    ports: ["127.0.0.1::5000"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5000/moto-api/')"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+  git:
+    # buildpack-deps trixie-scm (git 2.47.3), as of 2026-12-03. It seeds
+    # the fixture repository, then serves the bare repositories under
+    # /srv/git read-only with git daemon.
+    image: buildpack-deps@sha256:23479f0336f9f8dca3bc45bb0d5ad61c47993892cc31248455e08f43117fb682
+    configs:
+      - source: git-seed
+        target: /usr/local/bin/seed
+        mode: 0555
+    command: ["sh", "-c", "seed && exec git daemon --reuseaddr --export-all --base-path=/srv/git /srv/git"]
+    ports: ["127.0.0.1::9418"]
+    healthcheck:
+      test: ["CMD", "git", "ls-remote", "git://127.0.0.1/fixture.git"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+configs:
+  # Makes /srv/git/fixture.git with one commit on main, built in a working
+  # tree the disposable container keeps. The author, the committer and
+  # their dates are fixed, so the commit's ID is the same in every stack.
+  git-seed:
+    content: |
+      #!/bin/sh
+      set -eu
+      export GIT_AUTHOR_NAME=Thresh GIT_AUTHOR_EMAIL=fixture@thresh.invalid
+      export GIT_COMMITTER_NAME=Thresh GIT_COMMITTER_EMAIL=fixture@thresh.invalid
+      export GIT_AUTHOR_DATE=2026-01-01T00:00:00Z GIT_COMMITTER_DATE=2026-01-01T00:00:00Z
+      git init -q --bare -b main /srv/git/fixture.git
+      git init -q -b main /srv/fixture
+      printf 'steps:\n  - command: echo hello\n' > /srv/fixture/pipeline.yml
+      git -C /srv/fixture add pipeline.yml
+      git -C /srv/fixture commit -q -m "Add the fixture pipeline"
+      git -C /srv/fixture push -q /srv/git/fixture.git main

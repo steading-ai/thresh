@@ -1,0 +1,58 @@
+# Overlay for `mise run dev:up:offline`: the stack's network is internal,
+# so no container has an outbound route. Docker publishes no ports from an
+# internal network, so a gateway on both networks forwards each loopback
+# port to its service, and the host reaches the stack only through it.
+
+networks:
+  default:
+    internal: true
+  gateway: {}
+
+services:
+  dynamodb:
+    ports: !reset []
+  sqs:
+    ports: !reset []
+  s3:
+    ports: !reset []
+  moto:
+    ports: !reset []
+  git:
+    ports: !reset []
+
+  gateway:
+    # nginx stable-alpine 1.30.8
+    image: nginx@sha256:8eb04fe3b385090e9aa02961f77398ad09b6bf33ab07f6669a5bb7acce22c0d3
+    networks: [default, gateway]
+    configs:
+      - source: gateway
+        target: /etc/nginx/nginx.conf
+    ports:
+      - "127.0.0.1::18080"
+      - "127.0.0.1::9324"
+      - "127.0.0.1::7070"
+      - "127.0.0.1::5000"
+      - "127.0.0.1::9418"
+    depends_on:
+      dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
+      s3: {condition: service_healthy}
+      moto: {condition: service_healthy}
+      git: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD", "nc", "-z", "127.0.0.1", "9418"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+
+configs:
+  gateway:
+    content: |
+      events {}
+      stream {
+        server { listen 18080; proxy_pass dynamodb:18080; }
+        server { listen 9324; proxy_pass sqs:9324; }
+        server { listen 7070; proxy_pass s3:7070; }
+        server { listen 5000; proxy_pass moto:5000; }
+        server { listen 9418; proxy_pass git:9418; }
+      }

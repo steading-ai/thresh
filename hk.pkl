@@ -12,6 +12,11 @@ steps {
     ["buf-lint"] = Builtins.buf_lint
     // .rumdl.toml holds the rules and the excluded paths.
     ["rumdl"] = Builtins.rumdl
+    // Every Compose image is pinned by digest (docs/adr/0007-local-emulation.md).
+    ["compose-pins"] {
+        glob = List("compose*.yaml")
+        check = "go run ./internal/tools/pincheck {{files}}"
+    }
 }
 
 hooks {
@@ -24,7 +29,7 @@ hooks {
             ["test-unit"] {
                 glob = List("**/*.go", "go.mod", "go.sum")
                 check = "go tool ginkgo -r --label-filter=unit"
-                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl")
+                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl", "compose-pins")
             }
         }
     }

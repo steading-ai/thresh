@@ -4,8 +4,6 @@
 // failure. Run it from the repository root after mise run image:agent:
 //
 //	go run ./internal/tools/s3spike/cmd/s3spike [candidate ...]
-//
-// With -pull it only pulls the chosen store's image, for mise run fetch.
 package main
 
 import (
@@ -13,7 +11,6 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"os/signal"
 
 	"github.com/steading-ai/thresh/internal/tools/s3spike"
@@ -22,24 +19,9 @@ import (
 func main() { os.Exit(run()) }
 
 func run() int {
-	pull := flag.Bool("pull", false, "pull the chosen store's image and exit")
 	flag.Parse()
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	if *pull {
-		c, ok := s3spike.Lookup(s3spike.Chosen)
-		if !ok {
-			fmt.Fprintf(os.Stderr, "s3spike: the chosen store %q is not a candidate\n", s3spike.Chosen)
-			return 1
-		}
-		cmd := exec.CommandContext(ctx, "docker", "pull", "-q", c.Image)
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			fmt.Fprintln(os.Stderr, "s3spike:", err)
-			return 1
-		}
-		return 0
-	}
 	image, err := s3spike.AgentImage(".")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "s3spike:", err)

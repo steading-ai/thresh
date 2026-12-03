@@ -34,6 +34,7 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 | `internal/infra/defs` | AWS resource definitions shared by Compose and future IaC |
 | `internal/testsupport` | test labels and helpers shared by every suite |
 | `internal/tools` | development commands run with `go run` |
+| `internal/devstack` | starting, stopping and locating local Compose stacks |
 | `cmd/edge`, `cmd/api`, `cmd/reactor`, `cmd/scheduler`, `cmd/timers` | Lambda entry points |
 | `cmd/threshctl` | operator and development command line |
 | `cmd/thresh` | the native CLI and MCP server |

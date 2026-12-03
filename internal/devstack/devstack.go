@@ -1,0 +1,272 @@
+// Package devstack starts and stops the local Compose stack
+// (compose.yaml, docs/adr/0007-local-emulation.md) and records where its
+// services listen. Each stack is a Compose project with its own name, so
+// stacks in different worktrees or test runs never share containers,
+// ports or data.
+package devstack
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	"github.com/steading-ai/thresh/internal/adapters/provision"
+)
+
+// The credential and region every local service accepts: AWS's documented
+// example key pair, which ExtendDB's dev image seeds.
+const (
+	Region          = "us-east-1"
+	AccessKeyID     = "AKIAIOSFODNN7EXAMPLE"
+	SecretAccessKey = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+)
+
+// Endpoints is where one stack's services listen, as seen from the host.
+type Endpoints struct {
+	Project string
+	Offline bool
+	// AWS service endpoints, as URLs.
+	DynamoDB, SQS, S3, STS, SSM string
+	// Git is the git daemon's base URL; repositories are below it, such
+	// as Git + "/fixture.git".
+	Git string
+}
+
+// Env returns the endpoints as environment variables. The AWS SDKs read
+// AWS_ENDPOINT_URL_<SERVICE> themselves
+// (https://docs.aws.amazon.com/sdkref/latest/guide/feature-ss-endpoints.html),
+// so code that loads its configuration from the environment reaches the
+// stack with no code of its own.
+func (e Endpoints) Env() []string {
+	offline := "0"
+	if e.Offline {
+		offline = "1"
+	}
+	return []string{
+		"THRESH_PROJECT=" + e.Project,
+		"THRESH_OFFLINE=" + offline,
+		"AWS_REGION=" + Region,
+		"AWS_ACCESS_KEY_ID=" + AccessKeyID,
+		"AWS_SECRET_ACCESS_KEY=" + SecretAccessKey,
+		"AWS_ENDPOINT_URL_DYNAMODB=" + e.DynamoDB,
+		"AWS_ENDPOINT_URL_DYNAMODB_STREAMS=" + e.DynamoDB,
+		"AWS_ENDPOINT_URL_SQS=" + e.SQS,
+		"AWS_ENDPOINT_URL_S3=" + e.S3,
+		"AWS_ENDPOINT_URL_STS=" + e.STS,
+		"AWS_ENDPOINT_URL_SSM=" + e.SSM,
+		"THRESH_GIT_URL=" + e.Git,
+	}
+}
+
+// Provision returns the endpoints provisioning needs.
+func (e Endpoints) Provision() provision.Endpoints {
+	return provision.Endpoints{DynamoDB: e.DynamoDB, SQS: e.SQS, S3: e.S3}
+}
+
+// Credentials returns the credential every local service accepts.
+func Credentials() provision.Credentials {
+	return provision.Credentials{AccessKeyID: AccessKeyID, SecretAccessKey: SecretAccessKey, Region: Region}
+}
+
+// ports names each service's container port and the scheme its endpoint
+// uses. STS and SSM share Moto.
+var ports = []struct{ service, port, scheme string }{
+	{"dynamodb", "18080", "http"},
+	{"sqs", "9324", "http"},
+	{"s3", "7070", "http"},
+	{"moto", "5000", "http"},
+	{"git", "9418", "git"},
+}
+
+// projectName is what Compose accepts as a project name.
+var projectName = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// NewProject returns a fresh project name.
+func NewProject() string {
+	b := make([]byte, 4)
+	_, _ = rand.Read(b)
+	return "thresh-" + hex.EncodeToString(b)
+}
+
+// Root finds the repository root, the nearest directory above the working
+// directory that holds compose.yaml and go.mod.
+func Root() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", err
+	}
+	for {
+		if exists(filepath.Join(dir, "compose.yaml")) && exists(filepath.Join(dir, "go.mod")) {
+			return dir, nil
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return "", errors.New("devstack: no compose.yaml and go.mod above the working directory")
+		}
+		dir = parent
+	}
+}
+
+// Up starts the stack for project, waits until every service is healthy,
+// provisions it, and records its endpoints in .thresh/<project>/endpoints.env.
+// Offline adds compose.offline.yaml.
+func Up(ctx context.Context, root, project string, offline bool) (Endpoints, error) {
+	if !projectName.MatchString(project) {
+		return Endpoints{}, fmt.Errorf("devstack: %q is not a Compose project name (lowercase letters, digits, - and _)", project)
+	}
+	if _, err := compose(ctx, root, project, offline, "up", "--detach", "--wait", "--quiet-pull"); err != nil {
+		return Endpoints{}, err
+	}
+	e := Endpoints{Project: project, Offline: offline}
+	for _, p := range ports {
+		service := p.service
+		if offline {
+			service = "gateway"
+		}
+		out, err := compose(ctx, root, project, offline, "port", service, p.port)
+		if err != nil {
+			return e, err
+		}
+		url := p.scheme + "://" + strings.TrimSpace(out)
+		switch p.service {
+		case "dynamodb":
+			e.DynamoDB = url
+		case "sqs":
+			e.SQS = url
+		case "s3":
+			e.S3 = url
+		case "moto":
+			e.STS, e.SSM = url, url
+		case "git":
+			e.Git = url
+		}
+	}
+	if err := write(root, e); err != nil {
+		return e, err
+	}
+	if _, err := provision.Run(ctx, provision.NewClients(e.Provision(), Credentials())); err != nil {
+		return e, fmt.Errorf("devstack: provision: %w", err)
+	}
+	return e, nil
+}
+
+// Down removes project's containers, networks and volumes, and its
+// directory under .thresh.
+func Down(ctx context.Context, root, project string) error {
+	if !projectName.MatchString(project) {
+		return fmt.Errorf("devstack: %q is not a Compose project name", project)
+	}
+	offline := false
+	if e, err := Load(root, project); err == nil {
+		offline = e.Offline
+	}
+	if _, err := compose(ctx, root, project, offline, "down", "--volumes", "--remove-orphans"); err != nil {
+		return err
+	}
+	if current, err := Current(root); err == nil && current == project {
+		if err := os.Remove(currentFile(root)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return os.RemoveAll(dir(root, project))
+}
+
+// SetCurrent records project as the stack `mise run dev:up` last started
+// in this checkout, which Current reports to commands and specs that are
+// given no project.
+func SetCurrent(root, project string) error {
+	return os.WriteFile(currentFile(root), []byte(project+"\n"), 0o644)
+}
+
+// Current returns the project SetCurrent recorded.
+func Current(root string) (string, error) {
+	data, err := os.ReadFile(currentFile(root))
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// Load reads the endpoints Up recorded for project.
+func Load(root, project string) (Endpoints, error) {
+	data, err := os.ReadFile(EnvFile(root, project))
+	if err != nil {
+		return Endpoints{}, fmt.Errorf("devstack: no stack %q in this checkout (run mise run dev:up): %w", project, err)
+	}
+	vars := map[string]string{}
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	for sc.Scan() {
+		if k, v, ok := strings.Cut(sc.Text(), "="); ok {
+			vars[k] = v
+		}
+	}
+	return Endpoints{
+		Project:  vars["THRESH_PROJECT"],
+		Offline:  vars["THRESH_OFFLINE"] == "1",
+		DynamoDB: vars["AWS_ENDPOINT_URL_DYNAMODB"],
+		SQS:      vars["AWS_ENDPOINT_URL_SQS"],
+		S3:       vars["AWS_ENDPOINT_URL_S3"],
+		STS:      vars["AWS_ENDPOINT_URL_STS"],
+		SSM:      vars["AWS_ENDPOINT_URL_SSM"],
+		Git:      vars["THRESH_GIT_URL"],
+	}, sc.Err()
+}
+
+// EnvFile is where Up records project's endpoints.
+func EnvFile(root, project string) string {
+	return filepath.Join(dir(root, project), "endpoints.env")
+}
+
+// Images lists every image the stack's Compose files name, the offline
+// gateway's included.
+func Images(ctx context.Context, root string) ([]string, error) {
+	out, err := compose(ctx, root, "thresh", true, "config", "--images")
+	if err != nil {
+		return nil, err
+	}
+	images := strings.Fields(out)
+	slices.Sort(images)
+	return slices.Compact(images), nil
+}
+
+func write(root string, e Endpoints) error {
+	if err := os.MkdirAll(dir(root, e.Project), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(EnvFile(root, e.Project), []byte(strings.Join(e.Env(), "\n")+"\n"), 0o644)
+}
+
+func dir(root, project string) string { return filepath.Join(root, ".thresh", project) }
+
+func currentFile(root string) string { return filepath.Join(root, ".thresh", "current") }
+
+func compose(ctx context.Context, root, project string, offline bool, args ...string) (string, error) {
+	full := []string{"compose", "--project-name", project, "--file", filepath.Join(root, "compose.yaml")}
+	if offline {
+		full = append(full, "--file", filepath.Join(root, "compose.offline.yaml"))
+	}
+	cmd := exec.CommandContext(ctx, "docker", append(full, args...)...)
+	cmd.Dir = root
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return "", fmt.Errorf("docker compose %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.String(), nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

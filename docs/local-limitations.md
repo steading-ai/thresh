@@ -66,3 +66,11 @@ The local S3 store, versitygw (`docs/adr/0007-local-emulation.md` "S3 store"), w
 - **Limits.** Part-size limits, the 10,000-part maximum and request-rate throttling.
 
 The deployment epic runs the artifact acceptance specs against a real bucket with the deployed roles before relying on these.
+
+## SQS FIFO high-throughput mode
+
+ElasticMQ, the local SQS, accepts `DeduplicationScope=messageGroup` and `FifoThroughputLimit=perMessageGroupId` but ignores both (`internal/adapters/emulators`), so it deduplicates across the whole queue where AWS deduplicates per message group (<https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/high-throughput-fifo.html>), and enforces no throughput quota. Thresh's deduplication IDs are stream event IDs (`docs/adr/0003-events-and-deadlines.md`), unique across groups, so the scopes never differ for Thresh; local runs can't show the throughput limit. The deployment epic's `load` run against a real queue covers it.
+
+## Concurrent invocations of one Lambda container
+
+The Runtime Interface Emulator dies on a second concurrent invocation (`docs/adr/0007-local-emulation.md`), where Lambda would run it in another execution environment or throttle it. Locally a shim queues invocations per replica, so a function's local concurrency is its replica count in `internal/infra/defs` and local runs can't show Lambda's scaling or throttling; "Lambda concurrency, scaling and cold starts" above covers what the deployment epic measures.

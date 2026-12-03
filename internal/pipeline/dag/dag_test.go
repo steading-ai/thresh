@@ -18,7 +18,7 @@ var _ = Describe("Dependency readiness", labels, func() {
 		g := graphOf(`steps: [{command: a, key: a}, wait, {command: b, key: b}]`)
 		e := evaluate(g, nil)
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "a"), dag.Ready))
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Defer))
 		e = evaluate(g, map[string]dag.Status{"a": dag.Passed})
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Ready))
 	})
@@ -36,7 +36,11 @@ var _ = Describe("Dependency readiness", labels, func() {
 				e = evaluate(g, nil)
 			} else {
 				g = graphOf(yaml)
-				e = evaluate(g, map[string]dag.Status{"a": dag.Status(outcome)})
+				st := dag.Status(outcome)
+				if outcome == "expired" {
+					st = dag.StatusOf(state.JobExpired, dag.ExitPassed)
+				}
+				e = evaluate(g, map[string]dag.Status{"a": st})
 			}
 			Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), want))
 		},
@@ -52,6 +56,10 @@ var _ = Describe("Dependency readiness", labels, func() {
 		Entry(`skipped, allowed: depends_on.md L213 "Skipped (due to if condition) | ✅ Satisfied | Run normally"`, "skipped", true, dag.Ready),
 		Entry(`broken, not allowed: depends_on.md L206 "failed or canceled steps that block dependent steps, unless allow_dependency_failure is used"`, "broken", false, dag.DependencyFailed),
 		Entry(`broken, allowed: depends_on.md L173 "The step will then run when the depended-on jobs complete, fail, or do not run."`, "broken", true, dag.Ready),
+		Entry(`not run, not allowed: depends_on.md L215 "Failed (no allow_failure) | ❌ Failed | Don't run", as L259 counts waiting_failed with failures`, "not_run", false, dag.DependencyFailed),
+		Entry(`not run, allowed: depends_on.md L259 "steps which do not run due to failed dependencies are in the waiting_failed state, which is included in the scope of allow_failure"`, "not_run", true, dag.Ready),
+		Entry(`expired, not allowed: depends_on.md L217 "Canceled/Expired | ❌ Failed | Don't run"`, "expired", false, dag.DependencyFailed),
+		Entry(`expired, allowed: depends_on.md L173 "The step will then run when the depended-on jobs complete, fail, or do not run." (Thresh's reading; docs/dependencies.md)`, "expired", true, dag.Ready),
 	)
 
 	It("lets one dependency fail with allow_failure, and counts a step that didn't run as failed (depends_on.md L186, L259)", func() {
@@ -103,7 +111,7 @@ steps:
 		g := graphOf(`steps: [{command: a, key: a}, wait, {command: b, key: b, depends_on: ~}, {command: c, key: c}]`)
 		e := evaluate(g, nil)
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Ready))
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Defer))
 	})
 
 	It("doesn't wait for a wait step a step with depends_on doesn't name (depends_on.md L61)", func() {
@@ -172,6 +180,19 @@ steps:
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Ready))
 	})
 
+	It("continues past a step a failure kept from running, the usual shape of a test step that depends on a build (wait_step.md L93)", func() {
+		g := graphOf(`
+steps:
+  - {command: build, key: a}
+  - {command: test, key: b, depends_on: a}
+  - wait: ~
+    continue_on_failure: true
+  - {command: notify, key: n}
+`)
+		e := evaluate(g, map[string]dag.Status{"a": dag.Failed, "b": dag.NotRun})
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "n"), dag.Ready))
+	})
+
 	It("doesn't continue past a canceled job (wait_step.md L145)", func() {
 		g := graphOf(`
 steps:
@@ -190,7 +211,7 @@ var _ = Describe("Block and input steps", labels, func() {
 		g := graphOf(`steps: [{command: a, key: a}, {block: "Deploy?", key: gate}, {command: b, key: b}]`)
 		e := evaluate(g, map[string]dag.Status{"a": dag.Passed})
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "gate"), dag.Blocking))
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Defer))
 		bs, err := e.Build(state.BuildRunning)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(bs.State).To(Equal(state.BuildBlocked))
@@ -235,7 +256,7 @@ steps:
 		g := graphOf(`steps: [{command: a, key: a}, wait, {input: "Who?", key: who}, {command: b, key: b}]`)
 		e := evaluate(g, nil)
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "who"), dag.Blocking))
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Defer))
 		e = evaluate(g, map[string]dag.Status{"a": dag.Passed, "who": dag.Blocked, "b": dag.Passed})
 		bs, err := e.Build(state.BuildRunning)
 		Expect(err).NotTo(HaveOccurred())
@@ -271,9 +292,9 @@ steps:
   - {command: deploy, key: deploy, depends_on: tests}
 `)
 		e := evaluate(g, nil)
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "unit"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "unit"), dag.Defer))
 		e = evaluate(g, map[string]dag.Status{"setup": dag.Passed, "unit": dag.Passed, "lint": dag.Active})
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "deploy"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "deploy"), dag.Defer))
 		e = evaluate(g, map[string]dag.Status{"setup": dag.Passed, "unit": dag.Passed, "lint": dag.Failed})
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "deploy"), dag.DependencyFailed))
 	})
@@ -288,7 +309,7 @@ steps:
 `)
 		e := evaluate(g, map[string]dag.Status{"c": dag.Passed, "a": dag.Active})
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "d"), dag.Ready))
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Defer))
 	})
 
 	It("makes a top-level wait wait for a whole group", func() {
@@ -300,7 +321,7 @@ steps:
   - {command: c, key: c}
 `)
 		e := evaluate(g, map[string]dag.Status{"a": dag.Passed, "b": dag.Active})
-		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Waiting))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Defer))
 		e = evaluate(g, map[string]dag.Status{"a": dag.Passed, "b": dag.Passed})
 		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Ready))
 	})
@@ -387,6 +408,33 @@ var _ = Describe("The graph", Label(testsupport.Unit, testsupport.Req(30), tests
 			{Kind: dag.Command, Key: "b", Path: "steps[1]", ExplicitDependencies: true, DependsOn: []dag.Dependency{{Key: "a"}}},
 		}, nil)
 		Expect(err).To(MatchError(ContainSubstring("[steps[0] steps[1]]")))
+	})
+
+	It("leaves out a group whose steps are all excluded, so a step that depends on it waits only for its other dependencies", func() {
+		g := graphOf(`
+steps:
+  - {command: a, key: a}
+  - group: G
+    key: g
+    depends_on: a
+    steps: [{command: m, key: m, if: build.branch == "main"}]
+  - {command: c, key: c, depends_on: [a, g]}
+  - wait
+  - {command: d, key: d}
+`, "m")
+		for _, n := range g.Nodes {
+			Expect(n.Kind).NotTo(Equal(dag.Group))
+		}
+		e := evaluate(g, map[string]dag.Status{"a": dag.Active})
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Defer))
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "d"), dag.Defer))
+	})
+
+	It("decides only what the job machine accepts: no wait for a waiting job, no cancel for a canceling one", func() {
+		g := graphOf(`steps: [{command: a, key: a}, {command: b, key: b, cancel_on_build_failing: true}, {command: c, key: c, depends_on: d}, {command: d, key: d}]`)
+		e := evaluate(g, map[string]dag.Status{"a": dag.Failed, "b": dag.Stopping, "c": dag.Waiting, "d": dag.Active})
+		Expect(e.Decisions).NotTo(HaveKey(id(g, "c")))
+		Expect(e.Cancel).To(BeEmpty())
 	})
 
 	It("leaves a step whose skip attribute is set out, as satisfied", func() {

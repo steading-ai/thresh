@@ -12,7 +12,8 @@ import (
 // evaluated; a step it excludes makes no node, nor does one whose skip
 // attribute is set, and a dependency on either is ignored, as Buildkite
 // treats a skipped step as satisfied (depends_on.md). A group excluded
-// takes its steps with it. p is expected to have passed Validate.
+// takes its steps with it, and a group whose steps are all excluded is
+// left out too. p is expected to have passed Validate.
 func Graph(p *Pipeline, include func(*Step) bool) (*dag.Graph, error) {
 	var errs Errors
 	omitted := map[string]bool{}
@@ -50,6 +51,10 @@ func graphSteps(errs *Errors, steps []*Step, path string, include func(*Step) bo
 			ds.Fields = fields(errs, field(p, "fields"), st.Input.Fields)
 		case st.Group != nil:
 			ds.Steps = graphSteps(errs, st.Group.Steps, field(p, "steps"), include, omitted)
+			if len(ds.Steps) == 0 {
+				omit(st, omitted)
+				continue
+			}
 		}
 		out = append(out, ds)
 	}

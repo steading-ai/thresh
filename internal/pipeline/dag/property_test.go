@@ -129,6 +129,35 @@ func genSteps(t *rapid.T) []dag.Step {
 	return steps
 }
 
+// behindBlock reports whether a node depends, through any path of
+// dependencies and group members, on a blocked job.
+func behindBlock(s *sim, from dag.ID) bool {
+	seen := map[dag.ID]bool{}
+	var visit func(id dag.ID) bool
+	visit = func(id dag.ID) bool {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+		if j, ok := s.jobs[id]; ok && j.State == state.JobBlocked {
+			return true
+		}
+		n := s.g.Nodes[id]
+		for _, e := range n.Deps {
+			if visit(e.To) {
+				return true
+			}
+		}
+		for _, m := range n.Members {
+			if visit(m) {
+				return true
+			}
+		}
+		return false
+	}
+	return visit(from)
+}
+
 var _ = Describe("Random graphs", Label(testsupport.Unit, testsupport.Req(17), testsupport.Op("job.finish")), func() {
 	It("bring every job to an end or a block once every runnable job ends, and to an end once every block is unblocked", func() {
 		rapid.Check(GinkgoT(), func(t *rapid.T) {
@@ -170,8 +199,8 @@ var _ = Describe("Random graphs", Label(testsupport.Unit, testsupport.Req(17), t
 				}
 			}
 			for _, id := range ids {
-				if j := s.jobs[id].State; (j == state.JobPending || j == state.JobWaiting) && !blocked {
-					t.Fatalf("job %d is %s, though no job is blocked", id, j)
+				if j := s.jobs[id].State; (j == state.JobPending || j == state.JobWaiting) && !behindBlock(s, id) {
+					t.Fatalf("job %d is %s, though nothing it depends on is blocked", id, j)
 				}
 			}
 			if blocked {

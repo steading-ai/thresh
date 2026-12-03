@@ -11,11 +11,15 @@ type Status string
 
 // The statuses.
 const (
-	// Unstarted is a pending or waiting job, whose next state the rules
-	// decide.
-	Unstarted Status = "unstarted"
+	// Pending is a new job, and Waiting one whose dependencies haven't
+	// all ended. The rules decide what happens next to either.
+	Pending Status = "pending"
+	Waiting Status = "waiting"
 	// Active is a job the rules have released and that hasn't ended.
 	Active Status = "active"
+	// Stopping is a job being canceled or timed out, which hasn't ended
+	// but can't be canceled again.
+	Stopping Status = "stopping"
 	// Blocked is a block or input step's job waiting to be unblocked.
 	Blocked    Status = "blocked"
 	Passed     Status = "passed"
@@ -46,8 +50,12 @@ const (
 // finished job.
 func StatusOf(s state.JobState, exit Exit) Status {
 	switch s {
-	case state.JobPending, state.JobWaiting:
-		return Unstarted
+	case state.JobPending:
+		return Pending
+	case state.JobWaiting:
+		return Waiting
+	case state.JobCanceling, state.JobTimingOut:
+		return Stopping
 	case state.JobBlocked:
 		return Blocked
 	case state.JobUnblocked:
@@ -73,16 +81,16 @@ func StatusOf(s state.JobState, exit Exit) Status {
 }
 
 // States holds the statuses of each node's jobs. A node with jobs that has
-// no entry has one unstarted job.
+// no entry has one pending job.
 type States map[ID][]Status
 
-// Decision is what happens next to a node's unstarted jobs.
+// Decision is what happens next to a node's pending and waiting jobs.
 type Decision string
 
 // The decisions.
 const (
-	// Waiting: a dependency hasn't finished.
-	Waiting Decision = "waiting"
+	// Defer: a dependency hasn't finished, so a pending job waits.
+	Defer Decision = "defer"
 	// Ready: every dependency is satisfied, so the job may run.
 	Ready Decision = "ready"
 	// Blocking: every dependency is satisfied and the step is a block or
@@ -120,7 +128,9 @@ const (
 
 // Evaluation is what the rules decide for a graph's jobs.
 type Evaluation struct {
-	// Decisions holds a decision for each node with an unstarted job.
+	// Decisions holds a decision for each node with a pending or waiting
+	// job, leaving out Defer where every such job already waits, so each
+	// decision's event is one the job machine accepts.
 	Decisions map[ID]Decision
 	// Cancel lists the nodes whose unfinished jobs are canceled because
 	// the build is failing and their step sets cancel_on_build_failing
@@ -135,6 +145,11 @@ type Evaluation struct {
 // Evaluate applies the rules to g's jobs. It decides every node in one
 // pass, so a failure stops all the steps downstream of it at once, and a
 // job it cancels counts as canceled for the steps after it.
+//
+// The rules release work, so the caller evaluates only a build that is
+// scheduled, running, failing or blocked: a canceling build's jobs are
+// canceled by its CancelJobs effect, and an ended build's are left as they
+// are. Build accepts any state.
 func Evaluate(g *Graph, s States) (*Evaluation, error) {
 	order, err := g.sort()
 	if err != nil {
@@ -160,26 +175,28 @@ func Evaluate(g *Graph, s States) (*Evaluation, error) {
 				}
 			})
 		case Wait:
-			out[id] = waitOutcome(n, out)
+			out[id] = waitOutcome(g, n, out)
 		default:
 			jobs := s[id]
 			if len(jobs) == 0 {
-				jobs = []Status{Unstarted}
+				jobs = []Status{Pending}
 			}
 			jobs = append([]Status(nil), jobs...)
 			if failing && n.CancelOnBuildFailing && unfinished(jobs) {
 				e.Cancel = append(e.Cancel, id)
 				for j := range jobs {
-					if jobs[j] == Unstarted {
+					if unstarted(jobs[j]) {
 						jobs[j] = Canceled
 					}
 				}
 			}
-			if i := indexOf(jobs, Unstarted); i >= 0 {
+			if slices.ContainsFunc(jobs, unstarted) {
 				d := decide(n, out)
-				e.Decisions[id] = d
-				for j := i; j < len(jobs); j++ {
-					if jobs[j] == Unstarted {
+				if d != Defer || slices.Contains(jobs, Pending) {
+					e.Decisions[id] = d
+				}
+				for j := range jobs {
+					if unstarted(jobs[j]) {
 						jobs[j] = after(d)
 					}
 				}
@@ -191,16 +208,9 @@ func Evaluate(g *Graph, s States) (*Evaluation, error) {
 	return e, nil
 }
 
-func indexOf(jobs []Status, s Status) int {
-	for i, j := range jobs {
-		if j == s {
-			return i
-		}
-	}
-	return -1
-}
+func unstarted(s Status) bool { return s == Pending || s == Waiting }
 
-// after is an unstarted job's status once d is carried out.
+// after is a pending or waiting job's status once d is carried out.
 func after(d Decision) Status {
 	switch d {
 	case Ready:
@@ -210,7 +220,7 @@ func after(d Decision) Status {
 	case DependencyFailed:
 		return NotRun
 	}
-	return Unstarted
+	return Waiting
 }
 
 // decide applies depends_on.md's rules to a step's dependencies: a passed
@@ -221,7 +231,7 @@ func decide(n *Node, out []outcome) Decision {
 	for _, e := range n.Deps {
 		switch out[e.To] {
 		case pending:
-			return Waiting
+			return Defer
 		case canceled:
 			stopped = true
 		case failed, notRun:
@@ -240,10 +250,12 @@ func decide(n *Node, out []outcome) Decision {
 }
 
 // waitOutcome derives a wait step's outcome from its dependencies. With
-// continue_on_failure it passes a dependency that failed, but not one that
-// was canceled or didn't run (step_types/wait_step.md, "Continuing on
-// failure").
-func waitOutcome(n *Node, out []outcome) outcome {
+// continue_on_failure it passes a step that failed or that a failure kept
+// from running, but not a canceled one, nor a wait or block step a failure
+// stopped: a failure before a regular wait stops everything after it,
+// later continue_on_failure waits included (step_types/wait_step.md,
+// "Continuing on failure").
+func waitOutcome(g *Graph, n *Node, out []outcome) outcome {
 	stopped := false
 	for _, e := range n.Deps {
 		switch out[e.To] {
@@ -256,7 +268,8 @@ func waitOutcome(n *Node, out []outcome) outcome {
 				stopped = true
 			}
 		case notRun:
-			if !e.AllowFailure {
+			barrier := g.Nodes[e.To].Kind == Wait || g.Nodes[e.To].Kind == Block
+			if !e.AllowFailure && (barrier || !n.ContinueOnFailure) {
 				stopped = true
 			}
 		}
@@ -319,9 +332,11 @@ func rank(o outcome) int {
 	return 0
 }
 
+// unfinished reports whether any job can still be canceled and hasn't
+// ended.
 func unfinished(jobs []Status) bool {
 	for _, j := range jobs {
-		if j == Unstarted || j == Active {
+		if unstarted(j) || j == Active {
 			return true
 		}
 	}

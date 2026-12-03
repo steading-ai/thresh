@@ -100,6 +100,15 @@ func (s *sim) apply(id dag.ID, e state.JobEvent) {
 	s.jobs[id] = next
 }
 
+// must sends a job an event the rules decided, which its state must
+// accept.
+func (s *sim) must(id dag.ID, e state.JobEvent) {
+	GinkgoHelper()
+	next, _, err := state.Job.Apply(s.jobs[id], e)
+	Expect(err).NotTo(HaveOccurred(), "the rules decided %s for node %d", e, id)
+	s.jobs[id] = next
+}
+
 // react evaluates the rules and carries out their decisions, cancels and
 // build events.
 func (s *sim) react() {
@@ -107,10 +116,10 @@ func (s *sim) react() {
 	e, err := dag.Evaluate(s.g, s.states())
 	Expect(err).NotTo(HaveOccurred())
 	for id, d := range e.Decisions {
-		s.apply(id, d.Event())
+		s.must(id, d.Event())
 	}
 	for _, id := range e.Cancel {
-		s.apply(id, state.JobCancel)
+		s.must(id, state.JobCancel)
 	}
 	e, err = dag.Evaluate(s.g, s.states())
 	Expect(err).NotTo(HaveOccurred())

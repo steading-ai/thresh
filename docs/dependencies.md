@@ -4,14 +4,14 @@
 
 ## The graph
 
-`pipeline.Graph` builds a build's graph once, when the pipeline is created or uploaded, from the validated model. A step whose `if` or `branches` excludes it makes no node, and neither does a step whose `skip` attribute is set. A dependency on such a step is ignored, as Buildkite treats a skipped step as satisfied.
+`pipeline.Graph` builds a build's graph once, when the pipeline is created or uploaded, from the validated model. A step whose `if` or `branches` excludes it makes no node, and neither does a step whose `skip` attribute is set, nor a group whose steps are all excluded. A dependency on such a step is ignored, as Buildkite treats a skipped step as satisfied.
 
 Each step depends on:
 
 - the steps its `depends_on` names, when it sets `depends_on`, even to nothing;
 - otherwise, the nearest preceding `wait` or `block` step in its list.
 
-A `wait` or `block` step depends on every step since the previous one, and on that one, so it waits for every step above it. An `input` step depends only on what it names, and no step depends on it implicitly. A wait step directly before a block step loses its `continue_on_failure`, as `step_types/_block_wait.md` describes.
+A `wait` or `block` step depends on every step since the previous one, and on that one, so it waits for every step above it. An `input` step depends only on what it names, and no step depends on it implicitly. `step_types/_block_wait.md` says a wait step next to a block step is ignored. A wait directly before a block loses its `continue_on_failure`, so the block still never follows a failure. A wait directly after a block depends only on the block, which is the same as being ignored.
 
 A group is a unit. A step that depends on a group, or a wait after one, waits for all of its steps. The steps in a group chain on the group's own wait steps, and each also has the group's dependencies.
 
@@ -28,11 +28,11 @@ Each dependency of a step has an outcome once all of its jobs end:
 | skipped because their own dependency failed | not run | when the edge allows failure |
 | canceled | canceled | never |
 
-An edge allows failure when the dependency sets `allow_failure`, or when the step sets `allow_dependency_failure`. A `wait` step with `continue_on_failure` also passes a failed dependency, but not one that didn't run or was canceled.
+An edge allows failure when the dependency sets `allow_failure`, or when the step sets `allow_dependency_failure`. A `wait` step with `continue_on_failure` also passes a step that failed or that a failure kept from running. It doesn't pass a canceled step, nor a wait or block step a failure stopped, so a failure before a regular wait stops everything after it.
 
 A step whose dependencies are all satisfied becomes runnable, or blocked if it is a `block` or `input` step. A step with an unsatisfied dependency is stopped. A step with a dependency still unfinished waits.
 
-The reactor evaluates the whole graph after each job ends. One evaluation stops every step downstream of a failure. The evaluation is a function of the jobs' states alone, so evaluating the same states again decides the same things (R20).
+The reactor evaluates the whole graph after each job ends, while the build is scheduled, running, failing or blocked. One evaluation stops every step downstream of a failure. The evaluation is a function of the jobs' states alone, so evaluating the same states again decides the same things (R20), and it decides only events the job machine accepts in the jobs' current states.
 
 ## Build state
 
@@ -51,6 +51,6 @@ Once the build is failing, the unfinished jobs of every step that sets `cancel_o
 - **Blocked jobs of a failed build stay blocked.** Buildkite moves them to `blocked_failed`. Thresh leaves them `blocked`, and the unblock use case refuses any job whose build has ended.
 - **An expired dependency counts as failed.** `depends_on.md` lists canceled and expired together as not satisfied, and says only of a canceled job that `allow_dependency_failure` doesn't run its dependents. Thresh lets `allow_dependency_failure` cover an expired dependency.
 - **A canceled job fails the build.** The pages don't say what one canceled job does to a build that isn't itself canceled.
-- **`continue_on_failure` passes failures, not steps that didn't run.** `wait_step.md`'s examples show a regular wait after a failure stopping a later `continue_on_failure` wait. Thresh applies that to any dependency that didn't run.
+- **`continue_on_failure` and steps that didn't run.** `wait_step.md` shows a regular wait after a failure stopping a later `continue_on_failure` wait, and says nothing of a step that a failed `depends_on` kept from running. Thresh passes such a step, as it would the failure behind it, and stops only at a stopped wait or block step.
 - **A field's `format` is RE2.** Buildkite follows the HTML `pattern` attribute, whose syntax is JavaScript's. Thresh anchors the format at both ends and refuses, at upload, one RE2 can't compile.
-- **A step with `skip` makes no job.** Buildkite shows it as a broken job with the skip reason. Its dependents run in both.
+- **A step with `skip` makes no job.** Buildkite shows it as a broken job with the skip reason. The pages say a step skipped by `if` satisfies its dependents; Thresh reads `skip` the same way.

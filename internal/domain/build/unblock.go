@@ -97,8 +97,14 @@ func check(fields []dag.Field, values map[string]string) (map[string]string, err
 				if f.Required {
 					add(f.Key, "is required")
 				}
-			case f.Format != "" && !regexp.MustCompile(`^(?:`+f.Format+`)$`).MatchString(v):
-				add(f.Key, "doesn't match the format %s", f.Format)
+			case f.Format != "":
+				// pipeline.Validate compiled the format at upload.
+				re, err := regexp.Compile(`^(?:` + f.Format + `)$`)
+				if err != nil {
+					add(f.Key, "has a format Thresh can't use: %v", err)
+				} else if !re.MatchString(v) {
+					add(f.Key, "doesn't match the format %s", f.Format)
+				}
 			}
 		case dag.SelectField:
 			var chosen []string

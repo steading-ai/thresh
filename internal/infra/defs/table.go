@@ -65,6 +65,7 @@ var Items = []ItemKey{
 	{"environment", "ENV#<envID>", "ENV"},
 	{"agent registration", "AGENT#<agentID>", "AGENT"},
 	{"credential", "CRED#<sha256 of token>", "CRED"},
+	{"credential reference", "ENV#<envID>", "CRED#<kind>#<sha256 of token>"},
 	{"log", "LOG#<jobID>", "LOG"},
 	{"log chunk", "LOG#<jobID>", "CHUNK#<n10 sequence>"},
 	{"artifact", "BUILD#<buildID>", "ARTIFACT#<artifactID>"},

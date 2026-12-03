@@ -108,10 +108,14 @@ type Credential struct {
 	// EnvID is the environment the credential belongs to, when it
 	// belongs to one.
 	EnvID string `dynamodbav:"env_id,omitempty"`
+	// JobID is the job an acquisition or job token is for.
+	JobID string `dynamodbav:"job_id,omitempty"`
 	// Expiry is when the credential stops being accepted. It isn't the
 	// table's TTL attribute: an expired credential is refused, then kept.
 	Expiry    string `dynamodbav:"expiry,omitempty"`
 	RevokedAt string `dynamodbav:"revoked_at,omitempty"`
+	// Revocation says why it was revoked.
+	Revocation string `dynamodbav:"revocation,omitempty"`
 }
 
 // CredentialKey is the key of the credential whose token hashes to hash.
@@ -120,11 +124,16 @@ func CredentialKey(hash string) store.Key { return store.Key{PK: "CRED#" + hash,
 // Key implements Keyed.
 func (c Credential) Key() store.Key { return CredentialKey(c.Hash) }
 
-// Parent lists the credential under its environment, by kind, or under
-// nothing when it belongs to none.
-func (c Credential) Parent() store.Key {
-	if c.EnvID == "" {
-		return store.Key{}
-	}
-	return store.Key{PK: "ENV#" + c.EnvID, SK: "CRED#" + c.Kind}
+// CredentialRef lists one of an environment's credentials in the
+// environment's partition, `ENV#<envID>` / `CRED#<kind>#<sha256 of
+// token>`, so a revocation finds every one with a consistent query.
+type CredentialRef struct {
+	EnvID string `dynamodbav:"env_id"`
+	Kind  string `dynamodbav:"kind"`
+	Hash  string `dynamodbav:"hash"`
+}
+
+// Key implements Keyed.
+func (r CredentialRef) Key() store.Key {
+	return store.Key{PK: "ENV#" + r.EnvID, SK: "CRED#" + r.Kind + "#" + r.Hash}
 }

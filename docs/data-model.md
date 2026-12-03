@@ -54,6 +54,7 @@ A second table would need a second stream and a second event-source mapping.
 | environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1) |
 | agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID; created by `register` |
 | credential | `CRED#<sha256 of token>` | `CRED` | maps a token hash to its subject, scope and expiry, and `revoked_at` once revoked; tokens are stored only as hashes (R27) |
+| credential reference | `ENV#<envID>` | `CRED#<kind>#<sha256 of token>` | lists an environment's credentials in its partition, so revoking them is a strongly consistent query, never a read of an eventually consistent index; created in the transaction that creates its credential |
 | log | `LOG#<jobID>` | `LOG` | written when the job ends; `state` (`live` until compacted, then `compacted`), the compacted log's and its offset table's S3 keys, its length and its gaps (ADR 0008) |
 | log chunk | `LOG#<jobID>` | `CHUNK#<n10 sequence>` | `offset`, `size`, and the gzip body in `data` when it is at most 7 KiB, else the S3 key of the object holding it; keyed on `sequence` so a repeated upload is a conditional put that loses (R10); `expires_at` set at upload, past the job's end and the compactor's window (ADR 0008) |
 | artifact | `BUILD#<buildID>` | `ARTIFACT#<artifactID>` | in the build's partition, because agents search artifacts across a build |
@@ -72,7 +73,7 @@ Every index is a GSI with string keys and `ALL` projection. An index's key attri
 
 | Index | Partition key | Sort key | Serves |
 |---|---|---|---|
-| `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); credentials of an environment (`ENV#<id>`, `CRED#<kind>`); queues of a cluster; and the organization's clusters, queues, pipelines and operator tokens (`ORG#CLUSTERS`, `ORG#QUEUES`, `ORG#PIPELINES`, `ORG#TOKENS`) |
+| `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); queues of a cluster; and the organization's clusters, queues, pipelines and operator tokens (`ORG#CLUSTERS`, `ORG#QUEUES`, `ORG#PIPELINES`, `ORG#TOKENS`) |
 | `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by `<n10 2147483647 minus priority>#<scheduled_at>#<n10 upload order>#<jobID>`, Buildkite's dispatch order (ADR 0005, "Fairness"); set when a job becomes `runnable` and removed at every transition out |
 | `runnable_pipeline` | `runnable_ppk` | `runnable_sk` | a pass's head of each pipeline: `RUNNABLE#<queueID>#<pipelineID>`, in the `runnable` index's order; set and removed with the `runnable` keys |
 | `limited` | `limited_pk` | `limited_sk` | a concurrency group's waiting jobs: `LIMITED#<group>`, by `scheduled_at`, upload order and job ID ("Concurrency slot") |
@@ -96,7 +97,7 @@ A handler that lost the race gets `ConditionalCheckFailedException`, rereads, an
 Some items never change, or change only one way, and carry no version:
 
 - receipts, chunk index entries and pipeline uploads are created with `attribute_not_exists(pk)`, so a replay finds the original;
-- a credential's revocation sets `revoked_at` under `attribute_not_exists(revoked_at)`.
+- a credential's revocation sets `revocation` and `revoked_at` under `attribute_not_exists(revocation)`, or over an `outcome` revocation, which leaves a job token accepted for `finish` until its environment's termination replaces it (`docs/security.md`, "Credentials").
 
 Counters (`in_use`, `estimate`, `count`, `jobs_open`) aren't versioned either. They change by `ADD`, guarded by their own conditions.
 

@@ -1,0 +1,83 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+)
+
+// Range lists the items of partition pk whose sort keys start with
+// skPrefix, with a strongly consistent read.
+func (t *Table) Range(ctx context.Context, pk, skPrefix string) ([]Item, error) {
+	key := expression.Key("pk").Equal(expression.Value(pk))
+	if skPrefix != "" {
+		key = key.And(expression.Key("sk").BeginsWith(skPrefix))
+	}
+	expr, err := expression.NewBuilder().WithKeyCondition(key).Build()
+	if err != nil {
+		return nil, fmt.Errorf("store: range of %s: %w", pk, err)
+	}
+	in := &dynamodb.QueryInput{
+		TableName:                 &t.name,
+		ConsistentRead:            aws.Bool(true),
+		KeyConditionExpression:    expr.KeyCondition(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+	}
+	var out []Item
+	for {
+		page, err := t.api.Query(ctx, in)
+		if err != nil {
+			return nil, fmt.Errorf("store: range of %s: %w", pk, err)
+		}
+		out = append(out, page.Items...)
+		if len(page.LastEvaluatedKey) == 0 {
+			return out, nil
+		}
+		in.ExclusiveStartKey = page.LastEvaluatedKey
+	}
+}
+
+// Update applies update to the item at key when cond holds, or always when
+// cond is unset, for an item that carries no version. It returns an error
+// wrapping ErrNotFound when the item doesn't exist, and a *ConditionError
+// when cond failed.
+func (t *Table) Update(ctx context.Context, key Key, update expression.UpdateBuilder, cond expression.ConditionBuilder) (Item, error) {
+	exists := expression.AttributeExists(expression.Name("pk"))
+	if cond.IsSet() {
+		exists = exists.And(cond)
+	}
+	expr, err := expression.NewBuilder().WithUpdate(update).WithCondition(exists).Build()
+	if err != nil {
+		return nil, fmt.Errorf("store: update of %s: %w", key, err)
+	}
+	out, err := t.api.UpdateItem(ctx, &dynamodb.UpdateItemInput{
+		TableName:                           &t.name,
+		Key:                                 key.attributes(),
+		UpdateExpression:                    expr.Update(),
+		ConditionExpression:                 expr.Condition(),
+		ExpressionAttributeNames:            expr.Names(),
+		ExpressionAttributeValues:           expr.Values(),
+		ReturnValues:                        types.ReturnValueAllNew,
+		ReturnValuesOnConditionCheckFailure: types.ReturnValuesOnConditionCheckFailureAllOld,
+	})
+	var failed *types.ConditionalCheckFailedException
+	switch {
+	case errors.As(err, &failed):
+		current := failed.Item
+		if len(current) == 0 {
+			if current, err = t.Get(ctx, key, true); err != nil {
+				return nil, fmt.Errorf("store: update of %s: %w", key, err)
+			}
+		}
+		return nil, &ConditionError{Key: key, Current: current}
+	case err != nil:
+		return nil, fmt.Errorf("store: update of %s: %w", key, err)
+	}
+	return out.Attributes, nil
+}

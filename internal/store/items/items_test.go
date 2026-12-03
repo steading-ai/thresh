@@ -1,6 +1,7 @@
 package items_test
 
 import (
+	"regexp"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -32,11 +33,18 @@ func keyShape(item string) defs.ItemKey {
 	return defs.ItemKey{}
 }
 
+// pattern matches a documented key shape, each `<placeholder>` standing
+// for one or more characters other than `#`.
+func pattern(shape string) string {
+	return "^" + regexp.MustCompile(`<[^>]+>`).ReplaceAllString(regexp.QuoteMeta(shape), "[^#]+") + "$"
+}
+
 var _ = Describe("The item codecs", Label(testsupport.Unit, testsupport.Req(9)), func() {
 	DescribeTable("key each item as docs/data-model.md does, and list it under its parent",
 		func(v items.Keyed, item, pk, sk, parentPK, parentSK string) {
 			shape := keyShape(item)
-			Expect(shape.SortKey).To(Equal(sk))
+			Expect(pk).To(MatchRegexp(pattern(shape.PartitionKey)))
+			Expect(sk).To(MatchRegexp(pattern(shape.SortKey)))
 			it, err := items.Encode(v)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(s(it, "pk")).To(Equal(pk))
@@ -57,7 +65,9 @@ var _ = Describe("The item codecs", Label(testsupport.Unit, testsupport.Req(9)),
 		Entry("an agent", items.Agent{ID: "a1", EnvID: "e1", Version: 1},
 			"agent registration", "AGENT#a1", "AGENT", "", ""),
 		Entry("an environment's credential", items.Credential{Hash: "ab12", Kind: "job", Subject: "j1", EnvID: "e1"},
-			"credential", "CRED#ab12", "CRED", "ENV#e1", "CRED#job"),
+			"credential", "CRED#ab12", "CRED", "", ""),
+		Entry("an environment's credential reference", items.CredentialRef{EnvID: "e1", Kind: "job", Hash: "ab12"},
+			"credential reference", "ENV#e1", "CRED#job#ab12", "", ""),
 		Entry("an operator's credential", items.Credential{Hash: "cd34", Kind: "native", Subject: "op"},
 			"credential", "CRED#cd34", "CRED", "", ""),
 	)

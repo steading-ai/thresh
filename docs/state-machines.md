@@ -199,14 +199,14 @@ stateDiagram-v2
     booting --> failed: failed
     provisioning --> bound: registered
     booting --> bound: registered
-    provisioning --> draining: exited, lost, job_ended, acquire_window, lifetime
-    booting --> draining: exited, lost, job_ended, acquire_window, lifetime
-    bound --> draining: exited, lost, job_ended, acquire_window, lifetime, ping, heartbeat_loss
+    provisioning --> draining: exited, lost, job_ended, stop_requested, acquire_window, lifetime
+    booting --> draining: exited, lost, job_ended, stop_requested, acquire_window, lifetime
+    bound --> draining: exited, lost, job_ended, stop_requested, acquire_window, lifetime, ping, heartbeat_loss
     provisioning --> provisioning: interrupted
     booting --> booting: interrupted
     bound --> bound: interrupted
     draining --> draining: interrupted, teardown_grace
-    requested --> draining: job_ended, acquire_window, lifetime
+    requested --> draining: job_ended, stop_requested, acquire_window, lifetime
     draining --> terminated: terminate_confirmed
     terminated --> [*]
     failed --> [*]
@@ -238,6 +238,10 @@ Created in `requested`, with effects: `ArmTimer(acquire_window)`, `ArmTimer(env_
 | `provisioning` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
 | `booting` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
 | `bound` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
+| `requested` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
+| `provisioning` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
+| `booting` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
+| `bound` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
 | `requested` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
 | `provisioning` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
 | `booting` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |

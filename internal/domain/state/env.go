@@ -39,6 +39,9 @@ const (
 	EnvPing EnvEvent = "ping"
 	// The environment's job reached a terminal state.
 	EnvJobEnded EnvEvent = "job_ended"
+	// Its agent, or its job through `buildkite-agent stop`, asked it to
+	// stop (agent.stop).
+	EnvStopRequested EnvEvent = "stop_requested"
 	// Deadlines.
 	EnvAcquireWindow EnvEvent = "acquire_window"
 	EnvHeartbeatLoss EnvEvent = "heartbeat_loss"
@@ -62,7 +65,7 @@ var Env = newMachine("environment",
 	[]EnvState{EnvRequested, EnvProvisioning, EnvBooting, EnvBound, EnvDraining, EnvTerminated, EnvFailed},
 	[]EnvEvent{
 		EnvProvisionAccepted, EnvCapacityExhausted, EnvLaunched, EnvRunning, EnvExited, EnvLost,
-		EnvInterrupted, EnvFailedEvent, EnvRegistered, EnvPing, EnvJobEnded, EnvAcquireWindow,
+		EnvInterrupted, EnvFailedEvent, EnvRegistered, EnvPing, EnvJobEnded, EnvStopRequested, EnvAcquireWindow,
 		EnvHeartbeatLoss, EnvLifetime, EnvTeardownGrace, EnvTerminateConfirmed,
 	},
 	EnvRequested, []Effect{ArmTimer{Kind: AcquireWindowTimer}, ArmTimer{Kind: EnvLifetimeTimer}},
@@ -82,6 +85,7 @@ var Env = newMachine("environment",
 		// An interruption is recorded and changes nothing else.
 		{From: []EnvState{EnvProvisioning, EnvBooting, EnvBound, EnvDraining}, On: EnvInterrupted, To: "", Effects: []Effect{RecordInterruption{}}},
 		{From: envLive, On: EnvJobEnded, To: EnvDraining, Effects: envDrain},
+		{From: envLive, On: EnvStopRequested, To: EnvDraining, Effects: envDrain},
 		{From: envLive, On: EnvAcquireWindow, To: EnvDraining, Effects: envDrain},
 		{From: envLive, On: EnvLifetime, To: EnvDraining, Effects: envDrain},
 		{From: []EnvState{EnvBound}, On: EnvPing, To: EnvDraining, Effects: envDrain},

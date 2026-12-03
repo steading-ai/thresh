@@ -29,6 +29,16 @@
         "not_run"
       ]
     },
+    "created_after": {
+      "description": "created_after, when set, keeps only builds submitted at or after it.",
+      "type": "string",
+      "format": "date-time"
+    },
+    "created_before": {
+      "description": "created_before, when set, keeps only builds submitted before it.",
+      "type": "string",
+      "format": "date-time"
+    },
     "page_size": {
       "type": "integer"
     },

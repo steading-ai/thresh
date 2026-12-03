@@ -12,7 +12,7 @@
   "$defs": {
     "thresh.v1.SpendingEstimate": {
       "type": "object",
-      "description": "SpendingEstimate is the month's estimated spending against its limit. It is an estimate, not a bill (docs/capacity.md).",
+      "description": "SpendingEstimate is the month's estimated spending against its limit. It is an estimate, not a bill.",
       "properties": {
         "month": {
           "description": "month is the calendar month in UTC, such as \"2026-12\".",

@@ -97,9 +97,8 @@ var file_thresh_v1_options_proto_extTypes = []protoimpl.ExtensionInfo{
 
 // Extension fields to descriptorpb.MethodOptions.
 var (
-	// required_scope is the scope a token needs to call the method. Every
-	// method of the API sets it; internal/api's authorization refuses a
-	// token whose scope is lower with permission_denied.
+	// required_scope is the lowest scope a token needs to call the method.
+	// Every method of the API sets it.
 	//
 	// optional thresh.v1.Scope required_scope = 51000;
 	E_RequiredScope = &file_thresh_v1_options_proto_extTypes[0]

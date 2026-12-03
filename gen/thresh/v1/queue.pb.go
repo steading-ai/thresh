@@ -193,14 +193,14 @@ var File_thresh_v1_queue_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_queue_proto_rawDesc = "" +
 	"\n" +
-	"\x15thresh/v1/queue.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x86\x02\n" +
+	"\x15thresh/v1/queue.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8c\x02\n" +
 	"\x05Queue\x12\x1f\n" +
 	"\bqueue_id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\aqueueId\x12$\n" +
 	"\n" +
 	"cluster_id\x18\x02 \x01(\tB\x05\xe2A\x02\x02\x05R\tclusterId\x12\x17\n" +
 	"\x03key\x18\x03 \x01(\tB\x05\xe2A\x02\x02\x05R\x03key\x12 \n" +
-	"\vdescription\x18\x04 \x01(\tR\vdescription\x12:\n" +
-	"\btemplate\x18\x05 \x01(\v2\x1e.thresh.v1.EnvironmentTemplateR\btemplate\x12?\n" +
+	"\vdescription\x18\x04 \x01(\tR\vdescription\x12@\n" +
+	"\btemplate\x18\x05 \x01(\v2\x1e.thresh.v1.EnvironmentTemplateB\x04\xe2A\x01\x02R\btemplate\x12?\n" +
 	"\n" +
 	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt\"\x85\x01\n" +
 	"\x13EnvironmentTemplate\x12\x18\n" +

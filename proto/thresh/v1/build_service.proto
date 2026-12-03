@@ -3,6 +3,7 @@ syntax = "proto3";
 package thresh.v1;
 
 import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
 import "steading/surface/v1/options.proto";
 import "thresh/v1/build.proto";
 import "thresh/v1/job.proto";
@@ -21,7 +22,7 @@ service BuildService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (required_scope) = SCOPE_READ;
   }
-  // GetBuildGraph returns a build's jobs and which waits for which.
+  // GetBuildGraph returns the latest attempt of each of a build's steps and which waits for which.
   rpc GetBuildGraph(GetBuildGraphRequest) returns (GetBuildGraphResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (required_scope) = SCOPE_READ;
@@ -81,6 +82,10 @@ message ListBuildsRequest {
   string branch = 2;
   // state, when set, keeps only builds in that state.
   BuildState state = 3;
+  // created_after, when set, keeps only builds submitted at or after it.
+  google.protobuf.Timestamp created_after = 6;
+  // created_before, when set, keeps only builds submitted before it.
+  google.protobuf.Timestamp created_before = 7;
   int32 page_size = 4 [(steading.surface.v1.field).max_page_size = 100];
   string page_token = 5;
 }
@@ -98,12 +103,13 @@ message GetBuildGraphRequest {
   string build_id = 1 [(google.api.field_behavior) = REQUIRED];
 }
 
-// GetBuildGraphResponse holds a build's graph. A build has at most 4,000
-// jobs, the most a pipeline upload may give it.
+// GetBuildGraphResponse holds a build's graph: one job per step, at most
+// 4,000, the most steps' jobs a build may have. ListJobs pages through
+// every attempt.
 message GetBuildGraphResponse {
-  // jobs is every job of the build, latest attempts included.
+  // jobs is the latest attempt of each step of the build.
   repeated Job jobs = 1;
-  // edges says which job waits for which.
+  // edges says which of those jobs waits for which.
   repeated JobEdge edges = 2;
 }
 

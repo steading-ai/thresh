@@ -76,6 +76,18 @@ var BuildServiceSurface = surface.Table{
 					Help:  "state, when set, keeps only builds in that state.",
 				},
 				{
+					Name:  "created-after",
+					Field: "created_after",
+					Type:  surface.FlagTimestamp,
+					Help:  "created_after, when set, keeps only builds submitted at or after it.",
+				},
+				{
+					Name:  "created-before",
+					Field: "created_before",
+					Type:  surface.FlagTimestamp,
+					Help:  "created_before, when set, keeps only builds submitted before it.",
+				},
+				{
 					Name:  "page-size",
 					Field: "page_size",
 					Type:  surface.FlagInt,
@@ -106,8 +118,8 @@ var BuildServiceSurface = surface.Table{
 			NewRequest:  func() proto.Message { return new(GetBuildGraphRequest) },
 			NewResponse: func() proto.Message { return new(GetBuildGraphResponse) },
 			Stream:      surface.Unary,
-			Summary:     "GetBuildGraph returns a build's jobs and which waits for which.",
-			Description: "GetBuildGraph returns a build's jobs and which waits for which.",
+			Summary:     "GetBuildGraph returns the latest attempt of each of a build's steps and which waits for which.",
+			Description: "GetBuildGraph returns the latest attempt of each of a build's steps and which waits for which.",
 			Commands:    []string{"build-graph get"},
 			Flags: []surface.Flag{
 				{
@@ -123,8 +135,8 @@ var BuildServiceSurface = surface.Table{
 			RequestSchema: "surface_schemas/BuildService/GetBuildGraph.request.json",
 			Tool: &surface.Tool{
 				Name:         "get_build_graph",
-				Title:        "GetBuildGraph returns a build's jobs and which waits for which.",
-				Description:  "GetBuildGraph returns a build's jobs and which waits for which.",
+				Title:        "GetBuildGraph returns the latest attempt of each of a build's steps and which waits for which.",
+				Description:  "GetBuildGraph returns the latest attempt of each of a build's steps and which waits for which.",
 				InputSchema:  "surface_schemas/BuildService/GetBuildGraph.request.json",
 				ResultSchema: "surface_schemas/BuildService/GetBuildGraph.result.json",
 			},

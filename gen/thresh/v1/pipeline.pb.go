@@ -127,17 +127,17 @@ var File_thresh_v1_pipeline_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf5\x01\n" +
-	"\bPipeline\x12\x18\n" +
-	"\x04slug\x18\x01 \x01(\tB\x04\xe2A\x01\x05R\x04slug\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x8e\x02\n" +
+	"\bPipeline\x12\x19\n" +
+	"\x04slug\x18\x01 \x01(\tB\x05\xe2A\x02\x02\x05R\x04slug\x12\x18\n" +
+	"\x04name\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12#\n" +
 	"\n" +
-	"cluster_id\x18\x03 \x01(\tR\tclusterId\x12\x1e\n" +
+	"cluster_id\x18\x03 \x01(\tB\x04\xe2A\x01\x02R\tclusterId\x12$\n" +
 	"\n" +
-	"repository\x18\x04 \x01(\tR\n" +
+	"repository\x18\x04 \x01(\tB\x04\xe2A\x01\x02R\n" +
 	"repository\x12%\n" +
-	"\x0edefault_branch\x18\x05 \x01(\tR\rdefaultBranch\x12\x14\n" +
-	"\x05steps\x18\x06 \x01(\tR\x05steps\x12?\n" +
+	"\x0edefault_branch\x18\x05 \x01(\tR\rdefaultBranch\x12\x1a\n" +
+	"\x05steps\x18\x06 \x01(\tB\x04\xe2A\x01\x02R\x05steps\x12?\n" +
 	"\n" +
 	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAtB\x99\x01\n" +
 	"\rcom.thresh.v1B\rPipelineProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +

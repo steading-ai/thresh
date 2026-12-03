@@ -40,7 +40,7 @@ message Usage {
 }
 
 // SpendingEstimate is the month's estimated spending against its limit.
-// It is an estimate, not a bill (docs/capacity.md).
+// It is an estimate, not a bill.
 message SpendingEstimate {
   // month is the calendar month in UTC, such as "2026-12".
   string month = 1 [(google.api.field_behavior) = OUTPUT_ONLY];

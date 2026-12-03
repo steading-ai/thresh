@@ -8,9 +8,8 @@ package thresh.v1;
 import "google/protobuf/descriptor.proto";
 
 extend google.protobuf.MethodOptions {
-  // required_scope is the scope a token needs to call the method. Every
-  // method of the API sets it; internal/api's authorization refuses a
-  // token whose scope is lower with permission_denied.
+  // required_scope is the lowest scope a token needs to call the method.
+  // Every method of the API sets it.
   Scope required_scope = 51000;
 }
 

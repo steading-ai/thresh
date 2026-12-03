@@ -107,7 +107,7 @@ type BuildServiceClient interface {
 	GetBuild(context.Context, *v1.GetBuildRequest) (*v1.GetBuildResponse, error)
 	// ListBuilds returns builds, newest first, one page at a time.
 	ListBuilds(context.Context, *v1.ListBuildsRequest) (*v1.ListBuildsResponse, error)
-	// GetBuildGraph returns a build's jobs and which waits for which.
+	// GetBuildGraph returns the latest attempt of each of a build's steps and which waits for which.
 	GetBuildGraph(context.Context, *v1.GetBuildGraphRequest) (*v1.GetBuildGraphResponse, error)
 	// SubmitBuild starts a build of a pipeline.
 	SubmitBuild(context.Context, *v1.SubmitBuildRequest) (*v1.SubmitBuildResponse, error)
@@ -133,7 +133,7 @@ type BuildServiceHandler interface {
 	GetBuild(context.Context, *v1.GetBuildRequest) (*v1.GetBuildResponse, error)
 	// ListBuilds returns builds, newest first, one page at a time.
 	ListBuilds(context.Context, *v1.ListBuildsRequest) (*v1.ListBuildsResponse, error)
-	// GetBuildGraph returns a build's jobs and which waits for which.
+	// GetBuildGraph returns the latest attempt of each of a build's steps and which waits for which.
 	GetBuildGraph(context.Context, *v1.GetBuildGraphRequest) (*v1.GetBuildGraphResponse, error)
 	// SubmitBuild starts a build of a pipeline.
 	SubmitBuild(context.Context, *v1.SubmitBuildRequest) (*v1.SubmitBuildResponse, error)

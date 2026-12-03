@@ -4,7 +4,7 @@ Thresh's native interface is a protobuf Connect API in `proto/thresh/v1`, and it
 
 ## Services
 
-**BuildService** submits builds of a pipeline, reads them and their graph of jobs, and acts on their work: `CancelBuild` stops a build's jobs, `RetryJob` runs a finished job's step again as a new attempt, and `UnblockJob` releases a block step with its fields. `GetBuildGraph` returns a whole build's jobs in one response, which a pipeline upload bounds at 4,000.
+**BuildService** submits builds of a pipeline, reads them and their graph of jobs, and acts on their work: `CancelBuild` stops a build's jobs, `RetryJob` runs a finished job's step again as a new attempt, and `UnblockJob` releases a block step with its fields. `GetBuildGraph` returns the latest attempt of each step in one response, at most 4,000, the most a build's pipeline uploads may give it; `ListJobs` pages through every attempt.
 
 **JobService** reads job attempts, one at a time or as pages filtered by build, queue and state.
 

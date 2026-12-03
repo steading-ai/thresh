@@ -46,6 +46,13 @@
           "type": "string"
         }
       },
+      "required": [
+        "slug",
+        "name",
+        "cluster_id",
+        "repository",
+        "steps"
+      ],
       "additionalProperties": false
     }
   }

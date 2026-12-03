@@ -2,17 +2,17 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "thresh.v1.GetBuildGraphResponse (tool result)",
   "type": "object",
-  "description": "GetBuildGraphResponse holds a build's graph. A build has at most 4,000 jobs, the most a pipeline upload may give it.",
+  "description": "GetBuildGraphResponse holds a build's graph: one job per step, at most 4,000, the most steps' jobs a build may have. ListJobs pages through every attempt.",
   "properties": {
     "jobs": {
-      "description": "jobs is every job of the build, latest attempts included.",
+      "description": "jobs is the latest attempt of each step of the build.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/thresh.v1.Job"
       }
     },
     "edges": {
-      "description": "edges says which job waits for which.",
+      "description": "edges says which of those jobs waits for which.",
       "type": "array",
       "items": {
         "$ref": "#/$defs/thresh.v1.JobEdge"

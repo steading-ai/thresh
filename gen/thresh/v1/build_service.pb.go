@@ -11,6 +11,7 @@ import (
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
 	protoimpl "google.golang.org/protobuf/runtime/protoimpl"
+	timestamppb "google.golang.org/protobuf/types/known/timestamppb"
 	reflect "reflect"
 	sync "sync"
 	unsafe "unsafe"
@@ -123,9 +124,13 @@ type ListBuildsRequest struct {
 	// branch, when set, keeps only builds of that branch.
 	Branch string `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
 	// state, when set, keeps only builds in that state.
-	State         BuildState `protobuf:"varint,3,opt,name=state,proto3,enum=thresh.v1.BuildState" json:"state,omitempty"`
-	PageSize      int32      `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
-	PageToken     string     `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	State BuildState `protobuf:"varint,3,opt,name=state,proto3,enum=thresh.v1.BuildState" json:"state,omitempty"`
+	// created_after, when set, keeps only builds submitted at or after it.
+	CreatedAfter *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_after,json=createdAfter,proto3" json:"created_after,omitempty"`
+	// created_before, when set, keeps only builds submitted before it.
+	CreatedBefore *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_before,json=createdBefore,proto3" json:"created_before,omitempty"`
+	PageSize      int32                  `protobuf:"varint,4,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string                 `protobuf:"bytes,5,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -179,6 +184,20 @@ func (x *ListBuildsRequest) GetState() BuildState {
 		return x.State
 	}
 	return BuildState_BUILD_STATE_UNSPECIFIED
+}
+
+func (x *ListBuildsRequest) GetCreatedAfter() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAfter
+	}
+	return nil
+}
+
+func (x *ListBuildsRequest) GetCreatedBefore() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedBefore
+	}
+	return nil
 }
 
 func (x *ListBuildsRequest) GetPageSize() int32 {
@@ -295,13 +314,14 @@ func (x *GetBuildGraphRequest) GetBuildId() string {
 	return ""
 }
 
-// GetBuildGraphResponse holds a build's graph. A build has at most 4,000
-// jobs, the most a pipeline upload may give it.
+// GetBuildGraphResponse holds a build's graph: one job per step, at most
+// 4,000, the most steps' jobs a build may have. ListJobs pages through
+// every attempt.
 type GetBuildGraphResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// jobs is every job of the build, latest attempts included.
+	// jobs is the latest attempt of each step of the build.
 	Jobs []*Job `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
-	// edges says which job waits for which.
+	// edges says which of those jobs waits for which.
 	Edges         []*JobEdge `protobuf:"bytes,2,rep,name=edges,proto3" json:"edges,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1026,15 +1046,17 @@ var File_thresh_v1_build_service_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_build_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1dthresh/v1/build_service.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a!steading/surface/v1/options.proto\x1a\x15thresh/v1/build.proto\x1a\x13thresh/v1/job.proto\x1a\x17thresh/v1/options.proto\"2\n" +
+	"\x1dthresh/v1/build_service.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a!steading/surface/v1/options.proto\x1a\x15thresh/v1/build.proto\x1a\x13thresh/v1/job.proto\x1a\x17thresh/v1/options.proto\"2\n" +
 	"\x0fGetBuildRequest\x12\x1f\n" +
 	"\bbuild_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\abuildId\":\n" +
 	"\x10GetBuildResponse\x12&\n" +
-	"\x05build\x18\x01 \x01(\v2\x10.thresh.v1.BuildR\x05build\"\xc1\x01\n" +
+	"\x05build\x18\x01 \x01(\v2\x10.thresh.v1.BuildR\x05build\"\xc5\x02\n" +
 	"\x11ListBuildsRequest\x12#\n" +
 	"\rpipeline_slug\x18\x01 \x01(\tR\fpipelineSlug\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12+\n" +
-	"\x05state\x18\x03 \x01(\x0e2\x15.thresh.v1.BuildStateR\x05state\x12#\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x15.thresh.v1.BuildStateR\x05state\x12?\n" +
+	"\rcreated_after\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fcreatedAfter\x12A\n" +
+	"\x0ecreated_before\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\rcreatedBefore\x12#\n" +
 	"\tpage_size\x18\x04 \x01(\x05B\x06\x92\xe7\x18\x02\bdR\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x05 \x01(\tR\tpageToken\"f\n" +
@@ -1149,48 +1171,51 @@ var file_thresh_v1_build_service_proto_goTypes = []any{
 	nil,                           // 19: thresh.v1.UnblockJobRequest.FieldsEntry
 	(*Build)(nil),                 // 20: thresh.v1.Build
 	(BuildState)(0),               // 21: thresh.v1.BuildState
-	(*Job)(nil),                   // 22: thresh.v1.Job
-	(*JobEdge)(nil),               // 23: thresh.v1.JobEdge
-	(JobState)(0),                 // 24: thresh.v1.JobState
+	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
+	(*Job)(nil),                   // 23: thresh.v1.Job
+	(*JobEdge)(nil),               // 24: thresh.v1.JobEdge
+	(JobState)(0),                 // 25: thresh.v1.JobState
 }
 var file_thresh_v1_build_service_proto_depIdxs = []int32{
 	20, // 0: thresh.v1.GetBuildResponse.build:type_name -> thresh.v1.Build
 	21, // 1: thresh.v1.ListBuildsRequest.state:type_name -> thresh.v1.BuildState
-	20, // 2: thresh.v1.ListBuildsResponse.builds:type_name -> thresh.v1.Build
-	22, // 3: thresh.v1.GetBuildGraphResponse.jobs:type_name -> thresh.v1.Job
-	23, // 4: thresh.v1.GetBuildGraphResponse.edges:type_name -> thresh.v1.JobEdge
-	18, // 5: thresh.v1.SubmitBuildRequest.env:type_name -> thresh.v1.SubmitBuildRequest.EnvEntry
-	20, // 6: thresh.v1.SubmitBuildResponse.build:type_name -> thresh.v1.Build
-	20, // 7: thresh.v1.CancelBuildResponse.build:type_name -> thresh.v1.Build
-	22, // 8: thresh.v1.RetryJobResponse.job:type_name -> thresh.v1.Job
-	19, // 9: thresh.v1.UnblockJobRequest.fields:type_name -> thresh.v1.UnblockJobRequest.FieldsEntry
-	22, // 10: thresh.v1.UnblockJobResponse.job:type_name -> thresh.v1.Job
-	22, // 11: thresh.v1.GetJobResponse.job:type_name -> thresh.v1.Job
-	24, // 12: thresh.v1.ListJobsRequest.state:type_name -> thresh.v1.JobState
-	22, // 13: thresh.v1.ListJobsResponse.jobs:type_name -> thresh.v1.Job
-	0,  // 14: thresh.v1.BuildService.GetBuild:input_type -> thresh.v1.GetBuildRequest
-	2,  // 15: thresh.v1.BuildService.ListBuilds:input_type -> thresh.v1.ListBuildsRequest
-	4,  // 16: thresh.v1.BuildService.GetBuildGraph:input_type -> thresh.v1.GetBuildGraphRequest
-	6,  // 17: thresh.v1.BuildService.SubmitBuild:input_type -> thresh.v1.SubmitBuildRequest
-	8,  // 18: thresh.v1.BuildService.CancelBuild:input_type -> thresh.v1.CancelBuildRequest
-	10, // 19: thresh.v1.BuildService.RetryJob:input_type -> thresh.v1.RetryJobRequest
-	12, // 20: thresh.v1.BuildService.UnblockJob:input_type -> thresh.v1.UnblockJobRequest
-	14, // 21: thresh.v1.JobService.GetJob:input_type -> thresh.v1.GetJobRequest
-	16, // 22: thresh.v1.JobService.ListJobs:input_type -> thresh.v1.ListJobsRequest
-	1,  // 23: thresh.v1.BuildService.GetBuild:output_type -> thresh.v1.GetBuildResponse
-	3,  // 24: thresh.v1.BuildService.ListBuilds:output_type -> thresh.v1.ListBuildsResponse
-	5,  // 25: thresh.v1.BuildService.GetBuildGraph:output_type -> thresh.v1.GetBuildGraphResponse
-	7,  // 26: thresh.v1.BuildService.SubmitBuild:output_type -> thresh.v1.SubmitBuildResponse
-	9,  // 27: thresh.v1.BuildService.CancelBuild:output_type -> thresh.v1.CancelBuildResponse
-	11, // 28: thresh.v1.BuildService.RetryJob:output_type -> thresh.v1.RetryJobResponse
-	13, // 29: thresh.v1.BuildService.UnblockJob:output_type -> thresh.v1.UnblockJobResponse
-	15, // 30: thresh.v1.JobService.GetJob:output_type -> thresh.v1.GetJobResponse
-	17, // 31: thresh.v1.JobService.ListJobs:output_type -> thresh.v1.ListJobsResponse
-	23, // [23:32] is the sub-list for method output_type
-	14, // [14:23] is the sub-list for method input_type
-	14, // [14:14] is the sub-list for extension type_name
-	14, // [14:14] is the sub-list for extension extendee
-	0,  // [0:14] is the sub-list for field type_name
+	22, // 2: thresh.v1.ListBuildsRequest.created_after:type_name -> google.protobuf.Timestamp
+	22, // 3: thresh.v1.ListBuildsRequest.created_before:type_name -> google.protobuf.Timestamp
+	20, // 4: thresh.v1.ListBuildsResponse.builds:type_name -> thresh.v1.Build
+	23, // 5: thresh.v1.GetBuildGraphResponse.jobs:type_name -> thresh.v1.Job
+	24, // 6: thresh.v1.GetBuildGraphResponse.edges:type_name -> thresh.v1.JobEdge
+	18, // 7: thresh.v1.SubmitBuildRequest.env:type_name -> thresh.v1.SubmitBuildRequest.EnvEntry
+	20, // 8: thresh.v1.SubmitBuildResponse.build:type_name -> thresh.v1.Build
+	20, // 9: thresh.v1.CancelBuildResponse.build:type_name -> thresh.v1.Build
+	23, // 10: thresh.v1.RetryJobResponse.job:type_name -> thresh.v1.Job
+	19, // 11: thresh.v1.UnblockJobRequest.fields:type_name -> thresh.v1.UnblockJobRequest.FieldsEntry
+	23, // 12: thresh.v1.UnblockJobResponse.job:type_name -> thresh.v1.Job
+	23, // 13: thresh.v1.GetJobResponse.job:type_name -> thresh.v1.Job
+	25, // 14: thresh.v1.ListJobsRequest.state:type_name -> thresh.v1.JobState
+	23, // 15: thresh.v1.ListJobsResponse.jobs:type_name -> thresh.v1.Job
+	0,  // 16: thresh.v1.BuildService.GetBuild:input_type -> thresh.v1.GetBuildRequest
+	2,  // 17: thresh.v1.BuildService.ListBuilds:input_type -> thresh.v1.ListBuildsRequest
+	4,  // 18: thresh.v1.BuildService.GetBuildGraph:input_type -> thresh.v1.GetBuildGraphRequest
+	6,  // 19: thresh.v1.BuildService.SubmitBuild:input_type -> thresh.v1.SubmitBuildRequest
+	8,  // 20: thresh.v1.BuildService.CancelBuild:input_type -> thresh.v1.CancelBuildRequest
+	10, // 21: thresh.v1.BuildService.RetryJob:input_type -> thresh.v1.RetryJobRequest
+	12, // 22: thresh.v1.BuildService.UnblockJob:input_type -> thresh.v1.UnblockJobRequest
+	14, // 23: thresh.v1.JobService.GetJob:input_type -> thresh.v1.GetJobRequest
+	16, // 24: thresh.v1.JobService.ListJobs:input_type -> thresh.v1.ListJobsRequest
+	1,  // 25: thresh.v1.BuildService.GetBuild:output_type -> thresh.v1.GetBuildResponse
+	3,  // 26: thresh.v1.BuildService.ListBuilds:output_type -> thresh.v1.ListBuildsResponse
+	5,  // 27: thresh.v1.BuildService.GetBuildGraph:output_type -> thresh.v1.GetBuildGraphResponse
+	7,  // 28: thresh.v1.BuildService.SubmitBuild:output_type -> thresh.v1.SubmitBuildResponse
+	9,  // 29: thresh.v1.BuildService.CancelBuild:output_type -> thresh.v1.CancelBuildResponse
+	11, // 30: thresh.v1.BuildService.RetryJob:output_type -> thresh.v1.RetryJobResponse
+	13, // 31: thresh.v1.BuildService.UnblockJob:output_type -> thresh.v1.UnblockJobResponse
+	15, // 32: thresh.v1.JobService.GetJob:output_type -> thresh.v1.GetJobResponse
+	17, // 33: thresh.v1.JobService.ListJobs:output_type -> thresh.v1.ListJobsResponse
+	25, // [25:34] is the sub-list for method output_type
+	16, // [16:25] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_thresh_v1_build_service_proto_init() }

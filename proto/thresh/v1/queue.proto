@@ -23,7 +23,7 @@ message Queue {
   // description says what the queue is for.
   string description = 4;
   // template describes each environment the queue provisions.
-  EnvironmentTemplate template = 5;
+  EnvironmentTemplate template = 5 [(google.api.field_behavior) = REQUIRED];
   // created_at is when the queue was created.
   google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

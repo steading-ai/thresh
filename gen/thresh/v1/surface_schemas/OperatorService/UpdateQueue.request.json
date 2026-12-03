@@ -70,7 +70,8 @@
       },
       "required": [
         "cluster_id",
-        "key"
+        "key",
+        "template"
       ],
       "additionalProperties": false
     }

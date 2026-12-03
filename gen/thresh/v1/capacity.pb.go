@@ -218,7 +218,7 @@ func (x *Usage) GetWaitingJobs() int32 {
 }
 
 // SpendingEstimate is the month's estimated spending against its limit.
-// It is an estimate, not a bill (docs/capacity.md).
+// It is an estimate, not a bill.
 type SpendingEstimate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// month is the calendar month in UTC, such as "2026-12".

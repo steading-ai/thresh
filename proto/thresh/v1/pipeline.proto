@@ -8,17 +8,20 @@ import "google/protobuf/timestamp.proto";
 // Pipeline is a repository's build configuration.
 message Pipeline {
   // slug identifies the pipeline, such as "web-app".
-  string slug = 1 [(google.api.field_behavior) = IMMUTABLE];
+  string slug = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE
+  ];
   // name is the pipeline's display name.
-  string name = 2;
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
   // cluster_id identifies the cluster whose queues the pipeline's jobs run in.
-  string cluster_id = 3;
+  string cluster_id = 3 [(google.api.field_behavior) = REQUIRED];
   // repository is the URL the pipeline's jobs clone.
-  string repository = 4;
+  string repository = 4 [(google.api.field_behavior) = REQUIRED];
   // default_branch is the branch a build runs for when it names none.
   string default_branch = 5;
   // steps is the pipeline's initial steps, in Buildkite's YAML.
-  string steps = 6;
+  string steps = 6 [(google.api.field_behavior) = REQUIRED];
   // created_at is when the pipeline was created.
   google.protobuf.Timestamp created_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
 }

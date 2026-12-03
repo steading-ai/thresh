@@ -92,7 +92,7 @@ A native API token carries one scope:
 - **submit**: read, plus `SubmitBuild`, `CancelBuild`, `RetryJob` and `UnblockJob`;
 - **operate**: submit, plus all of `OperatorService`, including token management.
 
-Each scope implies those before it. This is not role-based access control: a token is for a person, an agent or an automation, and its scope says what kind of caller it is. A call outside the token's scope fails with `permission_denied` before any state is read or written.
+Each scope implies those before it. A token may also be restricted to named pipelines, outside which it sees no builds, and may expire. This is not role-based access control: a token is for a person, an agent or an automation, and its scope says what kind of caller it is. A call outside the token's scope fails with `permission_denied` before any state is read or written.
 
 ### The development submission route
 

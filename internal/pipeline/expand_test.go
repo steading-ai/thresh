@@ -196,6 +196,22 @@ var _ = Describe("Validate, of a matrix", labels, func() {
 			To(Equal("steps[0].matrix.adjustments: has 13 adjustments, over Buildkite's limit of 12"))
 	})
 
+	It("refuses a token naming no dimension where the agent substitutes though Thresh doesn't", func() {
+		Expect(paths(validate(`steps: [{command: a, artifact_paths: ["{{matrix.nope}}"], secrets: ["{{matrix.os}}", "{{matrix.nope}}"], matrix: {setup: {os: [a]}}}]`, pipeline.Build{}))).
+			To(Equal([]string{"steps[0].artifact_paths[0]", "steps[0].secrets[1].environment_variable", "steps[0].secrets[1].key"}))
+	})
+
+	It("takes a dimension with no values when adjustments add its combinations", func() {
+		Expect(validate(`steps: [{command: a, matrix: {setup: {os: []}, adjustments: [{with: {os: x}}]}}]`, pipeline.Build{})).To(BeEmpty())
+		Expect(commands(expand(`steps: [{command: "t {{matrix.os}}", matrix: {setup: {os: []}, adjustments: [{with: {os: x}}]}}]`))).To(Equal([]string{"t x"}))
+	})
+
+	It("refuses parallelism on a wait, block or input step, and takes it on a trigger", func() {
+		Expect(paths(validate(`steps: [{wait: ~, parallelism: 3}, {block: b, parallelism: 2}, {trigger: t, parallelism: 2}]`, pipeline.Build{}))).
+			To(Equal([]string{"steps[0].parallelism", "steps[1].parallelism"}))
+		Expect(expandErrors(`steps: [{wait: ~, parallelism: 3}]`).Error()).To(Equal("parallelism: can't be set on a wait step, which makes one job"))
+	})
+
 	It("refuses an adjustment that doesn't name exactly the setup's dimensions", func() {
 		Expect(validate(`steps: [{command: a, matrix: {setup: {os: [x], arch: [y]}, adjustments: [{with: {os: x}, skip: true}]}}]`, pipeline.Build{}).Error()).
 			To(Equal(`steps[0].matrix.adjustments[0].with: names the dimensions "os", but an adjustment names exactly the setup's: "arch", "os"`))

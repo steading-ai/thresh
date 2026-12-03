@@ -47,6 +47,9 @@ func Expand(st *Step) ([]JobSpec, error) {
 	if st.Matrix != nil {
 		v.matrixJobs("matrix", st.Matrix)
 	}
+	if st.Parallelism > 0 && (st.Kind == KindWait || st.Kind == KindBlock || st.Kind == KindInput) {
+		errs.add("parallelism", "can't be set on a %s step, which makes one job", st.Kind)
+	}
 	if st.Parallelism > MaxUploadJobs {
 		errs.add("parallelism", "makes %d jobs, over Buildkite's limit of %d per upload", st.Parallelism, MaxUploadJobs)
 	}

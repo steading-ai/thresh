@@ -129,8 +129,11 @@ func sameDimensions(with map[string]string, dims []string) bool {
 // matrixJobs returns how many jobs st's matrix makes, reporting a setup
 // dimension with no values and a matrix over MaxMatrixJobs.
 func (v *validator) matrixJobs(path string, m *Matrix) int {
+	adds := slices.ContainsFunc(m.Adjustments, func(a MatrixAdjustment) bool { return !a.Skip })
 	for _, d := range sortedKeys(m.Setup) {
-		if len(m.Setup[d]) == 0 {
+		// A dimension may have no values of its own when adjustments add
+		// its combinations.
+		if len(m.Setup[d]) == 0 && !adds {
 			v.errs.add(dimensionPath(field(path, "setup"), d), "has no values")
 		}
 	}
@@ -192,13 +195,25 @@ func (v *validator) matrixRules(path string, st *Step) {
 	for _, d := range dims {
 		known[d] = true
 	}
-	eachSubstituted(path, st, func(p, s string) {
+	check := func(p, s string) {
 		for _, t := range matrixToken.FindAllStringSubmatch(s, -1) {
 			if !known[strings.TrimPrefix(t[1], ".")] {
 				v.errs.add(p, "has %s, which names no dimension of the step's matrix", t[0])
 			}
 		}
-	})
+	}
+	eachSubstituted(path, st, check)
+	// The agent substitutes into these too when it verifies a signed
+	// matrix job, and refuses the job over a token naming no dimension,
+	// so they are checked though Thresh leaves them as written.
+	for i, a := range st.ArtifactPaths {
+		check(index(field(path, "artifact_paths"), i), a)
+	}
+	for _, name := range []string{"cache", "checkout", "secrets"} {
+		if x, ok := st.Raw[name]; ok {
+			eachString(field(path, name), x, check)
+		}
+	}
 }
 
 // eachSubstituted calls f with every string of st that matrix values
@@ -217,23 +232,25 @@ func eachSubstituted(path string, st *Step, f func(path, s string)) {
 		f(field(path, "agents"), k)
 		f(field(field(path, "agents"), k), st.Agents[k])
 	}
-	var walkAny func(p string, x any)
-	walkAny = func(p string, x any) {
-		switch x := x.(type) {
-		case string:
-			f(p, x)
-		case []any:
-			for i, y := range x {
-				walkAny(index(p, i), y)
-			}
-		case map[string]any:
-			for _, k := range sortedKeys(x) {
-				f(p, k)
-				walkAny(field(p, k), x[k])
-			}
+	eachString(field(path, "plugins"), st.Plugins, f)
+}
+
+// eachString calls f with every string in x, map keys included, and its
+// path.
+func eachString(path string, x any, f func(path, s string)) {
+	switch x := x.(type) {
+	case string:
+		f(path, x)
+	case []any:
+		for i, y := range x {
+			eachString(index(path, i), y, f)
+		}
+	case map[string]any:
+		for _, k := range sortedKeys(x) {
+			f(path, k)
+			eachString(field(path, k), x[k], f)
 		}
 	}
-	walkAny(field(path, "plugins"), st.Plugins)
 }
 
 // substitute replaces each matrix token in s naming one of c's dimensions

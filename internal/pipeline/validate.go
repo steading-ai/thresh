@@ -46,6 +46,9 @@ func Validate(p *Pipeline, b Build) error {
 	walk(p.Steps, func(path string, st *Step, _ *Step) {
 		v.step(path, st)
 		v.matrixRules(path, st)
+		if st.Parallelism > 0 && (st.Kind == KindWait || st.Kind == KindBlock || st.Kind == KindInput) {
+			errs.add(field(path, "parallelism"), "can't be set on a %s step, which makes one job", st.Kind)
+		}
 		jobs = add(jobs, v.jobs(path, st))
 	})
 	if jobs > MaxUploadJobs {

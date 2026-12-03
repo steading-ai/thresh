@@ -106,6 +106,10 @@ Workshop's `go tool devtool release-local` tags a release and publishes it into 
 
 If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.golang.org`, which never has it: online, `go get` and `go mod download` end at the final `off` entry with `module lookup disabled by GOPROXY=off`, and offline they fail with `lookup proxy.golang.org: no such host`. A `go.mod` edited by hand to an unreleased version fails `mise run build` with a missing `go.sum` entry for `github.com/steading-ai/workshop`. Either way the fix is in Workshop: release the change with `go tool devtool release-local` there (Workshop's `docs/consuming.md`), then retry. Never add a `replace` or a `go.work`.
 
+## The native API
+
+`proto/thresh/v1` is the native API's contract (`docs/api.md`), and `gen/` is generated from it and committed. `mise run generate` regenerates it with the generators `devtool.toml` lists, from the plugins `go.mod` declares as tools, so it needs no network once modules and `buf.lock`'s googleapis are cached. `hk check` runs `buf lint` with Workshop's conventions plugin, fails when `gen/` is stale (`mise run check-generated`), and fails when a change breaks the API on `main` (`mise run proto:breaking`). `third_party/steading/surface/v1` holds Workshop's surface options at the version `go.mod` requires; after updating Workshop, copy them again from `$(go list -m -f '{{.Dir}}' github.com/steading-ai/workshop)/foundation/files/interfaces/surface/` and regenerate.
+
 ## Adding a package
 
 `.golangci.yml` enforces the boundaries in `docs/architecture.md` with depguard:

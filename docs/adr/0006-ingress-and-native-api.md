@@ -68,18 +68,19 @@ Either changes only the adapter or the packaging, never domain or API code. Unar
 
 ## The native API
 
-Seven services, designed around Thresh's domain rather than Buildkite's REST API. Every `List` is paginated, filterable and bounded (R32); every mutation takes a `request_id` (Workshop ADR 0002, decision 4); every `Watch` resumes with `after`.
+Eight services, designed around Thresh's domain rather than Buildkite's REST API. Every `List` is paginated, filterable and bounded (R32); every mutation takes a `request_id` (Workshop ADR 0002, decision 4); every `Watch` resumes with `after`.
 
 | Service | Operations | Scope |
 |---|---|---|
-| `BuildService` | `GetBuild`, `ListBuilds` | read |
-| | `SubmitBuild`, `CancelBuild`, `RetryJob`, `UnblockStep` | submit |
-| `JobService` | `GetJob`, `ListJobs`, `GetJobGraph` | read |
+| `BuildService` | `GetBuild`, `ListBuilds`, `GetBuildGraph` | read |
+| | `SubmitBuild`, `CancelBuild`, `RetryJob`, `UnblockJob` | submit |
+| `JobService` | `GetJob`, `ListJobs` | read |
 | `LogService` | `GetLog` (a bounded byte range), `WatchLog` (stream) | read |
 | `EventService` | `WatchEvents` (stream, resumable) | read |
 | `ArtifactService` | `ListArtifacts`, `GetArtifactDownloadUrl` | read |
+| `ReportService` | `ListAnnotations`, `ListJobErrors` | read |
 | `CapacityService` | `GetLimits`, `GetUsage`, `GetSpendingEstimate` | read |
-| `OperatorService` | `GetPipeline`, `ListPipelines`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `GetCluster`, `ListClusters`, `CreateCluster`, `UpdateCluster`, `DeleteCluster`, `GetQueue`, `ListQueues`, `CreateQueue`, `UpdateQueue`, `DeleteQueue`, `SetLimits`, `SetPrices`, `GetEnvironment`, `ListEnvironments`, `TerminateEnvironment`, `CreateToken`, `ListTokens`, `RevokeToken` | operate |
+| `OperatorService` | `GetPipeline`, `ListPipelines`, `CreatePipeline`, `UpdatePipeline`, `DeletePipeline`, `GetCluster`, `ListClusters`, `CreateCluster`, `UpdateCluster`, `DeleteCluster`, `GetQueue`, `ListQueues`, `CreateQueue`, `UpdateQueue`, `DeleteQueue`, `SetLimits`, `SetSpendingLimit`, `SetPrices`, `GetEnvironment`, `ListEnvironments`, `TerminateEnvironment`, `GetSecret`, `ListSecrets`, `CreateSecret`, `UpdateSecret`, `DeleteSecret`, `CreateToken`, `ListTokens`, `RevokeToken` | operate |
 
 `GetLog` is a range read, not a paged `List`: it takes an `int64 offset` into the job's log and a `max_bytes` clamped to a documented server maximum (R32); Workshop's `max_page_size` option covers only `page_size`, so this maximum is the server's own constant until Workshop offers a matching option, and returns the bytes, the next offset and a `cursor`. `WatchLog` resumes from an opaque `after` like every `Watch`; a log cursor happens to encode a byte offset, and the `cursor` from `GetLog` is valid as `after`, so a client can read the log so far and then follow it. `CancelBuild`, `TerminateEnvironment`, the `Delete` operations and `RevokeToken` are destructive in Workshop's sense and carry its destructive marker; `WatchLog` and `WatchEvents` opt in to bounded MCP tools.
 
@@ -88,7 +89,7 @@ Seven services, designed around Thresh's domain rather than Buildkite's REST API
 A native API token carries one scope:
 
 - **read**: every `Get`, `List` and `Watch` outside `OperatorService`;
-- **submit**: read, plus `SubmitBuild`, `CancelBuild`, `RetryJob` and `UnblockStep`;
+- **submit**: read, plus `SubmitBuild`, `CancelBuild`, `RetryJob` and `UnblockJob`;
 - **operate**: submit, plus all of `OperatorService`, including token management.
 
 Each scope implies those before it. This is not role-based access control: a token is for a person, an agent or an automation, and its scope says what kind of caller it is. A call outside the token's scope fails with `permission_denied` before any state is read or written.

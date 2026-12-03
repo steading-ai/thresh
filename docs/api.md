@@ -1,0 +1,76 @@
+# The native API
+
+Thresh's native interface is a protobuf Connect API in `proto/thresh/v1`, and it is the authoritative contract (R29): the `thresh` CLI and MCP server are generated from it. `docs/adr/0006-ingress-and-native-api.md` decides its services, its scopes and how it is served. Every RPC follows Workshop's API conventions (`docs/api-conventions.md` in Workshop): `Get`, `List` and `Watch` read; every `List` pages with `page_size`, `page_token` and `next_page_token` and declares its maximum page size, 100 throughout; every mutation takes a `request_id` idempotency key; and every `Watch` resumes from a cursor with `after`. Every RPC declares the scope a token needs with `(thresh.v1.required_scope)` from `proto/thresh/v1/options.proto`.
+
+## Services
+
+**BuildService** submits builds of a pipeline, reads them and their graph of jobs, and acts on their work: `CancelBuild` stops a build's jobs, `RetryJob` runs a finished job's step again as a new attempt, and `UnblockJob` releases a block step with its fields. `GetBuildGraph` returns a whole build's jobs in one response, which a pipeline upload bounds at 4,000.
+
+**JobService** reads job attempts, one at a time or as pages filtered by build, queue and state.
+
+**LogService** reads a job's log. `GetLog` is a byte-range read, not a paged list: it takes an `offset` and a `max_bytes` clamped to 1 MiB, and returns the bytes, the `next_offset`, any gaps no chunk covers, and a `cursor` that `WatchLog` accepts as `after`, so a client can read the log so far and then follow it.
+
+**EventService** streams changes to builds and jobs, filtered by build or pipeline, each with a cursor to resume from.
+
+**ArtifactService** lists a build's artifacts, filtered by job and path glob, and returns a short-lived URL that downloads one.
+
+**ReportService** lists what a build's jobs reported about it: annotations, highest priority first, and errors the jobs captured.
+
+**CapacityService** reads the limits that bound how many execution environments run at once, how much of each is in use with how many jobs wait for it, and the month's estimated spending against its limit. The estimate is not a bill.
+
+**OperatorService** configures the installation: pipelines, clusters and queues, limits, the spending limit, queue prices and cluster secrets, whose values are written but never returned. It reads and terminates execution environments, and issues, lists and revokes API tokens, returning a token only when it is issued.
+
+## RPCs
+
+Scope is the lowest scope whose token may call the RPC; each scope implies those before it. Streaming RPCs are served from the `stream` base URL (ADR 0006, "Topology"). Destructive RPCs carry Workshop's destructive marker, which the MCP server reports as `destructiveHint`.
+
+| RPC | Scope | Streaming | Destructive |
+|---|---|---|---|
+| `BuildService.GetBuild` | read | no | no |
+| `BuildService.ListBuilds` | read | no | no |
+| `BuildService.GetBuildGraph` | read | no | no |
+| `BuildService.SubmitBuild` | submit | no | no |
+| `BuildService.CancelBuild` | submit | no | yes |
+| `BuildService.RetryJob` | submit | no | no |
+| `BuildService.UnblockJob` | submit | no | no |
+| `JobService.GetJob` | read | no | no |
+| `JobService.ListJobs` | read | no | no |
+| `LogService.GetLog` | read | no | no |
+| `LogService.WatchLog` | read | server | no |
+| `EventService.WatchEvents` | read | server | no |
+| `ArtifactService.ListArtifacts` | read | no | no |
+| `ArtifactService.GetArtifactDownloadUrl` | read | no | no |
+| `ReportService.ListAnnotations` | read | no | no |
+| `ReportService.ListJobErrors` | read | no | no |
+| `CapacityService.GetLimits` | read | no | no |
+| `CapacityService.GetUsage` | read | no | no |
+| `CapacityService.GetSpendingEstimate` | read | no | no |
+| `OperatorService.GetPipeline` | operate | no | no |
+| `OperatorService.ListPipelines` | operate | no | no |
+| `OperatorService.CreatePipeline` | operate | no | no |
+| `OperatorService.UpdatePipeline` | operate | no | no |
+| `OperatorService.DeletePipeline` | operate | no | yes |
+| `OperatorService.GetCluster` | operate | no | no |
+| `OperatorService.ListClusters` | operate | no | no |
+| `OperatorService.CreateCluster` | operate | no | no |
+| `OperatorService.UpdateCluster` | operate | no | no |
+| `OperatorService.DeleteCluster` | operate | no | yes |
+| `OperatorService.GetQueue` | operate | no | no |
+| `OperatorService.ListQueues` | operate | no | no |
+| `OperatorService.CreateQueue` | operate | no | no |
+| `OperatorService.UpdateQueue` | operate | no | no |
+| `OperatorService.DeleteQueue` | operate | no | yes |
+| `OperatorService.SetLimits` | operate | no | no |
+| `OperatorService.SetSpendingLimit` | operate | no | no |
+| `OperatorService.SetPrices` | operate | no | no |
+| `OperatorService.GetEnvironment` | operate | no | no |
+| `OperatorService.ListEnvironments` | operate | no | no |
+| `OperatorService.TerminateEnvironment` | operate | no | yes |
+| `OperatorService.GetSecret` | operate | no | no |
+| `OperatorService.ListSecrets` | operate | no | no |
+| `OperatorService.CreateSecret` | operate | no | no |
+| `OperatorService.UpdateSecret` | operate | no | no |
+| `OperatorService.DeleteSecret` | operate | no | yes |
+| `OperatorService.CreateToken` | operate | no | no |
+| `OperatorService.ListTokens` | operate | no | no |
+| `OperatorService.RevokeToken` | operate | no | yes |

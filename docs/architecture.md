@@ -24,7 +24,7 @@ DynamoDB Streams drive a reactor through Lambda event-source mappings, with at-l
 
 ### 5. Deadlines
 
-A `Timers` port uses EventBridge Scheduler one-time schedules for deadlines more than 15 minutes away or ones that must be cancellable, and SQS `DelaySeconds` with an epoch check for shorter ones. A bounded reconciler runs on an EventBridge rule that is enabled only while environments exist (R17, R23). DynamoDB TTL is used only for garbage collection, never for deadlines. [ADR 0003](adr/0003-events-and-deadlines.md) records the design.
+A `Timers` port uses EventBridge Scheduler one-time schedules for deadlines more than 15 minutes away or ones that must be cancellable, and SQS `DelaySeconds` with an epoch check for shorter ones. Deadlines are attributes on the items they guard, armed by the reactor from stream records. A bounded reconciler, the backstop for missed events and timers, runs on an EventBridge rule that is enabled only while builds or environments are active (R17, R23). DynamoDB TTL is used only for garbage collection, never for deadlines. [ADR 0003](adr/0003-events-and-deadlines.md) records the design.
 
 ### 6. Ingress
 

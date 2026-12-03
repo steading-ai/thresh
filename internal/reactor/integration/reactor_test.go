@@ -6,9 +6,11 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +82,28 @@ func (d *direct) Deliveries() map[string]int {
 	return maps.Clone(d.deliveries)
 }
 
+// codec gives the reactor the store's stream decoding, as cmd/reactor does.
+type codec struct{}
+
+func (codec) Decode(key reactor.Key, image map[string]events.DynamoDBAttributeValue) (reactor.Entity, any, error) {
+	entity, v, err := items.DecodeStream(key.PK, key.SK, image)
+	return reactor.Entity(entity), v, err
+}
+
+var _ = Describe("the reactor's entities", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	It("are the names the store's stream decoding gives", func() {
+		for e, name := range map[reactor.Entity]string{
+			reactor.EntityBuild:       items.EntityBuild,
+			reactor.EntityJob:         items.EntityJob,
+			reactor.EntityEnvironment: items.EntityEnvironment,
+			reactor.EntityAgent:       items.EntityAgent,
+			reactor.EntityPipeline:    items.EntityPipeline,
+		} {
+			Expect(string(e)).To(Equal(name))
+		}
+	})
+})
+
 // streamImage converts an item of string and number attributes into the
 // image a stream record carries.
 func streamImage(it store.Item) map[string]events.DynamoDBAttributeValue {
@@ -141,7 +165,7 @@ var _ = Describe("the reactor fed by the table's stream", Ordered, Label(testsup
 			registry:  &reactor.Registry{},
 		}
 		Expect(f.streamArn).NotTo(BeEmpty())
-		f.reactor = &reactor.Reactor{Codec: items.StreamCodec{}, Registry: f.registry, Log: slog.New(slog.NewTextHandler(GinkgoWriter, nil))}
+		f.reactor = &reactor.Reactor{Codec: codec{}, Registry: f.registry, Log: slog.New(slog.NewTextHandler(GinkgoWriter, nil))}
 		f.invoker = &direct{r: f.reactor, deliveries: map[string]int{}}
 		return f
 	}
@@ -176,24 +200,26 @@ var _ = Describe("the reactor fed by the table's stream", Ordered, Label(testsup
 	// applied reads the effect counter of a job.
 	applied := func(ctx context.Context, f *fixture, id string) int {
 		it, err := f.table.Get(ctx, store.Key{PK: "EFFECT#" + id, SK: "COUNT"}, true)
-		if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
 			return 0
 		}
+		Expect(err).NotTo(HaveOccurred())
 		n, ok := it["applied"].(*ddbtypes.AttributeValueMemberN)
-		if !ok {
-			return 0
-		}
-		var v int
-		Expect(json.Unmarshal([]byte(n.Value), &v)).To(Succeed())
+		Expect(ok).To(BeTrue(), "applied is a number")
+		v, err := strconv.Atoi(n.Value)
+		Expect(err).NotTo(HaveOccurred())
 		return v
 	}
 
-	It("applies each record's effect exactly once when every batch is delivered twice", func(ctx SpecContext) {
-		f := newFixture(ctx)
-		// The effect: a marker for the job's version, created only if
-		// absent, and a counter, in one transaction. A redelivery finds
-		// the marker and is refused.
+	// countOnce registers the effect every spec counts: a marker for the
+	// job's version, created only if absent, and a counter, in one
+	// transaction, so a redelivery is refused. fail, when set, makes the
+	// handler fail a change before writing anything.
+	countOnce := func(f *fixture, fail func(reactor.Change) bool) {
 		f.registry.Register(reactor.EntityJob, nil, reactor.Conditional(store.Refused, func(ctx context.Context, c reactor.Change) error {
+			if fail != nil && fail(c) {
+				return errors.New("injected failure")
+			}
 			id := c.New.(items.Job).ID
 			marker := store.Item{
 				"pk": &ddbtypes.AttributeValueMemberS{Value: "EFFECT#" + id},
@@ -204,6 +230,11 @@ var _ = Describe("the reactor fed by the table's stream", Ordered, Label(testsup
 			tx.Update(store.Key{PK: "EFFECT#" + id, SK: "COUNT"}, expression.Add(expression.Name("applied"), expression.Value(1)), expression.ConditionBuilder{})
 			return f.table.Write(ctx, &tx)
 		}))
+	}
+
+	It("applies each record's effect exactly once when every batch is delivered twice", func(ctx SpecContext) {
+		f := newFixture(ctx)
+		countOnce(f, nil)
 		start(ctx, f, true)
 		writeJob(ctx, f, "j1", state.JobPending, state.JobRunnable, state.JobProvisioning)
 
@@ -212,6 +243,30 @@ var _ = Describe("the reactor fed by the table's stream", Ordered, Label(testsup
 			WithTimeout(30 * time.Second).Should(And(HaveLen(3), HaveEach(BeNumerically(">=", 2))))
 		Consistently(func() int { return applied(ctx, f, "j1") }).WithTimeout(3 * time.Second).Should(Equal(3))
 		Expect(f.invoker.Failures()).To(BeZero(), "a refused redelivery counts as handled")
+	})
+
+	It("redelivers a failed record through the shim until it applies, without repeating the others", func(ctx SpecContext) {
+		f := newFixture(ctx)
+		var mu sync.Mutex
+		failedOnce := false
+		countOnce(f, func(c reactor.Change) bool {
+			mu.Lock()
+			defer mu.Unlock()
+			if c.Key.PK == "JOB#j2" && !failedOnce {
+				failedOnce = true
+				return true
+			}
+			return false
+		})
+		start(ctx, f, false)
+		for _, id := range []string{"j1", "j2", "j3"} {
+			writeJob(ctx, f, id, state.JobPending)
+		}
+
+		for _, id := range []string{"j1", "j2", "j3"} {
+			Eventually(func() int { return applied(ctx, f, id) }).WithTimeout(30*time.Second).Should(Equal(1), id)
+		}
+		Expect(f.invoker.Failures()).To(Equal(1))
 	})
 
 	It("hands a handler an item's versions in the order they were written", func(ctx SpecContext) {

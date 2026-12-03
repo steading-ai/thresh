@@ -88,12 +88,34 @@ var _ = Describe("the reactor", Label(testsupport.Unit, testsupport.Req(20)), fu
 			Expect(c.NewVersion).To(Equal(state.First))
 		})
 
-		It("gives an item the codec doesn't know no entity", func() {
+		It("gives a removal its old image, and no new image or version", func() {
+			r := record(3, "j1", 4, "x")
+			r.EventName = "REMOVE"
+			r.Change.NewImage = nil
+			c, err := reactor.Decode(r, codec{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Entity).To(Equal(reactor.EntityJob))
+			Expect(c.Old).To(Equal(job{State: "before"}))
+			Expect(c.OldVersion).To(Equal(state.Version(4)))
+			Expect(c.New).To(BeNil())
+			Expect(c.NewVersion).To(BeZero())
+		})
+
+		It("gives an item the codec doesn't know no entity, whatever its version holds", func() {
 			r := record(1, "j1", 1, "x")
 			r.Change.Keys["sk"] = events.NewStringAttribute("STEP#s1")
+			r.Change.NewImage["version"] = events.NewStringAttribute("not a number")
 			c, err := reactor.Decode(r, codec{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(c.Entity).To(BeEmpty())
+			Expect(c.NewVersion).To(BeZero())
+		})
+
+		It("refuses an entity image without a version", func() {
+			r := record(1, "j1", 1, "x")
+			delete(r.Change.NewImage, "version")
+			_, err := reactor.Decode(r, codec{})
+			Expect(err).To(MatchError(ContainSubstring("entity has no version")))
 		})
 
 		It("refuses a record without a string key", func() {
@@ -175,6 +197,7 @@ var _ = Describe("the reactor", Label(testsupport.Unit, testsupport.Req(20)), fu
 
 		It("skips an item's later records after one fails, so they stay in order", func() {
 			var seen []state.Version
+			var others []string
 			reg := &reactor.Registry{}
 			reg.Register(reactor.EntityJob, nil, func(_ context.Context, c reactor.Change) error {
 				if c.Key.PK == "JOB#a" && c.NewVersion == 3 {
@@ -182,6 +205,8 @@ var _ = Describe("the reactor", Label(testsupport.Unit, testsupport.Req(20)), fu
 				}
 				if c.Key.PK == "JOB#a" {
 					seen = append(seen, c.NewVersion)
+				} else {
+					others = append(others, c.Key.PK)
 				}
 				return nil
 			})
@@ -192,6 +217,20 @@ var _ = Describe("the reactor", Label(testsupport.Unit, testsupport.Req(20)), fu
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 2)}}))
 			Expect(seen).To(Equal([]state.Version{2}))
+			Expect(others).To(Equal([]string{"JOB#b"}))
+		})
+
+		It("fails a removal's record when a handler panics on its nil new image", func() {
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, func(c reactor.Change) bool { return c.New.(job).State == "runnable" },
+				func(context.Context, reactor.Change) error { return nil })
+			removal := record(2, "j2", 3, "x")
+			removal.EventName = "REMOVE"
+			removal.Change.NewImage = nil
+			ev := events.DynamoDBEvent{Records: []events.DynamoDBEventRecord{record(1, "j1", 1, "runnable"), removal}}
+			resp, err := newReactor(reg).Handle(context.Background(), ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 2)}}))
 		})
 
 		It("lists a record it can't decode", func() {

@@ -115,12 +115,13 @@ If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.gola
 `.golangci.yml` enforces the boundaries in `docs/architecture.md` with depguard:
 
 - only `internal/domain` and `cmd/` import `internal/store`;
-- only `internal/store` and `internal/adapters` import the AWS SDK, besides the shims, which model AWS infrastructure (`internal/shim`, `cmd/shim-*`);
-- `internal/reactor/integration`, which holds only specs, may import both, since it writes items through the store and reads them back through the streams shim;
+- only `internal/store` and `internal/adapters` import the AWS SDK;
+- the shims, `internal/shim` and `cmd/shim-*`, import the AWS SDK too, since they model AWS infrastructure;
+- the spec files of `internal/reactor/integration` import both the store and the AWS SDK, since they test the reactor against the real stream, which only the store writes and only the SDK reads; a file there that isn't a spec is held to the rules above;
 - only `_test.go` files import `testing`;
 - nothing imports testify; assertions are Gomega.
 - only `internal/pipeline` imports `github.com/buildkite/go-pipeline`; everything else uses its model.
 
-A new package that needs DynamoDB goes behind `internal/store`; one that needs another AWS service goes in `internal/adapters`. Domain code takes them as interfaces. If a rule refuses an import, move the code rather than widening the rule. `mise run lint:probe` proves the AWS rule still fires.
+A new package that needs DynamoDB goes behind `internal/store`; one that needs another AWS service goes in `internal/adapters`. Domain code takes them as interfaces. If a rule refuses an import, move the code rather than widening the rule; the exceptions above are for code that stands in for AWS or tests against it. `mise run lint:probe` proves the AWS rule still fires.
 
 Add a row for the package to the layout table in `AGENTS.md`.

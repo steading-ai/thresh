@@ -4,8 +4,7 @@ import "errors"
 
 // Refused reports whether err is a write refused by its condition: a stale
 // version, a failed condition, a create of an item that exists, or a
-// transaction cancelled by a failed condition. A redelivered stream
-// record's effect is refused this way (internal/reactor.Conditional).
+// transaction cancelled by a failed condition.
 func Refused(err error) bool {
 	var stale ErrStale
 	var cond *ConditionError

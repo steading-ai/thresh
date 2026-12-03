@@ -10,12 +10,11 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 
 	"github.com/steading-ai/thresh/internal/reactor"
-	"github.com/steading-ai/thresh/internal/store/items"
 )
 
 func main() {
 	r := &reactor.Reactor{
-		Codec:    items.StreamCodec{},
+		Codec:    codec{},
 		Registry: &reactor.Registry{},
 		Log:      slog.New(slog.NewJSONHandler(os.Stderr, nil)),
 	}

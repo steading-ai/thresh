@@ -6,7 +6,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -58,30 +57,30 @@ var _ = Describe("the stream codec", Label(testsupport.Unit, testsupport.Req(20)
 		it, err := items.Encode(j)
 		Expect(err).NotTo(HaveOccurred())
 
-		entity, v, err := items.StreamCodec{}.Decode(reactor.Key{PK: "JOB#j1", SK: "JOB"}, streamImage(it))
+		entity, v, err := items.DecodeStream("JOB#j1", "JOB", streamImage(it))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(entity).To(Equal(reactor.EntityJob))
+		Expect(entity).To(Equal(items.EntityJob))
 		Expect(v).To(Equal(j))
 	})
 
 	DescribeTable("decodes each entity's own item into its type",
-		func(v items.Keyed, entity reactor.Entity) {
+		func(v items.Keyed, entity string) {
 			it, err := items.Encode(v)
 			Expect(err).NotTo(HaveOccurred())
 			k := v.Key()
-			got, decoded, err := items.StreamCodec{}.Decode(reactor.Key{PK: k.PK, SK: k.SK}, streamImage(it))
+			got, decoded, err := items.DecodeStream(k.PK, k.SK, streamImage(it))
 			Expect(err).NotTo(HaveOccurred())
 			Expect(got).To(Equal(entity))
 			Expect(decoded).To(Equal(v))
 		},
-		Entry("a build", items.Build{ID: "b1", PipelineID: "p1", Number: 4, State: "running", Version: 2}, reactor.EntityBuild),
-		Entry("an environment", items.Environment{ID: "e1", JobID: "j1", State: "bound", Version: 3}, reactor.EntityEnvironment),
-		Entry("an agent", items.Agent{ID: "a1", EnvID: "e1", Version: 1}, reactor.EntityAgent),
-		Entry("a pipeline", items.Pipeline{ID: "p1", Slug: "web", Version: 1}, reactor.EntityPipeline),
+		Entry("a build", items.Build{ID: "b1", PipelineID: "p1", Number: 4, State: "running", Version: 2}, items.EntityBuild),
+		Entry("an environment", items.Environment{ID: "e1", JobID: "j1", State: "bound", Version: 3}, items.EntityEnvironment),
+		Entry("an agent", items.Agent{ID: "a1", EnvID: "e1", Version: 1}, items.EntityAgent),
+		Entry("a pipeline", items.Pipeline{ID: "p1", Slug: "web", Version: 1}, items.EntityPipeline),
 	)
 
 	It("decodes any other item, such as a step, to no entity", func() {
-		entity, v, err := items.StreamCodec{}.Decode(reactor.Key{PK: "BUILD#b1", SK: "STEP#s1"},
+		entity, v, err := items.DecodeStream("BUILD#b1", "STEP#s1",
 			map[string]events.DynamoDBAttributeValue{"pk": events.NewStringAttribute("BUILD#b1")})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entity).To(BeEmpty())

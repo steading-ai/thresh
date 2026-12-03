@@ -42,8 +42,8 @@ type Change struct {
 	// Sequence is the record's sequence number, which orders the records
 	// of one item.
 	Sequence string
-	// OldVersion and NewVersion are the item's version attribute before
-	// and after the write; zero when that image is absent or has none.
+	// OldVersion and NewVersion are the entity's version before and after
+	// the write; zero for an absent image or an unknown entity.
 	OldVersion, NewVersion state.Version
 	// Old and New are the images decoded by the Codec; nil when the image
 	// is absent (an insert has no Old, a removal no New) or the entity is
@@ -72,17 +72,15 @@ func Decode(r events.DynamoDBEventRecord, codec Codec) (Change, error) {
 		return c, err
 	}
 	c.Key = Key{PK: pk, SK: sk}
-	if c.OldVersion, err = version(sr.OldImage); err != nil {
-		return c, fmt.Errorf("%s/%s old image: %w", pk, sk, err)
-	}
-	if c.NewVersion, err = version(sr.NewImage); err != nil {
-		return c, fmt.Errorf("%s/%s new image: %w", pk, sk, err)
+	if len(sr.OldImage) == 0 && len(sr.NewImage) == 0 {
+		return c, fmt.Errorf("%s/%s: record has no image; the stream view must be NEW_AND_OLD_IMAGES", pk, sk)
 	}
 	for _, side := range []struct {
-		image map[string]events.DynamoDBAttributeValue
-		into  *any
-		name  string
-	}{{sr.OldImage, &c.Old, "old"}, {sr.NewImage, &c.New, "new"}} {
+		image   map[string]events.DynamoDBAttributeValue
+		into    *any
+		version *state.Version
+		name    string
+	}{{sr.OldImage, &c.Old, &c.OldVersion, "old"}, {sr.NewImage, &c.New, &c.NewVersion, "new"}} {
 		if len(side.image) == 0 {
 			continue
 		}
@@ -90,10 +88,13 @@ func Decode(r events.DynamoDBEventRecord, codec Codec) (Change, error) {
 		if err != nil {
 			return c, fmt.Errorf("%s/%s %s image: %w", pk, sk, side.name, err)
 		}
+		if entity == "" {
+			continue
+		}
+		if *side.version, err = version(side.image); err != nil {
+			return c, fmt.Errorf("%s/%s %s image: %w", pk, sk, side.name, err)
+		}
 		c.Entity, *side.into = entity, v
-	}
-	if len(sr.OldImage) == 0 && len(sr.NewImage) == 0 {
-		return c, fmt.Errorf("%s/%s: record has no image; the stream view must be NEW_AND_OLD_IMAGES", pk, sk)
 	}
 	return c, nil
 }
@@ -106,12 +107,12 @@ func stringAttr(m map[string]events.DynamoDBAttributeValue, name string) (string
 	return v.String(), nil
 }
 
-// version reads the image's version attribute: zero when the image is
-// absent or has none.
+// version reads an entity image's version attribute, which every entity
+// carries.
 func version(image map[string]events.DynamoDBAttributeValue) (state.Version, error) {
 	v, ok := image["version"]
 	if !ok {
-		return 0, nil
+		return 0, errors.New("entity has no version")
 	}
 	if v.DataType() != events.DataTypeNumber {
 		return 0, errors.New("version is not a number")

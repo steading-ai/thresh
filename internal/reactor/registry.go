@@ -6,11 +6,15 @@ import (
 )
 
 // Handler applies a change's consequences. Delivery is at least once, so a
-// handler must be idempotent: see Conditional.
+// handler must be idempotent: its effect is one conditional write or
+// transaction, wrapped in Conditional. A handler that wrote twice and failed
+// between the writes would find the first refused on redelivery, and
+// Conditional would end it before the second.
 type Handler func(ctx context.Context, c Change) error
 
 // Predicate selects the changes a handler wants, such as a job's state
-// entering runnable.
+// entering runnable. New is nil when the change removed the item, and Old
+// when it created it.
 type Predicate func(c Change) bool
 
 // Registry routes each change to the handlers registered for its entity

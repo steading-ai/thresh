@@ -7,20 +7,25 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
-	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
-// StreamCodec decodes the table's stream images into their item types, for
-// the reactor.
-type StreamCodec struct{}
+// The entities DecodeStream decodes: each is an entity's own item, whose
+// sort key is its partition key's prefix, such as JOB#<id>/JOB.
+const (
+	EntityBuild       = "BUILD"
+	EntityJob         = "JOB"
+	EntityEnvironment = "ENV"
+	EntityAgent       = "AGENT"
+	EntityPipeline    = "PIPELINE"
+)
 
-// Decode implements reactor.Codec. An entity's own item has a sort key
-// equal to its partition key's prefix, such as JOB#<id>/JOB; any other
-// item, such as a step or a counter, decodes to no entity.
-func (StreamCodec) Decode(key reactor.Key, image map[string]events.DynamoDBAttributeValue) (reactor.Entity, any, error) {
-	prefix, _, _ := strings.Cut(key.PK, "#")
-	if prefix != key.SK {
+// DecodeStream decodes a stream image of the item at pk and sk into its
+// type, and names its entity. Any other item, such as a step or a counter,
+// decodes to an empty entity and nil.
+func DecodeStream(pk, sk string, image map[string]events.DynamoDBAttributeValue) (string, any, error) {
+	prefix, _, _ := strings.Cut(pk, "#")
+	if prefix != sk {
 		return "", nil, nil
 	}
 	it, err := FromStream(image)
@@ -28,16 +33,16 @@ func (StreamCodec) Decode(key reactor.Key, image map[string]events.DynamoDBAttri
 		return "", nil, err
 	}
 	var v any
-	switch entity := reactor.Entity(prefix); entity {
-	case reactor.EntityBuild:
+	switch prefix {
+	case EntityBuild:
 		v, err = Decode[Build](it)
-	case reactor.EntityJob:
+	case EntityJob:
 		v, err = Decode[Job](it)
-	case reactor.EntityEnvironment:
+	case EntityEnvironment:
 		v, err = Decode[Environment](it)
-	case reactor.EntityAgent:
+	case EntityAgent:
 		v, err = Decode[Agent](it)
-	case reactor.EntityPipeline:
+	case EntityPipeline:
 		v, err = Decode[Pipeline](it)
 	default:
 		return "", nil, nil
@@ -45,7 +50,7 @@ func (StreamCodec) Decode(key reactor.Key, image map[string]events.DynamoDBAttri
 	if err != nil {
 		return "", nil, err
 	}
-	return reactor.Entity(prefix), v, nil
+	return prefix, v, nil
 }
 
 // FromStream converts a stream image into an item.

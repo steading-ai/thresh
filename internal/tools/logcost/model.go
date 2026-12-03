@@ -16,7 +16,7 @@ const (
 type Assumptions struct {
 	ChunksPerJob   float64 // chunks one job's log is cut into
 	ItemOverhead   float64 // bytes of key and attributes besides the chunk
-	LiveResidence  float64 // seconds a chunk stays in its live store: the job plus the TTL lag
+	LiveResidence  float64 // seconds a chunk stays in its live store: the expires_at it is written with, plus TTL's lag
 	Retention      float64 // seconds a compacted log is kept
 	InlineMax      float64 // largest chunk candidate 4 keeps in DynamoDB
 	EdgeMemoryGB   float64 // the edge handler's memory
@@ -30,11 +30,11 @@ type Assumptions struct {
 var Workload = Assumptions{
 	ChunksPerJob:   600,
 	ItemOverhead:   200,
-	LiveResidence:  2 * day,
+	LiveResidence:  7 * day,
 	Retention:      30 * day,
-	InlineMax:      8 * kib,
+	InlineMax:      7 * kib,
 	EdgeMemoryGB:   0.25,
-	EdgeSeconds:    0.025,
+	EdgeSeconds:    0.1,
 	CompactGB:      0.5,
 	CompactSeconds: 2,
 	FirehoseObject: 5 * kib * kib,
@@ -64,9 +64,9 @@ type Candidate struct {
 // Candidates are the stores the model compares.
 var Candidates = []Candidate{
 	{"1. DynamoDB chunk items, compacted to S3", dynamoItems},
-	{"2. Firehose to S3, with a DynamoDB index", firehose},
+	{"2. Firehose to S3, alone", firehose},
 	{"3. S3 object per chunk, with a DynamoDB index", s3Objects},
-	{"4. DynamoDB up to 8 KiB, S3 above, compacted to S3", hybrid},
+	{"4. DynamoDB up to " + sizeName(Workload.InlineMax) + ", S3 above, compacted to S3", hybrid},
 }
 
 func (l Load) chunks() float64 { return l.Rate * month }
@@ -112,7 +112,8 @@ func dynamoItems(l Load, a Assumptions) []Charge {
 	itemBytes := l.Bytes/items + a.ItemOverhead
 	return append([]Charge{
 		{"DynamoDB writes, chunk items", l.chunks() * items * wru(itemBytes) * dynamoWRU},
-		{"DynamoDB reads, compaction (eventually consistent)", l.chunks() * items * math.Ceil(itemBytes/(4*kib)) / 2 * dynamoRRU},
+		// A query rounds the bytes it reads, all items together, up to 4 KB.
+		{"DynamoDB reads, compaction (eventually consistent)", l.chunks() * items * itemBytes / (4 * kib) / 2 * dynamoRRU},
 		{"DynamoDB storage, live chunks", gbMonths(l.Rate*items*itemBytes, a.LiveResidence) * dynamoStorage},
 	}, compaction(l, a)...)
 }
@@ -124,7 +125,6 @@ func firehose(l Load, a Assumptions) []Charge {
 	return []Charge{
 		{"Firehose ingestion", tiered(l.chunks()*billed/gib, firehoseIngest)},
 		{"S3 PUT, Firehose deliveries", l.chunks() * l.Bytes / a.FirehoseObject * s3Put},
-		{"DynamoDB writes, index items", l.chunks() * wru(a.ItemOverhead) * dynamoWRU},
 		{"S3 storage, delivered objects", tiered(gbMonths(l.Rate*l.Bytes, a.Retention), s3Storage)},
 	}
 }
@@ -134,7 +134,7 @@ func s3Objects(l Load, a Assumptions) []Charge {
 		{"S3 PUT, chunk objects", l.chunks() * s3Put},
 		{"DynamoDB writes, index items", l.chunks() * wru(a.ItemOverhead) * dynamoWRU},
 		{"S3 GET, compaction", l.chunks() * s3Get},
-		{"DynamoDB reads, compaction", l.chunks() * 0.5 * dynamoRRU},
+		{"DynamoDB reads, compaction", l.chunks() * a.ItemOverhead / (4 * kib) / 2 * dynamoRRU},
 		{"S3 storage, live chunk objects", tiered(gbMonths(l.Rate*l.Bytes, a.LiveResidence), s3Storage)},
 	}, compaction(l, a)...)
 }

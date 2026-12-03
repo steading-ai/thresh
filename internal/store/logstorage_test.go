@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -117,7 +118,7 @@ var _ = Describe("log-storage", func() {
 		Label(testsupport.Integration, testsupport.Req(10), testsupport.Op("logs.chunk.upload")),
 		func(ctx SpecContext) {
 			job := newJob()
-			expires := time.Now()
+			expires := time.Now().Add(time.Hour)
 			uploads := []struct {
 				seq, offset int
 				data        string
@@ -155,8 +156,14 @@ var _ = Describe("log-storage", func() {
 			for _, rate := range []int{200, 1000} {
 				m := measure(ctx, db, rate, seconds, chunkBytes)
 				GinkgoWriter.Println(m.row())
-				Expect(m.readMismatches).To(BeZero(), "every job reads back as written, once each, in order")
+				Expect(m.errors).To(BeZero(), m.firstError)
+				Expect(m.written).To(Equal(rate*seconds), "every chunk is written once")
+				Expect(m.duplicates).To(Equal(rate*seconds/100), "every repeat is refused")
+				Expect(m.readMismatches).To(BeZero(), "every job reads back as first written, once each, in order")
 				results = append(results, m)
+			}
+			if seconds != 60 {
+				Skip("the ADR records only the 60 s run; THRESH_LOG_STORAGE_SECONDS shortens it for trials")
 			}
 			root, err := devstack.Root()
 			Expect(err).NotTo(HaveOccurred())
@@ -196,7 +203,10 @@ type upload struct {
 	job         string
 	seq, offset int
 	data        []byte
-	repeat      bool
+	due         time.Time
+	// repeat sends the chunk again once it is stored, with other bytes,
+	// as an agent resends a chunk whose first attempt failed.
+	repeat bool
 }
 
 // measure writes rate chunks a second for seconds, one chunk a second for
@@ -209,7 +219,9 @@ func measure(ctx context.Context, db *dynamodb.Client, rate, seconds, size int) 
 	for i := range jobs {
 		jobs[i] = newJob()
 	}
-	expires := time.Now() // the emulator removes them within a minute
+	// The emulator removes expired items within a minute; an hour outlasts
+	// the run and its read-back.
+	expires := time.Now().Add(time.Hour)
 	queue := make(chan upload, workers)
 	var (
 		mu        sync.Mutex
@@ -219,9 +231,10 @@ func measure(ctx context.Context, db *dynamodb.Client, rate, seconds, size int) 
 	for range workers {
 		wg.Go(func() {
 			for u := range queue {
-				start := time.Now()
 				dup, err := putChunk(ctx, db, chunkItem(u.job, u.seq, u.offset, u.data, expires))
-				took := time.Since(start)
+				// From when the write was due, so time spent queued
+				// behind a slow store counts.
+				took := time.Since(u.due)
 				mu.Lock()
 				switch {
 				case err != nil:
@@ -236,22 +249,30 @@ func measure(ctx context.Context, db *dynamodb.Client, rate, seconds, size int) 
 					latencies = append(latencies, took)
 				}
 				mu.Unlock()
+				if u.repeat && err == nil {
+					dup, err := putChunk(ctx, db, chunkItem(u.job, u.seq, u.offset, bytes.Repeat([]byte{'x'}, len(u.data)), expires))
+					mu.Lock()
+					switch {
+					case err != nil:
+						m.errors++
+					case dup:
+						m.duplicates++
+					}
+					mu.Unlock()
+				}
 			}
 		})
 	}
-	data := randomBytes(size)
+	pad := randomBytes(size)
 	total := rate * seconds
 	start := time.Now()
 	for i := range total {
-		if wait := time.Until(start.Add(time.Duration(i) * time.Second / time.Duration(rate))); wait > 0 {
+		due := start.Add(time.Duration(i) * time.Second / time.Duration(rate))
+		if wait := time.Until(due); wait > 0 {
 			time.Sleep(wait)
 		}
-		u := upload{job: jobs[i%rate], seq: i/rate + 1, offset: (i / rate) * size, data: data}
-		queue <- u
-		if i%100 == 99 {
-			u.repeat = true
-			queue <- u
-		}
+		job, seq := jobs[i%rate], i/rate+1
+		queue <- upload{job: job, seq: seq, offset: (seq - 1) * size, data: chunkData(job, seq, pad), due: due, repeat: i%100 == 99}
 	}
 	close(queue)
 	wg.Wait()
@@ -269,7 +290,7 @@ func measure(ctx context.Context, db *dynamodb.Client, rate, seconds, size int) 
 			continue
 		}
 		for i, c := range log {
-			if c.seq != i+1 || c.offset != i*size || len(c.data) != size {
+			if c.seq != i+1 || c.offset != i*size || !bytes.Equal(c.data, chunkData(job, c.seq, pad)) {
 				m.readMismatches++
 				break
 			}
@@ -277,6 +298,14 @@ func measure(ctx context.Context, db *dynamodb.Client, rate, seconds, size int) 
 	}
 	m.readP50, m.readP99 = percentile(reads, 50), percentile(reads, 99)
 	return m
+}
+
+// chunkData is the bytes of a job's chunk: its job and sequence, then pad
+// to the chunk's size.
+func chunkData(job string, seq int, pad []byte) []byte {
+	d := slices.Clone(pad)
+	copy(d, fmt.Sprintf("%s/%d/", job, seq))
+	return d
 }
 
 func percentile(ds []time.Duration, p int) time.Duration {
@@ -307,7 +336,7 @@ func recordMeasurements(path string, results []measurement, seconds int) error {
 	}
 	var b strings.Builder
 	b.WriteString(beginMark + "\n\n")
-	fmt.Fprintf(&b, "Measured %s: %d s at each rate, chunks of %d bytes, %d concurrent writers, one job per chunk a second, every hundredth upload repeated. Read latency is one job's whole log, read consistently.\n\n",
+	fmt.Fprintf(&b, "Measured %s: %d s at each rate, chunks of %d bytes, %d concurrent writers, one job per chunk a second, every hundredth upload repeated with other bytes. Write latency runs from when a write was due, so time queued behind the store counts. Read latency is one job's whole log, read consistently.\n\n",
 		time.Now().UTC().Format("2006-01-02"), seconds, results[0].chunkBytes, workers)
 	b.WriteString("| Offered | Achieved | Written | Repeats refused | Write p50 | Write p99 | Read p50 | Read p99 | Errors |\n|---:|---:|---:|---:|---:|---:|---:|---:|---|\n")
 	for _, m := range results {

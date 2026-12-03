@@ -14,9 +14,9 @@ import (
 // Rates are the sustained loads the ADR compares, in chunks per second.
 var Rates = []float64{200, 1000}
 
-// Sizes are the stored chunk sizes, the first the model's assumption and
-// the rest its sensitivity.
-var Sizes = []float64{100 * kib, 10 * kib, 1024 * kib, 2 * kib}
+// Sizes are the stored chunk sizes: the work order's 100 KiB, then the
+// smaller and larger sizes the decision turns on.
+var Sizes = []float64{100 * kib, 2 * kib, 10 * kib, 1024 * kib}
 
 // RetainedGB is the volume of kept logs the idle column prices.
 const RetainedGB = 100

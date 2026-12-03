@@ -26,44 +26,46 @@ Thresh stores logs as candidate 4.
 
 ### Write
 
-- **Small chunks: candidate 1.** Every non-empty chunk gets an item, `LOG#<jobID>` / `CHUNK#<n10 sequence>`, holding its `offset`, `size` and `expires_at`. When the gzip body as received is at most 8 KiB, the item holds it in `data`.
+- **Small chunks: candidate 1.** Every non-empty chunk gets an item, `LOG#<jobID>` / `CHUNK#<n10 sequence>`, holding its `offset`, `size` and `expires_at`. When the gzip body as received is at most 7 KiB, the item holds it in `data`.
 - **Large chunks: candidate 3.** A larger body is written first to the S3 object `logs/<jobID>/chunks/<n10 sequence>.gz`, with `If-None-Match: *`. The item then records the object's key in place of `data`.
 - **Store the body as received.** The edge checks that it decompresses to `size` bytes. A gzip body of text is usually several times smaller than the text, and DynamoDB bills by the kilobyte.
+- **Set the expiry once, at upload.** A chunk is written with `expires_at` at its upload time, plus the longest a job may run, plus two days. Nothing updates it afterwards: an update is billed on the larger of the item's sizes before and after it (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/read-write-operations.html>), so expiring items after compaction would cost a second write per chunk. A lifecycle rule expires `logs/*/chunks/` objects on the same schedule, which costs nothing (<https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-expire-general-considerations.html>). The two days are the compactor's window: a log not compacted by then is lost, so a failing compaction raises an alarm.
 - **A repeated upload loses, and the edge still answers 2xx.** The item is put with `attribute_not_exists(sk)`. A repeat of a large chunk gets `412 Precondition Failed` from S3, and then finds the item, or writes it if the first attempt stopped between the two writes. Either way the first upload's bytes are kept. The agent resends a chunk unchanged, so the first upload and a repeat hold the same bytes.
 - **Empty chunks are acknowledged and not stored.** `core.JobController.WriteLog` can send `size` 0 (`docs/specs/008-job-logs.md`), and such a chunk adds no bytes.
 - **The reactor never sees chunk items.** Chunk items are on the table's stream like every write (ADR 0003). The reactor's event-source mapping gains a filter that discards records whose `pk` begins with `LOG#`, and Lambda drops a record no filter matches (<https://docs.aws.amazon.com/lambda/latest/dg/invocation-eventfiltering.html>). DynamoDB doesn't charge for stream reads made by a Lambda trigger (<https://aws.amazon.com/dynamodb/pricing/>). AWS doesn't say outright that a filtered record costs no invocation, only that filtering "helps reduce function invocations" (<https://aws.amazon.com/about-aws/whats-new/2021/11/aws-lambda-event-filtering-amazon-sqs-dynamodb-kinesis-sources/>), so the deployment epic confirms it from the bill.
 
 ### Compaction
 
-- **When.** The transition that ends a job also writes its log item, `LOG#<jobID>` / `LOG`, with `state = live`. The reactor sees that item and queues the compaction. The agent's uploads all end before `job.finish`, so a compaction started after `finished` sees every chunk. A chunk sent for a job that has ended is refused with a 4xx, so the agent gives it up.
-- **What it writes.** The compactor reads the items in sequence order, eventually consistent, and fetches the large chunks' objects. It writes the bodies one after another as `logs/<jobID>.log.gz`. A series of gzip members is itself a valid gzip file (RFC 1952 section 2.2), so the object reads as the whole log. Beside it, it writes `logs/<jobID>.index`: for each chunk, the uncompressed offset and size, and where its member starts and ends in the object. That table is enough to fetch one chunk with a ranged GET.
-- **What it records.** It sets the log item to `state = compacted`, with both keys, the log's length and its gaps. A gap is a byte range that no chunk covers.
-- **What it removes.** It sets `expires_at` to the present on every chunk item, so TTL removes them at no write cost. A lifecycle rule on `logs/*/chunks/` expires the per-chunk objects after two days, which is also free (<https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-expire-general-considerations.html>).
+- **When.** The transition that ends a job also writes its log item, `LOG#<jobID>` / `LOG`, with `state = live`. The reactor sees that item and queues the compaction, delayed by the edge function's timeout, which is at most the HTTP API's 30-second integration timeout (ADR 0006).
+- **Why the delay.** The edge checks that the job is still running, then writes the chunk. A chunk it accepted just before the job ended can still be in flight when the job ends, and its write lands within the edge function's timeout. Once the delay has passed, every accepted chunk is stored. The agent sends nothing after `job.finish`, and a chunk sent for a job that has ended is refused with a 4xx.
+- **What it writes.** The compactor reads the items in sequence order, eventually consistent, and fetches the large chunks' objects. It writes the bodies one after another, in offset order, as `logs/<jobID>.log.gz`. A series of gzip members is itself a valid gzip file (RFC 1952 section 2.2), so the object reads as the whole log. Beside it, it writes `logs/<jobID>.index`: for each chunk, the uncompressed offset and size, and where its member starts and ends in the object. That table is enough to fetch any byte range with one ranged GET.
+- **What it records.** It sets the log item to `state = compacted`, with both keys, the log's length and its gaps. A gap is a byte range that no chunk covers. It removes nothing: the chunks expire on their own.
 
 ### Read and tail
 
 - **`GetLog` on a compacted log.** It reads the offset table, which is cached by job, and fetches the members covering `[offset, offset + max_bytes)` with one ranged GET.
-- **`GetLog` on a live log.** It walks the chunk items from a starting sequence. A `cursor` names that sequence. An offset alone is found by binary search over sequences with `GetItem`: the agent's log streamer assigns sequences and offsets in the same order, so both grow together.
-- **Gaps.** Each response reports a gap as a range, from the offsets: a chunk whose `offset` isn't the previous chunk's `offset + size` follows a gap (R10).
-- **`WatchLog`.** It queries the job's chunk items after the cursor's sequence, strongly consistent, once every `chunks_interval_seconds`. It ends once the job has ended and a query after the end finds nothing new.
+- **`GetLog` on a live log.** It walks the chunk items from a starting sequence. A `cursor` names that sequence. An offset alone is found by binary search over sequences: the agent's log streamer assigns sequences and offsets in the same order, so both grow together. Each probe is a `Query` for `sk >= CHUNK#<mid>` with `Limit 1`, which lands on the next chunk that exists. A sequence can be missing, because its upload failed, it was empty, or it is still in flight, so a `GetItem` miss would say nothing.
+- **Gaps.** A response reports a gap as a range, from the offsets: a chunk whose `offset` isn't the previous chunk's `offset + size` follows a gap (R10).
+- **`WatchLog`.** It polls the job's chunk items once every `chunks_interval_seconds`, strongly consistent, and emits bytes in offset order. It emits only the contiguous run from its cursor, which encodes the next offset, and holds at a hole: the chunk that fills it may still be in flight. A hole still open once the job has ended is a gap, which it reports before going on. A tail that emitted past a hole would never emit the late chunk. It ends at the end of the log of a job that has ended.
 
 ### Defaults
 
 The organization config carries the two values, which operators can change (ADR 0006).
 
-- **`chunks_interval_seconds = 1`.** A tail is never more than about two intervals behind (`docs/specs/008-job-logs.md` "Interval"). A longer interval cuts fewer chunks from a job that writes all the time, and the cost per chunk is mostly the edge's: $652 a month at 200 chunks a second, against $1,080 for everything else at 2 KiB. Two seconds would save at most half of that, and only for jobs that write every second, while doubling the tail's lag. One second is also what the agent falls back to for a value that isn't positive.
-- **`chunks_max_size_bytes = 1048576` (1 MiB).** The edge receives the body whole, and an HTTP API request is metered in 512 KB steps (<https://aws.amazon.com/api-gateway/pricing/>, Example 2). A gzip body of 1 MiB of text stays well under 512 KB, so one chunk is one request. Larger chunks mean fewer of them for a job that writes heavily, and past 8 KiB each one is an S3 object priced per request, not per byte. A body of incompressible output, at most a little over 1 MiB, still fits the HTTP API's 10 MB and Lambda's 6 MB payload limits.
+- **`chunks_interval_seconds = 1`.** A tail is never more than about two intervals behind (`docs/specs/008-job-logs.md` "Interval"). A longer interval cuts fewer chunks from a job that writes all the time. At small chunks, the edge is a large part of the cost per chunk: $783 a month at 200 chunks a second of 2 KiB, against $1,110 for storing them. Two seconds would save at most half of that, and only for jobs that write every second, while doubling the tail's lag. One second is also what the agent falls back to for a value that isn't positive.
+- **`chunks_max_size_bytes = 1048576` (1 MiB).** The edge receives the body whole, and an HTTP API request is metered in 512 KB steps (<https://aws.amazon.com/api-gateway/pricing/>, Example 2). A gzip body of 1 MiB of text is well under 512 KB, so one such chunk is one request; output that doesn't compress, over 512 KB, is billed as two. Larger chunks mean fewer of them for a job that writes heavily, and past 7 KiB each chunk is an S3 object priced per request, not per byte. A body of at most a little over 1 MiB fits the HTTP API's 10 MB and Lambda's 6 MB payload limits.
 
 ## Cost
 
 `go run ./internal/tools/logcost` computes every figure below, and a `unit` spec in that package fails if this section and its output differ. The model's assumptions:
 
-- **A chunk's stored size is its gzip body.** The headline is 100 KiB. A second of typical CI output, compressed, is nearer 2 KiB, and the load measurement uses that.
+- **A chunk's stored size is its gzip body.** The work order's headline is 100 KiB, and the tables add 2 KiB, 10 KiB and 1 MiB. What a deployment sees depends on how much its jobs write each second and how well it compresses, and is unknown until one measures it. Job output is bursty: a quiet second cuts a chunk of a few hundred bytes, and a test suite dumping output cuts chunks at the 1 MiB limit.
 - **600 chunks a job,** ten minutes at one a second. This sets the number of compactions.
-- **Items carry 200 bytes besides the body.** Live chunks stay stored for two days, the job plus TTL's lag of "within a few days" (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html>).
+- **Items carry 200 bytes besides the body.** Live chunks stay stored for seven days: the expiry they are written with, for a job that may run up to a few days, plus TTL's lag of "within a few days" (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/TTL.html>).
 - **Compacted logs are kept 30 days** in S3 Standard. The idle column prices 100 GB of them.
-- **The edge handler** runs on Arm with 256 MB for 25 ms a chunk, and **the compactor** with 512 MB for 2 s a job.
-- **Firehose delivers 5 MiB objects.**
+- **The edge handler** runs on Arm with 256 MB for 100 ms a chunk, covering an S3 PUT, a DynamoDB put and the gzip check. **The compactor** runs with 512 MB for 2 s a job.
+- **Firehose bills each record in 5 KB steps,** 5,120 bytes (<https://docs.aws.amazon.com/firehose/latest/dev/limits.html>), and delivers 5 MiB objects. Candidate 2 is priced alone, though it can't serve a live log (see below).
+- **Reads aren't modelled,** past the compactor's. A tail is one strongly consistent query per watcher per second, about $0.33 a month for a watcher left open all month. A ranged GET of a compacted log is $0.0004 per 1,000.
 - **Costs are list prices in us-east-1, with no free tier.** The workload's request volumes and storage would exhaust any free tier within hours.
 
 <!-- logcost: the output of go run ./internal/tools/logcost -->
@@ -72,113 +74,111 @@ The organization config carries the two values, which operators can change (ADR 
 
 | Candidate | Idle, 100 GB kept | 200/s | 1,000/s |
 |---|---:|---:|---:|
-| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $36,016 | $179,883 |
-| 2. Firehose to S3, with a DynamoDB index | $2.30 | $2,971 | $14,657 |
-| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $4,433 | $21,969 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | $2.30 | $4,433 | $21,969 |
-| Edge, paid by every candidate | $0 | $652 | $3,140 |
-
-#### Sensitivity: chunks of 10 KiB
-
-| Candidate | Idle, 100 GB kept | 200/s | 1,000/s |
-|---|---:|---:|---:|
-| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $3,930 | $19,652 |
-| 2. Firehose to S3, with a DynamoDB index | $2.30 | $593 | $2,964 |
-| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $3,341 | $16,707 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | $2.30 | $3,341 | $16,707 |
-| Edge, paid by every candidate | $0 | $652 | $3,140 |
-
-#### Sensitivity: chunks of 1 MiB
-
-| Candidate | Idle, 100 GB kept | 200/s | 1,000/s |
-|---|---:|---:|---:|
-| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $365,168 | $1,823,616 |
-| 2. Firehose to S3, with a DynamoDB index | $2.30 | $26,998 | $121,907 |
-| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $15,185 | $73,584 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | $2.30 | $15,185 | $73,584 |
-| Edge, paid by every candidate | $0 | $1,125 | $5,505 |
+| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $38,049 | $190,047 |
+| 2. Firehose to S3, alone | $2.30 | $2,642 | $13,014 |
+| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $4,591 | $22,754 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | $2.30 | $4,591 | $22,754 |
+| Edge, paid by every candidate | $0 | $783 | $3,797 |
 
 #### Sensitivity: chunks of 2 KiB
 
 | Candidate | Idle, 100 GB kept | 200/s | 1,000/s |
 |---|---:|---:|---:|
-| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $1,080 | $5,399 |
-| 2. Firehose to S3, with a DynamoDB index | $2.30 | $425 | $2,125 |
-| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $3,244 | $16,222 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | $2.30 | $1,080 | $5,399 |
-| Edge, paid by every candidate | $0 | $652 | $3,140 |
+| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $1,110 | $5,551 |
+| 2. Firehose to S3, alone | $2.30 | $96.45 | $482 |
+| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $3,217 | $16,085 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | $2.30 | $1,110 | $5,551 |
+| Edge, paid by every candidate | $0 | $783 | $3,797 |
+
+#### Sensitivity: chunks of 10 KiB
+
+| Candidate | Idle, 100 GB kept | 200/s | 1,000/s |
+|---|---:|---:|---:|
+| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $4,126 | $20,628 |
+| 2. Firehose to S3, alone | $2.30 | $264 | $1,321 |
+| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $3,329 | $16,646 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | $2.30 | $3,329 | $16,646 |
+| Edge, paid by every candidate | $0 | $783 | $3,797 |
+
+#### Sensitivity: chunks of 1 MiB
+
+| Candidate | Idle, 100 GB kept | 200/s | 1,000/s |
+|---|---:|---:|---:|
+| 1. DynamoDB chunk items, compacted to S3 | $2.30 | $386,213 | $1,928,840 |
+| 2. Firehose to S3, alone | $2.30 | $26,670 | $120,264 |
+| 3. S3 object per chunk, with a DynamoDB index | $2.30 | $17,028 | $82,631 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | $2.30 | $17,028 | $82,631 |
+| Edge, paid by every candidate | $0 | $1,256 | $6,162 |
 
 #### Itemized, 200 chunks per second of 100 KiB
 
 | Candidate | Charge | Per month |
 |---|---|---:|
 | 1. DynamoDB chunk items, compacted to S3 | DynamoDB writes, chunk items | $33,178 |
-| 1. DynamoDB chunk items, compacted to S3 | DynamoDB reads, compaction (eventually consistent) | $854 |
-| 1. DynamoDB chunk items, compacted to S3 | DynamoDB storage, live chunks | $826 |
+| 1. DynamoDB chunk items, compacted to S3 | DynamoDB reads, compaction (eventually consistent) | $823 |
+| 1. DynamoDB chunk items, compacted to S3 | DynamoDB storage, live chunks | $2,890 |
 | 1. DynamoDB chunk items, compacted to S3 | S3 PUT, compacted log and its offset table | $8.76 |
 | 1. DynamoDB chunk items, compacted to S3 | Lambda, compactor | $11.86 |
 | 1. DynamoDB chunk items, compacted to S3 | S3 storage, compacted logs | $1,137 |
-| 2. Firehose to S3, with a DynamoDB index | Firehose ingestion | $1,454 |
-| 2. Firehose to S3, with a DynamoDB index | S3 PUT, Firehose deliveries | $51.33 |
-| 2. Firehose to S3, with a DynamoDB index | DynamoDB writes, index items | $328 |
-| 2. Firehose to S3, with a DynamoDB index | S3 storage, delivered objects | $1,137 |
+| 2. Firehose to S3, alone | Firehose ingestion | $1,454 |
+| 2. Firehose to S3, alone | S3 PUT, Firehose deliveries | $51.33 |
+| 2. Firehose to S3, alone | S3 storage, delivered objects | $1,137 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 PUT, chunk objects | $2,628 |
 | 3. S3 object per chunk, with a DynamoDB index | DynamoDB writes, index items | $328 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 GET, compaction | $210 |
-| 3. S3 object per chunk, with a DynamoDB index | DynamoDB reads, compaction | $32.85 |
-| 3. S3 object per chunk, with a DynamoDB index | S3 storage, live chunk objects | $75.81 |
+| 3. S3 object per chunk, with a DynamoDB index | DynamoDB reads, compaction | $1.60 |
+| 3. S3 object per chunk, with a DynamoDB index | S3 storage, live chunk objects | $265 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 PUT, compacted log and its offset table | $8.76 |
 | 3. S3 object per chunk, with a DynamoDB index | Lambda, compactor | $11.86 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 storage, compacted logs | $1,137 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 PUT, chunk objects | $2,628 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | DynamoDB writes, index items | $328 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 GET, compaction | $210 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | DynamoDB reads, compaction | $32.85 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 storage, live chunk objects | $75.81 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 PUT, compacted log and its offset table | $8.76 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | Lambda, compactor | $11.86 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 storage, compacted logs | $1,137 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 PUT, chunk objects | $2,628 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | DynamoDB writes, index items | $328 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 GET, compaction | $210 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | DynamoDB reads, compaction | $1.60 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 storage, live chunk objects | $265 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 PUT, compacted log and its offset table | $8.76 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | Lambda, compactor | $11.86 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 storage, compacted logs | $1,137 |
 | Edge | API Gateway HTTP API requests | $503 |
 | Edge | Lambda requests | $105 |
-| Edge | Lambda duration | $43.80 |
+| Edge | Lambda duration | $175 |
 
 #### Itemized, 1,000 chunks per second of 100 KiB
 
 | Candidate | Charge | Per month |
 |---|---|---:|
 | 1. DynamoDB chunk items, compacted to S3 | DynamoDB writes, chunk items | $165,892 |
-| 1. DynamoDB chunk items, compacted to S3 | DynamoDB reads, compaction (eventually consistent) | $4,270 |
-| 1. DynamoDB chunk items, compacted to S3 | DynamoDB storage, live chunks | $4,128 |
+| 1. DynamoDB chunk items, compacted to S3 | DynamoDB reads, compaction (eventually consistent) | $4,114 |
+| 1. DynamoDB chunk items, compacted to S3 | DynamoDB storage, live chunks | $14,448 |
 | 1. DynamoDB chunk items, compacted to S3 | S3 PUT, compacted log and its offset table | $43.80 |
 | 1. DynamoDB chunk items, compacted to S3 | Lambda, compactor | $59.28 |
 | 1. DynamoDB chunk items, compacted to S3 | S3 storage, compacted logs | $5,489 |
-| 2. Firehose to S3, with a DynamoDB index | Firehose ingestion | $7,268 |
-| 2. Firehose to S3, with a DynamoDB index | S3 PUT, Firehose deliveries | $257 |
-| 2. Firehose to S3, with a DynamoDB index | DynamoDB writes, index items | $1,643 |
-| 2. Firehose to S3, with a DynamoDB index | S3 storage, delivered objects | $5,489 |
+| 2. Firehose to S3, alone | Firehose ingestion | $7,268 |
+| 2. Firehose to S3, alone | S3 PUT, Firehose deliveries | $257 |
+| 2. Firehose to S3, alone | S3 storage, delivered objects | $5,489 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 PUT, chunk objects | $13,140 |
 | 3. S3 object per chunk, with a DynamoDB index | DynamoDB writes, index items | $1,643 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 GET, compaction | $1,051 |
-| 3. S3 object per chunk, with a DynamoDB index | DynamoDB reads, compaction | $164 |
-| 3. S3 object per chunk, with a DynamoDB index | S3 storage, live chunk objects | $379 |
+| 3. S3 object per chunk, with a DynamoDB index | DynamoDB reads, compaction | $8.02 |
+| 3. S3 object per chunk, with a DynamoDB index | S3 storage, live chunk objects | $1,320 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 PUT, compacted log and its offset table | $43.80 |
 | 3. S3 object per chunk, with a DynamoDB index | Lambda, compactor | $59.28 |
 | 3. S3 object per chunk, with a DynamoDB index | S3 storage, compacted logs | $5,489 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 PUT, chunk objects | $13,140 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | DynamoDB writes, index items | $1,643 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 GET, compaction | $1,051 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | DynamoDB reads, compaction | $164 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 storage, live chunk objects | $379 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 PUT, compacted log and its offset table | $43.80 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | Lambda, compactor | $59.28 |
-| 4. DynamoDB up to 8 KiB, S3 above, compacted to S3 | S3 storage, compacted logs | $5,489 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 PUT, chunk objects | $13,140 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | DynamoDB writes, index items | $1,643 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 GET, compaction | $1,051 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | DynamoDB reads, compaction | $8.02 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 storage, live chunk objects | $1,320 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 PUT, compacted log and its offset table | $43.80 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | Lambda, compactor | $59.28 |
+| 4. DynamoDB up to 7 KiB, S3 above, compacted to S3 | S3 storage, compacted logs | $5,489 |
 | Edge | API Gateway HTTP API requests | $2,395 |
 | Edge | Lambda requests | $526 |
-| Edge | Lambda duration | $219 |
+| Edge | Lambda duration | $876 |
 
 #### Where DynamoDB items stop being cheaper than S3 objects
 
-At any rate, a chunk of up to 8.75 KiB costs less as a DynamoDB item than as an S3 object with an index item.
+At any rate, a chunk of up to 7.75 KiB costs less as a DynamoDB item than as an S3 object with an index item.
 
 #### Prices, us-east-1, checked 2026-12-03
 
@@ -198,31 +198,33 @@ At any rate, a chunk of up to 8.75 KiB costs less as a DynamoDB item than as an 
 
 ### What the figures show
 
-- **Candidate 1 is the dearest at every size but the smallest.** A DynamoDB write unit covers 1 KB, so its cost follows the bytes: about $0.66 per GB, against S3's $0.005 per PUT of any size. It is the cheapest functional store only below 8.75 KiB.
-- **Candidate 3 costs the same at every size.** It is the cheapest functional store from 8.75 KiB up, but costs three times candidate 1 at 2 KiB.
-- **Candidate 4 matches the cheaper of the two at every size.** It is never more than either.
-- **Candidate 2 is the cheapest in every column, and can't do the job:**
-  - `PutRecord` returns only a record ID, never the S3 object a record will land in (<https://docs.aws.amazon.com/firehose/latest/APIReference/API_PutRecord.html>). Until the next delivery and a scan of it, no reader can find a chunk, so neither `GetLog` nor `WatchLog` works on a live job without a second store holding the chunks. That second store is candidate 1 or 3.
+- **Candidate 1 costs the most at every size but the smallest.** A DynamoDB write unit covers 1 KB, so its cost follows the bytes: about $0.66 per GB, against S3's $0.005 per PUT of any size. It is the cheaper of the two functional stores only below the crossover.
+- **Candidate 3 costs the same at every size.** It is the cheaper functional store above the crossover, but costs three times candidate 1 at 2 KiB.
+- **Candidate 4 matches the cheaper of the two at every size in the tables.** It costs candidate 1's $1,110 a month at 2 KiB and 200 chunks a second, $2,107 less than candidate 3. At 100 KiB it costs candidate 3's $4,591, $33,458 less than candidate 1. Between the 7 KiB limit and the crossover, it pays S3's price where an item would cost a little less.
+- **Candidate 2 is the cheapest at 2, 10 and 100 KiB, but can't do the job.** At 1 MiB, candidate 3 is cheaper, since S3 charges per request and Firehose per byte.
+  - `PutRecord` returns only a record ID, never the S3 object a record will land in (<https://docs.aws.amazon.com/firehose/latest/APIReference/API_PutRecord.html>). Until the next delivery and a scan of it, no reader can find a chunk, so neither `GetLog` nor `WatchLog` works on a live job without a second store holding the chunks. That second store is candidate 1 or 3, at its full price.
   - Zero buffering is unavailable with dynamic partitioning, which needs at least 60 s (<https://docs.aws.amazon.com/firehose/latest/dev/buffering.html>). Without dynamic partitioning, every delivered object mixes many jobs.
-  - A Direct PUT stream takes 5 MiB/s by default in us-east-1 (<https://docs.aws.amazon.com/firehose/latest/dev/limits.html>). 200 chunks a second of 100 KiB is nearly 20 MiB/s.
+  - A Direct PUT stream takes 5 MiB/s by default in us-east-1 (<https://docs.aws.amazon.com/firehose/latest/dev/limits.html>). That covers 2 KiB chunks at either rate, but 200 chunks a second of 100 KiB is nearly 20 MiB/s.
 - **Candidate 1 also meets a quota at the headline load.** 1,000 chunks a second of 100 KiB is about 100,000 write units a second, above an on-demand table's default 40,000 (ADR 0001). Candidate 4 writes such chunks to S3, and their items take one unit each.
-- **The edge costs more than storage at small chunk sizes.** At 2 KiB and 200 chunks a second, it is $652 a month against $1,080 for everything else, which makes the interval the lever (see Defaults).
-- **Idle is storage alone for every candidate.** Nothing runs between jobs: no stream, no instance, no buffer (R17).
+- **The edge costs a large share at small chunk sizes.** At 2 KiB and 200 chunks a second, it is $783 a month against $1,110 for storing the chunks, which makes the interval a lever (see Defaults).
+- **Idle is storage alone for every candidate.** Nothing runs between jobs: no stream, no instance, no buffer (R17). With no uploads, every request and write charge is zero, and what remains is S3 storage of kept logs, $2.30 a month for 100 GB.
 
 ## Consequences
 
-- **The data model changes.** The chunk index item in `docs/data-model.md` holds either the body or an S3 key, and a log item, `LOG#<jobID>` / `LOG`, records each log's compaction state, keys, length and gaps.
-- **`t-logs-ingest` builds this.** It builds the write path, the stream filter (in `internal/infra/defs` and the streams shim), the compactor, the lifecycle rule and the readers. The compactor runs from the reactor on the log item, so a compaction that fails is retried like any stream handler (ADR 0003).
-- **Two paths to test.** The 8 KiB split means two write paths and two read paths. Each is exercised by the chunk sizes a spec picks, and both meet in one item format.
-- **Reads that cost more.** A live log read by a bare offset costs a binary search of about log₂(n) `GetItem` calls. A paging client avoids it by passing the `cursor`.
+- **The data model changes.** The chunk item in `docs/data-model.md` holds either the body or an S3 key, and a log item, `LOG#<jobID>` / `LOG`, records each log's compaction state, keys, length and gaps.
+- **`t-logs-ingest` builds this.** It builds the write path, the stream filter (in `internal/infra/defs` and the streams shim), the delayed compaction, the compactor, the lifecycle rule and the readers. The compactor runs from the reactor on the log item, so a compaction that fails is retried like any stream handler (ADR 0003).
+- **Two paths to test.** The 7 KiB split means two write paths and two read paths. Each is exercised by the chunk sizes a spec picks, and both meet in one item format.
+- **Reads that cost more.** A live log read by a bare offset costs a binary search of about log₂(n) one-item queries. A paging client avoids it by passing the `cursor`.
+- **A compaction deadline.** The chunk expiry gives the compactor two days after the longest job, so a compaction stuck longer than that loses its log. Its failures need an alarm, not just retries.
 - **What this doesn't decide.** How long logs are kept is a retention setting for the node that adds retention. The model's 30 days is only its assumption.
 - **What runs only on AWS.** The measurement below is the emulator's, and `docs/local-limitations.md` says why it predicts nothing about AWS latency. The deployment epic runs the `load` label against a real table, and confirms both the stream filter and the S3 conditional write.
 
 ## Alternatives rejected
 
-- **Candidate 1 alone.** It costs 8 times candidate 4 at 100 KiB and 24 times at 1 MiB, and it meets the table's write quota at the headline load.
-- **Candidate 2, Firehose.** It is cheapest, but it can't serve a live job's log, and it needs quota increases at either rate.
-- **Candidate 3 alone.** S3 charges $0.005 per PUT whatever the size. At the small chunks most jobs send, that costs three times an item.
+- **Candidate 1 alone.** It costs 8 times candidate 4 at 100 KiB and 23 times at 1 MiB, and it meets the table's write quota at the headline load.
+- **Candidate 2, Firehose.** It is the cheapest at most sizes, but it can't serve a live job's log, and at 100 KiB it needs a quota increase at either rate.
+- **Candidate 3 alone.** S3 charges $0.005 per PUT whatever the size. At 2 KiB, that costs three times an item.
+- **Expiring chunks after compaction.** Updating `expires_at` costs a write per chunk, and a 2 KiB chunk item twice over, for storage that costs less.
 - **Storing the decompressed text.** This would let a ranged GET read a compacted log without an offset table. It would also cost several times the write units and the storage, for a table of a few kilobytes per log.
 
 ## Appendix: local measurement
@@ -231,11 +233,11 @@ At any rate, a chunk of up to 8.75 KiB costs less as a DynamoDB item than as an 
 
 <!-- log-storage measurements: written by the load spec in internal/store -->
 
-Measured 2026-12-03: 60 s at each rate, chunks of 2048 bytes, 128 concurrent writers, one job per chunk a second, every hundredth upload repeated. Read latency is one job's whole log, read consistently.
+Measured 2026-12-03: 60 s at each rate, chunks of 2048 bytes, 128 concurrent writers, one job per chunk a second, every hundredth upload repeated with other bytes. Write latency runs from when a write was due, so time queued behind the store counts. Read latency is one job's whole log, read consistently.
 
 | Offered | Achieved | Written | Repeats refused | Write p50 | Write p99 | Read p50 | Read p99 | Errors |
 |---:|---:|---:|---:|---:|---:|---:|---:|---|
-| 200/s | 200/s | 12000 | 120 | 1.7 ms | 12.5 ms | 1.8 ms | 7.9 ms | 0 |
-| 1000/s | 793/s | 60000 | 600 | 154.8 ms | 203.8 ms | 7.7 ms | 16.9 ms | 0 |
+| 200/s | 200/s | 12000 | 120 | 2.4 ms | 18.5 ms | 1.6 ms | 4.7 ms | 0 |
+| 1000/s | 808/s | 60000 | 600 | 7135.9 ms | 14089.2 ms | 7.6 ms | 14.3 ms | 0 |
 
 <!-- end of log-storage measurements -->

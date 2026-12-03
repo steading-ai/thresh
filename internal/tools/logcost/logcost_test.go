@@ -44,12 +44,12 @@ var _ = Describe("The cost model", labels, func() {
 		Expect(wru(1025)).To(Equal(2.0))
 	})
 
-	It("costs the hybrid as the cheaper of its two paths at every size", func() {
+	It("costs the hybrid as the cheaper of its two paths at sizes outside the band between the inline limit and the crossover", func() {
 		for size := 256.0; size <= 2048*kib; size *= 2 {
 			l := Load{Rate: 200, Bytes: size}
 			hybridCost := Total(hybrid(l, Workload))
-			Expect(hybridCost).To(BeNumerically("<=", Total(dynamoItems(l, Workload))+0.01), "at %v bytes", size)
-			Expect(hybridCost).To(BeNumerically("<=", Total(s3Objects(l, Workload))*1.25), "at %v bytes", size)
+			Expect(hybridCost).To(BeNumerically("<=", Total(dynamoItems(l, Workload))), "at %v bytes", size)
+			Expect(hybridCost).To(BeNumerically("<=", Total(s3Objects(l, Workload))), "at %v bytes", size)
 		}
 	})
 

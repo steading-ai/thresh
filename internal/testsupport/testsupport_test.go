@@ -29,10 +29,15 @@ var _ = Describe("ForbidNetwork", Label(testsupport.Unit), func() {
 		Expect(err).To(MatchError(ContainSubstring(testsupport.ErrNetworkForbidden.Error())))
 	})
 
-	It("restores the defaults after the spec", func() {
-		transport, ok := http.DefaultTransport.(*http.Transport)
-		Expect(ok).To(BeTrue())
-		Expect(transport.DialContext).NotTo(BeNil())
-		Expect(net.DefaultResolver.Dial).To(BeNil())
+	It("restores the exact transport and resolver it replaced", func() {
+		transport, resolver := http.DefaultTransport, net.DefaultResolver
+
+		restore := testsupport.BlockNetwork()
+		Expect(http.DefaultTransport).NotTo(BeIdenticalTo(transport))
+		Expect(net.DefaultResolver).NotTo(BeIdenticalTo(resolver))
+
+		restore()
+		Expect(http.DefaultTransport).To(BeIdenticalTo(transport))
+		Expect(net.DefaultResolver).To(BeIdenticalTo(resolver))
 	})
 })

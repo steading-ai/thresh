@@ -37,13 +37,19 @@ var ErrNetworkForbidden = errors.New("testsupport: unit specs may not use the ne
 // it from a BeforeEach in unit suites. Code that builds its own dialer is
 // not covered; such code belongs in integration specs.
 func ForbidNetwork() {
+	ginkgo.DeferCleanup(blockNetwork())
+}
+
+// blockNetwork swaps in the failing transport and resolver and returns the
+// function that puts the originals back.
+func blockNetwork() (restore func()) {
 	dial := func(context.Context, string, string) (net.Conn, error) {
 		return nil, ErrNetworkForbidden
 	}
 
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if ok {
-		blocked := transport.Clone()
+	transport := http.DefaultTransport
+	if t, ok := transport.(*http.Transport); ok {
+		blocked := t.Clone()
 		blocked.DialContext = dial
 		blocked.Proxy = nil
 		http.DefaultTransport = blocked
@@ -51,10 +57,8 @@ func ForbidNetwork() {
 	resolver := net.DefaultResolver
 	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial}
 
-	ginkgo.DeferCleanup(func() {
-		if ok {
-			http.DefaultTransport = transport
-		}
+	return func() {
+		http.DefaultTransport = transport
 		net.DefaultResolver = resolver
-	})
+	}
 }

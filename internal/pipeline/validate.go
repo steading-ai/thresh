@@ -45,6 +45,7 @@ func Validate(p *Pipeline, b Build) error {
 	jobs := 0
 	walk(p.Steps, func(path string, st *Step, _ *Step) {
 		v.step(path, st)
+		v.matrixRules(path, st)
 		jobs = add(jobs, v.jobs(path, st))
 	})
 	if jobs > MaxUploadJobs {
@@ -200,60 +201,9 @@ func (v *validator) jobs(path string, st *Step) int {
 	}
 	n := min(max(st.Parallelism, 1), countCap)
 	if st.Matrix != nil {
-		combos := v.matrix(field(path, "matrix"), st.Matrix)
-		if combos > MaxMatrixJobs {
-			v.errs.add(field(path, "matrix"), "makes %d jobs, over Buildkite's limit of %d per step", combos, MaxMatrixJobs)
-		}
-		n = mul(n, combos)
+		n = mul(n, v.matrixJobs(field(path, "matrix"), st.Matrix))
 	}
 	return n
-}
-
-// matrix returns how many combinations m makes: every distinct
-// combination of its dimensions' distinct values, less each distinct one
-// an adjustment skips, plus each distinct one an adjustment adds.
-func (v *validator) matrix(path string, m *Matrix) int {
-	dims := sortedKeys(m.Setup)
-	n := 1
-	for _, d := range dims {
-		values := distinct(m.Setup[d])
-		if len(values) == 0 {
-			p := field(path, "setup")
-			if d != "" {
-				p = field(p, d)
-			}
-			v.errs.add(p, "has no values")
-		}
-		n = mul(n, len(values))
-	}
-	if len(dims) == 0 {
-		n = 0
-	}
-	skipped, added := map[string]bool{}, map[string]bool{}
-	for _, a := range m.Adjustments {
-		in := len(a.With) == len(dims)
-		for _, d := range dims {
-			if val, ok := a.With[d]; !ok || !slices.Contains(m.Setup[d], val) {
-				in = false
-			}
-		}
-		id := combination(a.With)
-		switch {
-		case in && a.Skip && !skipped[id]:
-			skipped[id] = true
-			n--
-		case !in && !a.Skip && !added[id]:
-			added[id] = true
-			n = add(n, 1)
-		}
-	}
-	return max(n, 0)
-}
-
-func distinct(values []string) []string {
-	out := slices.Clone(values)
-	slices.Sort(out)
-	return slices.Compact(out)
 }
 
 // combination names a matrix combination uniquely.

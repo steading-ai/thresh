@@ -10,12 +10,17 @@ import (
 )
 
 // FuzzParse feeds arbitrary documents, seeded with the fixtures, through
-// Parse and Validate, which must return errors rather than panic.
+// Parse, Validate and Expand, which must return errors rather than panic.
 func FuzzParse(f *testing.F) {
 	fixtures, err := filepath.Glob("testdata/*.yaml")
 	if err != nil {
 		f.Fatal(err)
 	}
+	matrices, err := filepath.Glob("testdata/matrix/*.yaml")
+	if err != nil {
+		f.Fatal(err)
+	}
+	fixtures = append(fixtures, matrices...)
 	for _, fixture := range fixtures {
 		src, err := os.ReadFile(fixture)
 		if err != nil {
@@ -32,5 +37,15 @@ func FuzzParse(f *testing.F) {
 		}
 		_ = pipeline.Validate(p, pipeline.Build{})
 		_ = pipeline.Jobs(p)
+		var expandAll func([]*pipeline.Step)
+		expandAll = func(steps []*pipeline.Step) {
+			for _, st := range steps {
+				_, _ = pipeline.Expand(st)
+				if st.Group != nil {
+					expandAll(st.Group.Steps)
+				}
+			}
+		}
+		expandAll(p.Steps)
 	})
 }

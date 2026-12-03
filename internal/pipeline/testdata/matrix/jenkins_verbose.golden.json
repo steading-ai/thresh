@@ -1,0 +1,171 @@
+[
+  {
+    "path": "steps[0]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "key": "lint",
+          "label": ":eslint: Lint (Node 20)",
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_20.x | bash\nsudo apt install nodejs\ncd app && npm ci\n\nnpm run lint"
+          }
+        },
+        "matrix": {
+          "node_version": "20"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "key": "lint",
+          "label": ":eslint: Lint (Node 22)",
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_22.x | bash\nsudo apt install nodejs\ncd app && npm ci\n\nnpm run lint"
+          }
+        },
+        "matrix": {
+          "node_version": "22"
+        }
+      }
+    ]
+  },
+  {
+    "path": "steps[1]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "key": "test",
+          "label": ":vitest: Test (Node 20)",
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "artifact_paths": [
+            "app/coverage/**/*"
+          ],
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_20.x | bash\nsudo apt install nodejs\ncd app && npm ci\n\nnpm test"
+          }
+        },
+        "matrix": {
+          "node_version": "20"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "key": "test",
+          "label": ":vitest: Test (Node 22)",
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "artifact_paths": [
+            "app/coverage/**/*"
+          ],
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_22.x | bash\nsudo apt install nodejs\ncd app && npm ci\n\nnpm test"
+          }
+        },
+        "matrix": {
+          "node_version": "22"
+        }
+      }
+    ]
+  },
+  {
+    "path": "steps[2]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "label": ":wrench: Build (Node 20)",
+          "depends_on": [
+            {
+              "key": "lint"
+            },
+            {
+              "key": "test"
+            }
+          ],
+          "explicit_dependencies": true,
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "artifact_paths": [
+            "app/dist/**/*"
+          ],
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_20.x | bash\nsudo apt install nodejs\ncd app && npm ci\n\nnpm run build"
+          }
+        },
+        "matrix": {
+          "node_version": "20"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": ":wrench: Build (Node 22)",
+          "depends_on": [
+            {
+              "key": "lint"
+            },
+            {
+              "key": "test"
+            }
+          ],
+          "explicit_dependencies": true,
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "artifact_paths": [
+            "app/dist/**/*"
+          ],
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_22.x | bash\nsudo apt install nodejs\ncd app && npm ci\n\nnpm run build"
+          }
+        },
+        "matrix": {
+          "node_version": "22"
+        }
+      }
+    ]
+  }
+]

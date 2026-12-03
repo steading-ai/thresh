@@ -1,0 +1,28 @@
+# From buildkite/docs b116c8fd, pages/pipelines/migration/from_jenkins.md line 375.
+# depends_on names steps of the page's other examples; Expand doesn't resolve dependencies.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+  - label: ":vitest: Test (Node {{matrix.node_version}})"
+    id: test
+    matrix:
+      setup:
+        node_version: [20, 22]
+    commands:
+      - curl -fsSL https://deb.nodesource.com/setup_{{matrix.node_version}}.x | bash
+      - sudo apt install nodejs
+      - cd app && npm ci
+      - npm test
+    artifact_paths:
+      - app/coverage/**/* # Collect test coverage
+
+  - label: ":wrench: Build (Node {{matrix.node_version}})"
+    matrix:
+      setup:
+        node_version: [20, 22]
+    commands:
+      - curl -fsSL https://deb.nodesource.com/setup_{{matrix.node_version}}.x | bash
+      - sudo apt install nodejs
+      - cd app && npm ci
+      - npm run build
+    depends_on: [lint, test]
+    artifact_paths:
+      - app/dist/**/*     # Collect build outputs

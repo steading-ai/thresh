@@ -1,0 +1,8 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/step_types/command_step.md line 190.
+# The docs give this example in an HTML table, with <br/> line breaks, &nbsp; indentation and matrix indented under command, where YAML can't parse it; this is it with matrix an attribute of the step.
+steps:
+- label: "{{matrix}} build"
+  command: "echo '.buildkite/steps/build-binary.sh {{matrix}}'"
+  matrix:
+  - "macOS"
+  - "Linux"

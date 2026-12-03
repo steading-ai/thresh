@@ -1,0 +1,271 @@
+[
+  {
+    "path": "steps[0]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-amd64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo windows amd64 A"
+          }
+        },
+        "matrix": {
+          "arch": "amd64",
+          "os": "windows",
+          "test": "A"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-amd64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo windows amd64 B"
+          }
+        },
+        "matrix": {
+          "arch": "amd64",
+          "os": "windows",
+          "test": "B"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-amd64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo linux amd64 A"
+          }
+        },
+        "matrix": {
+          "arch": "amd64",
+          "os": "linux",
+          "test": "A"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-amd64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo linux amd64 B"
+          }
+        },
+        "matrix": {
+          "arch": "amd64",
+          "os": "linux",
+          "test": "B"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-arm64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo windows arm64 A"
+          }
+        },
+        "matrix": {
+          "arch": "arm64",
+          "os": "windows",
+          "test": "A"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-arm64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo windows arm64 B"
+          }
+        },
+        "matrix": {
+          "arch": "arm64",
+          "os": "windows",
+          "test": "B"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-arm64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo linux arm64 A"
+          }
+        },
+        "matrix": {
+          "arch": "arm64",
+          "os": "linux",
+          "test": "A"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "💥 Matrix Build",
+          "agents": {
+            "queue": "builder-arm64"
+          },
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "windows",
+                "linux"
+              ],
+              "test": [
+                "A",
+                "B"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo linux arm64 B"
+          }
+        },
+        "matrix": {
+          "arch": "arm64",
+          "os": "linux",
+          "test": "B"
+        }
+      }
+    ]
+  }
+]

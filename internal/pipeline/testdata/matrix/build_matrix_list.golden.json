@@ -1,0 +1,79 @@
+[
+  {
+    "path": "steps[0]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "label": "darwin build",
+          "env": {
+            "os": "darwin"
+          },
+          "matrix": {
+            "setup": {
+              "": [
+                "darwin",
+                "Linux",
+                "Windows"
+              ]
+            }
+          },
+          "command": {
+            "command": "GOOS=darwin go build"
+          }
+        },
+        "matrix": {
+          "": "darwin"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "Linux build",
+          "env": {
+            "os": "Linux"
+          },
+          "matrix": {
+            "setup": {
+              "": [
+                "darwin",
+                "Linux",
+                "Windows"
+              ]
+            }
+          },
+          "command": {
+            "command": "GOOS=Linux go build"
+          }
+        },
+        "matrix": {
+          "": "Linux"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "Windows build",
+          "env": {
+            "os": "Windows"
+          },
+          "matrix": {
+            "setup": {
+              "": [
+                "darwin",
+                "Linux",
+                "Windows"
+              ]
+            }
+          },
+          "command": {
+            "command": "GOOS=Windows go build"
+          }
+        },
+        "matrix": {
+          "": "Windows"
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,12 @@
+# From buildkite/docs b116c8fd, pages/pipelines/migration/from_jenkins.md line 354.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+  - label: ":eslint: Lint (Node {{matrix.node_version}})"
+    id: lint
+    matrix:
+      setup:
+        node_version: [20, 22]
+    commands:
+      - curl -fsSL https://deb.nodesource.com/setup_{{matrix.node_version}}.x | bash
+      - sudo apt install nodejs
+      - cd app && npm ci
+      - npm run lint

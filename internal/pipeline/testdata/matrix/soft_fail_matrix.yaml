@@ -1,0 +1,14 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/soft_fail.md line 100.
+# As written, adjustments is an attribute of the step rather than of its matrix, so it adjusts nothing and the model keeps it as an unknown attribute.
+steps:
+  - label: "Tests"
+    command: "tests.sh"
+    matrix:
+      setup:
+        os: ["linux", "windows"]
+        arch: ["amd64", "arm64"]
+    adjustments:
+      - with:
+          os: "windows"
+          arch: "arm64"
+        soft_fail: true

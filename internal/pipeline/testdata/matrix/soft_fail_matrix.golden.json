@@ -1,0 +1,151 @@
+[
+  {
+    "path": "steps[0]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "label": "Tests",
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "linux",
+                "windows"
+              ]
+            }
+          },
+          "command": {
+            "command": "tests.sh"
+          },
+          "raw": {
+            "adjustments": [
+              {
+                "soft_fail": true,
+                "with": {
+                  "arch": "arm64",
+                  "os": "windows"
+                }
+              }
+            ]
+          }
+        },
+        "matrix": {
+          "arch": "amd64",
+          "os": "linux"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "Tests",
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "linux",
+                "windows"
+              ]
+            }
+          },
+          "command": {
+            "command": "tests.sh"
+          },
+          "raw": {
+            "adjustments": [
+              {
+                "soft_fail": true,
+                "with": {
+                  "arch": "arm64",
+                  "os": "windows"
+                }
+              }
+            ]
+          }
+        },
+        "matrix": {
+          "arch": "amd64",
+          "os": "windows"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "Tests",
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "linux",
+                "windows"
+              ]
+            }
+          },
+          "command": {
+            "command": "tests.sh"
+          },
+          "raw": {
+            "adjustments": [
+              {
+                "soft_fail": true,
+                "with": {
+                  "arch": "arm64",
+                  "os": "windows"
+                }
+              }
+            ]
+          }
+        },
+        "matrix": {
+          "arch": "arm64",
+          "os": "linux"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "Tests",
+          "matrix": {
+            "setup": {
+              "arch": [
+                "amd64",
+                "arm64"
+              ],
+              "os": [
+                "linux",
+                "windows"
+              ]
+            }
+          },
+          "command": {
+            "command": "tests.sh"
+          },
+          "raw": {
+            "adjustments": [
+              {
+                "soft_fail": true,
+                "with": {
+                  "arch": "arm64",
+                  "os": "windows"
+                }
+              }
+            ]
+          }
+        },
+        "matrix": {
+          "arch": "arm64",
+          "os": "windows"
+        }
+      }
+    ]
+  }
+]

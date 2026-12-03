@@ -156,12 +156,15 @@ type Matrix struct {
 	Adjustments []MatrixAdjustment  `json:"adjustments,omitempty"`
 }
 
-// MatrixAdjustment adds a combination to a matrix, or skips one.
+// MatrixAdjustment adds a combination to a matrix, skips one, or changes
+// whether one soft fails; skip and soft_fail are the only attributes an
+// adjustment may change (build_matrix.md).
 type MatrixAdjustment struct {
 	With map[string]string `json:"with"`
 	Skip bool              `json:"skip,omitempty"`
-	// Raw holds the adjustment's other attributes, such as soft_fail.
-	Raw map[string]any `json:"raw,omitempty"`
+	// SoftFail replaces the step's soft_fail for the combination. An empty
+	// SoftFail is soft_fail: false, so the combination never soft fails.
+	SoftFail *SoftFail `json:"soft_fail,omitempty"`
 }
 
 // Command is a command step's own attributes.

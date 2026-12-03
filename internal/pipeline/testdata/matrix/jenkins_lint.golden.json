@@ -1,0 +1,49 @@
+[
+  {
+    "path": "steps[0]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "key": "lint",
+          "label": ":eslint: Lint (Node 20)",
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_20.x | bash\nsudo apt install nodejs\ncd app && npm ci\nnpm run lint"
+          }
+        },
+        "matrix": {
+          "node_version": "20"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "key": "lint",
+          "label": ":eslint: Lint (Node 22)",
+          "matrix": {
+            "setup": {
+              "node_version": [
+                "20",
+                "22"
+              ]
+            }
+          },
+          "command": {
+            "command": "curl -fsSL https://deb.nodesource.com/setup_22.x | bash\nsudo apt install nodejs\ncd app && npm ci\nnpm run lint"
+          }
+        },
+        "matrix": {
+          "node_version": "22"
+        }
+      }
+    ]
+  }
+]

@@ -1,0 +1,10 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/workflows/build_matrix.md line 31.
+steps:
+  - label: "{{matrix}} build"
+    command: "GOOS={{matrix}} go build"
+    env:
+      os: "{{matrix}}"
+    matrix:
+      - "darwin"
+      - "Linux"
+      - "Windows"

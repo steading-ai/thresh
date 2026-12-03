@@ -1,0 +1,21 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/workflows/build_matrix.md line 111.
+# The docs add this adjustment to the setup of the example at line 78; this is that step with only it, which the docs say makes 9 jobs.
+steps:
+- label: "💥 Matrix build with adjustments"
+  command: "echo {{matrix.os}} {{matrix.arch}} {{matrix.test}}"
+  matrix:
+    setup:
+      arch:
+        - "amd64"
+        - "arm64"
+      os:
+        - "windows"
+        - "linux"
+      test:
+        - "A"
+        - "B"
+    adjustments:
+      - with:
+          os: "Plan 9"
+          arch: "arm64"
+          test: "B"

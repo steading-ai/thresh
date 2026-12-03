@@ -1,0 +1,69 @@
+[
+  {
+    "path": "steps[0]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "key": "build-node-{{matrix.node}}",
+          "label": ":nodejs: Build & Test node-18.x",
+          "matrix": {
+            "setup": {
+              "node": [
+                "18.x",
+                "20.x"
+              ]
+            }
+          },
+          "plugins": [
+            {
+              "github.com/buildkite-plugins/cache-buildkite-plugin#1.8.1": {
+                "manifest": "package-lock.json",
+                "path": "node_modules",
+                "restore": "pipeline",
+                "save": "pipeline"
+              }
+            }
+          ],
+          "command": {
+            "command": "npm ci\nnpm run lint\nnpm test\nnpm run build\n"
+          }
+        },
+        "matrix": {
+          "node": "18.x"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "key": "build-node-{{matrix.node}}",
+          "label": ":nodejs: Build & Test node-20.x",
+          "matrix": {
+            "setup": {
+              "node": [
+                "18.x",
+                "20.x"
+              ]
+            }
+          },
+          "plugins": [
+            {
+              "github.com/buildkite-plugins/cache-buildkite-plugin#1.8.1": {
+                "manifest": "package-lock.json",
+                "path": "node_modules",
+                "restore": "pipeline",
+                "save": "pipeline"
+              }
+            }
+          ],
+          "command": {
+            "command": "npm ci\nnpm run lint\nnpm test\nnpm run build\n"
+          }
+        },
+        "matrix": {
+          "node": "20.x"
+        }
+      }
+    ]
+  }
+]

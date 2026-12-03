@@ -690,11 +690,18 @@ func matrix(errs *Errors, path string, m *bkpipeline.Matrix) *Matrix {
 			errs.add(index(field(path, "adjustments"), i), "is empty")
 			continue
 		}
-		out.Adjustments = append(out.Adjustments, MatrixAdjustment{
-			With: map[string]string(a.With),
-			Skip: a.ShouldSkip(),
-			Raw:  rawMap(a.RemainingFields),
-		})
+		ap := index(field(path, "adjustments"), i)
+		adj := MatrixAdjustment{With: map[string]string(a.With), Skip: a.ShouldSkip()}
+		for _, k := range sortedKeys(a.RemainingFields) {
+			if k != "soft_fail" {
+				errs.add(field(ap, k), "isn't an adjustment attribute; an adjustment changes only skip and soft_fail")
+				continue
+			}
+			if adj.SoftFail = softFail(errs, field(ap, k), plain(a.RemainingFields[k])); adj.SoftFail == nil {
+				adj.SoftFail = &SoftFail{}
+			}
+		}
+		out.Adjustments = append(out.Adjustments, adj)
 	}
 	return out
 }

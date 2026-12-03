@@ -1,0 +1,47 @@
+[
+  {
+    "path": "steps[0]",
+    "jobs": [
+      {
+        "step": {
+          "kind": "command",
+          "label": "macOS build",
+          "matrix": {
+            "setup": {
+              "": [
+                "macOS",
+                "Linux"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo '.buildkite/steps/build-binary.sh macOS'"
+          }
+        },
+        "matrix": {
+          "": "macOS"
+        }
+      },
+      {
+        "step": {
+          "kind": "command",
+          "label": "Linux build",
+          "matrix": {
+            "setup": {
+              "": [
+                "macOS",
+                "Linux"
+              ]
+            }
+          },
+          "command": {
+            "command": "echo '.buildkite/steps/build-binary.sh Linux'"
+          }
+        },
+        "matrix": {
+          "": "Linux"
+        }
+      }
+    ]
+  }
+]

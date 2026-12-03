@@ -1,0 +1,54 @@
+# From buildkite/docs b116c8fd, pages/pipelines/converter.md line 72.
+# Its key holds a matrix token, which build_matrix.md says keys don't substitute, so both jobs keep it as written.
+# The docs escape : as \: to stop their site rendering emoji; this is the pipeline as written.
+# ============================================================================
+# Translated from: Node.js CI
+# ============================================================================
+#
+# TRIGGERS: Configure in Buildkite UI → Pipeline Settings → GitHub
+#   - Push to branches: main, develop
+#   - Pull requests to: main
+#
+# AGENT CONFIGURATION REQUIRED
+# ============================================================================
+# The original workflow used the following GitHub Actions runners:
+#
+#   Job                  | runs-on
+#   ---------------------|----------------
+#   build                | ubuntu-latest
+#
+# You must configure Buildkite agents to handle these workloads. Add an
+# `agents` block to each step once your queues are set up. Example:
+#
+#   agents:
+#     queue: "linux"
+#
+# Required tools on agents: Node.js 18.x, 20.x, npm
+# Alternatively, use the Docker plugin with appropriate images.
+# ============================================================================
+
+steps:
+  - label: ":nodejs: Build & Test node-{{matrix.node}}"
+    key: "build-node-{{matrix.node}}"
+    # Assumes Node.js is installed on the agent.
+    # If not available, use the Docker plugin:
+    #   plugins:
+    #     - docker#5.13.0:
+    #         image: "node:{{matrix.node}}"
+    #         propagate-environment: true
+    plugins:
+      - cache#1.8.1:
+          manifest: package-lock.json
+          path: node_modules
+          restore: pipeline
+          save: pipeline
+    command: |
+      npm ci
+      npm run lint
+      npm test
+      npm run build
+    matrix:
+      setup:
+        node:
+          - "18.x"
+          - "20.x"

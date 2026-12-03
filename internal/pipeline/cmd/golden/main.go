@@ -1,6 +1,8 @@
 // Command golden writes the golden model of every pipeline fixture in
-// internal/pipeline/testdata beside it, as <name>.golden.json. With -check
-// it writes nothing and exits 1 if a golden file is missing or stale.
+// internal/pipeline/testdata beside it, as <name>.golden.json, and the
+// golden jobs of every fixture in its matrix directory likewise. With
+// -check it writes nothing and exits 1 if a golden file is missing or
+// stale.
 //
 //	go run ./internal/pipeline/cmd/golden [-check] [-dir internal/pipeline/testdata]
 package main
@@ -22,17 +24,25 @@ func main() {
 	dir := flag.String("dir", "internal/pipeline/testdata", "the fixture directory")
 	flag.Parse()
 
-	fixtures, err := filepath.Glob(filepath.Join(*dir, "*.yaml"))
-	if err != nil {
-		fail(err)
-	}
-	if len(fixtures) == 0 {
-		fail(fmt.Errorf("%s holds no fixtures", *dir))
-	}
 	var problems []error
-	for _, fixture := range fixtures {
-		if err := golden(fixture, *check); err != nil {
-			problems = append(problems, err)
+	for _, set := range []struct {
+		dir    string
+		golden func([]byte) ([]byte, error)
+	}{
+		{*dir, pipeline.Golden},
+		{filepath.Join(*dir, "matrix"), pipeline.ExpandGolden},
+	} {
+		fixtures, err := filepath.Glob(filepath.Join(set.dir, "*.yaml"))
+		if err != nil {
+			fail(err)
+		}
+		if len(fixtures) == 0 {
+			fail(fmt.Errorf("%s holds no fixtures", set.dir))
+		}
+		for _, fixture := range fixtures {
+			if err := golden(fixture, set.golden, *check); err != nil {
+				problems = append(problems, err)
+			}
 		}
 	}
 	if len(problems) > 0 {
@@ -40,12 +50,12 @@ func main() {
 	}
 }
 
-func golden(fixture string, check bool) error {
+func golden(fixture string, render func([]byte) ([]byte, error), check bool) error {
 	src, err := os.ReadFile(fixture)
 	if err != nil {
 		return err
 	}
-	want, err := pipeline.Golden(src)
+	want, err := render(src)
 	if err != nil {
 		return fmt.Errorf("%s: %w", fixture, err)
 	}

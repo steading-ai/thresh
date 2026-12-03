@@ -264,7 +264,7 @@ steps:
 
 	It("can't be taken under the limits by an overflowing or offsetting count", func() {
 		overflow := validate(`steps: [{command: a, parallelism: 4611686018427387904, matrix: {setup: {a: [1, 2, 3, 4]}}}]`, pipeline.Build{})
-		Expect(paths(overflow)).To(Equal([]string{"steps", "steps"}))
+		Expect(paths(overflow)).To(Equal([]string{"steps[0].parallelism", "steps", "steps"}))
 		offset := validate("steps:\n"+strings.Repeat("  - command: x\n", 501)+`  - command: a
     matrix:
       setup: {a: [1]}
@@ -274,11 +274,11 @@ steps:
 	})
 
 	It("refuses a matrix of more than 50 jobs", func() {
-		values := make([]string, 51)
+		values := make([]string, 17)
 		for i := range values {
 			values[i] = fmt.Sprint(i)
 		}
-		errs := validate("steps: [{command: a, matrix: ["+strings.Join(values, ",")+"]}]", pipeline.Build{})
+		errs := validate("steps: [{command: a, matrix: {setup: {a: [x, y, z], b: ["+strings.Join(values, ",")+"]}}}]", pipeline.Build{})
 		Expect(errs).To(HaveLen(1))
 		Expect(errs[0].Error()).To(Equal("steps[0].matrix: makes 51 jobs, over Buildkite's limit of 50 per step"))
 	})

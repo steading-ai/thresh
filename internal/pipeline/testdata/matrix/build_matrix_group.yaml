@@ -1,0 +1,17 @@
+# From buildkite/docs b116c8fd, pages/pipelines/configure/workflows/build_matrix.md line 155.
+steps:
+  - group: "📦 Build"
+    steps:
+      - label: "💥 Matrix build with adjustments"
+        command: "echo {{matrix.os}} {{matrix.arch}} {{matrix.test}}"
+        matrix:
+          setup:
+            arch:
+              - "amd64"
+              - "arm64"
+            os:
+              - "windows"
+              - "linux"
+            test:
+              - "A"
+              - "B"

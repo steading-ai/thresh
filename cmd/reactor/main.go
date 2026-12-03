@@ -1,17 +1,23 @@
 // Command reactor is the Lambda consuming the table's DynamoDB stream
-// (docs/adr/0003-events-and-deadlines.md "Reactor"). No record maps to a
-// domain event yet, so it acknowledges every batch.
+// (docs/adr/0003-events-and-deadlines.md "Reactor"). No domain handler is
+// registered yet, so every record decodes and is acknowledged.
 package main
 
 import (
-	"context"
+	"log/slog"
+	"os"
 
-	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-lambda-go/lambda"
+
+	"github.com/steading-ai/thresh/internal/reactor"
+	"github.com/steading-ai/thresh/internal/store/items"
 )
 
-func handle(context.Context, events.DynamoDBEvent) (events.DynamoDBEventResponse, error) {
-	return events.DynamoDBEventResponse{}, nil
+func main() {
+	r := &reactor.Reactor{
+		Codec:    items.StreamCodec{},
+		Registry: &reactor.Registry{},
+		Log:      slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+	}
+	lambda.Start(r.Handle)
 }
-
-func main() { lambda.Start(handle) }

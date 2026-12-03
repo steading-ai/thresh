@@ -1,0 +1,19 @@
+package reactor
+
+import "context"
+
+// Conditional makes h's refused effects count as handled. Every effect a
+// handler writes is a conditional write on its target's version, or on the
+// effect not existing yet (docs/adr/0003-events-and-deadlines.md,
+// "Idempotency"). A redelivered record finds its effect already written,
+// and a record older than its target's state finds the target moved on;
+// either way the condition fails, refused reports it, and the record is
+// done. Any other error is returned, so the record is retried.
+func Conditional(refused func(error) bool, h Handler) Handler {
+	return func(ctx context.Context, c Change) error {
+		if err := h(ctx, c); err != nil && !refused(err) {
+			return err
+		}
+		return nil
+	}
+}

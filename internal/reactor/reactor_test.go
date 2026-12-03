@@ -1,0 +1,259 @@
+package reactor_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"strconv"
+
+	"github.com/aws/aws-lambda-go/events"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/reactor"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// job is the fake codec's decoded job.
+type job struct{ State string }
+
+// codec decodes JOB#<id>/JOB items into job, and nothing else.
+type codec struct{}
+
+func (codec) Decode(key reactor.Key, image map[string]events.DynamoDBAttributeValue) (reactor.Entity, any, error) {
+	if key.SK != "JOB" {
+		return "", nil, nil
+	}
+	s, ok := image["state"]
+	if !ok {
+		return "", nil, errors.New("no state")
+	}
+	return reactor.EntityJob, job{State: s.String()}, nil
+}
+
+// record builds a job record moving from version from to from+1, with
+// state in the new image; from 0 is an insert.
+func record(seq int, id string, from int, newState string) events.DynamoDBEventRecord {
+	keys := map[string]events.DynamoDBAttributeValue{
+		"pk": events.NewStringAttribute("JOB#" + id),
+		"sk": events.NewStringAttribute("JOB"),
+	}
+	image := func(v int, s string) map[string]events.DynamoDBAttributeValue {
+		m := map[string]events.DynamoDBAttributeValue{
+			"version": events.NewNumberAttribute(strconv.Itoa(v)),
+			"state":   events.NewStringAttribute(s),
+		}
+		for k, a := range keys {
+			m[k] = a
+		}
+		return m
+	}
+	r := events.DynamoDBEventRecord{EventName: "MODIFY"}
+	r.Change.Keys = keys
+	r.Change.SequenceNumber = fmt.Sprintf("%021d", seq)
+	r.Change.NewImage = image(from+1, newState)
+	if from > 0 {
+		r.Change.OldImage = image(from, "before")
+	} else {
+		r.EventName = "INSERT"
+	}
+	return r
+}
+
+func newReactor(reg *reactor.Registry) *reactor.Reactor {
+	return &reactor.Reactor{Codec: codec{}, Registry: reg, Log: slog.New(slog.DiscardHandler)}
+}
+
+var _ = Describe("the reactor", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	Describe("decoding", func() {
+		It("gives a record's key, sequence, versions and typed images", func() {
+			c, err := reactor.Decode(record(7, "j1", 4, "runnable"), codec{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c).To(Equal(reactor.Change{
+				Entity:     reactor.EntityJob,
+				Key:        reactor.Key{PK: "JOB#j1", SK: "JOB"},
+				Sequence:   fmt.Sprintf("%021d", 7),
+				OldVersion: 4, NewVersion: 5,
+				Old: job{State: "before"}, New: job{State: "runnable"},
+			}))
+		})
+
+		It("gives an insert no old image and version zero", func() {
+			c, err := reactor.Decode(record(1, "j1", 0, "pending"), codec{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Old).To(BeNil())
+			Expect(c.OldVersion).To(Equal(state.Version(0)))
+			Expect(c.NewVersion).To(Equal(state.First))
+		})
+
+		It("gives an item the codec doesn't know no entity", func() {
+			r := record(1, "j1", 1, "x")
+			r.Change.Keys["sk"] = events.NewStringAttribute("STEP#s1")
+			c, err := reactor.Decode(r, codec{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Entity).To(BeEmpty())
+		})
+
+		It("refuses a record without a string key", func() {
+			r := record(1, "j1", 1, "x")
+			delete(r.Change.Keys, "sk")
+			_, err := reactor.Decode(r, codec{})
+			Expect(err).To(MatchError(ContainSubstring("no string sk")))
+		})
+
+		It("refuses a version that isn't a number", func() {
+			r := record(1, "j1", 1, "x")
+			r.Change.NewImage["version"] = events.NewStringAttribute("5")
+			_, err := reactor.Decode(r, codec{})
+			Expect(err).To(MatchError(ContainSubstring("version is not a number")))
+		})
+
+		It("refuses a record with no image, as a KEYS_ONLY stream sends", func() {
+			r := record(1, "j1", 1, "x")
+			r.Change.OldImage, r.Change.NewImage = nil, nil
+			_, err := reactor.Decode(r, codec{})
+			Expect(err).To(MatchError(ContainSubstring("NEW_AND_OLD_IMAGES")))
+		})
+	})
+
+	Describe("the registry", func() {
+		It("runs only the handlers whose entity and predicate a change meets, in order", func() {
+			var ran []string
+			reg := &reactor.Registry{}
+			add := func(name string, e reactor.Entity, when reactor.Predicate) {
+				reg.Register(e, when, func(context.Context, reactor.Change) error {
+					ran = append(ran, name)
+					return nil
+				})
+			}
+			add("every job", reactor.EntityJob, nil)
+			add("runnable job", reactor.EntityJob, func(c reactor.Change) bool { return c.New.(job).State == "runnable" })
+			add("finished job", reactor.EntityJob, func(c reactor.Change) bool { return c.New.(job).State == "finished" })
+			add("environment", reactor.EntityEnvironment, nil)
+
+			c, err := reactor.Decode(record(1, "j1", 1, "runnable"), codec{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reg.Dispatch(context.Background(), c)).To(Succeed())
+			Expect(ran).To(Equal([]string{"every job", "runnable job"}))
+		})
+
+		It("runs every selected handler when one fails, and returns the failure", func() {
+			var ran int
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, func(context.Context, reactor.Change) error { return errors.New("first fails") })
+			reg.Register(reactor.EntityJob, nil, func(context.Context, reactor.Change) error { ran++; return nil })
+			c, err := reactor.Decode(record(1, "j1", 1, "x"), codec{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reg.Dispatch(context.Background(), c)).To(MatchError("first fails"))
+			Expect(ran).To(Equal(1))
+		})
+	})
+
+	Describe("handling a batch", func() {
+		It("lists only a poisoned record's sequence number, and applies the others", func() {
+			var applied []string
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, func(_ context.Context, c reactor.Change) error {
+				if c.Key.PK == "JOB#j7" {
+					return errors.New("poisoned")
+				}
+				applied = append(applied, c.Key.PK)
+				return nil
+			})
+			var ev events.DynamoDBEvent
+			for i := 1; i <= 10; i++ {
+				ev.Records = append(ev.Records, record(i, "j"+strconv.Itoa(i), 1, "x"))
+			}
+			resp, err := newReactor(reg).Handle(context.Background(), ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 7)}}))
+			Expect(applied).To(HaveLen(9))
+			Expect(applied).NotTo(ContainElement("JOB#j7"))
+		})
+
+		It("skips an item's later records after one fails, so they stay in order", func() {
+			var seen []state.Version
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, func(_ context.Context, c reactor.Change) error {
+				if c.Key.PK == "JOB#a" && c.NewVersion == 3 {
+					return errors.New("fails at 3")
+				}
+				if c.Key.PK == "JOB#a" {
+					seen = append(seen, c.NewVersion)
+				}
+				return nil
+			})
+			ev := events.DynamoDBEvent{Records: []events.DynamoDBEventRecord{
+				record(1, "a", 1, "x"), record(2, "a", 2, "x"), record(3, "b", 1, "x"), record(4, "a", 3, "x"),
+			}}
+			resp, err := newReactor(reg).Handle(context.Background(), ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 2)}}))
+			Expect(seen).To(Equal([]state.Version{2}))
+		})
+
+		It("lists a record it can't decode", func() {
+			bad := record(2, "j2", 1, "x")
+			delete(bad.Change.NewImage, "state")
+			ev := events.DynamoDBEvent{Records: []events.DynamoDBEventRecord{record(1, "j1", 1, "x"), bad}}
+			resp, err := newReactor(&reactor.Registry{}).Handle(context.Background(), ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 2)}}))
+		})
+	})
+
+	Describe("conditional effects", func() {
+		errRefused := errors.New("condition failed")
+		refused := func(err error) bool { return errors.Is(err, errRefused) }
+
+		// target is an item whose effect is a write conditioned on the
+		// change being newer than what the target has seen.
+		type target struct {
+			seen    state.Version
+			applied int
+		}
+		effect := func(t *target) reactor.Handler {
+			return func(_ context.Context, c reactor.Change) error {
+				if c.NewVersion <= t.seen {
+					return errRefused
+				}
+				t.seen = c.NewVersion
+				t.applied++
+				return nil
+			}
+		}
+
+		It("applies a redelivered record's effect once and reports success", func() {
+			t := &target{}
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, reactor.Conditional(refused, effect(t)))
+			ev := events.DynamoDBEvent{Records: []events.DynamoDBEventRecord{record(1, "j1", 4, "x")}}
+			for range 2 {
+				resp, err := newReactor(reg).Handle(context.Background(), ev)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.BatchItemFailures).To(BeEmpty())
+			}
+			Expect(t.applied).To(Equal(1))
+		})
+
+		It("skips a record older than its target's state without error", func() {
+			t := &target{seen: 7}
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, reactor.Conditional(refused, effect(t)))
+			resp, err := newReactor(reg).Handle(context.Background(), events.DynamoDBEvent{
+				Records: []events.DynamoDBEventRecord{record(1, "j1", 4, "x")},
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(BeEmpty())
+			Expect(t.applied).To(BeZero())
+			Expect(t.seen).To(Equal(state.Version(7)))
+		})
+
+		It("returns an error that isn't a refusal, so the record is retried", func() {
+			h := reactor.Conditional(refused, func(context.Context, reactor.Change) error { return errors.New("throttled") })
+			Expect(h(context.Background(), reactor.Change{})).To(MatchError("throttled"))
+		})
+	})
+})

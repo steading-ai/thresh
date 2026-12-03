@@ -27,8 +27,8 @@ GONOSUMDB = "github.com/steading-ai/*"
 THRESH_CACHE_DIR = "{{ get_env(name='THRESH_CACHE_DIR', default=get_env(name='XDG_CACHE_HOME', default=env.HOME ~ '/.cache') ~ '/thresh') }}"
 
 [tasks.build]
-description = "Build every package"
-run = "go build ./..."
+description = "Build every package and every tool go.mod declares"
+run = "go build ./... tool"
 
 [tasks.lint]
 description = "Run golangci-lint over the module"

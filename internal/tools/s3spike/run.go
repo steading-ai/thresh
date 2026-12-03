@@ -103,7 +103,11 @@ buildkite-agent artifact upload artifact.bin && echo UPLOAD-OK
 mkdir out
 buildkite-agent artifact download artifact.bin out && echo "downloaded $(sha256sum out/artifact.bin | cut -d' ' -f1)"
 `
-	out, runErr := docker(ctx, "run", "--rm", "--network", h.network,
+	// A timeout kills the docker CLI, not the container, so the container
+	// is named and removed whatever happens.
+	name := "s3spike-agent-" + randomHex(4)
+	defer func() { _, _ = docker(context.Background(), "rm", "-f", name) }()
+	out, runErr := docker(ctx, "run", "--rm", "--name", name, "--network", h.network,
 		"--add-host", "host.docker.internal:host-gateway", "--entrypoint", "sh",
 		"-e", "BUILDKITE_AGENT_ACCESS_TOKEN=spike",
 		"-e", "BUILDKITE_AGENT_ENDPOINT=http://host.docker.internal:"+port+"/v3",

@@ -27,7 +27,11 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if *pull {
-		c, _ := s3spike.Lookup(s3spike.Chosen)
+		c, ok := s3spike.Lookup(s3spike.Chosen)
+		if !ok {
+			fmt.Fprintf(os.Stderr, "s3spike: the chosen store %q is not a candidate\n", s3spike.Chosen)
+			return 1
+		}
 		cmd := exec.CommandContext(ctx, "docker", "pull", "-q", c.Image)
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {

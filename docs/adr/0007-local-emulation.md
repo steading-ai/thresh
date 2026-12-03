@@ -27,7 +27,7 @@ Every service in `compose.yaml` stands in for one AWS service and is reached onl
 |---|---|---|
 | DynamoDB and DynamoDB Streams | ExtendDB, `extenddb/extenddb-dev` | it raises transaction conflicts, which Thresh's conditional writes must handle, deletes expired items within a minute, and gives streams more than one shard, so per-shard ordering is exercised; DynamoDB Local never raises transaction conflicts and documents its shards as ephemeral |
 | SQS, standard and FIFO | ElasticMQ v1.7.1 | FIFO with message groups and deduplication, delay, visibility timeout and dead-letter queues, as ADR 0003 uses them |
-| S3 | versitygw v1.11.0 | the pinned agent's form POST, presigned PUT, multipart and download all work against it unmodified, it refuses what AWS refuses with AWS's status codes, and it is an Apache-2.0 single binary that starts in a tenth of a second; see [S3 store](#s3-store) |
+| S3 | versitygw v1.11.0 | the pinned agent's form POST, presigned PUT, multipart and download all work against it unmodified, it refuses what AWS refuses with the status codes AWS documents, and it is an Apache-2.0 single binary that answered the spike's first readiness poll; see [S3 store](#s3-store) |
 | STS and SSM | Moto 5.2.6 | credential vending (`docs/security.md`, ADR 0004) and parameter reads go through real clients |
 | a git host | `git daemon` in a container, serving bare repositories read-only | jobs check out code, and the agent's checkout runs unmodified |
 
@@ -46,7 +46,7 @@ The stand-in is **versitygw**, `versity/versitygw:v1.11.0@sha256:8319a530d08d537
 `thresh#15` ran the pinned agent (v4.15.0, the `thresh-agent` image) against each candidate on 2026-12-03, each at its latest release and pinned by the digest `docker buildx imagetools inspect` reported. A throwaway stub of `/v3` (`internal/tools/s3spike`) issued each kind of upload instruction the agent accepts (`docs/specs/009-artifacts.md` "artifacts.storage.upload") for a 12.6 MB file:
 
 - **Form POST**: one presigned POST with a POST policy whose key is `jobs/<id>/${artifact:path}`, limited by `starts-with` and `content-length-range`.
-- **PUT**: one action holding a presigned PutObject URL.
+- **PUT**: one action holding a presigned PutObject URL. The agent has no separate PUT form: this is its multipart path with a single part, so it sends the artifact's `Content-Type`, requires an `ETag`, and reports the one ETag in `multipart_etags`. A handler issuing it must not complete a multipart upload for it, and since only `host` is signed, the URL carries no size limit, unlike a POST policy's `content-length-range`.
 - **Multipart**: two presigned UploadPart URLs; the stub completes the upload when the agent reports the part ETags.
 - **Download**: `artifact download` of each upload through a presigned GET from `artifacts.search`, compared by SHA-256, after a presigned HEAD confirmed the stored size.
 
@@ -59,9 +59,9 @@ Each store then had to refuse five requests that AWS refuses and that Thresh's i
 | SeaweedFS | `chrislusf/seaweedfs:4.56@sha256:01e431db4f26c46be5c9a038e52931e7a067066b4d1fa3cbf08f720481f8466d` | Apache-2.0 | pass | pass | pass | pass | 5 of 5 | 2.7 s | 1071 MB |
 | s3proxy | `andrewgaul/s3proxy:s3proxy-4.3.0@sha256:5158d3f0ffb7412b44017819219e2b261bfad2ea2e94d845ce6306a40a30fc1b` | Apache-2.0 | pass | pass | pass | pass | 5 of 5 | 0.7 s | 1398 MB |
 
-"Ready" is the time from `docker run` until the store answered and its bucket existed. Every candidate passed every form, so the choice rests on the rest:
+"Ready" is the time from `docker run` until the store answered and its bucket existed, from one run, with readiness polled every 500 ms; versitygw answered the first poll. Every candidate passed every form, so the choice rests on the rest:
 
-- **How it refuses.** versitygw, SeaweedFS and s3proxy answer an expired URL and a failed policy condition with `403`, as AWS's `AccessDenied` is (<https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html>), and an oversized POST with `400 EntityTooLarge`. Garage answers all three with `400` and its own messages, so a handler that branches on the status would behave differently locally. The spike didn't send these requests to AWS itself.
+- **How it refuses.** versitygw, SeaweedFS and s3proxy answer an expired URL and a failed policy condition with `403`, as AWS's `AccessDenied` is (<https://docs.aws.amazon.com/AmazonS3/latest/API/ErrorResponses.html>), and an oversized POST with `400 EntityTooLarge`. The spike counts any `4xx` as a refusal, so it shows each request was refused, not that it was refused for the right reason. Garage answers all three with `400` and its own messages, so a handler that branches on the status would behave differently locally. The spike didn't send these requests to AWS itself.
 - **Setup.** versitygw takes its credentials as flags and needs nothing else. Garage needs a layout assignment, a key import and a bucket grant through its CLI before it serves a request, and SeaweedFS an identities file.
 - **Footprint.** versitygw and Garage are single binaries of about 100 MB; SeaweedFS and s3proxy images are ten times larger.
 - **Licence.** AGPL would have been acceptable for a development dependency that is never distributed, but Apache-2.0 needs no such argument.

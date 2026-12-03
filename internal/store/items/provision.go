@@ -227,20 +227,21 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	tx.Update(GlobalCapacityKey,
 		expression.Add(expression.Name(inUse), expression.Value(-1)),
 		expression.Name(inUse).GreaterThan(expression.Value(0)))
-	{
-		j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
-		if err != nil {
-			return err
-		}
-		if j.State == state.JobProvisioning && j.EnvID == env.ID {
-			j.SetRunnable(s.now())
-			tx.Update(JobKey(j.ID),
-				runnableSet(expression.
-					Set(expression.Name("state"), expression.Value(state.JobRunnable)).
-					Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
-					Remove(expression.Name("env_id")),
-				expression.Name("state").Equal(expression.Value(state.JobProvisioning)).And(expression.Name("version").Equal(expression.Value(j.Version))))
-		}
+	// A job item that is missing takes nothing back: the environment's
+	// release mustn't depend on it.
+	j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
+	switch {
+	case errors.Is(err, provision.ErrNotFound):
+	case err != nil:
+		return err
+	case j.State == state.JobProvisioning && j.EnvID == env.ID:
+		j.SetRunnable(s.now())
+		tx.Update(JobKey(j.ID),
+			runnableSet(expression.
+				Set(expression.Name("state"), expression.Value(state.JobRunnable)).
+				Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
+				Remove(expression.Name("env_id")),
+			expression.Name("state").Equal(expression.Value(state.JobProvisioning)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 	}
 	var txErr *store.TxError
 	if err := s.Table.Write(ctx, &tx); errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0 {

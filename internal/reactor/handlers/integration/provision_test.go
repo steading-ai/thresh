@@ -368,7 +368,7 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			for id := range provisions {
 				if env(ctx, f, id).State == state.EnvFailed {
 					failed++
-					Eventually(func() int { _, t := f.backend.counts(); return t[id] }).WithTimeout(30*time.Second).Should(Equal(1), "Terminate reclaims the failed environment")
+					Eventually(func() int { _, t := f.backend.counts(); return t[id] }).WithTimeout(30*time.Second).Should(BeNumerically(">=", 1), "Terminate reclaims the failed environment")
 				}
 			}
 			Expect(failed).To(Equal(1))

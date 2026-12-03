@@ -152,6 +152,9 @@ func (p *Provisioner) reserve(ctx context.Context, j Job) error {
 // take one, as when an environment has ended and released its slot. It
 // tries queue, the ended environment's, and then every queue the limit
 // turned away, and forgets a waiting queue it finds with nothing runnable.
+// The runnable index lags its writes, so a queue whose only job has just
+// turned runnable can be forgotten; the reconciler's starvation check
+// (docs/adr/0005-capacity-and-scheduling.md) finds such a job.
 func (p *Provisioner) Fill(ctx context.Context, queue string) error {
 	waiting, err := p.Store.Waiting(ctx)
 	if err != nil {

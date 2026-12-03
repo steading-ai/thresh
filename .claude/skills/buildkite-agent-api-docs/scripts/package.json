@@ -1,0 +1,11 @@
+{
+  "name": "buildkite-agent-api-docs-scripts",
+  "private": true,
+  "type": "module",
+  "description": "Checks and generators for docs/specs. Run `npm install` here once.",
+  "dependencies": {
+    "js-yaml": "^4.1.0",
+    "jsdom": "^25.0.1",
+    "mermaid": "^11.17.2"
+  }
+}

@@ -76,6 +76,7 @@ func New(sink exec.Sink, o Options) *Backend {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
+	o.Limits.Burst = max(o.Limits.Burst, 1)
 	b := &Backend{
 		sink:    sink,
 		limits:  o.Limits,

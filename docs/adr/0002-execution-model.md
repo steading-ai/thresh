@@ -52,7 +52,7 @@ The backend reports lifecycle events to the control plane through the `Sink` it 
 | `failed{reason}` | the environment could not be started (image pull, launch error) |
 | `terminated` | the environment is gone after `Terminate`; the domain's `terminate_confirmed` |
 
-A backend emits one environment's events in a legal order: `launched` at most once and first, `running` only after it, `failed` never after `running`, nothing but `terminated` after `exited`, `lost` or `failed`, and nothing after `terminated` (`contract.CheckOrder`). Events can still arrive late, twice or out of order at the control plane. Each transition is a conditional write on the environment's state, so a stale event fails its condition and is dropped.
+A backend emits one environment's events in a legal order: `launched` at most once, `running` and `interrupted` only after it, `exited` and `lost` before it too when an environment ends before the backend names it, `failed` never after `running`, nothing but `terminated` after `exited`, `lost` or `failed`, and nothing after `terminated` (`contract.CheckOrder`). Events can still arrive late, twice or out of order at the control plane. Each transition is a conditional write on the environment's state, so a stale event fails its condition and is dropped.
 
 ### `EnvSpec`
 

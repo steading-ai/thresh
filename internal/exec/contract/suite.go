@@ -70,7 +70,8 @@ type Options struct {
 }
 
 // maxBurst is the largest rate-limit burst the suite exhausts. A backend
-// with a larger hint runs the suite with a smaller one configured.
+// with a larger hint runs the suite with a smaller one configured, and with
+// a rate low enough that tokens don't refill as fast as it provisions.
 const maxBurst = 20
 
 // Describe declares the contract suite for the backend newBackend builds.

@@ -118,6 +118,7 @@ If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.gola
 - only `internal/store` and `internal/adapters` import the AWS SDK;
 - the shims, `internal/shim` and `cmd/shim-*`, import the AWS SDK too, since they model AWS infrastructure;
 - the spec files of `internal/reactor/integration` and `internal/reactor/handlers/integration` import both the store and the AWS SDK, since they test the reactor and its handlers against the real stream, which only the store writes and only the SDK reads; a file there that isn't a spec is held to the rules above;
+- the spec files of `internal/timers/integration` import the AWS SDK, since they read back the schedules and queue messages the timers adapters write;
 - only `_test.go` files import `testing`;
 - nothing imports testify; assertions are Gomega.
 - only `internal/pipeline` imports `github.com/buildkite/go-pipeline`; everything else uses its model.

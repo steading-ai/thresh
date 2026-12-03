@@ -45,7 +45,9 @@ linters:
         # AWS clients live behind the store and the adapters, so the domain
         # stays testable without AWS (R4, R34). The shims model AWS
         # infrastructure and call AWS APIs as it would
-        # (docs/adr/0007-local-emulation.md "Same code paths").
+        # (docs/adr/0007-local-emulation.md "Same code paths"). The specs in
+        # internal/timers/integration observe the schedules and queue the
+        # timers adapters write.
         aws-only-in-store-and-adapters:
           files:
             - $all
@@ -55,6 +57,7 @@ linters:
             - "!**/cmd/shim-*/**"
             - "!**/internal/reactor/integration/*_test.go"
             - "!**/internal/reactor/handlers/integration/*_test.go"
+            - "!**/internal/timers/integration/*_test.go"
           deny:
             - pkg: github.com/aws/aws-sdk-go-v2
               desc: only internal/store and internal/adapters may import the AWS SDK (docs/architecture.md)

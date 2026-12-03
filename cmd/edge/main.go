@@ -20,7 +20,9 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/keys"
+	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/edge"
+	"github.com/steading-ai/thresh/internal/edge/lifecycle"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
 )
@@ -33,6 +35,10 @@ type settings struct {
 	KeyFile          string   `config:"key_file"`
 	KMSKeys          []string `config:"kms_keys"`
 	MaxBody          int64    `config:"max_body"`
+	Organization     string   `config:"organization"`
+	PingInterval     int      `config:"ping_interval"`
+	Heartbeat        int      `config:"heartbeat_interval"`
+	JobStatus        int      `config:"job_status_interval"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -42,6 +48,10 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "key_file", Usage: "the file-backed P-256 signing key, generated when missing; used when kms_keys is empty"},
 	{Name: "kms_keys", Usage: "KMS key IDs or ARNs whose tokens verify, the signing key first"},
 	{Name: "max_body", Default: fmt.Sprint(edge.DefaultMaxBody), Usage: "the largest decoded request body, in bytes"},
+	{Name: "organization", Default: "thresh", Usage: "the organization slug token identity reports"},
+	{Name: "ping_interval", Default: "10", Usage: "seconds between an agent's pings; positive"},
+	{Name: "heartbeat_interval", Default: "60", Usage: "seconds between an agent's heartbeats; positive"},
+	{Name: "job_status_interval", Default: "5", Usage: "seconds between an agent's job-state polls; positive"},
 }}
 
 func main() {
@@ -98,5 +108,14 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	default:
 		return nil, errors.New("edge: set THRESH_KMS_KEYS or THRESH_KEY_FILE")
 	}
-	return edge.New(edge.Options{Credentials: svc, MaxBody: s.MaxBody}), nil
+	rt := edge.New(edge.Options{Credentials: svc, MaxBody: s.MaxBody})
+	err = lifecycle.Register(rt, lifecycle.Options{
+		Agents:       &agent.Service{Store: items.Agents{Table: t}, Tokens: svc},
+		Intervals:    lifecycle.Intervals{Ping: s.PingInterval, Heartbeat: s.Heartbeat, JobStatus: s.JobStatus},
+		Organization: s.Organization,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return rt, nil
 }

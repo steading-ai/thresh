@@ -1,0 +1,31 @@
+amends "hk:/Config.pkl"
+import "hk:/Builtins.pkl"
+
+// One step per check tool, so hk runs them concurrently and each only when a
+// file it covers is selected. These create the check, fix and pre-commit
+// hooks. There is no remote and no CI: `hk check --all` is the whole check.
+steps {
+    // Also checks formatting: .golangci.yml enables gofumpt and goimports.
+    ["golangci-lint"] = Builtins.golangci_lint
+    ["go-vet"] = Builtins.go_vet
+    // Runs once proto/ holds files; until then nothing matches its glob.
+    ["buf-lint"] = Builtins.buf_lint
+    // .rumdl.toml holds the rules and the excluded paths.
+    ["rumdl"] = Builtins.rumdl
+}
+
+hooks {
+    // The gate before a commit: the linters above, then the unit specs.
+    ["pre-commit"] {
+        fix = true
+        stage = true
+        stash = "git"
+        steps {
+            ["test-unit"] {
+                glob = List("**/*.go", "go.mod", "go.sum")
+                check = "go tool ginkgo -r --label-filter=unit"
+                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl")
+            }
+        }
+    }
+}

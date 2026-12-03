@@ -1,0 +1,73 @@
+version: "2"
+
+run:
+  timeout: 5m
+  allow-parallel-runners: true
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - gocritic
+    - misspell
+    - revive
+    - unconvert
+    - unparam
+  settings:
+    revive:
+      rules:
+        # Ginkgo and Gomega are written as a DSL; every other dot import is
+        # still refused.
+        - name: dot-imports
+          arguments:
+            - allowed-packages:
+                - github.com/onsi/ginkgo/v2
+                - github.com/onsi/gomega
+    # The package boundaries from docs/architecture.md. docs/development.md
+    # says how to add a package without breaking them.
+    depguard:
+      rules:
+        # Only the domain reaches the store; the commands wire them together.
+        store-only-from-domain:
+          files:
+            - $all
+            - "!**/internal/domain/**"
+            - "!**/internal/store/**"
+            - "!**/cmd/**"
+          deny:
+            - pkg: github.com/steading-ai/thresh/internal/store
+              desc: only internal/domain and cmd/ may import the store (docs/architecture.md)
+        # AWS clients live behind the store and the adapters, so the domain
+        # stays testable without AWS (R4, R34).
+        aws-only-in-store-and-adapters:
+          files:
+            - $all
+            - "!**/internal/store/**"
+            - "!**/internal/adapters/**"
+          deny:
+            - pkg: github.com/aws/aws-sdk-go-v2
+              desc: only internal/store and internal/adapters may import the AWS SDK (docs/architecture.md)
+        # The testing package belongs to test files.
+        testing-only-in-tests:
+          files:
+            - $all
+            - "!$test"
+          deny:
+            - pkg: testing
+              desc: only _test.go files may import testing
+        # Assertions are Gomega.
+        no-testify:
+          files:
+            - $all
+          deny:
+            - pkg: github.com/stretchr/testify
+              desc: assertions use Gomega (AGENTS.md)
+
+formatters:
+  enable:
+    - gofumpt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes:
+        - github.com/steading-ai/thresh

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -61,7 +62,8 @@ func newHarness(maxBody int64) *harness {
 			Expect(err).NotTo(HaveOccurred())
 			h.calls = append(h.calls, call{Op: op, Principal: p, JobID: r.PathValue("job_id"), Body: string(body)})
 			w.Header().Set("Content-Type", "application/json")
-			_, _ = io.WriteString(w, `{"op":"`+op+`"}`)
+			out, _ := json.Marshal(map[string]any{"op": op, "query": r.URL.Query(), "forwarded": r.Header.Get("X-Forwarded-For"), "cookie": r.Header.Get("Cookie")})
+			_, _ = w.Write(out)
 		})
 	}
 	h.router.Register("agent.connect", http.MethodPost, "/connect", []edge.CredKind{edge.AgentAccessToken}, record("agent.connect"))
@@ -138,10 +140,11 @@ var _ = Describe("The edge router", Label(testsupport.Unit), func() {
 		unknown := creds.PrefixJob + strings.Repeat("Q", 43)
 		for _, token := range []string{unknown, revoked, creds.PrefixJob + "short", "bkjat_x.y.z", "not-a-token"} {
 			for _, target := range []string{"/v3/jobs/job.2/start", "/v3/register"} {
-				rec := h.do(http.MethodPost, target, token, nil)
+				method := http.MethodPost
 				if target == "/v3/jobs/job.2/start" {
-					rec = h.do(http.MethodPut, target, token, nil)
+					method = http.MethodPut
 				}
+				rec := h.do(method, target, token, nil)
 				Expect(rec.Code).To(Equal(http.StatusUnauthorized), token)
 				Expect(message(rec)).NotTo(BeEmpty())
 				Expect(rec.Body.String()).NotTo(ContainSubstring(token))
@@ -184,11 +187,34 @@ var _ = Describe("The edge router", Label(testsupport.Unit), func() {
 		Expect(h.do(http.MethodGet, "/v4/connect", agent, nil).Code).To(Equal(http.StatusNotFound))
 	})
 
-	It("answers streaming pings with gRPC UNIMPLEMENTED", Label(testsupport.Op("dispatch.stream_pings")), func() {
+	It("answers streaming pings with gRPC UNIMPLEMENTED, to an agent token only", Label(testsupport.Req(24), testsupport.Op("dispatch.stream_pings")), func() {
 		rec := h.do(http.MethodPost, edge.StreamPingsPath, agent, nil, "Content-Type", "application/grpc")
 		Expect(rec.Code).To(Equal(http.StatusOK))
 		Expect(rec.Header().Get("Content-Type")).To(Equal("application/grpc"))
 		Expect(rec.Header().Get("Grpc-Status")).To(Equal("12"))
+		Expect(h.do(http.MethodPost, edge.StreamPingsPath, "", nil).Code).To(Equal(http.StatusUnauthorized))
+		Expect(h.do(http.MethodPost, edge.StreamPingsPath, jobToken, nil).Code).To(Equal(http.StatusUnauthorized))
+	})
+
+	It("answers 404, never a redirect, for a path that isn't clean, with or without a credential", Label(testsupport.Op("job.start")), func() {
+		for _, target := range []string{"/v3/jobs/../jobs/job.1/start", "/v3//jobs/job.1/start", "/v3/jobs/job.1/start/", "/v3/./jobs/job.1/start"} {
+			for _, token := range []string{"", jobToken} {
+				rec := h.do(http.MethodPut, target, token, nil)
+				Expect(rec.Code).To(Equal(http.StatusNotFound), target)
+				Expect(message(rec)).To(Equal("not found"))
+			}
+		}
+		Expect(h.calls).To(BeEmpty())
+	})
+
+	It("answers 500 when the credential can't be checked, and logs neither the token nor its hash", Label(testsupport.Req(27), testsupport.Op("job.start")), func() {
+		h.svc.Records = failing{h.svc.Records}
+		rec := h.do(http.MethodPut, "/v3/jobs/job.1/start", jobToken, nil)
+		Expect(rec.Code).To(Equal(http.StatusInternalServerError))
+		Expect(message(rec)).To(Equal("internal error"))
+		Expect(h.logs.String()).To(ContainSubstring("verifying a credential"))
+		Expect(h.logs.String()).NotTo(ContainSubstring(jobToken))
+		Expect(h.logs.String()).NotTo(ContainSubstring(creds.Hash(jobToken)))
 	})
 
 	Describe("a gzip body", Label(testsupport.Op("logs.chunk.upload")), func() {
@@ -216,17 +242,36 @@ var _ = Describe("The edge router", Label(testsupport.Unit), func() {
 			Expect(h.calls).To(BeEmpty())
 		})
 
+		It("is refused 413 by its declared length before any of it is read", func() {
+			src := &counting{r: strings.NewReader(strings.Repeat("x", 2<<10))}
+			req := httptest.NewRequest(http.MethodPost, "/v3/jobs/job.1/chunks?sequence=1", src)
+			req.ContentLength = 2 << 10
+			req.Header.Set("Authorization", "Token "+jobToken)
+			rec := httptest.NewRecorder()
+			h.router.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(http.StatusRequestEntityTooLarge))
+			Expect(src.n).To(BeZero())
+		})
+
+		It("is refused 415 in any other encoding", func() {
+			for _, enc := range []string{"br", "deflate", "gzip, br"} {
+				rec := h.do(http.MethodPost, "/v3/jobs/job.1/chunks?sequence=1", jobToken, strings.NewReader("x"), "Content-Encoding", enc)
+				Expect(rec.Code).To(Equal(http.StatusUnsupportedMediaType), enc)
+			}
+			Expect(h.calls).To(BeEmpty())
+		})
+
 		It("is refused 400 when it isn't gzip", func() {
 			rec := h.do(http.MethodPost, "/v3/jobs/job.1/chunks?sequence=1", jobToken, strings.NewReader("plain"), "Content-Encoding", "gzip")
 			Expect(rec.Code).To(Equal(http.StatusBadRequest))
 		})
 	})
 
-	It("answers a Lambda payload v2 event exactly as it answers the request directly", Label(testsupport.Op("job.start"), testsupport.Op("logs.chunk.upload"), testsupport.Op("agent.connect"), testsupport.Op("dispatch.stream_pings")), func() {
+	It("answers a Lambda payload v2 event exactly as it answers the request directly", Label(testsupport.Op("job.start"), testsupport.Op("logs.chunk.upload"), testsupport.Op("agent.connect"), testsupport.Op("agent.stop"), testsupport.Op("dispatch.stream_pings")), func() {
 		serve := lambdahttp.HTTPAPI(h.router)
 		files, err := filepath.Glob("testdata/*.json")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(files).To(HaveLen(5))
+		Expect(files).To(HaveLen(6))
 		for _, f := range files {
 			raw, err := os.ReadFile(f)
 			Expect(err).NotTo(HaveOccurred())
@@ -242,11 +287,29 @@ var _ = Describe("The edge router", Label(testsupport.Unit), func() {
 			rec := httptest.NewRecorder()
 			h.router.ServeHTTP(rec, direct)
 			Expect(got.StatusCode).To(Equal(rec.Code), f)
-			Expect(got.Body).To(Equal(rec.Body.String()), f)
-			for k := range rec.Header() {
-				Expect(got.Headers).To(HaveKeyWithValue(k, rec.Header().Get(k)), f)
+			body := got.Body
+			if got.IsBase64Encoded {
+				Expect(rec.Header().Get("Content-Type")).To(Equal("application/grpc"), "only a binary type is sent base64: %s", f)
+				decoded, err := base64Decode(got.Body)
+				Expect(err).NotTo(HaveOccurred())
+				body = string(decoded)
+			}
+			Expect(body).To(Equal(rec.Body.String()), f)
+			want := map[string]string{}
+			for k, v := range rec.Header() {
+				want[k] = strings.Join(v, ",")
+			}
+			Expect(got.Headers).To(Equal(want), f)
+			Expect(got.Cookies).To(BeEmpty(), f)
+		}
+		By("the query, the joined header and the cookies reached the handler as sent")
+		var stop []string
+		for _, c := range h.calls {
+			if c.Op == "agent.stop" {
+				stop = append(stop, c.Body)
 			}
 		}
+		Expect(stop).To(HaveLen(2))
 		By("the gzip chunk reached its handler decoded, both ways")
 		var chunks []string
 		for _, c := range h.calls {
@@ -294,6 +357,9 @@ func directRequest(e events.APIGatewayV2HTTPRequest) *http.Request {
 	for k, v := range e.Headers {
 		req.Header.Set(k, v)
 	}
+	if len(e.Cookies) > 0 {
+		req.Header.Set("Cookie", strings.Join(e.Cookies, "; "))
+	}
 	return req
 }
 
@@ -310,3 +376,10 @@ func (c *counting) Read(p []byte) (int, error) {
 }
 
 func base64Decode(s string) ([]byte, error) { return base64.StdEncoding.DecodeString(s) }
+
+// failing fails every read, as a store that can't be reached does.
+type failing struct{ creds.Records }
+
+func (failing) Get(context.Context, string) (creds.Record, error) {
+	return creds.Record{}, errors.New("dynamodb: request failed")
+}

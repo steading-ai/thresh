@@ -1,13 +1,14 @@
 // Package edge is the agent edge: the /v3 HTTP API the unmodified
 // Buildkite agent calls (docs/adr/0006-ingress-and-native-api.md). The
-// router authenticates every request (docs/security.md "Ingress
+// router authenticates every request it routes (docs/security.md "Ingress
 // authentication") and hands it to the handler an operation's package
-// registered.
+// registered; a request it routes nowhere is answered 404 unread.
 package edge
 
 import (
 	"fmt"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -55,14 +56,15 @@ func New(o Options) *Router {
 	if rt.log == nil {
 		rt.log = log.New("edge")
 	}
-	rt.mux.Handle("POST "+StreamPingsPath, rt.wrap("dispatch.stream_pings", nil, http.HandlerFunc(unimplemented)))
+	rt.mux.Handle("POST "+StreamPingsPath, rt.wrap("dispatch.stream_pings", []CredKind{AgentAccessToken}, http.HandlerFunc(unimplemented)))
 	return rt
 }
 
 // Register serves h for method and pattern, a path below Base in
 // net/http's pattern syntax with {name} wildcards, which handlers read
-// with Request.PathValue, unescaped. Only a credential of one of kinds
-// reaches h. It panics on an empty kinds or a pattern already registered:
+// with Request.PathValue, unescaped. A wildcard can unescape to any
+// string, `..` and `a/b` included, so h validates the identifiers it
+// reads. Only a credential of one of kinds reaches h. It panics on an empty kinds or a pattern already registered:
 // both are programming errors.
 func (rt *Router) Register(op OperationID, method, pattern string, kinds []CredKind, h http.Handler) {
 	if len(kinds) == 0 {
@@ -74,9 +76,12 @@ func (rt *Router) Register(op OperationID, method, pattern string, kinds []CredK
 	rt.mux.Handle(method+" "+Base+pattern, rt.wrap(op, kinds, h))
 }
 
-// ServeHTTP implements http.Handler.
+// ServeHTTP implements http.Handler. A path that isn't in clean form,
+// such as one with `..`, `//` or a trailing slash, is answered 404 rather
+// than redirected, so nothing is answered before authentication.
 func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if _, pattern := rt.mux.Handler(r); pattern == "" {
+	escaped := r.URL.EscapedPath()
+	if _, pattern := rt.mux.Handler(r); pattern == "" || path.Clean(escaped) != escaped {
 		start := time.Now()
 		WriteError(w, http.StatusNotFound, MsgNotFound)
 		rt.access(r, "", http.StatusNotFound, start, Principal{})
@@ -86,21 +91,19 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // wrap authenticates for kinds, reads the body under the cap, and logs
-// the request; with no kinds it authenticates nothing.
+// the request.
 func (rt *Router) wrap(op OperationID, kinds []CredKind, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
 		var p Principal
 		defer func() { rt.access(r, op, sw.code(), start, p) }()
-		if len(kinds) > 0 {
-			var e *Error
-			if p, e = rt.authenticate(r, op, kinds); e != nil {
-				e.Write(sw)
-				return
-			}
-			r = r.WithContext(withPrincipal(r.Context(), p))
+		var e *Error
+		if p, e = rt.authenticate(r, op, kinds); e != nil {
+			e.Write(sw)
+			return
 		}
+		r = r.WithContext(withPrincipal(r.Context(), p))
 		if e := readBody(r, rt.maxBody); e != nil {
 			e.Write(sw)
 			return

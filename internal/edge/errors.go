@@ -23,13 +23,14 @@ const (
 	MsgTooLarge          = "request body is larger than allowed"
 	MsgBadEncoding       = "request body isn't valid gzip"
 	MsgUnreadable        = "request body couldn't be read"
+	MsgEncoding          = "request body encoding must be gzip or identity"
 	MsgInternal          = "internal error"
 )
 
 // Messages lists every message constant the router answers with.
 var Messages = []string{
 	MsgNotFound, MsgNoCredential, MsgWrongCredential, MsgInvalidCredential,
-	MsgTooLarge, MsgBadEncoding, MsgUnreadable, MsgInternal,
+	MsgTooLarge, MsgBadEncoding, MsgUnreadable, MsgEncoding, MsgInternal,
 }
 
 // Write answers e as JSON.

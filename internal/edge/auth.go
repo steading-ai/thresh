@@ -35,8 +35,7 @@ type Principal struct {
 
 type principalKey struct{}
 
-// PrincipalOf returns the principal the router resolved for r. A route
-// that accepts no credential has none.
+// PrincipalOf returns the principal the router resolved for r.
 func PrincipalOf(r *http.Request) (Principal, bool) {
 	p, ok := r.Context().Value(principalKey{}).(Principal)
 	return p, ok
@@ -54,8 +53,9 @@ type Credentials interface {
 	ResolveJob(ctx context.Context, token string) (creds.Record, bool, error)
 }
 
-// opFinish is the one operation a finish-only job token reaches.
-const opFinish OperationID = "job.finish"
+// OpFinish is job.finish, the one operation a finish-only job token
+// reaches.
+const OpFinish OperationID = "job.finish"
 
 // bearer returns the credential of an `Authorization: Token <credential>`
 // header, the agent's scheme, or `Bearer <credential>`.
@@ -120,7 +120,7 @@ func (rt *Router) authenticate(r *http.Request, op OperationID, kinds []CredKind
 		rt.log.Error(ctx, "verifying a credential", "op", string(op), "kind", string(kind), "error", err.Error())
 		return Principal{}, &Error{Status: http.StatusInternalServerError, Message: MsgInternal}
 	}
-	if p.FinishOnly && op != opFinish {
+	if p.FinishOnly && op != OpFinish {
 		return Principal{}, &Error{Status: http.StatusUnauthorized, Message: MsgInvalidCredential}
 	}
 	return p, nil

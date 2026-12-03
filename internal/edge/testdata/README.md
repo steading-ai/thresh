@@ -5,5 +5,6 @@ HTTP API payload format 2.0 events the router specs replay through `lambdahttp.H
 - `job-start.json`: `job.start` for a job whose ID contains `.`, escaped as `%2E` as the agent escapes it.
 - `log-chunk-gzip.json`: `logs.chunk.upload` with a gzip body, base64-encoded as API Gateway sends a binary body.
 - `agent-only-with-job-token.json`: `agent.connect` presented with a job token.
+- `agent-stop-query.json`: `agent.stop` with a repeated query parameter, a header API Gateway joined from repeated values, and cookies.
 - `stream-pings.json`: the streaming-pings RPC at the origin's root.
 - `unknown-route.json`: a path no operation serves.

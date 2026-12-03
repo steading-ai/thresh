@@ -11,14 +11,21 @@ import (
 // readBody replaces r's body with its decoded content, gunzipped when its
 // Content-Encoding is gzip (docs/specs/008-job-logs.md), reading no more
 // than max+1 decoded bytes so a body past max is refused before it is
-// read whole.
+// read whole. Any other encoding but identity is refused 415.
 func readBody(r *http.Request, max int64) *Error {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil
 	}
 	defer func() { _ = r.Body.Close() }()
+	encoding := strings.ToLower(strings.TrimSpace(r.Header.Get("Content-Encoding")))
+	if encoding != "" && encoding != "identity" && encoding != "gzip" {
+		return &Error{Status: http.StatusUnsupportedMediaType, Message: MsgEncoding}
+	}
+	gzipped := encoding == "gzip"
+	if !gzipped && r.ContentLength > max {
+		return &Error{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
+	}
 	var src io.Reader = r.Body
-	gzipped := strings.EqualFold(strings.TrimSpace(r.Header.Get("Content-Encoding")), "gzip")
 	if gzipped {
 		zr, err := gzip.NewReader(r.Body)
 		if err != nil {

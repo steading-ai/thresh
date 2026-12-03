@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -118,24 +119,45 @@ func Root() (string, error) {
 	}
 }
 
+// Profiles maps each Compose profile to the commands under cmd/ its
+// services run. Up builds them for Linux into .thresh/bin, which
+// compose.yaml mounts into the services' containers.
+var Profiles = map[string][]string{
+	"reactor": {"reactor", "shim-streams"},
+}
+
 // Up starts the stack for project, waits until every service is healthy,
 // provisions it, and records its endpoints in .thresh/<project>/endpoints.env.
-// Offline adds compose.offline.yaml. When it fails after starting
-// containers, it leaves them for inspection; its error names the project,
-// which Down removes.
-func Up(ctx context.Context, root, project string, offline bool) (Endpoints, error) {
+// Offline adds compose.offline.yaml. Each of profiles adds that Compose
+// profile's services, built from this checkout. When it fails after
+// starting containers, it leaves them for inspection; its error names the
+// project, which Down removes.
+func Up(ctx context.Context, root, project string, offline bool, profiles ...string) (Endpoints, error) {
 	if err := validate(project); err != nil {
 		return Endpoints{}, err
 	}
-	e, err := up(ctx, root, project, offline)
+	for _, p := range profiles {
+		cmds, ok := Profiles[p]
+		if !ok {
+			return Endpoints{}, fmt.Errorf("devstack: unknown profile %q", p)
+		}
+		if err := build(ctx, root, cmds); err != nil {
+			return Endpoints{}, err
+		}
+	}
+	e, err := up(ctx, root, project, offline, profiles)
 	if err != nil {
 		return e, fmt.Errorf("devstack: stack %s: %w", project, err)
 	}
 	return e, nil
 }
 
-func up(ctx context.Context, root, project string, offline bool) (Endpoints, error) {
-	if _, err := compose(ctx, root, project, offline, "up", "--detach", "--wait", "--quiet-pull"); err != nil {
+func up(ctx context.Context, root, project string, offline bool, profiles []string) (Endpoints, error) {
+	args := []string{"up", "--detach", "--wait", "--quiet-pull"}
+	for _, p := range profiles {
+		args = append([]string{"--profile", p}, args...)
+	}
+	if _, err := compose(ctx, root, project, offline, args...); err != nil {
 		return Endpoints{}, err
 	}
 	e := Endpoints{Project: project, Offline: offline}
@@ -172,14 +194,14 @@ func up(ctx context.Context, root, project string, offline bool) (Endpoints, err
 }
 
 // Down removes project's containers, networks and volumes, and its
-// directory under .thresh. It names both Compose files whatever mode the
-// stack started in, so the offline gateway's network goes too even when
-// the endpoints file is missing.
+// directory under .thresh. It names both Compose files and every profile
+// whatever the stack started with, so the offline gateway's network and
+// the profiles' services go too even when the endpoints file is missing.
 func Down(ctx context.Context, root, project string) error {
 	if err := validate(project); err != nil {
 		return err
 	}
-	if _, err := compose(ctx, root, project, true, "down", "--volumes", "--remove-orphans"); err != nil {
+	if _, err := compose(ctx, root, project, true, "--profile", "*", "down", "--volumes", "--remove-orphans"); err != nil {
 		return err
 	}
 	if current, err := Current(root); err == nil && current == project {
@@ -302,6 +324,25 @@ func compose(ctx context.Context, root, project string, offline bool, args ...st
 		return "", fmt.Errorf("docker-compose %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
 	return stdout.String(), nil
+}
+
+// BinDir is where Up builds the commands profiles run.
+func BinDir(root string) string { return filepath.Join(root, ".thresh", "bin") }
+
+// build compiles each of cmds for Linux on the host's architecture, which
+// is the architecture Docker runs containers on by default.
+func build(ctx context.Context, root string, cmds []string) error {
+	args := []string{"build", "-trimpath", "-o", BinDir(root) + string(filepath.Separator)}
+	for _, c := range cmds {
+		args = append(args, "./cmd/"+c)
+	}
+	cmd := exec.CommandContext(ctx, "go", args...)
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		return fmt.Errorf("devstack: build %s: %w\n%s", strings.Join(cmds, ", "), err, bytes.TrimSpace(out))
+	}
+	return nil
 }
 
 func exists(path string) bool {

@@ -73,6 +73,65 @@ services:
       timeout: 5s
       retries: 60
 
+  # The reactor profile (`mise run dev:up -- -profile reactor`): the
+  # reactor under the Lambda Runtime Interface Emulator, and the streams
+  # shim that stands in for its event-source mapping. dev:up builds both
+  # from this checkout into .thresh/bin first. The replica count is
+  # LocalReplicas in internal/infra/defs, and the shim's settings are
+  # defs.ReactorStream; a unit spec in internal/shim/streams holds this
+  # file to both.
+  reactor:
+    # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [reactor]
+    command: ["handler"]
+    deploy:
+      replicas: 10
+    volumes:
+      - ./.thresh/bin/reactor:/var/runtime/bootstrap:ro
+    environment: &aws
+      AWS_REGION: us-east-1
+      AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+      AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+      AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:18080
+      AWS_ENDPOINT_URL_DYNAMODB_STREAMS: http://dynamodb:18080
+      AWS_ENDPOINT_URL_SQS: http://sqs:9324
+      AWS_ENDPOINT_URL_S3: http://s3:7070
+      AWS_ENDPOINT_URL_STS: http://moto:5000
+      AWS_ENDPOINT_URL_SSM: http://moto:5000
+    depends_on:
+      dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
+
+  shim-streams:
+    # The same al2023 image, for its base system; the shim is not a Lambda.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [reactor]
+    entrypoint: ["/usr/local/bin/shim-streams"]
+    volumes:
+      - ./.thresh/bin/shim-streams:/usr/local/bin/shim-streams:ro
+    environment:
+      <<: *aws
+      EVENT_SOURCE_TABLE: thresh
+      FUNCTION_NAME: reactor
+      # Each replica by its container name: the service name would spread
+      # requests over replicas without regard to which is busy.
+      FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-reactor-{n}:8080/2015-03-31/functions/function/invocations
+      FUNCTION_REPLICAS: "10"
+      STARTING_POSITION: TRIM_HORIZON
+      BATCH_SIZE: "100"
+      MAXIMUM_BATCHING_WINDOW_IN_SECONDS: "0"
+      PARALLELIZATION_FACTOR: "10"
+      BISECT_BATCH_ON_FUNCTION_ERROR: "true"
+      MAXIMUM_RETRY_ATTEMPTS: "5"
+      MAXIMUM_RECORD_AGE_IN_SECONDS: "-1"
+      FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
+      DESTINATION_ON_FAILURE: http://sqs:9324/000000000000/thresh-stream-recovery
+    depends_on:
+      reactor: {condition: service_started}
+      dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
+
 configs:
   # Makes /srv/git/fixture.git with one commit on main, built in a working
   # tree the disposable container keeps. The author, the committer and

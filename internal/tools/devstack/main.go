@@ -29,11 +29,16 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: devstack up [-offline] | down | pull")
+		fmt.Fprintln(os.Stderr, "usage: devstack up [-offline] [-profile name]... | down | pull")
 		return 2
 	}
 	fs := flag.NewFlagSet(os.Args[1], flag.ContinueOnError)
 	offline := fs.Bool("offline", false, "start the stack on an internal network, with no outbound route")
+	var profiles []string
+	fs.Func("profile", "add a Compose profile's services, such as reactor; repeatable", func(p string) error {
+		profiles = append(profiles, p)
+		return nil
+	})
 	if err := fs.Parse(os.Args[2:]); err != nil {
 		return 2
 	}
@@ -48,7 +53,7 @@ func run() int {
 		if !named {
 			project = devstack.NewProject()
 		}
-		e, err := devstack.Up(ctx, root, project, *offline)
+		e, err := devstack.Up(ctx, root, project, *offline, profiles...)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "devstack: containers of %s may be left running for inspection; remove them with THRESH_PROJECT=%s mise run dev:down\n", project, project)
 			return fail(err)

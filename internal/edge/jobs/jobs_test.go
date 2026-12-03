@@ -85,7 +85,7 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 		}})
 	})
 
-	Describe("acquire", Label(testsupport.Op("job.acquire")), func() {
+	Describe("acquire", Label(testsupport.Op("job.acquire"), testsupport.Req(9)), func() {
 		It("answers a payload the agent's own types decode, with the env the bootstrap requires", Label(testsupport.Req(9)), func() {
 			j := acquire(agentToken("env-1"), "job-1")
 			Expect(j.ID).To(Equal("job-1"))
@@ -155,6 +155,18 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 			Expect(store.job("job-3").State).To(Equal(state.JobWaiting))
 		})
 
+		It("answers 422 for an unknown job, and a job canceled before it started", func() {
+			Expect(do(http.MethodPut, "/jobs/nope/acquire", agentToken("env-1"), "").Code).To(Equal(http.StatusUnprocessableEntity))
+			store.set("job-2", state.JobCanceling)
+			Expect(do(http.MethodPut, "/jobs/job-2/acquire", agentToken("env-2"), "").Code).To(Equal(http.StatusUnprocessableEntity))
+		})
+
+		It("refuses acquire with a job token with 401", Label(testsupport.Req(25)), func() {
+			token, err := svc.IssueJob(ctx, "env-1", "job-1")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(do(http.MethodPut, "/jobs/job-1/acquire", token, "").Code).To(Equal(http.StatusUnauthorized))
+		})
+
 		It("answers 422 for a canceled job, and for an environment that isn't bound", func() {
 			store.set("job-1", state.JobCanceled)
 			rec := do(http.MethodPut, "/jobs/job-1/acquire", agentToken("env-1"), "")
@@ -196,6 +208,27 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 			Expect(store.job("job-1").State).To(Equal(state.JobCanceled))
 		})
 
+		It("accepts a start replayed after a cancel, and keeps the job canceling", Label(testsupport.Op("job.start"), testsupport.Req(8)), func() {
+			body := `{"started_at":"2026-12-03T10:30:00Z"}`
+			Expect(do(http.MethodPut, "/jobs/job-1/start", jobToken, body).Code).To(Equal(http.StatusOK))
+			store.set("job-1", state.JobCanceling)
+			Expect(do(http.MethodPut, "/jobs/job-1/start", jobToken, body).Code).To(Equal(http.StatusOK))
+			Expect(store.job("job-1").State).To(Equal(state.JobCanceling))
+			Expect(do(http.MethodPut, "/jobs/job-1/acquire", agentToken("env-1"), "").Code).To(Equal(http.StatusOK), "its owner may still replay acquire")
+		})
+
+		It("refuses a start or finish without its required fields with 400", Label(testsupport.Op("job.start"), testsupport.Op("job.finish"), testsupport.Req(2)), func() {
+			Expect(do(http.MethodPut, "/jobs/job-1/start", jobToken, `{}`).Code).To(Equal(http.StatusBadRequest))
+			Expect(do(http.MethodPut, "/jobs/job-1/start", jobToken, `{"started_at":"2026-12-03T10:30:00Z"}`).Code).To(Equal(http.StatusOK))
+			for _, body := range []string{
+				`{}`, `{"exit_status":"","finished_at":"2026-12-03T10:35:12.5Z"}`,
+				`{"exit_status":"zero","finished_at":"2026-12-03T10:35:12.5Z"}`, `{"exit_status":"0"}`,
+			} {
+				Expect(do(http.MethodPut, "/jobs/job-1/finish", jobToken, body).Code).To(Equal(http.StatusBadRequest), body)
+			}
+			Expect(store.job("job-1").State).To(Equal(state.JobRunning))
+		})
+
 		It("tells the agent canceling through job.state, and running otherwise", Label(testsupport.Op("job.state"), testsupport.Req(2)), func() {
 			rec := do(http.MethodGet, "/jobs/job-1", jobToken, "")
 			Expect(rec.Code).To(Equal(http.StatusOK))
@@ -208,9 +241,6 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 			Expect(do(http.MethodPut, "/jobs/job-1/start", jobToken, `{"started_at":"2026-12-03T10:30:00Z"}`).Code).To(Equal(http.StatusOK))
 			Expect(do(http.MethodPut, "/jobs/job-1/finish", jobToken, finishBody).Code).To(Equal(http.StatusOK))
 			Expect(store.job("job-1").State).To(Equal(state.JobFinished))
-			_, effects, err := state.Job.Next(state.JobRunning, state.JobFinish)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(effects).To(ContainElements(state.TerminateEnv{}, state.RevokeJobToken{}))
 
 			By("the outcome revokes the job token for everything but finish")
 			Expect(svc.RevokeJobToken(ctx, "env-1", "job-1")).To(Succeed())

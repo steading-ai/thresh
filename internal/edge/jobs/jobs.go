@@ -115,7 +115,7 @@ func (h *handlers) start(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req startRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.StartedAt == "" {
 		edge.WriteError(w, http.StatusBadRequest, MsgBadBody)
 		return
 	}
@@ -153,7 +153,7 @@ func (h *handlers) finish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req finishRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || !decimal(req.ExitStatus) || req.FinishedAt == "" {
 		edge.WriteError(w, http.StatusBadRequest, MsgBadBody)
 		return
 	}
@@ -166,6 +166,13 @@ func (h *handlers) finish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{"id": jobID})
+}
+
+// decimal reports whether s is a decimal integer, as exit_status always is
+// (docs/specs/007-job-execution-lifecycle.md "Finish request").
+func decimal(s string) bool {
+	_, err := strconv.Atoi(s)
+	return err == nil
 }
 
 // fail answers a use case's error.
@@ -186,7 +193,11 @@ func (h *handlers) fail(w http.ResponseWriter, r *http.Request, op string, err e
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
-	body, _ := json.Marshal(v)
+	body, err := json.Marshal(v)
+	if err != nil {
+		edge.WriteError(w, http.StatusInternalServerError, MsgInternal)
+		return
+	}
 	w.Header().Set("Content-Type", "application/json")
 	_, _ = w.Write(body)
 }

@@ -41,6 +41,9 @@ func (s *Service) Acquire(ctx context.Context, envID, jobID string) (Payload, er
 			return Payload{}, err
 		}
 		env, err := s.Store.Env(ctx, envID)
+		if errors.Is(err, ErrNotFound) {
+			return Payload{}, ErrNotAcquirable
+		}
 		if err != nil {
 			return Payload{}, err
 		}
@@ -50,7 +53,14 @@ func (s *Service) Acquire(ctx context.Context, envID, jobID string) (Payload, er
 		switch j.State {
 		case state.JobPending, state.JobWaiting, state.JobBlocked, state.JobLimiting, state.JobLimited, state.JobRunnable:
 			return Payload{}, ErrLocked
-		case state.JobAcquired, state.JobRunning, state.JobCanceling, state.JobTimingOut:
+		case state.JobAcquired, state.JobRunning, state.JobTimingOut:
+			return s.payload(ctx, j, env)
+		case state.JobCanceling:
+			// A job canceled before it started is the cancelled job 006
+			// refuses; one canceled while running still answers its owner.
+			if j.StartedAt == "" {
+				return Payload{}, ErrNotAcquirable
+			}
 			return s.payload(ctx, j, env)
 		case state.JobProvisioning:
 		default:
@@ -112,27 +122,25 @@ func (s *Service) owned(ctx context.Context, envID, jobID string) (Job, error) {
 }
 
 // Start records that the agent started jobID at startedAt. A repeat with
-// the same startedAt is accepted again (R8). A start for a canceling job
-// is refused and ends the job canceled, since the agent then abandons it
-// without finishing.
+// the same startedAt is accepted again in any later state (R8). A first
+// start for a canceling job is refused and ends the job canceled, since
+// the agent then abandons it without finishing.
 func (s *Service) Start(ctx context.Context, envID, jobID, startedAt string) error {
 	for range attempts {
 		j, err := s.owned(ctx, envID, jobID)
 		if err != nil {
 			return err
 		}
-		switch j.State {
-		case state.JobAcquired:
-			to, _, _ := state.Job.Next(j.State, state.JobStart)
-			err = s.Store.Transition(ctx, j, to, Fields{StartedAt: startedAt, StartReceivedAt: s.now()})
-		case state.JobRunning, state.JobTimingOut:
+		switch {
+		case j.StartedAt != "":
 			if j.StartedAt == startedAt {
 				return nil
 			}
 			return ErrRefused
-		case state.JobCanceling:
-			to, _, _ := state.Job.Next(j.State, state.JobStartRefused)
-			err = s.Store.Transition(ctx, j, to, Fields{})
+		case j.State == state.JobAcquired:
+			err = s.transition(ctx, j, state.JobStart, Fields{StartedAt: startedAt, StartReceivedAt: s.now()})
+		case j.State == state.JobCanceling:
+			err = s.transition(ctx, j, state.JobStartRefused, Fields{})
 			if err == nil {
 				return ErrRefused
 			}
@@ -178,14 +186,19 @@ func (s *Service) Finish(ctx context.Context, envID, jobID string, f Finish) err
 			}
 			return ErrRefused
 		}
-		to, _, err := state.Job.Next(j.State, state.JobFinish)
-		if err != nil {
-			return err
-		}
-		err = s.Store.Transition(ctx, j, to, Fields{Finish: &f, FinishReceivedAt: s.now()})
+		err = s.transition(ctx, j, state.JobFinish, Fields{Finish: &f, FinishReceivedAt: s.now()})
 		if !errors.Is(err, ErrStale) {
 			return err
 		}
 	}
 	return fmt.Errorf("job: finish %s: %w", jobID, ErrStale)
+}
+
+// transition applies e to j and records f.
+func (s *Service) transition(ctx context.Context, j Job, e state.JobEvent, f Fields) error {
+	to, _, err := state.Job.Next(j.State, e)
+	if err != nil {
+		return err
+	}
+	return s.Store.Transition(ctx, j, to, f)
 }

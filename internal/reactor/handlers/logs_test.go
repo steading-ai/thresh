@@ -1,6 +1,8 @@
 package handlers_test
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"errors"
 	"time"
@@ -25,7 +27,7 @@ func (q *queue) Enqueue(_ context.Context, jobID string) error {
 	return nil
 }
 
-var _ = Describe("The log handlers", Label(testsupport.Unit, testsupport.Req(10)), func() {
+var _ = Describe("The log handlers", Label(testsupport.Unit, testsupport.Req(10), testsupport.Op("logs.chunk.upload")), func() {
 	It("asks for a job's log to be compacted when the job enters a terminal state, and only then", func(ctx SpecContext) {
 		q := &queue{}
 		reg := &reactor.Registry{}
@@ -67,8 +69,8 @@ var _ = Describe("The log handlers", Label(testsupport.Unit, testsupport.Req(10)
 	})
 })
 
-// logStore is a logs.Store and logs.Blobs holding no chunks, whose
-// chunks for the job BROKEN can't be read.
+// logStore is a logs.Store and logs.Blobs holding one chunk for every
+// job, except BROKEN, whose chunks can't be read.
 type logStore struct{ compacted []string }
 
 func (s *logStore) Job(context.Context, string) (logs.Job, error) {
@@ -87,7 +89,11 @@ func (s *logStore) Chunks(_ context.Context, jobID string) ([]logs.Chunk, error)
 	if jobID == "BROKEN" {
 		return nil, errors.New("table unavailable")
 	}
-	return nil, nil
+	var buf bytes.Buffer
+	zw := gzip.NewWriter(&buf)
+	_, _ = zw.Write([]byte("x"))
+	_ = zw.Close()
+	return []logs.Chunk{{Sequence: 1, Size: 1, Body: buf.Bytes()}}, nil
 }
 
 func (s *logStore) Log(context.Context, string) (logs.Log, error) {

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -160,16 +162,12 @@ func (s Logs) Log(ctx context.Context, jobID string) (logs.Log, error) {
 	return logs.Log{Object: l.Object, Index: l.Index, Length: l.Length, Gaps: l.Gaps}, nil
 }
 
-// PutLog implements logs.Store. A log compacted already is left as it
-// is, since compaction writes the same record each time.
+// PutLog implements logs.Store. The record replaces any earlier one, as
+// the object and offset table it describes replace theirs.
 func (s Logs) PutLog(ctx context.Context, jobID string, l logs.Log) error {
 	it, err := Encode(JobLog{JobID: jobID, State: LogCompacted, Object: l.Object, Index: l.Index, Length: l.Length, Gaps: l.Gaps})
 	if err != nil {
 		return err
 	}
-	err = s.Table.Create(ctx, it)
-	if errors.Is(err, store.ErrExists) {
-		return nil
-	}
-	return err
+	return s.Table.Write(ctx, new(store.Tx).Put(it, expression.ConditionBuilder{}))
 }

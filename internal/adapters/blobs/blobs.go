@@ -39,8 +39,13 @@ func (b Bucket) Create(ctx context.Context, key string, body []byte) error {
 	_, err := b.API.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(b.Name), Key: aws.String(key), Body: bytes.NewReader(body), IfNoneMatch: aws.String("*"),
 	})
-	if status(err) == http.StatusPreconditionFailed {
+	switch status(err) {
+	case http.StatusPreconditionFailed:
 		return fmt.Errorf("blobs: %s: %w", key, logs.ErrExists)
+	case http.StatusConflict:
+		// Another conditional write to the key was in flight
+		// (ConditionalRequestConflict); the caller tries again.
+		return fmt.Errorf("blobs: %s: %w", key, logs.ErrBusy)
 	}
 	if err != nil {
 		return fmt.Errorf("blobs: create %s: %w", key, err)

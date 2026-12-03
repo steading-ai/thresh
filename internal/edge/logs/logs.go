@@ -34,14 +34,16 @@ const (
 	MsgQuery    = "sequence, offset and size must be unsigned decimal integers"
 	MsgBadChunk = "the chunk isn't gzip of size bytes"
 	MsgInactive = "the job takes no log chunks in its state"
-	MsgTooLarge = "the log would pass its maximum size"
+	MsgTooLarge = "the chunk is over the largest chunk, or the log over its maximum size"
+	MsgRange    = "the sequence or offset is out of range"
+	MsgBusy     = "the chunk is being stored by another request; send it again"
 	MsgConflict = "another chunk is stored under this sequence"
 	MsgEncoding = "the chunk's encoding must be gzip or identity"
 	MsgInternal = "internal error"
 )
 
 // Messages lists the message constants, for the suffix spec.
-var Messages = []string{MsgNotYours, MsgQuery, MsgBadChunk, MsgInactive, MsgTooLarge, MsgConflict, MsgEncoding, MsgInternal}
+var Messages = []string{MsgNotYours, MsgQuery, MsgBadChunk, MsgInactive, MsgTooLarge, MsgRange, MsgBusy, MsgConflict, MsgEncoding, MsgInternal}
 
 type handler struct {
 	o   Options
@@ -132,6 +134,10 @@ func (h *handler) fail(w http.ResponseWriter, r *http.Request, err error) {
 		edge.WriteError(w, http.StatusBadRequest, MsgBadChunk)
 	case errors.Is(err, logs.ErrTooLarge):
 		edge.WriteError(w, http.StatusRequestEntityTooLarge, MsgTooLarge)
+	case errors.Is(err, logs.ErrOutOfRange):
+		edge.WriteError(w, http.StatusBadRequest, MsgRange)
+	case errors.Is(err, logs.ErrBusy):
+		edge.WriteError(w, http.StatusServiceUnavailable, MsgBusy)
 	case errors.Is(err, logs.ErrConflict):
 		edge.WriteError(w, http.StatusConflict, MsgConflict)
 	default:

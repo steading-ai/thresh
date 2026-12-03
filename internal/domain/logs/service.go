@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"slices"
 	"time"
 )
@@ -18,6 +19,17 @@ import (
 // InlineLimit is the largest gzip body stored in a chunk's item; a larger
 // one goes to an object (docs/adr/0008-log-storage.md "Write").
 const InlineLimit = 7 << 10
+
+// DefaultMaxChunkSize caps a chunk's uncompressed size when Service sets
+// none: the agent's chunks are at most chunks_max_size_bytes, 1 MiB by
+// default (docs/adr/0008-log-storage.md "Defaults"), and this leaves room
+// for a core client's unsplit chunk while bounding what one request can
+// make the edge decompress.
+const DefaultMaxChunkSize = 8 << 20
+
+// MaxSequence is the largest sequence a chunk may have: sequences are
+// keyed in ten digits, which sort in order only below 10^10.
+const MaxSequence = 9_999_999_999
 
 // expiryMargin is the compactor's window past the longest a job may run
 // (docs/adr/0008-log-storage.md "Write").
@@ -32,6 +44,9 @@ type Service struct {
 	MaxJobRuntime time.Duration
 	// MaxLogSize caps a log's length in bytes; 0 for no cap.
 	MaxLogSize uint64
+	// MaxChunkSize caps a chunk's uncompressed size; DefaultMaxChunkSize
+	// when 0.
+	MaxChunkSize uint64
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -68,23 +83,28 @@ func (s *Service) Append(ctx context.Context, envID, jobID string, sequence, off
 	if !Active(j.State) {
 		return ErrInactive
 	}
-	plain, err := gunzip(body, size)
-	if err != nil {
+	if err := s.bounds(sequence, offset, size); err != nil {
 		return err
 	}
-	if s.MaxLogSize > 0 && offset+size > s.MaxLogSize {
-		return ErrTooLarge
+	digest, err := check(body, size)
+	if err != nil {
+		return err
 	}
 	if size == 0 {
 		return nil
 	}
-	c := Chunk{Sequence: sequence, Offset: offset, Size: size, Sum: sum(plain)}
+	c := Chunk{Sequence: sequence, Offset: offset, Size: size, Sum: digest}
 	if len(body) <= InlineLimit {
 		c.Body = body
 	} else {
 		c.Key = ChunkKey(jobID, sequence)
-		// A repeat finds the object the first upload wrote, and keeps it.
-		if err := s.Blobs.Create(ctx, c.Key, body); err != nil && !errors.Is(err, ErrExists) {
+		err := s.Blobs.Create(ctx, c.Key, body)
+		if errors.Is(err, ErrExists) {
+			// An earlier upload of the sequence wrote the object; its
+			// bytes are kept, so they must be these.
+			err = s.same(ctx, c)
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -102,22 +122,68 @@ func (s *Service) Append(ctx context.Context, envID, jobID string, sequence, off
 	return nil
 }
 
+// bounds refuses a chunk whose sequence can't be keyed in order, or whose
+// bytes would pass the largest chunk, the log's maximum, or the largest
+// offset there is.
+func (s *Service) bounds(sequence, offset, size uint64) error {
+	maxChunk := s.MaxChunkSize
+	if maxChunk == 0 {
+		maxChunk = DefaultMaxChunkSize
+	}
+	switch {
+	case sequence > MaxSequence:
+		return ErrOutOfRange
+	case offset > math.MaxUint64-size:
+		return ErrOutOfRange
+	case size > maxChunk:
+		return ErrTooLarge
+	case s.MaxLogSize > 0 && (size > s.MaxLogSize || offset > s.MaxLogSize-size):
+		return ErrTooLarge
+	}
+	return nil
+}
+
+// same checks that the object an earlier upload of c's sequence wrote
+// holds c's bytes, and fails with ErrConflict when it doesn't.
+func (s *Service) same(ctx context.Context, c Chunk) error {
+	stored, err := s.Blobs.Get(ctx, c.Key)
+	if err != nil {
+		return err
+	}
+	digest, err := check(stored, c.Size)
+	if err != nil || digest != c.Sum {
+		return ErrConflict
+	}
+	return nil
+}
+
+// check reads a chunk's gzip body through, without holding its
+// uncompressed bytes, and returns their SHA-256, failing with ErrBadChunk
+// unless they are exactly size bytes.
+func check(body []byte, size uint64) (string, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		return "", ErrBadChunk
+	}
+	h := sha256.New()
+	n, err := io.Copy(h, io.LimitReader(zr, int64(min(size, math.MaxInt64-1))+1))
+	if err != nil || uint64(n) != size {
+		return "", ErrBadChunk
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
+}
+
 // gunzip decompresses a chunk's body, which must hold exactly size bytes.
 func gunzip(body []byte, size uint64) ([]byte, error) {
 	zr, err := gzip.NewReader(bytes.NewReader(body))
 	if err != nil {
 		return nil, ErrBadChunk
 	}
-	plain, err := io.ReadAll(io.LimitReader(zr, int64(size)+1))
+	plain, err := io.ReadAll(io.LimitReader(zr, int64(min(size, math.MaxInt64-1))+1))
 	if err != nil || uint64(len(plain)) != size {
 		return nil, ErrBadChunk
 	}
 	return plain, nil
-}
-
-func sum(b []byte) string {
-	h := sha256.Sum256(b)
-	return hex.EncodeToString(h[:])
 }
 
 // Page is a read of a log: the bytes it holds in [From, Next), in offset
@@ -146,7 +212,7 @@ func (s *Service) Read(ctx context.Context, jobID string, from, limit uint64) (P
 		return Page{}, err
 	}
 	segs := layout(chunks)
-	end := from + limit
+	end := from + min(limit, math.MaxUint64-from)
 	var p Page
 	if n := len(segs); n > 0 {
 		p.Length = segs[n-1].end()
@@ -183,22 +249,36 @@ func (sg segment) whole() bool { return sg.offset == sg.chunk.Offset && sg.size 
 
 // layout returns the bytes each chunk holds, in offset order. Chunks come
 // in sequence order, and where two claim the same bytes, the earlier
-// sequence keeps them (docs/adr/0008-log-storage.md "Compaction").
+// sequence keeps them (docs/adr/0008-log-storage.md "Compaction"). The
+// segments held so far stay sorted and disjoint, so a chunk is checked
+// only against those it overlaps, found by binary search; chunks that
+// arrive in offset order, as the agent's do, append at the end.
 func layout(chunks []Chunk) []segment {
-	var segs []segment
+	var held []segment
 	for _, c := range chunks {
+		if c.Size == 0 {
+			continue
+		}
 		pieces := []segment{{chunk: c, offset: c.Offset, size: c.Size}}
-		for _, held := range segs {
+		first, _ := slices.BinarySearchFunc(held, c.Offset, func(sg segment, at uint64) int {
+			if sg.end() <= at {
+				return -1
+			}
+			return 1
+		})
+		for k := first; k < len(held) && held[k].offset < c.Offset+c.Size && len(pieces) > 0; k++ {
 			var rest []segment
 			for _, p := range pieces {
-				rest = append(rest, subtract(p, held.offset, held.end())...)
+				rest = append(rest, subtract(p, held[k].offset, held[k].end())...)
 			}
 			pieces = rest
 		}
-		segs = append(segs, pieces...)
+		for _, p := range pieces {
+			at, _ := slices.BinarySearchFunc(held, p.offset, func(sg segment, off uint64) int { return cmp.Compare(sg.offset, off) })
+			held = slices.Insert(held, at, p)
+		}
 	}
-	slices.SortFunc(segs, func(a, b segment) int { return cmp.Compare(a.offset, b.offset) })
-	return segs
+	return held
 }
 
 // subtract returns what is left of p outside [lo, hi).
@@ -280,6 +360,11 @@ func (s *Service) Compact(ctx context.Context, jobID string) error {
 	if err != nil {
 		return err
 	}
+	if len(chunks) == 0 {
+		// A job that wrote nothing, or never ran, has an empty log, which
+		// reads the same live.
+		return nil
+	}
 	segs := layout(chunks)
 	var object bytes.Buffer
 	index := make([]member, 0, len(segs))
@@ -345,7 +430,7 @@ func (s *Service) readCompacted(ctx context.Context, l Log, from, limit uint64) 
 	if err := json.Unmarshal(raw, &index); err != nil {
 		return Page{}, fmt.Errorf("logs: offset table %s: %w", l.Index, err)
 	}
-	end := from + limit
+	end := from + min(limit, math.MaxUint64-from)
 	p := Page{Length: l.Length, Next: min(end, max(l.Length, from))}
 	var covering []member
 	for _, m := range index {

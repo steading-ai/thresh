@@ -90,8 +90,15 @@ var (
 	ErrInactive = errors.New("logs: the job takes no chunks now")
 	// ErrBadChunk: the body isn't gzip, or doesn't decompress to its size.
 	ErrBadChunk = errors.New("logs: the chunk doesn't match its size")
-	// ErrTooLarge: the chunk would take the log past its maximum size.
-	ErrTooLarge = errors.New("logs: the log is over its maximum size")
+	// ErrTooLarge: the chunk is over the largest chunk, or would take the
+	// log past its maximum size.
+	ErrTooLarge = errors.New("logs: the chunk or the log is over its maximum size")
+	// ErrOutOfRange: the sequence or the chunk's bytes are past what a
+	// log can address.
+	ErrOutOfRange = errors.New("logs: the sequence or offset is out of range")
+	// ErrBusy: a store refused a write racing another, and the upload can
+	// be tried again.
+	ErrBusy = errors.New("logs: busy; try again")
 	// ErrConflict: another chunk is stored under the sequence.
 	ErrConflict = errors.New("logs: another chunk has this sequence")
 )

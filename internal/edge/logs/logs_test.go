@@ -129,6 +129,22 @@ var _ = Describe("logs.chunk.upload", Label(testsupport.Unit, testsupport.Req(10
 		Expect(chunk(agentToken("env-1"), 1, 0, "x").Code).To(Equal(http.StatusCreated), "the bound environment's agent token")
 	})
 
+	DescribeTable("refuses a chunk it can't take with a 4xx the agent doesn't retry",
+		func(query string, data string, want int) {
+			Expect(upload(jobToken("env-1", "job-1"), "job-1", query, gz(data), "gzip").Code).To(Equal(want))
+			Expect(store.chunks).To(BeEmpty())
+		},
+		Entry("a size over the largest chunk", fmt.Sprintf("sequence=1&offset=0&size=%d", logs.DefaultMaxChunkSize+1), "x", http.StatusRequestEntityTooLarge),
+		Entry("bytes past the last offset", "sequence=1&offset=18446744073709551615&size=1", "x", http.StatusBadRequest),
+		Entry("a sequence past ten digits", "sequence=10000000000&offset=0&size=1", "x", http.StatusBadRequest),
+	)
+
+	It("answers 503, which the agent retries, when another request is storing the chunk", func() {
+		store.fail = logs.ErrBusy
+		Expect(chunk(jobToken("env-1", "job-1"), 1, 0, "x").Code).To(Equal(http.StatusServiceUnavailable))
+		Expect(logged.String()).NotTo(ContainSubstring("log chunk upload failed"))
+	})
+
 	It("refuses a chunk for a job that has ended with 422", func() {
 		store.jobs["job-1"] = logs.Job{EnvID: "env-1", State: state.JobFinished}
 		Expect(chunk(jobToken("env-1", "job-1"), 1, 0, "late").Code).To(Equal(http.StatusUnprocessableEntity))

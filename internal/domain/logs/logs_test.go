@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"math"
 	mrand "math/rand/v2"
 	"strings"
 	"time"
@@ -69,7 +70,7 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		return p
 	}
 
-	It("reads back 50 chunks uploaded shuffled, 10 of them twice, as the original bytes with no gaps", func() {
+	It("reads back 50 chunks uploaded shuffled, 10 of them twice, as the original bytes with no gaps, the same once compacted", func() {
 		original, ups := split(50)
 		sends := append(ups, ups[:10]...)
 		mrand.Shuffle(len(sends), func(i, j int) { sends[i], sends[j] = sends[j], sends[i] })
@@ -180,6 +181,90 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		Expect(readAll().Data).To(Equal([]byte("abcdefgh")))
 	})
 
+	It("refuses a chunk whose size is over the largest chunk before decompressing it", func() {
+		bomb := gz(make([]byte, 1<<20))
+		Expect(svc.Append(ctx, "E", "J", 1, 0, logs.DefaultMaxChunkSize+1, bomb)).To(MatchError(logs.ErrTooLarge))
+		svc.MaxChunkSize = 10
+		Expect(svc.Append(ctx, "E", "J", 1, 0, 11, gz(make([]byte, 11)))).To(MatchError(logs.ErrTooLarge))
+		Expect(mem.chunks).To(BeEmpty())
+	})
+
+	It("refuses a sequence that can't be keyed in order and bytes past the last offset", func() {
+		Expect(svc.Append(ctx, "E", "J", logs.MaxSequence+1, 0, 2, gz([]byte("hi")))).To(MatchError(logs.ErrOutOfRange))
+		Expect(svc.Append(ctx, "E", "J", 1, math.MaxUint64-1, 2, gz([]byte("hi")))).To(MatchError(logs.ErrOutOfRange))
+		Expect(svc.Append(ctx, "E", "J", logs.MaxSequence, 0, 2, gz([]byte("hi")))).To(Succeed())
+	})
+
+	It("refuses a chunk past the log's maximum without overflowing", func() {
+		svc.MaxLogSize = 100
+		Expect(svc.Append(ctx, "E", "J", 1, math.MaxUint64-5, 2, gz([]byte("hi")))).To(MatchError(logs.ErrTooLarge))
+		Expect(svc.Append(ctx, "E", "J", 1, 99, 2, gz([]byte("hi")))).To(MatchError(logs.ErrTooLarge))
+		Expect(svc.Append(ctx, "E", "J", 1, 98, 2, gz([]byte("hi")))).To(Succeed())
+	})
+
+	It("refuses a large chunk whose object holds other bytes from an earlier upload, and stores no item for it", func() {
+		_, ups := split(4)
+		big := ups[3]
+		other := make([]byte, len(big.data))
+		_, _ = rand.Read(other)
+		Expect(mem.Create(ctx, logs.ChunkKey("J", big.seq), gz(other))).To(Succeed())
+		Expect(send(big)).To(MatchError(logs.ErrConflict))
+		Expect(mem.chunks["J"]).NotTo(HaveKey(big.seq))
+	})
+
+	It("reports a gap from offset 0 when the first chunk is missing", func() {
+		_, ups := split(3)
+		Expect(send(ups[1])).To(Succeed())
+		Expect(send(ups[2])).To(Succeed())
+		Expect(readAll().Gaps).To(Equal([]logs.Gap{{Offset: 0, End: ups[1].offset}}))
+	})
+
+	It("reads every range of a log with overlapping and missing chunks the same live and compacted", func() {
+		Expect(svc.Append(ctx, "E", "J", 1, 0, 6, gz([]byte("abcdef")))).To(Succeed())
+		Expect(svc.Append(ctx, "E", "J", 2, 4, 6, gz([]byte("XYghij")))).To(Succeed())
+		Expect(svc.Append(ctx, "E", "J", 3, 2, 3, gz([]byte("ZZZ")))).To(Succeed())
+		Expect(svc.Append(ctx, "E", "J", 4, 14, 4, gz([]byte("opqr")))).To(Succeed())
+		type read struct{ from, limit uint64 }
+		var reads []read
+		for from := uint64(0); from <= 20; from++ {
+			for _, limit := range []uint64{1, 3, 7, 30, math.MaxUint64} {
+				reads = append(reads, read{from, limit})
+			}
+		}
+		live := map[read]logs.Page{}
+		for _, r := range reads {
+			p, err := svc.Read(ctx, "J", r.from, r.limit)
+			Expect(err).NotTo(HaveOccurred())
+			live[r] = p
+		}
+		Expect(live[read{0, 30}].Data).To(Equal([]byte("abcdefghijopqr")))
+		Expect(live[read{0, 30}].Gaps).To(Equal([]logs.Gap{{Offset: 10, End: 14}}))
+		Expect(svc.Compact(ctx, "J")).To(Succeed())
+		for _, r := range reads {
+			p, err := svc.Read(ctx, "J", r.from, r.limit)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p).To(Equal(live[r]), "from %d, limit %d", r.from, r.limit)
+		}
+	})
+
+	It("writes nothing when compacting a log with no chunks", func() {
+		Expect(svc.Compact(ctx, "J")).To(Succeed())
+		Expect(mem.objects).To(BeEmpty())
+		Expect(mem.logs).To(BeEmpty())
+		Expect(readAll()).To(Equal(logs.Page{}))
+	})
+
+	It("lays out 100,000 chunks without comparing each with every other", func() {
+		gzHi := gz([]byte("hi"))
+		for i := range 100_000 {
+			mem.chunks["J"] = mapOr(mem.chunks["J"])
+			mem.chunks["J"][uint64(i+1)] = logs.Chunk{Sequence: uint64(i + 1), Offset: uint64(i * 2), Size: 2, Body: gzHi}
+		}
+		p, err := svc.Read(ctx, "J", 199_990, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Data).To(Equal([]byte("hihihihihi")))
+	})
+
 	It("reads part of a compacted log", func() {
 		original, ups := split(20)
 		for _, u := range ups {
@@ -231,3 +316,10 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		Entry("timing out", state.JobTimingOut),
 	)
 })
+
+func mapOr(m map[uint64]logs.Chunk) map[uint64]logs.Chunk {
+	if m == nil {
+		return map[uint64]logs.Chunk{}
+	}
+	return m
+}

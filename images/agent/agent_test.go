@@ -63,12 +63,28 @@ var _ = Describe("the agent image's pins", Label(testsupport.Unit, testsupport.R
 		}
 	})
 
-	It("never relies on --disconnect-after-job", func() {
+	It("never relies on the agent disconnecting after its job", func() {
+		flag := "disconnect" + "-after-job"
 		for _, name := range []string{"Dockerfile", "entrypoint.sh", "build.sh", "fetch.sh"} {
 			data, err := os.ReadFile(name)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(string(data)).NotTo(ContainSubstring("disconnect-after-job"), name)
+			Expect(string(data)).NotTo(ContainSubstring(flag), name)
 		}
+	})
+
+	It("locks the Alpine packages for both architectures", func() {
+		data, err := os.ReadFile("APK.lock")
+		Expect(err).NotTo(HaveOccurred())
+		arches := map[string]int{}
+		for line := range strings.SplitSeq(strings.TrimSpace(string(data)), "\n") {
+			fields := strings.Fields(line)
+			Expect(fields).To(HaveLen(3), line)
+			Expect(fields[1]).To(MatchRegexp(`^[0-9a-f]{64}$`), line)
+			Expect(fields[2]).To(HaveSuffix(".apk"), line)
+			arches[fields[0]]++
+		}
+		Expect(arches).To(HaveKey("amd64"))
+		Expect(arches).To(HaveKey("arm64"))
 	})
 })
 
@@ -107,7 +123,11 @@ func docker(ctx context.Context, env map[string]string) run {
 	return run{0, out.String()}
 }
 
-const token = "bkjat_sentinel-token-value-0123456789abcdef"
+const (
+	token = "bkjat_sentinel-token-value-0123456789abcdef"
+	// heldToken makes the stub hold the registration open.
+	heldToken = "bkjat_held-sentinel-token-value-0123456789"
+)
 
 var _ = Describe("the agent image", Label(testsupport.Integration, testsupport.Req(3), testsupport.Op("agent.register")), func() {
 	var (
@@ -115,13 +135,23 @@ var _ = Describe("the agent image", Label(testsupport.Integration, testsupport.R
 		registers chan *http.Request
 	)
 
+	var hold chan struct{}
+
 	BeforeEach(func() {
 		registers = make(chan *http.Request, 8)
+		hold = make(chan struct{})
 		listener, err := net.Listen("tcp", "0.0.0.0:0")
 		Expect(err).NotTo(HaveOccurred())
 		server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.Method == http.MethodPost && r.URL.Path == "/v3/register" {
 				registers <- r
+				if r.Header.Get("Authorization") == "Token "+heldToken {
+					select {
+					case <-hold:
+					case <-r.Context().Done():
+					}
+					return
+				}
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusUnprocessableEntity)
 				_, _ = w.Write([]byte(`{"message":"Job is not eligible for job acquisition registration"}`))
@@ -132,6 +162,9 @@ var _ = Describe("the agent image", Label(testsupport.Integration, testsupport.R
 		server.Listener = listener
 		server.Start()
 		DeferCleanup(server.Close)
+		// Cleanups run last first, so held registrations are released
+		// before the server waits for them.
+		DeferCleanup(func() { close(hold) })
 		endpoint = "http://host.docker.internal:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port)
 	})
 
@@ -171,6 +204,37 @@ var _ = Describe("the agent image", Label(testsupport.Integration, testsupport.R
 		Entry(nil, "THRESH_ENV_ID", SpecTimeout(time.Minute)),
 		Entry(nil, "THRESH_QUEUE", SpecTimeout(time.Minute)),
 	)
+
+	It("leaves the token in no process's environment or command line while the agent runs", func(ctx SpecContext) {
+		e := env()
+		e["THRESH_ACQUISITION_TOKEN"] = heldToken
+		args := []string{"run", "-d", "--add-host", "host.docker.internal:host-gateway"}
+		for k, v := range e {
+			args = append(args, "-e", k+"="+v)
+		}
+		out, err := exec.CommandContext(ctx, "docker", append(args, image())...).Output()
+		Expect(err).NotTo(HaveOccurred())
+		id := strings.TrimSpace(string(out))
+		DeferCleanup(func() { _ = exec.Command("docker", "rm", "-f", id).Run() })
+
+		// The registration is held open, so the agent is running and has
+		// re-executed itself by the time it arrives.
+		Eventually(registers).WithTimeout(time.Minute).Should(Receive())
+		// docker exec starts this probe with the container's configured
+		// environment, which no job process inherits, so the probe skips
+		// itself and its children.
+		script := `for d in /proc/[0-9]*; do
+  p=${d#/proc/}
+  [ "$p" = "$$" ] && continue
+  [ "$(awk '/^PPid/ {print $2}' "$d/status" 2>/dev/null)" = "$$" ] && continue
+  tr '\0' '\n' <"$d/environ" 2>/dev/null
+  tr '\0' '\n' <"$d/cmdline" 2>/dev/null
+done`
+		procs, err := exec.CommandContext(ctx, "docker", "exec", id, "sh", "-c", script).CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), string(procs))
+		Expect(string(procs)).To(ContainSubstring("buildkite-agent"))
+		Expect(string(procs)).NotTo(ContainSubstring(heldToken))
+	}, SpecTimeout(2*time.Minute))
 
 	It("runs the agent as a non-root user", func(ctx SpecContext) {
 		cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--entrypoint", "id", image(), "-u")

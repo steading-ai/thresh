@@ -7,12 +7,30 @@ here=$(cd "$(dirname "$0")" && pwd)
 # shellcheck source=/dev/null
 . "$here/VERSIONS"
 cache=${THRESH_CACHE_DIR:?THRESH_CACHE_DIR is not set}/agent
-if [[ ! -d "$cache/$AGENT_VERSION" || ! -d "$cache/apk" ]]; then
-  echo "image:agent: the cache is empty; run mise run fetch first" >&2
-  exit 1
-fi
+arch=$(docker version --format '{{.Server.Arch}}')
+apk_dir="$cache/apk/$arch"
 
-hash=$(cat "$here/Dockerfile" "$here/entrypoint.sh" "$here/VERSIONS" | sha256sum | cut -c1-12)
+fail() {
+  echo "image:agent: $*; run mise run fetch first" >&2
+  exit 1
+}
+[[ -f "$cache/$AGENT_VERSION/buildkite-agent-linux-$arch-$AGENT_VERSION.tar.gz" ]] ||
+  fail "the agent tarball for $arch is not cached"
+docker image inspect "$BASE_IMAGE" >/dev/null 2>&1 || fail "the base image is not pulled"
+locked=$(grep "^$arch " "$here/APK.lock" | sort || true)
+[[ -n $locked ]] || fail "APK.lock has no packages for $arch"
+cached=""
+if compgen -G "$apk_dir/*.apk" >/dev/null; then
+  cached=$(for f in "$apk_dir"/*.apk; do
+    echo "$arch $(sha256sum "$f" | cut -d' ' -f1) $(basename "$f")"
+  done | sort)
+fi
+[[ $cached == "$locked" ]] || fail "the cached Alpine packages for $arch don't match APK.lock"
+
+hash=$(for f in Dockerfile entrypoint.sh VERSIONS APK.lock; do
+  printf '%s\n' "$f"
+  sha256sum <"$here/$f"
+done | sha256sum | cut -c1-12)
 tag="thresh-agent:$AGENT_VERSION-$hash"
 docker build --network=none --pull=false \
   --build-context "agentcache=$cache" \

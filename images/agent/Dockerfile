@@ -9,9 +9,10 @@ ARG AGENT_VERSION=4.15.0
 ARG AGENT_SHA256_AMD64=ded4c8b12a73e9a16d8ad3374f592c440b98599a0ceccc5a54924f5d9c6215ab
 ARG AGENT_SHA256_ARM64=9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03
 
-# Signed Alpine packages fetched ahead of time; apk still verifies them.
+# Signed Alpine packages fetched ahead of time and pinned by APK.lock; apk
+# still verifies their signatures.
 COPY --from=agentcache apk/${TARGETARCH}/ /tmp/apk/
-RUN apk add --no-network --no-cache /tmp/apk/*.apk \
+RUN apk add --no-network /tmp/apk/*.apk \
  && rm -rf /tmp/apk
 
 COPY --from=agentcache ${AGENT_VERSION}/buildkite-agent-linux-${TARGETARCH}-${AGENT_VERSION}.tar.gz /tmp/agent.tar.gz
@@ -31,4 +32,4 @@ USER buildkite
 WORKDIR /home/buildkite
 ENV BUILDKITE_BUILD_PATH=/home/buildkite/builds
 
-ENTRYPOINT ["/sbin/tini", "--", "/usr/local/bin/thresh-agent-entrypoint"]
+ENTRYPOINT ["/usr/local/bin/thresh-agent-entrypoint"]

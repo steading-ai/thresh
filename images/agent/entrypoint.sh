@@ -12,15 +12,20 @@ for name in THRESH_JOB_ID THRESH_ENDPOINT THRESH_ACQUISITION_TOKEN THRESH_ENV_ID
   fi
 done
 
-# The token stays out of the environment the agent hands to the job.
-token=$THRESH_ACQUISITION_TOKEN
+# The token reaches the agent through a pipe on fd 3, which the agent reads
+# once as --token fd://3, and leaves the environment before anything else
+# starts. So neither tini, which becomes PID 1, nor the job the agent runs
+# can find it in /proc/*/environ, /proc/*/cmdline or the drained pipe.
+exec 3<<TOKEN
+$THRESH_ACQUISITION_TOKEN
+TOKEN
 unset THRESH_ACQUISITION_TOKEN value
 
-exec buildkite-agent start \
+exec /sbin/tini -- buildkite-agent start \
   --acquire-job "$THRESH_JOB_ID" \
   --ping-mode poll-only \
   --endpoint "$THRESH_ENDPOINT/v3" \
-  --token "$token" \
+  --token fd://3 \
   --name "thresh-$THRESH_ENV_ID" \
   --spawn 1 \
   --queue "$THRESH_QUEUE"

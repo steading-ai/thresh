@@ -22,7 +22,9 @@ mise run fetch
 
 ## The agent image
 
-`mise run image:agent` builds the execution environment image (`images/agent`) for the host architecture from that cache with `docker build --network=none`, tags it `thresh-agent:<agent version>-<content hash>`, and writes the tag to `images/agent/TAG`, which git ignores. `images/agent/VERSIONS` records what the image pins and when it was checked; the `Dockerfile` pins the same values, and a unit spec keeps them in step.
+`mise run image:agent` builds the execution environment image (`images/agent`) for the host architecture from that cache with `docker build --network=none`, tags it `thresh-agent:<agent version>-<content hash>`, and writes the tag to `images/agent/TAG`, which git ignores. `images/agent/VERSIONS` records what the image pins and when it was checked; the `Dockerfile` pins the same values, and a unit spec keeps them in step. `images/agent/APK.lock` pins the Alpine packages by SHA-256 for both architectures: `fetch` fails when the repositories serve a different set, `THRESH_UPDATE_APK_LOCK=1 mise run fetch` accepts the new set and rewrites the lock for review, and `image:agent` refuses a cache that doesn't match it. Fetching the other architecture's packages needs a Docker that can run its containers; without one, `fetch` skips it with a warning.
+
+The image's integration specs reach a stub edge on the host through `host.docker.internal` (mapped with `--add-host host.docker.internal:host-gateway`), which needs Docker 20.10 or later and no firewall rule blocking containers from the host.
 
 ## The offline rule
 

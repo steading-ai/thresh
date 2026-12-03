@@ -1,0 +1,175 @@
+package items
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// LogChunk is one chunk of a job's log: `LOG#<jobID>` / `CHUNK#<n10
+// sequence>` (docs/adr/0008-log-storage.md "Write").
+type LogChunk struct {
+	JobID    string `dynamodbav:"-"`
+	Sequence uint64 `dynamodbav:"sequence"`
+	Offset   uint64 `dynamodbav:"offset"`
+	Size     uint64 `dynamodbav:"size"`
+	// Sum is the SHA-256 of the uncompressed bytes, in hex.
+	Sum string `dynamodbav:"sum"`
+	// Data is the gzip body, for a chunk stored inline; Object names the
+	// S3 object holding it otherwise.
+	Data   []byte `dynamodbav:"data,omitempty"`
+	Object string `dynamodbav:"object,omitempty"`
+	// ExpiresAt is the table's TTL attribute, in epoch seconds.
+	ExpiresAt int64 `dynamodbav:"expires_at"`
+}
+
+// The log's partition and sort keys.
+const (
+	logPartition = "LOG#"
+	chunkPrefix  = "CHUNK#"
+	logSortKey   = "LOG"
+)
+
+// LogChunkKey is the key of a chunk of jobID's log.
+func LogChunkKey(jobID string, sequence uint64) store.Key {
+	return store.Key{PK: logPartition + jobID, SK: chunkPrefix + N10(sequence)}
+}
+
+// Key implements Keyed.
+func (c LogChunk) Key() store.Key { return LogChunkKey(c.JobID, c.Sequence) }
+
+// LogState is a log item's state.
+type LogState string
+
+// LogCompacted is the state of a log written to one object.
+const LogCompacted LogState = "compacted"
+
+// JobLog is a job's log record: `LOG#<jobID>` / `LOG`.
+type JobLog struct {
+	JobID  string     `dynamodbav:"-"`
+	State  LogState   `dynamodbav:"state"`
+	Object string     `dynamodbav:"object"`
+	Index  string     `dynamodbav:"index"`
+	Length uint64     `dynamodbav:"length"`
+	Gaps   []logs.Gap `dynamodbav:"gaps"`
+}
+
+// JobLogKey is the key of jobID's log record.
+func JobLogKey(jobID string) store.Key { return store.Key{PK: logPartition + jobID, SK: logSortKey} }
+
+// Key implements Keyed.
+func (l JobLog) Key() store.Key { return JobLogKey(l.JobID) }
+
+// Logs keeps job logs' chunk and log items: logs.Store.
+type Logs struct {
+	Table *store.Table
+}
+
+var _ logs.Store = Logs{}
+
+// Job implements logs.Store.
+func (s Logs) Job(ctx context.Context, id string) (logs.Job, error) {
+	it, err := s.Table.Get(ctx, JobKey(id), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return logs.Job{}, fmt.Errorf("job %s: %w", id, logs.ErrNotFound)
+	}
+	if err != nil {
+		return logs.Job{}, err
+	}
+	j, err := Decode[Job](it)
+	if err != nil {
+		return logs.Job{}, err
+	}
+	return logs.Job{EnvID: j.EnvID, State: j.State}, nil
+}
+
+// PutChunk implements logs.Store.
+func (s Logs) PutChunk(ctx context.Context, jobID string, c logs.Chunk, expires time.Time) error {
+	it, err := Encode(LogChunk{
+		JobID: jobID, Sequence: c.Sequence, Offset: c.Offset, Size: c.Size, Sum: c.Sum,
+		Data: c.Body, Object: c.Key, ExpiresAt: expires.Unix(),
+	})
+	if err != nil {
+		return err
+	}
+	err = s.Table.Create(ctx, it)
+	if errors.Is(err, store.ErrExists) {
+		return fmt.Errorf("%w: %w", logs.ErrExists, err)
+	}
+	return err
+}
+
+// Chunk implements logs.Store.
+func (s Logs) Chunk(ctx context.Context, jobID string, sequence uint64) (logs.Chunk, error) {
+	it, err := s.Table.Get(ctx, LogChunkKey(jobID, sequence), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return logs.Chunk{}, fmt.Errorf("%w: %w", logs.ErrNotFound, err)
+	}
+	if err != nil {
+		return logs.Chunk{}, err
+	}
+	return chunkOf(it)
+}
+
+// Chunks implements logs.Store.
+func (s Logs) Chunks(ctx context.Context, jobID string) ([]logs.Chunk, error) {
+	its, err := s.Table.Range(ctx, logPartition+jobID, chunkPrefix)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]logs.Chunk, 0, len(its))
+	for _, it := range its {
+		c, err := chunkOf(it)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func chunkOf(it store.Item) (logs.Chunk, error) {
+	c, err := Decode[LogChunk](it)
+	if err != nil {
+		return logs.Chunk{}, err
+	}
+	return logs.Chunk{Sequence: c.Sequence, Offset: c.Offset, Size: c.Size, Sum: c.Sum, Body: c.Data, Key: c.Object}, nil
+}
+
+// Log implements logs.Store: a log is live until its item says it is
+// compacted.
+func (s Logs) Log(ctx context.Context, jobID string) (logs.Log, error) {
+	it, err := s.Table.Get(ctx, JobLogKey(jobID), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return logs.Log{}, fmt.Errorf("%w: %w", logs.ErrNotFound, err)
+	}
+	if err != nil {
+		return logs.Log{}, err
+	}
+	l, err := Decode[JobLog](it)
+	if err != nil {
+		return logs.Log{}, err
+	}
+	if l.State != LogCompacted {
+		return logs.Log{}, fmt.Errorf("log of %s is %s: %w", jobID, l.State, logs.ErrNotFound)
+	}
+	return logs.Log{Object: l.Object, Index: l.Index, Length: l.Length, Gaps: l.Gaps}, nil
+}
+
+// PutLog implements logs.Store. A log compacted already is left as it
+// is, since compaction writes the same record each time.
+func (s Logs) PutLog(ctx context.Context, jobID string, l logs.Log) error {
+	it, err := Encode(JobLog{JobID: jobID, State: LogCompacted, Object: l.Object, Index: l.Index, Length: l.Length, Gaps: l.Gaps})
+	if err != nil {
+		return err
+	}
+	err = s.Table.Create(ctx, it)
+	if errors.Is(err, store.ErrExists) {
+		return nil
+	}
+	return err
+}

@@ -1,6 +1,8 @@
 package compat_test
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -15,10 +17,10 @@ const root = "../.."
 
 func load() (compat.Matrix, compat.Manifest) {
 	GinkgoHelper()
-	var m compat.Matrix
-	var manifest compat.Manifest
-	Expect(compat.Load(root+"/docs/compatibility/matrix.yaml", &m)).To(Succeed())
-	Expect(compat.Load(root+"/docs/specs/coverage-manifest.yaml", &manifest)).To(Succeed())
+	m, err := compat.LoadMatrix(root + "/docs/compatibility/matrix.yaml")
+	Expect(err).NotTo(HaveOccurred())
+	manifest, err := compat.LoadManifest(root + "/docs/specs/coverage-manifest.yaml")
+	Expect(err).NotTo(HaveOccurred())
 	return m, manifest
 }
 
@@ -29,7 +31,7 @@ func entry(m compat.Matrix, id string) compat.Entry {
 	return m.Operations[i]
 }
 
-var _ = Describe("The compatibility matrix", Label(testsupport.Unit, testsupport.Req(6), testsupport.Req(7)), func() {
+var _ = Describe("The compatibility matrix", Label(testsupport.Unit, testsupport.Req(6)), func() {
 	It("answers every operation of the manifest, in order, with a valid entry", func() {
 		m, manifest := load()
 		Expect(m.Operations).To(HaveLen(55))
@@ -93,6 +95,13 @@ var _ = Describe("The completeness check", Label(testsupport.Unit, testsupport.R
 		Entry("no owner", func(e *compat.Entry) { e.Owner = "" }, "has no owner"),
 		Entry("a milestone outside M1 to M5", func(e *compat.Entry) { e.Milestone = "M9" }, `milestone "M9" isn't M1 to M5`),
 	)
+
+	It("refuses a matrix field it doesn't define", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "matrix.yaml")
+		Expect(os.WriteFile(path, []byte("operations:\n  - id: token.identity\n    tets: []\n"), 0o600)).To(Succeed())
+		_, err := compat.LoadMatrix(path)
+		Expect(err).To(MatchError(ContainSubstring("field tets not found")))
+	})
 
 	It("refuses a matrix out of the manifest's order", func() {
 		m, manifest := load()

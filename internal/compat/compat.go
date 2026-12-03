@@ -15,9 +15,11 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// Dispositions are what Thresh may do with an operation;
+// Dispositions returns what Thresh may do with an operation;
 // docs/compatibility/README.md says what each means.
-var Dispositions = []string{"supported", "excluded", "external", "experimental", "third-party", "inapplicable"}
+func Dispositions() []string {
+	return []string{"supported", "excluded", "external", "experimental", "third-party", "inapplicable"}
+}
 
 // Entry is one operation's row of the matrix.
 type Entry struct {
@@ -51,13 +53,29 @@ func (m Manifest) IDs() []string {
 	return ids
 }
 
-// Load reads a YAML file into v.
-func Load(path string, v any) error {
-	data, err := os.ReadFile(path)
+// LoadMatrix reads the matrix, refusing a field it doesn't define, so a
+// misspelt one fails rather than vanishing.
+func LoadMatrix(path string) (Matrix, error) {
+	var m Matrix
+	return m, load(path, &m, true)
+}
+
+// LoadManifest reads the coverage manifest's operation IDs, ignoring its
+// other fields.
+func LoadManifest(path string) (Manifest, error) {
+	var m Manifest
+	return m, load(path, &m, false)
+}
+
+func load(path string, v any, strict bool) error {
+	f, err := os.Open(path)
 	if err != nil {
 		return err
 	}
-	if err := yaml.Unmarshal(data, v); err != nil {
+	defer func() { _ = f.Close() }()
+	dec := yaml.NewDecoder(f)
+	dec.KnownFields(strict)
+	if err := dec.Decode(v); err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
 	return nil
@@ -70,7 +88,7 @@ var specCitation = regexp.MustCompile(`docs/specs/[0-9A-Za-z._-]+\.md`)
 
 // Check reports every way the matrix fails the manifest: an operation
 // either lists that the other lacks, an entry out of the manifest's order or
-// repeated, a disposition outside Dispositions, a milestone outside M1 to
+// repeated, a disposition outside Dispositions(), a milestone outside M1 to
 // M5, an empty owner, and a non-supported entry whose reason cites no
 // docs/specs/ file that exists under root.
 func Check(m Matrix, manifest Manifest, root string) error {
@@ -108,8 +126,8 @@ func checkEntry(e Entry, root string) []error {
 	fail := func(format string, args ...any) {
 		errs = append(errs, fmt.Errorf("%s: "+format, append([]any{e.ID}, args...)...))
 	}
-	if !slices.Contains(Dispositions, e.Disposition) {
-		fail("disposition %q isn't one of %v", e.Disposition, Dispositions)
+	if !slices.Contains(Dispositions(), e.Disposition) {
+		fail("disposition %q isn't one of %v", e.Disposition, Dispositions())
 	}
 	if !milestone.MatchString(e.Milestone) {
 		fail("milestone %q isn't M1 to M5", e.Milestone)

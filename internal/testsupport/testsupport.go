@@ -1,0 +1,60 @@
+// Package testsupport holds what every Thresh spec shares: the label
+// vocabulary from AGENTS.md and the guard that keeps unit specs off the
+// network.
+package testsupport
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/http"
+	"strconv"
+
+	"github.com/onsi/ginkgo/v2"
+)
+
+// The test labels. Every spec carries exactly one of them.
+const (
+	Unit        = "unit"        // no container runtime
+	Integration = "integration" // emulators in the Compose stack
+	E2E         = "e2e"         // the real pinned agent
+	Load        = "load"        // synthetic agents at scale
+	Acceptance  = "acceptance"  // milestone demonstrations
+)
+
+// Req is the label naming requirement Rn of docs/requirements.md.
+func Req(n int) string { return "req:R" + strconv.Itoa(n) }
+
+// Op is the label naming an operation of docs/specs/coverage-manifest.yaml,
+// such as "job.acquire".
+func Op(id string) string { return "op:" + id }
+
+// ErrNetworkForbidden is returned by every dial a unit spec attempts.
+var ErrNetworkForbidden = errors.New("testsupport: unit specs may not use the network")
+
+// ForbidNetwork makes the default HTTP transport and the default resolver
+// fail for the rest of the current spec, and restores them afterwards. Call
+// it from a BeforeEach in unit suites. Code that builds its own dialer is
+// not covered; such code belongs in integration specs.
+func ForbidNetwork() {
+	dial := func(context.Context, string, string) (net.Conn, error) {
+		return nil, ErrNetworkForbidden
+	}
+
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if ok {
+		blocked := transport.Clone()
+		blocked.DialContext = dial
+		blocked.Proxy = nil
+		http.DefaultTransport = blocked
+	}
+	resolver := net.DefaultResolver
+	net.DefaultResolver = &net.Resolver{PreferGo: true, Dial: dial}
+
+	ginkgo.DeferCleanup(func() {
+		if ok {
+			http.DefaultTransport = transport
+		}
+		net.DefaultResolver = resolver
+	})
+}

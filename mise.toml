@@ -1,0 +1,65 @@
+# Tool versions for Thresh, each at its latest release when pinned.
+# Docker itself (Docker Desktop or podman) is the one prerequisite mise
+# doesn't install; the Compose plugin is pinned here.
+min_version = "2026.11.14"
+
+[tools]
+go = "1.27.4"
+buf = "1.75.0"
+hk = "2.15.0"
+golangci-lint = "2.15.0"
+pkl = "0.33.1"
+docker-compose = "5.8.1"
+# rumdl's attestations are signed by GitHub's release identity, which the
+# github backend verifies and the aqua registry rejects.
+"github:rvben/rumdl" = "0.3.10"
+
+[env]
+# Workshop is consumed only through this file proxy, which Workshop's
+# `go tool devtool release-local` publishes to (docs/development.md).
+STEADING_GOPROXY_DIR = "{{ get_env(name='STEADING_GOPROXY_DIR', default=get_env(name='XDG_CACHE_HOME', default=env.HOME ~ '/.cache') ~ '/steading/goproxy') }}"
+GOPROXY = "file://{{ env.STEADING_GOPROXY_DIR }},https://proxy.golang.org,off"
+GONOSUMDB = "github.com/steading-ai/*"
+
+[tasks.build]
+description = "Build every package"
+run = "go build ./..."
+
+[tasks.lint]
+description = "Run golangci-lint over the module"
+run = "golangci-lint run ./..."
+
+[tasks."lint:probe"]
+description = "Prove depguard refuses the AWS SDK in the domain"
+run = "go run ./internal/tools/depguardprobe"
+
+[tasks."test:unit"]
+description = "Specs that need no container runtime"
+run = "go tool ginkgo -r --label-filter=unit"
+
+[tasks."test:integration"]
+description = "Specs against the emulators in the Compose stack"
+run = "go tool ginkgo -r --label-filter=integration"
+
+[tasks."test:e2e"]
+description = "Specs with the real pinned agent"
+run = "go tool ginkgo -r --label-filter=e2e"
+
+[tasks."test:load"]
+description = "Synthetic agents at scale"
+run = "go tool ginkgo -r --label-filter=load"
+
+[tasks.fetch]
+description = "The one-time network step: modules now, images and the agent later"
+run = [
+  "go mod download",
+  "go run ./internal/tools/depguardprobe",
+]
+
+[tasks."dev:up"]
+description = "Start the local stack (arrives with the Compose stack)"
+run = "echo 'dev:up: the Compose stack does not exist yet' >&2; exit 1"
+
+[tasks."dev:down"]
+description = "Stop the local stack (arrives with the Compose stack)"
+run = "echo 'dev:down: the Compose stack does not exist yet' >&2; exit 1"

@@ -395,6 +395,24 @@ steps:
 			Expect(snapshot(ctx, raced, "a", "b", "c")).To(Equal(snapshot(ctx, alone, "a", "b", "c")))
 		})
 
+		It("refuses a plan read from a graph that has since changed", func(ctx SpecContext) {
+			t, _ := newTable(ctx)
+			create(ctx, t, chain, map[string]state.JobState{"a": state.JobRunning})
+			finish(ctx, t, "a", "0")
+			rec := &recording{Store: items.Builds{Table: t}, gate: make(chan struct{})}
+			done := make(chan error, 1)
+			go func() { done <- (&build.Evaluator{Store: rec, Attempts: 1}).JobEnded(ctx, "b") }()
+			Eventually(rec.waiting).WithTimeout(30 * time.Second).Should(Equal(1))
+			// A retry names a new latest attempt between the read and the
+			// write.
+			_, err := t.Update(ctx, items.BuildGraphKey("b"), expression.Set(expression.Name("version"), expression.Value(state.First.Next())), expression.ConditionBuilder{})
+			Expect(err).NotTo(HaveOccurred())
+			close(rec.gate)
+			Expect(errors.Is(<-done, build.ErrStale)).To(BeTrue())
+			Expect(job(ctx, t, "b").State).To(Equal(state.JobWaiting))
+			Expect(buildOf(ctx, t).Version).To(Equal(state.First))
+		})
+
 		It("stops every step downstream of a failure and cancels cancel_on_build_failing jobs in one transaction", func(ctx SpecContext) {
 			f := newFixture(ctx, false)
 			create(ctx, f.table, `

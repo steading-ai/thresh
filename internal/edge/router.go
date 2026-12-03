@@ -56,7 +56,7 @@ func New(o Options) *Router {
 	if rt.log == nil {
 		rt.log = log.New("edge")
 	}
-	rt.mux.Handle("POST "+StreamPingsPath, rt.wrap("dispatch.stream_pings", []CredKind{AgentAccessToken}, http.HandlerFunc(unimplemented)))
+	rt.mux.Handle("POST "+StreamPingsPath, rt.wrap("dispatch.stream_pings", []CredKind{AgentAccessToken}, true, http.HandlerFunc(unimplemented)))
 	return rt
 }
 
@@ -73,7 +73,20 @@ func (rt *Router) Register(op OperationID, method, pattern string, kinds []CredK
 	if !strings.HasPrefix(pattern, "/") {
 		panic(fmt.Sprintf("edge: %s pattern %q must start with /", op, pattern))
 	}
-	rt.mux.Handle(method+" "+Base+pattern, rt.wrap(op, kinds, h))
+	rt.mux.Handle(method+" "+Base+pattern, rt.wrap(op, kinds, true, h))
+}
+
+// RegisterEncoded is Register for an operation whose handler reads the
+// body as it was sent: the router caps its size, encoded, and leaves a
+// gzip body and its Content-Encoding for h.
+func (rt *Router) RegisterEncoded(op OperationID, method, pattern string, kinds []CredKind, h http.Handler) {
+	if len(kinds) == 0 {
+		panic(fmt.Sprintf("edge: %s registered with no credential kinds", op))
+	}
+	if !strings.HasPrefix(pattern, "/") {
+		panic(fmt.Sprintf("edge: %s pattern %q must start with /", op, pattern))
+	}
+	rt.mux.Handle(method+" "+Base+pattern, rt.wrap(op, kinds, false, h))
 }
 
 // ServeHTTP implements http.Handler. A path that isn't in clean form,
@@ -90,9 +103,9 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	rt.mux.ServeHTTP(w, r)
 }
 
-// wrap authenticates for kinds, reads the body under the cap, and logs
-// the request.
-func (rt *Router) wrap(op OperationID, kinds []CredKind, h http.Handler) http.Handler {
+// wrap authenticates for kinds, reads the body under the cap, decoded
+// when decode is set, and logs the request.
+func (rt *Router) wrap(op OperationID, kinds []CredKind, decode bool, h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
@@ -104,7 +117,11 @@ func (rt *Router) wrap(op OperationID, kinds []CredKind, h http.Handler) http.Ha
 			return
 		}
 		r = r.WithContext(withPrincipal(r.Context(), p))
-		if e := readBody(r, rt.maxBody); e != nil {
+		read := readBody
+		if !decode {
+			read = readEncoded
+		}
+		if e := read(r, rt.maxBody); e != nil {
 			e.Write(sw)
 			return
 		}

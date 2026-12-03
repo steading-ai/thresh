@@ -49,3 +49,26 @@ func readBody(r *http.Request, max int64) *Error {
 	r.ContentLength = int64(len(body))
 	return nil
 }
+
+// readEncoded replaces r's body with its bytes as sent, reading no more
+// than max+1 of them so a body past max is refused before it is read
+// whole.
+func readEncoded(r *http.Request, max int64) *Error {
+	if r.Body == nil || r.Body == http.NoBody {
+		return nil
+	}
+	defer func() { _ = r.Body.Close() }()
+	if r.ContentLength > max {
+		return &Error{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, max+1))
+	switch {
+	case int64(len(body)) > max:
+		return &Error{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
+	case err != nil:
+		return &Error{Status: http.StatusBadRequest, Message: MsgUnreadable}
+	}
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	return nil
+}

@@ -104,6 +104,23 @@ var _ = Describe("the native API contract", Label(testsupport.Unit), func() {
 		Expect(missing).To(BeEmpty(), "RPCs without (thresh.v1.required_scope)")
 	})
 
+	It("requires the scope ADR 0006's rules give each RPC", Label(testsupport.Req(31)), func() {
+		wrong := map[string]string{}
+		for _, m := range methods() {
+			want := threshv1.Scope_SCOPE_SUBMIT
+			switch {
+			case m.Parent().Name() == "OperatorService":
+				want = threshv1.Scope_SCOPE_OPERATE
+			case readOnly(m):
+				want = threshv1.Scope_SCOPE_READ
+			}
+			if got := scope(m); got != want {
+				wrong[string(m.FullName())] = fmt.Sprintf("%s, want %s", got, want)
+			}
+		}
+		Expect(wrong).To(BeEmpty())
+	})
+
 	It("gives every mutating RPC a request_id", Label(testsupport.Req(31), testsupport.Req(32)), func() {
 		var missing []string
 		for _, m := range methods() {

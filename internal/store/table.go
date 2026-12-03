@@ -1,5 +1,6 @@
-// Package store is the only caller of DynamoDB. Only the domain and the
-// command wiring import it.
+// Package store is the only caller of DynamoDB. The command wiring imports
+// it and hands it to the domain through interfaces the domain declares:
+// the domain imports neither it nor the AWS SDK it carries.
 package store
 
 import (

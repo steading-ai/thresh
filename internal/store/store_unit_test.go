@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -77,6 +78,21 @@ var _ = Describe("A transaction", Label(testsupport.Unit, testsupport.Req(12)), 
 		Expect(txErr.Code).To(Equal("ConditionalCheckFailed"))
 		Expect(txErr.Current).To(Equal(versionItem(4)))
 		Expect(err).To(MatchError("store: transaction cancelled by action 1 (Update on JOB#2 / JOB): ConditionalCheckFailed"))
+		Expect(txErr.Retryable()).To(BeFalse())
+		var cancelled *types.TransactionCanceledException
+		Expect(errors.As(err, &cancelled)).To(BeTrue())
+	})
+
+	It("marks a conflict with another write as retryable", func(ctx SpecContext) {
+		api := &fakeAPI{transact: func(*dynamodb.TransactWriteItemsInput) (*dynamodb.TransactWriteItemsOutput, error) {
+			return nil, &types.TransactionCanceledException{CancellationReasons: []types.CancellationReason{
+				{Code: aws.String(store.CodeTransactionConflict)},
+			}}
+		}}
+		err := store.New(api, "t").Write(ctx, (&store.Tx{}).Update(jobKey(1), setState("x"), expression.ConditionBuilder{}))
+		var txErr *store.TxError
+		Expect(errors.As(err, &txErr)).To(BeTrue())
+		Expect(txErr.Retryable()).To(BeTrue())
 	})
 
 	It("refuses a put without a key, and a condition check without a condition", func(ctx SpecContext) {

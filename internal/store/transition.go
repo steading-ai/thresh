@@ -50,7 +50,8 @@ func (e *ConditionError) Error() string {
 // mutate's condition holds. It returns the item as written. It returns
 // ErrStale when the item is at another version, an error wrapping
 // ErrNotFound when there is no item, and a *ConditionError when only
-// mutate's condition failed. mutate must not change the version itself.
+// mutate's condition failed. mutate must not change the version itself:
+// DynamoDB refuses an update that sets one attribute twice.
 func (t *Table) Transition(ctx context.Context, key Key, from state.Version, mutate func(*Mutation)) (Item, error) {
 	var m Mutation
 	if mutate != nil {

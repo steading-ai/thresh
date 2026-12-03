@@ -114,10 +114,29 @@ type TxError struct {
 	Code    string
 	Message string
 	Current Item
+	cause   *types.TransactionCanceledException
 }
+
+// The cancellation reason codes a caller acts on
+// (https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html).
+const (
+	CodeConditionalCheckFailed = "ConditionalCheckFailed"
+	CodeTransactionConflict    = "TransactionConflict"
+	CodeThrottlingError        = "ThrottlingError"
+)
 
 func (e *TxError) Error() string {
 	return fmt.Sprintf("store: transaction cancelled by action %d (%s on %s): %s", e.Index, e.Action, e.Key, e.Code)
+}
+
+// Unwrap returns DynamoDB's cancellation.
+func (e *TxError) Unwrap() error { return e.cause }
+
+// Retryable reports a cancellation that sending the same transaction again
+// may get past: a conflict with another write, or throttling. A failed
+// condition is not one; the caller rereads and decides again.
+func (e *TxError) Retryable() bool {
+	return e.Code == CodeTransactionConflict || e.Code == CodeThrottlingError
 }
 
 // Write sends tx as one TransactWriteItems. It refuses a Tx DynamoDB
@@ -150,6 +169,7 @@ func (t *Table) Write(ctx context.Context, tx *Tx) error {
 				Code:    *r.Code,
 				Message: aws.ToString(r.Message),
 				Current: r.Item,
+				cause:   cancelled,
 			}
 		}
 	}

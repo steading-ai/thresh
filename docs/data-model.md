@@ -51,8 +51,8 @@ A second table would need a second stream and a second event-source mapping.
 | build | `BUILD#<buildID>` | `BUILD` | `jobs_open` counts its non-terminal jobs; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
 | step | `BUILD#<buildID>` | `STEP#<stepID>` | |
 | job | `JOB#<jobID>` | `JOB` | one item per attempt: a retry is a new job with a new ID and `retry_of` set, as in Buildkite |
-| environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1) |
-| agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID; created by `register` |
+| environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1); carries its agent's ID once registered and its agent's last heartbeat, which changes no version |
+| agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID and what the agent registered with; created by `register` in one transaction with the environment's move to bound, and rewritten by a repeat registration; connect and disconnect set its connection without changing its version |
 | credential | `CRED#<sha256 of token>` | `CRED` | maps a token hash to its subject, scope and expiry, and `revoked_at` once revoked; tokens are stored only as hashes (R27) |
 | credential reference | `ENV#<envID>` | `CRED#<kind>#<sha256 of token>` | lists an environment's credentials in its partition, so revoking them is a strongly consistent query, never a read of an eventually consistent index; created in the transaction that creates its credential |
 | live agent token | `ENV#<envID>` | `LIVE#agent` | the hash of the environment's live agent access token; a registration creates the new token, revokes the old one and moves this item in one transaction, conditioned on the hash it read, so concurrent registrations leave one live token |

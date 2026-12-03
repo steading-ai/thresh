@@ -1,0 +1,126 @@
+package items
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+
+	"github.com/steading-ai/thresh/internal/domain/agent"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// Agents keeps environments' agents in the table: agent.Store.
+type Agents struct {
+	Table *store.Table
+}
+
+var _ agent.Store = Agents{}
+
+// Env implements agent.Store, with a strongly consistent read.
+func (a Agents) Env(ctx context.Context, id string) (agent.Env, error) {
+	it, err := a.Table.Get(ctx, EnvironmentKey(id), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return agent.Env{}, fmt.Errorf("environment %s: %w", id, agent.ErrNotFound)
+	}
+	if err != nil {
+		return agent.Env{}, err
+	}
+	e, err := Decode[Environment](it)
+	if err != nil {
+		return agent.Env{}, err
+	}
+	return agent.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version, AgentID: e.AgentID}, nil
+}
+
+// Job implements agent.Store, with a strongly consistent read.
+func (a Agents) Job(ctx context.Context, id string) (agent.Job, error) {
+	it, err := a.Table.Get(ctx, JobKey(id), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return agent.Job{}, fmt.Errorf("job %s: %w", id, agent.ErrNotFound)
+	}
+	if err != nil {
+		return agent.Job{}, err
+	}
+	j, err := Decode[Job](it)
+	if err != nil {
+		return agent.Job{}, err
+	}
+	return agent.Job{ID: j.ID, EnvID: j.EnvID, State: j.State}, nil
+}
+
+// Register implements agent.Store in one transaction: the environment's
+// update, conditioned on its version, and the agent item's registration
+// attributes, leaving its connection attributes as they are.
+func (a Agents) Register(ctx context.Context, env agent.Env, to state.EnvState, ag agent.Agent) error {
+	version := expression.Name(store.VersionAttribute)
+	envUpdate := expression.Set(expression.Name("agent_id"), expression.Value(ag.ID))
+	if to != env.State {
+		envUpdate = envUpdate.Set(expression.Name("state"), expression.Value(to)).
+			Set(version, expression.Value(env.Version.Next()))
+	}
+	agentUpdate := expression.Set(expression.Name("id"), expression.Value(ag.ID)).
+		Set(expression.Name("env_id"), expression.Value(ag.EnvID)).
+		Set(version, expression.IfNotExists(version, expression.Value(state.First))).
+		Set(expression.Name("connected"), expression.IfNotExists(expression.Name("connected"), expression.Value(false)))
+	for name, v := range map[string]any{
+		"name": ag.Name, "hostname": ag.Hostname, "os": ag.OS, "arch": ag.Arch,
+		"agent_version": ag.AgentVersion, "build": ag.Build, "meta_data": ag.MetaData, "features": ag.Features,
+	} {
+		agentUpdate = agentUpdate.Set(expression.Name(name), expression.Value(v))
+	}
+	tx := new(store.Tx).
+		Update(EnvironmentKey(env.ID), envUpdate, version.Equal(expression.Value(env.Version))).
+		Update(AgentKey(ag.ID), agentUpdate,
+			expression.AttributeNotExists(expression.Name("pk")).Or(expression.Name("env_id").Equal(expression.Value(ag.EnvID))))
+	err := a.Table.Write(ctx, tx)
+	var txErr *store.TxError
+	if errors.As(err, &txErr) && (txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()) {
+		return fmt.Errorf("environment %s: %w", env.ID, agent.ErrStale)
+	}
+	return err
+}
+
+// Transition implements agent.Store.
+func (a Agents) Transition(ctx context.Context, env agent.Env, to state.EnvState) error {
+	_, err := a.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) {
+		m.Update = expression.Set(expression.Name("state"), expression.Value(to))
+	})
+	var stale store.ErrStale
+	if errors.As(err, &stale) {
+		return fmt.Errorf("environment %s: %w", env.ID, agent.ErrStale)
+	}
+	return err
+}
+
+// Connected implements agent.Store. The agent item's version is left
+// alone: connection isn't a state the reactor acts on.
+func (a Agents) Connected(ctx context.Context, agentID string, connected bool, at time.Time) error {
+	when := "disconnected_at"
+	if connected {
+		when = "connected_at"
+	}
+	_, err := a.Table.Update(ctx, AgentKey(agentID),
+		expression.Set(expression.Name("connected"), expression.Value(connected)).
+			Set(expression.Name(when), expression.Value(Time(at))),
+		expression.ConditionBuilder{})
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("agent %s: %w", agentID, agent.ErrNotFound)
+	}
+	return err
+}
+
+// Heartbeat implements agent.Store, recording it on the environment
+// without moving its version.
+func (a Agents) Heartbeat(ctx context.Context, envID string, at time.Time) error {
+	_, err := a.Table.Update(ctx, EnvironmentKey(envID),
+		expression.Set(expression.Name("heartbeat_at"), expression.Value(Time(at))),
+		expression.ConditionBuilder{})
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("environment %s: %w", envID, agent.ErrNotFound)
+	}
+	return err
+}

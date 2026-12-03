@@ -69,6 +69,10 @@ type Environment struct {
 	Version state.Version  `dynamodbav:"version"`
 	VCPU    int            `dynamodbav:"vcpu,omitempty"`
 	Memory  int            `dynamodbav:"memory,omitempty"`
+	// AgentID is the agent its first registration created.
+	AgentID string `dynamodbav:"agent_id,omitempty"`
+	// HeartbeatAt is its agent's last heartbeat.
+	HeartbeatAt string `dynamodbav:"heartbeat_at,omitempty"`
 }
 
 // EnvironmentKey is the key of the environment id.
@@ -89,6 +93,19 @@ type Agent struct {
 	EnvID   string        `dynamodbav:"env_id"`
 	Name    string        `dynamodbav:"name,omitempty"`
 	Version state.Version `dynamodbav:"version"`
+	// What the agent registered with.
+	Hostname     string   `dynamodbav:"hostname,omitempty"`
+	OS           string   `dynamodbav:"os,omitempty"`
+	Arch         string   `dynamodbav:"arch,omitempty"`
+	AgentVersion string   `dynamodbav:"agent_version,omitempty"`
+	Build        string   `dynamodbav:"build,omitempty"`
+	MetaData     []string `dynamodbav:"meta_data,omitempty"`
+	Features     []string `dynamodbav:"features,omitempty"`
+	// Connected is whether its last connect is later than its last
+	// disconnect.
+	Connected      bool   `dynamodbav:"connected"`
+	ConnectedAt    string `dynamodbav:"connected_at,omitempty"`
+	DisconnectedAt string `dynamodbav:"disconnected_at,omitempty"`
 }
 
 // AgentKey is the key of the agent id.

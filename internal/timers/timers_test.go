@@ -216,6 +216,15 @@ var _ = Describe("The reconciler", Label(testsupport.Unit, testsupport.Req(23), 
 		Expect(got).To(BeTemporally("~", time.Now().Add(time.Minute), 5*time.Second))
 	})
 
+	It("reports a sweep cut off by the step's share of the budget as out of time, not as a failure", func(ctx SpecContext) {
+		r.Now = time.Now
+		r.Budget = 50 * time.Millisecond
+		r.Steps = []timers.Step{stepFunc(func(ctx context.Context) { <-ctx.Done() })}
+		rep, err := r.Pass(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rep).To(Equal([]timers.StepReport{{Step: "func", OutOfTime: true}}))
+	})
+
 	It("saves a failing step's progress and still runs the steps after it", func(ctx SpecContext) {
 		step.failAt = "e"
 		after := &items{name: "after", keys: []string{"x"}, clock: c}
@@ -237,5 +246,5 @@ func (stepFunc) Name() string { return "func" }
 
 func (f stepFunc) Sweep(ctx context.Context, _ string, _ int) (string, int, error) {
 	f(ctx)
-	return "", 0, nil
+	return "", 0, ctx.Err()
 }

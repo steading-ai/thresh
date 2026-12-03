@@ -114,7 +114,9 @@ func (r *Reconciler) step(ctx context.Context, s Step, deadline time.Time) StepR
 		rep.Err = err
 		return rep
 	}
-	sweepCtx, cancel := context.WithDeadline(ctx, deadline)
+	// The context's clock is the real one, so it gets the share as a
+	// duration rather than a time on r.Now's clock.
+	sweepCtx, cancel := context.WithTimeout(ctx, deadline.Sub(r.now()))
 	defer cancel()
 	cursor := start
 	for rep.Handled < r.PageSize {
@@ -124,7 +126,13 @@ func (r *Reconciler) step(ctx context.Context, s Step, deadline time.Time) StepR
 		}
 		next, n, err := s.Sweep(sweepCtx, cursor, r.PageSize-rep.Handled)
 		if err != nil {
-			rep.Err = err
+			// A sweep cut off by the step's own share of the budget ran
+			// out of time; it didn't fail.
+			if sweepCtx.Err() != nil && ctx.Err() == nil {
+				rep.OutOfTime = true
+			} else {
+				rep.Err = err
+			}
 			break
 		}
 		rep.Handled += n

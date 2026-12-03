@@ -96,8 +96,10 @@ func (s Scheduler) Disarm(ctx context.Context, kind timers.Kind, entityID string
 
 // EnsureRate implements timers.Schedules. Scheduler's rate() counts whole
 // minutes at least, so every is rounded up to one. A schedule already
-// there with the same expression and input is left alone, since updating
-// it would restart its interval; one that differs is updated.
+// there with the same expression, input and target is left alone, since
+// updating it would restart its interval; one that differs is updated.
+// Two callers that both find none race to create it, and the loser's
+// update restarts the interval once.
 func (s Scheduler) EnsureRate(ctx context.Context, name string, every time.Duration, input string) error {
 	minutes := max(1, int(math.Ceil(every.Minutes())))
 	unit := "minutes"
@@ -112,7 +114,7 @@ func (s Scheduler) EnsureRate(ctx context.Context, name string, every time.Durat
 	case err != nil:
 		return fmt.Errorf("timers: read schedule %s: %w", name, err)
 	case aws.ToString(cur.ScheduleExpression) == expr && cur.Target != nil && aws.ToString(cur.Target.Input) == input &&
-		aws.ToString(cur.Target.Arn) == s.Queue && cur.State != types.ScheduleStateDisabled:
+		aws.ToString(cur.Target.Arn) == s.Queue && aws.ToString(cur.Target.RoleArn) == s.Role && cur.State != types.ScheduleStateDisabled:
 		return nil
 	}
 	return s.put(ctx, name, expr, input, types.ActionAfterCompletionNone)

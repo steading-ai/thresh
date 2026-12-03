@@ -1,0 +1,20 @@
+# The pinned inputs of the agent image, read by fetch.sh, build.sh and the
+# image's specs. The Dockerfile pins the same values; a unit spec keeps the
+# two in step.
+#
+# Checked 2026-12-03 against https://github.com/buildkite/agent/releases/tag/v4.15.0:
+# each SHA-256 below was computed from the downloaded tarball and matches
+# both the release's buildkite-agent-4.15.0.SHA256SUMS and the digest
+# GitHub reports for the asset. The release publishes no build attestation.
+#
+# docs/specs/ describes commit 1b991151, a main-branch commit after the
+# v4.15.0 tag (1c3cf3e4), not an ancestor of it. The 8 files that differ
+# change only log messages and levels, ping-stream logging and a Windows
+# fsync; nothing on the wire (git diff v4.15.0 1b991151 in buildkite/agent).
+AGENT_VERSION=4.15.0
+AGENT_SHA256_AMD64=ded4c8b12a73e9a16d8ad3374f592c440b98599a0ceccc5a54924f5d9c6215ab
+AGENT_SHA256_ARM64=9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03
+# Alpine 3.24.4, the latest stable release on the date checked.
+BASE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
+APK_PACKAGES="bash ca-certificates git tini"
+CHECKED=2026-12-03

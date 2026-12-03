@@ -22,6 +22,9 @@ docker-compose = "5.8.1"
 STEADING_GOPROXY_DIR = "{{ get_env(name='STEADING_GOPROXY_DIR', default=get_env(name='XDG_CACHE_HOME', default=env.HOME ~ '/.cache') ~ '/steading/goproxy') }}"
 GOPROXY = "file://{{ env.STEADING_GOPROXY_DIR }},https://proxy.golang.org,off"
 GONOSUMDB = "github.com/steading-ai/*"
+# Downloads that `mise run fetch` keeps for offline builds, such as the
+# pinned agent tarballs (docs/development.md).
+THRESH_CACHE_DIR = "{{ get_env(name='THRESH_CACHE_DIR', default=get_env(name='XDG_CACHE_HOME', default=env.HOME ~ '/.cache') ~ '/thresh') }}"
 
 [tasks.build]
 description = "Build every package"
@@ -52,11 +55,16 @@ description = "Synthetic agents at scale"
 run = "go tool ginkgo -r --label-filter=load"
 
 [tasks.fetch]
-description = "The one-time network step: modules now, images and the agent later"
+description = "The one-time network step: modules, the agent tarballs and the agent image's packages"
 run = [
   "go mod download",
   "go run ./internal/tools/depguardprobe",
+  "images/agent/fetch.sh",
 ]
+
+[tasks."image:agent"]
+description = "Build the pinned agent environment image, offline, and record its tag"
+run = "images/agent/build.sh"
 
 [tasks."dev:up"]
 description = "Start the local stack (arrives with the Compose stack)"

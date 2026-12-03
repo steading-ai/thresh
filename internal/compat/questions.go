@@ -47,12 +47,17 @@ func QuestionIDs(path string) ([]string, error) {
 }
 
 // LoadQuestions reads the triage table's rows, in order. An owner written
-// as code, a path, loses its backticks.
+// as code, a path, loses its backticks. A line that starts like a row and
+// doesn't parse as one is an error.
 func LoadQuestions(path string) ([]Question, error) {
 	var qs []Question
+	var bad []error
 	err := eachLine(path, func(line string) {
 		m := triageRow.FindStringSubmatch(line)
 		if m == nil {
+			if strings.HasPrefix(line, "| Q-") {
+				bad = append(bad, fmt.Errorf("%s: a row that isn't id | class | owner | decision: %s", path, line))
+			}
 			return
 		}
 		qs = append(qs, Question{
@@ -62,7 +67,7 @@ func LoadQuestions(path string) ([]Question, error) {
 			Decision: strings.TrimSpace(m[4]),
 		})
 	})
-	return qs, err
+	return qs, errors.Join(append(bad, err)...)
 }
 
 func eachLine(path string, f func(string)) error {
@@ -80,9 +85,9 @@ func eachLine(path string, f func(string)) error {
 // CheckQuestions reports where the triage disagrees with the index's IDs:
 // an ID missing, repeated, unknown or out of order, a class outside
 // Classes(), an owner that is neither a node alias nor a path that exists
-// under root, an empty decision, an experiment owned by no node, and a
+// under root, an alias outside aliases, an empty decision, an experiment owned by no node, and a
 // safeguard that names no agent version or no removal condition.
-func CheckQuestions(qs []Question, ids []string, root string) error {
+func CheckQuestions(qs []Question, ids, aliases []string, root string) error {
 	var errs []error
 	seen := map[string]bool{}
 	var order []string
@@ -107,6 +112,9 @@ func CheckQuestions(qs []Question, ids []string, root string) error {
 		case q.Owner == "":
 			fail("has no owner")
 		case alias.MatchString(q.Owner):
+			if !slices.Contains(aliases, q.Owner) {
+				fail("owner %q isn't a known node alias", q.Owner)
+			}
 		default:
 			if _, err := os.Stat(filepath.Join(root, q.Owner)); err != nil {
 				fail("owner %q is neither a node alias nor a path that exists", q.Owner)

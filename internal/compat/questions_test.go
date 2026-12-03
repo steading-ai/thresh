@@ -1,6 +1,9 @@
 package compat_test
 
 import (
+	"os"
+	"path/filepath"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -17,6 +20,18 @@ func questions() ([]compat.Question, []string) {
 	return qs, ids
 }
 
+// aliases is every node that owns a matrix entry, and the nodes that own
+// only questions.
+func aliases() []string {
+	GinkgoHelper()
+	m, _ := load()
+	owners := []string{"t-recovery", "t-agent-image", "t-question-triage"}
+	for _, e := range m.Operations {
+		owners = append(owners, e.Owner)
+	}
+	return owners
+}
+
 func byID(qs []compat.Question) map[string]compat.Question {
 	m := map[string]compat.Question{}
 	for _, q := range qs {
@@ -29,7 +44,7 @@ var _ = Describe("The open-question triage", Label(testsupport.Unit, testsupport
 	It("classes each of the index's 154 IDs once, in order, with a class and an owner", func() {
 		qs, ids := questions()
 		Expect(ids).To(HaveLen(154))
-		Expect(compat.CheckQuestions(qs, ids, root)).To(Succeed())
+		Expect(compat.CheckQuestions(qs, ids, aliases(), root)).To(Succeed())
 		closed := byID(qs)["Q-012-10"]
 		Expect(closed.Class).To(Equal("not-applicable"))
 		Expect(closed.Decision).To(Equal("closed upstream"))
@@ -83,32 +98,43 @@ var _ = Describe("The open-question triage", Label(testsupport.Unit, testsupport
 		Expect(owned).To(ContainElements("Q-006-01", "Q-006-04", "Q-007-03", "Q-007-04", "Q-007-09", "Q-014-09"))
 	})
 
+	It("refuses a line that starts like a row and doesn't parse", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "t.md")
+		Expect(os.WriteFile(path, []byte("| Q-001-01 | decided | t-a |\n"), 0o600)).To(Succeed())
+		_, err := compat.LoadQuestions(path)
+		Expect(err).To(MatchError(ContainSubstring("a row that isn't id | class | owner | decision")))
+	})
+
 	It("refuses a missing, repeated or misordered ID, a bad class or owner, and a safeguard without its terms", func() {
 		ids := []string{"Q-001-01", "Q-001-02", "Q-001-03"}
+		known := []string{"t-edge-skeleton", "t-a"}
 		ok := func(id string) compat.Question {
 			return compat.Question{ID: id, Class: "decided", Owner: "t-edge-skeleton", Decision: "d"}
 		}
-		Expect(compat.CheckQuestions([]compat.Question{ok("Q-001-01"), ok("Q-001-02"), ok("Q-001-03")}, ids, root)).To(Succeed())
-		Expect(compat.CheckQuestions([]compat.Question{ok("Q-001-02"), ok("Q-001-01"), ok("Q-001-03")}, ids, root)).
+		Expect(compat.CheckQuestions([]compat.Question{ok("Q-001-01"), ok("Q-001-02"), ok("Q-001-03")}, ids, known, root)).To(Succeed())
+		Expect(compat.CheckQuestions([]compat.Question{ok("Q-001-02"), ok("Q-001-01"), ok("Q-001-03")}, ids, known, root)).
 			To(MatchError("the triage isn't in the index's order"))
+		Expect(compat.CheckQuestions([]compat.Question{ok("Q-001-01"), ok("Q-001-02")}, ids, known, root)).
+			To(MatchError("Q-001-03: in the index but not the triage"))
 
 		bad := []compat.Question{
 			ok("Q-001-01"), ok("Q-001-01"),
 			{ID: "Q-001-02", Class: "maybe", Owner: "docs/nowhere.md", Decision: "d"},
 			{ID: "Q-009-99", Class: "decided", Owner: "t-x", Decision: "d"},
+			{ID: "Q-001-03", Class: "decided", Owner: "t-edge-skeletn", Decision: "d"},
 		}
-		err := compat.CheckQuestions(bad, ids, root)
+		err := compat.CheckQuestions(bad, ids, known, root)
 		Expect(err).To(MatchError(ContainSubstring("Q-001-01: listed twice")))
 		Expect(err).To(MatchError(ContainSubstring(`Q-001-02: class "maybe"`)))
 		Expect(err).To(MatchError(ContainSubstring(`Q-001-02: owner "docs/nowhere.md" is neither`)))
 		Expect(err).To(MatchError(ContainSubstring("Q-009-99: not in the index")))
-		Expect(err).To(MatchError(ContainSubstring("Q-001-03: in the index but not the triage")))
+		Expect(err).To(MatchError(ContainSubstring(`Q-001-03: owner "t-edge-skeletn" isn't a known node alias`)))
 
 		err = compat.CheckQuestions([]compat.Question{
 			{ID: "Q-001-01", Class: "safeguard", Owner: "t-a", Decision: "Thresh copes."},
 			{ID: "Q-001-02", Class: "experiment", Owner: "docs/security.md", Decision: "run it"},
 			{ID: "Q-001-03", Class: "decided", Owner: "", Decision: ""},
-		}, ids, root)
+		}, ids, known, root)
 		Expect(err).To(MatchError(ContainSubstring("Q-001-01: is a safeguard")))
 		Expect(err).To(MatchError(ContainSubstring("Q-001-02: is an experiment")))
 		Expect(err).To(MatchError(ContainSubstring("Q-001-03: has no owner")))

@@ -2,6 +2,7 @@ package thresh_test
 
 import (
 	"os"
+	"os/exec"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -40,6 +41,11 @@ var _ = Describe("the module", Label(testsupport.Unit), func() {
 
 	It("is no part of a workspace", func() {
 		Expect("go.work").NotTo(BeAnExistingFile(), "remove go.work; Workshop is consumed only at released versions (docs/development.md, \"Updating Workshop\")")
+		// go env GOWORK names the go.work Go would use, found in a parent
+		// directory or set in the environment, or prints nothing or off.
+		out, err := exec.Command("go", "env", "GOWORK").Output()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(strings.TrimSpace(string(out))).To(Or(BeEmpty(), Equal("off")), "Go would use this workspace; remove it or set GOWORK=off (docs/development.md, \"Updating Workshop\")")
 	})
 
 	It("names a replace of a Steading module, in either form, and ignores others", func() {

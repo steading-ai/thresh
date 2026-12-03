@@ -87,7 +87,7 @@ Thresh uses Workshop (`github.com/steading-ai/workshop`, a local-only repository
 
 Workshop's `go tool devtool release-local` tags a release and publishes it into that directory. Thresh then requires the tagged version like any other module. Never use `GOPRIVATE`, `GOFLAGS=-mod=mod`, a `replace` directive or `go.work` to reach Workshop: a change Thresh needs is made in Workshop and released.
 
-`go.mod` requires Workshop at a released version and declares its `devtool` command as a tool, so `go tool devtool` runs here; `mise run build` builds the tools too, so a Workshop version the proxy can't serve fails the build. A spec in `repository_test.go` fails if `go.mod` replaces a `github.com/steading-ai/` module or if a `go.work` exists at the root.
+`go.mod` requires Workshop at a released version and declares its `devtool` command as a tool, so `go tool devtool` runs here; `mise run build` builds the tools too, so a Workshop version the proxy can't serve fails the build. A spec in `repository_test.go` fails if `go.mod` replaces a `github.com/steading-ai/` module, or if Go would use a workspace: a `go.work` at the root, in a parent directory, or named by `GOWORK`. Like the other specs about the repository rather than the protocol, it carries only the `unit` label.
 
 `mise run fetch` fills the module cache for offline work: its `go mod download` takes Workshop from the file proxy and every other module from `proxy.golang.org`. Run it again after changing `go.mod`.
 
@@ -98,7 +98,7 @@ Workshop's `go tool devtool release-local` tags a release and publishes it into 
 3. `go mod tidy`.
 4. `mise run fetch` (or just `go mod download`) while online, then `mise run build`.
 
-If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.golang.org`, which never has it: online `go get` fails there, and offline it fails resolving `proxy.golang.org`. A `go.mod` edited by hand to an unreleased version fails `mise run build` with a missing `go.sum` entry for `github.com/steading-ai/workshop`. Either way the fix is in Workshop: release the change with `go tool devtool release-local` there (Workshop's `docs/consuming.md`), then retry. Never add a `replace` or a `go.work`.
+If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.golang.org`, which never has it: online, `go get` and `go mod download` end at the final `off` entry with `module lookup disabled by GOPROXY=off`, and offline they fail with `lookup proxy.golang.org: no such host`. A `go.mod` edited by hand to an unreleased version fails `mise run build` with a missing `go.sum` entry for `github.com/steading-ai/workshop`. Either way the fix is in Workshop: release the change with `go tool devtool release-local` there (Workshop's `docs/consuming.md`), then retry. Never add a `replace` or a `go.work`.
 
 ## Adding a package
 

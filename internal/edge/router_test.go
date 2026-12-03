@@ -40,6 +40,9 @@ type call struct {
 	Principal edge.Principal
 	JobID     string
 	Body      string
+	Query     map[string][]string
+	Forwarded string
+	Cookie    string
 }
 
 func newHarness(maxBody int64) *harness {
@@ -60,7 +63,7 @@ func newHarness(maxBody int64) *harness {
 			p, _ := edge.PrincipalOf(r)
 			body, err := io.ReadAll(r.Body)
 			Expect(err).NotTo(HaveOccurred())
-			h.calls = append(h.calls, call{Op: op, Principal: p, JobID: r.PathValue("job_id"), Body: string(body)})
+			h.calls = append(h.calls, call{Op: op, Principal: p, JobID: r.PathValue("job_id"), Body: string(body), Query: r.URL.Query(), Forwarded: r.Header.Get("X-Forwarded-For"), Cookie: r.Header.Get("Cookie")})
 			w.Header().Set("Content-Type", "application/json")
 			out, _ := json.Marshal(map[string]any{"op": op, "query": r.URL.Query(), "forwarded": r.Header.Get("X-Forwarded-For"), "cookie": r.Header.Get("Cookie")})
 			_, _ = w.Write(out)
@@ -303,13 +306,18 @@ var _ = Describe("The edge router", Label(testsupport.Unit), func() {
 			Expect(got.Cookies).To(BeEmpty(), f)
 		}
 		By("the query, the joined header and the cookies reached the handler as sent")
-		var stop []string
+		var stop []call
 		for _, c := range h.calls {
 			if c.Op == "agent.stop" {
-				stop = append(stop, c.Body)
+				stop = append(stop, c)
 			}
 		}
 		Expect(stop).To(HaveLen(2))
+		for _, c := range stop {
+			Expect(c.Query).To(Equal(map[string][]string{"force": {"true"}, "reason": {"a b", "c"}}))
+			Expect(c.Forwarded).To(Equal("198.51.100.7, 203.0.113.9"))
+			Expect(c.Cookie).To(Equal("session=abc; theme=dark"))
+		}
 		By("the gzip chunk reached its handler decoded, both ways")
 		var chunks []string
 		for _, c := range h.calls {

@@ -4,9 +4,7 @@
 //
 //   - "fail-once": the first batch holding the record reports it as a
 //     batch item failure; later batches succeed;
-//   - "error": every batch holding the record fails with a function error;
-//   - "empty-id": the batch reports a failure with an empty item
-//     identifier.
+//   - "error": every batch holding the record fails with a function error.
 //
 // Every other record succeeds. The handler keeps what it has failed in
 // memory, so a spec that relies on "fail-once" runs one replica.
@@ -35,9 +33,6 @@ func handle(_ context.Context, e events.DynamoDBEvent) (events.DynamoDBEventResp
 		switch r.Change.NewImage["behaviour"].String() {
 		case "error":
 			return resp, errors.New("handler: record " + seq + " always fails")
-		case "empty-id":
-			resp.BatchItemFailures = append(resp.BatchItemFailures, events.DynamoDBBatchItemFailure{ItemIdentifier: ""})
-			return resp, nil
 		case "fail-once":
 			if !failed[seq] {
 				failed[seq] = true

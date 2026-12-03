@@ -44,7 +44,7 @@ Two runs of `ginkgo` in the same checkout at once collide: it builds each suite'
 
 ### The reactor profile
 
-`mise run dev:up -- -profile reactor` adds the reactor, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, and `shim-streams`, the stand-in for its event-source mapping (`docs/adr/0007-local-emulation.md`), which feeds them the table's stream. `dev:up` first builds both for Linux into `.thresh/bin`, which `compose.yaml` mounts into their containers, so the profile runs this checkout's code. `docker-compose -p <project> --profile reactor logs shim-streams` shows what the shim reads and discards. `dev:down` removes every profile's services.
+`mise run dev:up -- -profile reactor` adds the reactor, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, and `shim-streams`, the stand-in for its event-source mapping (`docs/adr/0007-local-emulation.md`), which feeds them the table's stream. `dev:up` first builds both for Linux into `.thresh/bin`, which `compose.yaml` mounts into their containers, so the profile runs this checkout's code. `docker-compose -p <project> --profile reactor logs shim-streams` shows what the shim reads and discards. `dev:down` removes every profile's services. The containers mount the binaries, so after rebuilding them for a running stack, restart the services with `docker-compose -p <project> --profile reactor restart reactor shim-streams`. Setting `SHIM_REDELIVER_ONCE=true` in the shim's environment delivers every batch twice, to exercise idempotency.
 
 ### Offline
 

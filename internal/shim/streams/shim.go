@@ -33,6 +33,8 @@ var (
 	PollInterval     = 250 * time.Millisecond
 	DiscoverInterval = time.Second
 	InvokeRetryDelay = 500 * time.Millisecond
+	// RetryDelay is the pause before retrying a batch the function failed.
+	RetryDelay = 100 * time.Millisecond
 )
 
 // Shim is one event-source mapping.
@@ -107,7 +109,9 @@ func (s *Shim) Run(ctx context.Context) error {
 				s.readShard(ctx, me.id, start)
 			})
 		}
-		first = false
+		if err == nil {
+			first = false
+		}
 		select {
 		case <-ctx.Done():
 			return nil
@@ -116,14 +120,17 @@ func (s *Shim) Run(ctx context.Context) error {
 	}
 }
 
-// describe lists every shard of the stream, following pagination.
+// describe lists every shard of the stream, following pagination, or
+// none when any page fails.
 func (s *Shim) describe(ctx context.Context) ([]types.Shard, error) {
 	var shards []types.Shard
 	var start *string
 	for {
 		out, err := s.streams.DescribeStream(ctx, &dynamodbstreams.DescribeStreamInput{StreamArn: &s.streamArn, ExclusiveStartShardId: start})
 		if err != nil {
-			return shards, err
+			// A partial list could start a child whose parent is on a
+			// page not read.
+			return nil, err
 		}
 		shards = append(shards, out.StreamDescription.Shards...)
 		start = out.StreamDescription.LastEvaluatedShardId
@@ -133,14 +140,14 @@ func (s *Shim) describe(ctx context.Context) ([]types.Shard, error) {
 	}
 }
 
-// readShard reads one shard from position to its end, handing each record
-// to the lane its partition key hashes to, and returns once every lane has
-// delivered what it was given.
+// readShard reads one shard from position to its end, handing each lane
+// the records of each read whose partition keys hash to it, and returns
+// once every lane has delivered what it was given.
 func (s *Shim) readShard(ctx context.Context, shardID, position string) {
-	lanes := make([]chan types.Record, s.cfg.ParallelizationFactor)
+	lanes := make([]chan []types.Record, s.cfg.ParallelizationFactor)
 	var wg sync.WaitGroup
 	for i := range lanes {
-		lanes[i] = make(chan types.Record, s.cfg.BatchSize)
+		lanes[i] = make(chan []types.Record, 1)
 		wg.Go(func() { s.lane(ctx, shardID, lanes[i]) })
 	}
 	defer func() {
@@ -173,13 +180,21 @@ func (s *Shim) readShard(ctx context.Context, shardID, position string) {
 			}
 			continue
 		}
+		chunks := make([][]types.Record, len(lanes))
 		for _, r := range out.Records {
+			i := s.laneOf(r)
+			chunks[i] = append(chunks[i], r)
+			last = aws.ToString(r.Dynamodb.SequenceNumber)
+		}
+		for i, c := range chunks {
+			if len(c) == 0 {
+				continue
+			}
 			select {
-			case lanes[s.laneOf(r)] <- r:
+			case lanes[i] <- c:
 			case <-ctx.Done():
 				return
 			}
-			last = aws.ToString(r.Dynamodb.SequenceNumber)
 		}
 		if out.NextShardIterator == nil {
 			return
@@ -216,45 +231,53 @@ func (s *Shim) laneOf(r types.Record) int {
 }
 
 // lane delivers the records it receives in batches, one batch at a time.
-// A batch closes when it is full, when the batching window since its first
-// record has passed, or, with no window, when no more records are waiting.
-func (s *Shim) lane(ctx context.Context, shardID string, in <-chan types.Record) {
+// A batch is at most BatchSize records; it closes when it is full, when the
+// batching window since it opened has passed, or, with no window, when no
+// more records are waiting.
+func (s *Shim) lane(ctx context.Context, shardID string, in <-chan []types.Record) {
+	var buf []types.Record
 	for {
-		first, ok := <-in
-		if !ok {
-			return
+		if len(buf) == 0 {
+			chunk, ok := <-in
+			if !ok {
+				return
+			}
+			buf = chunk
 		}
-		batch := []types.Record{first}
 		var window <-chan time.Time
-		if s.cfg.MaximumBatchingWindow > 0 {
+		if s.cfg.MaximumBatchingWindow > 0 && len(buf) < s.cfg.BatchSize {
 			window = time.After(s.cfg.MaximumBatchingWindow)
 		}
 	fill:
-		for len(batch) < s.cfg.BatchSize {
+		for in != nil && len(buf) < s.cfg.BatchSize {
 			if window == nil {
 				select {
-				case r, ok := <-in:
+				case c, ok := <-in:
 					if !ok {
+						in = nil
 						break fill
 					}
-					batch = append(batch, r)
+					buf = append(buf, c...)
 				default:
 					break fill
 				}
 				continue
 			}
 			select {
-			case r, ok := <-in:
+			case c, ok := <-in:
 				if !ok {
+					in = nil
 					break fill
 				}
-				batch = append(batch, r)
+				buf = append(buf, c...)
 			case <-window:
 				break fill
 			}
 		}
-		s.deliver(ctx, shardID, batch)
-		if ctx.Err() != nil {
+		n := min(len(buf), s.cfg.BatchSize)
+		s.deliver(ctx, shardID, buf[:n:n])
+		buf = buf[n:]
+		if ctx.Err() != nil || (in == nil && len(buf) == 0) {
 			return
 		}
 	}

@@ -69,11 +69,11 @@ func (s *Shim) deliver(ctx context.Context, shardID string, batch []types.Record
 				continue
 			}
 		}
-		r, ok := s.invoke(ctx, p.records)
+		r, invokes, ok := s.invoke(ctx, p.records)
 		if !ok {
 			return
 		}
-		p.invokes++
+		p.invokes += invokes
 		if r.failedAt == len(p.records) {
 			pending = pending[1:]
 			continue
@@ -95,22 +95,26 @@ func (s *Shim) deliver(ctx context.Context, shardID string, batch []types.Record
 		}
 		p.retries++
 		pending[0] = p
+		if !sleep(ctx, RetryDelay) {
+			return
+		}
 	}
 }
 
-// invoke delivers records once and reads the response. An invocation that
+// invoke delivers records once, or twice with RedeliverOnce, reads the last
+// response, and returns how many invocations completed. An invocation that
 // doesn't complete is retried until it does, without spending a retry, as
 // Lambda retries one it couldn't make; ok is false only when ctx ends.
-func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, ok bool) {
+func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, invokes int, ok bool) {
 	e, err := event(s.streamArn, records)
 	if err != nil {
 		s.log.Error("build event", "error", err)
-		return result{complete: true, functionError: true}, true
+		return result{complete: true, functionError: true}, 0, true
 	}
 	payload, err := json.Marshal(e)
 	if err != nil {
 		s.log.Error("encode event", "error", err)
-		return result{complete: true, functionError: true}, true
+		return result{complete: true, functionError: true}, 0, true
 	}
 	deliveries := 1
 	if s.cfg.RedeliverOnce {
@@ -124,15 +128,15 @@ func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, ok
 				break
 			}
 			if ctx.Err() != nil {
-				return result{}, false
+				return result{}, 0, false
 			}
 			s.log.Warn("invoke", "error", err)
 			if !sleep(ctx, InvokeRetryDelay) {
-				return result{}, false
+				return result{}, 0, false
 			}
 		}
 	}
-	return s.read(response, records), true
+	return s.read(response, records), deliveries, true
 }
 
 // read decides what a response means for the records it answers.

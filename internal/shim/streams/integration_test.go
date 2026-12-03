@@ -33,12 +33,13 @@ import (
 )
 
 // recorder invokes the test handler under the Runtime Interface Emulator
-// and records every event it is sent, in order: what the handler
-// receives.
+// and records every event it is sent, in order, with the handler's
+// response: what the handler receives and what it answers.
 type recorder struct {
-	next   streams.Invoker
-	mu     sync.Mutex
-	events []events.DynamoDBEvent
+	next      streams.Invoker
+	mu        sync.Mutex
+	events    []events.DynamoDBEvent
+	responses []string
 }
 
 func (r *recorder) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
@@ -50,6 +51,7 @@ func (r *recorder) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 	if err == nil {
 		r.mu.Lock()
 		r.events = append(r.events, e)
+		r.responses = append(r.responses, string(out))
 		r.mu.Unlock()
 	}
 	return out, err
@@ -63,6 +65,20 @@ func (r *recorder) Sequences() [][]string {
 	for i, e := range r.events {
 		for _, rec := range e.Records {
 			out[i] = append(out[i], rec.Change.SequenceNumber)
+		}
+	}
+	return out
+}
+
+// Errors returns the handler's function errors, which a spec whose handler
+// should succeed expects none of.
+func (r *recorder) Errors() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	var out []string
+	for _, resp := range r.responses {
+		if strings.Contains(resp, `"errorType"`) {
+			out = append(out, resp)
 		}
 	}
 	return out
@@ -225,6 +241,7 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 		Expect(r.Change.SequenceNumber).NotTo(BeEmpty())
 		Expect(r.Change.SequenceNumber > recs[0].Change.SequenceNumber).To(BeTrue())
 		Expect(r.Change.ApproximateCreationDateTime.IsZero()).To(BeFalse())
+		Expect(f.rec.Errors()).To(BeEmpty(), "the handler decoded every event")
 	})
 
 	It("redelivers from the record a partial failure names, never the records before it", func(ctx SpecContext) {
@@ -300,6 +317,7 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 			}
 			return low
 		}).WithTimeout(10 * time.Second).Should(BeEmpty())
+		Expect(f.rec.Errors()).To(BeEmpty())
 	})
 
 	It("delivers one item's records in the order they were written while other items proceed", func(ctx SpecContext) {
@@ -324,6 +342,7 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 			Expect(slices.IsSorted(vs)).To(BeTrue(), "%s arrived as %v", pk, vs)
 			Expect(vs).To(HaveLen(n), pk)
 		}
+		Expect(f.rec.Errors()).To(BeEmpty())
 	})
 })
 

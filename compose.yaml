@@ -77,9 +77,9 @@ services:
   # reactor under the Lambda Runtime Interface Emulator, and the streams
   # shim that stands in for its event-source mapping. dev:up builds both
   # from this checkout into .thresh/bin first. The replica count is
-  # LocalReplicas in internal/infra/defs, and the shim's settings are
-  # defs.ReactorStream; a unit spec in internal/shim/streams holds this
-  # file to both.
+  # LocalReplicas in internal/infra/defs, the shim's settings are
+  # defs.ReactorStream, and the image is devstack.RIEImage; a unit spec in
+  # internal/shim/streams holds this file to all three.
   reactor:
     # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
@@ -108,6 +108,9 @@ services:
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
     profiles: [reactor]
     entrypoint: ["/usr/local/bin/shim-streams"]
+    # It exits on an error it can't wait out, such as a refused
+    # DescribeTable; Compose starts it again.
+    restart: on-failure
     volumes:
       - ./.thresh/bin/shim-streams:/usr/local/bin/shim-streams:ro
     environment:

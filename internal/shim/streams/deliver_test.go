@@ -120,7 +120,9 @@ var _ = Describe("delivering a batch", Label(testsupport.Unit, testsupport.Req(3
 			ApproximateArrivalOfFirstRecord: "2026-12-03T00:00:03Z", ApproximateArrivalOfLastRecord: "2026-12-03T00:00:03Z",
 			BatchSize: 1, StreamArn: streamArn,
 		}))
-		Expect(f.RequestContext.ApproximateInvokeCount).To(BeNumerically(">=", 3))
+		// The batch, the half holding the poison, the poison alone, then
+		// its two retries.
+		Expect(f.RequestContext.ApproximateInvokeCount).To(Equal(5))
 	})
 
 	It("retries the whole batch without bisecting, then discards it whole", func(ctx SpecContext) {
@@ -154,6 +156,31 @@ var _ = Describe("delivering a batch", Label(testsupport.Unit, testsupport.Req(3
 		Expect(f.ResponseContext.FunctionError).To(BeEmpty())
 		Expect(f.DDBStreamBatchInfo.StartSequenceNumber).To(Equal(seqNum(4)))
 		Expect(f.DDBStreamBatchInfo.BatchSize).To(Equal(2))
+	})
+
+	It("treats the emulator's timeout reply as a function error", func(ctx SpecContext) {
+		cfg.BisectBatchOnFunctionError = false
+		cfg.MaximumRetryAttempts = 0
+		inv.respond = func([]string) string { return "Task timed out after 1.00 seconds" }
+		deliver(ctx)
+		Expect(q.Bodies()).To(HaveLen(1))
+		var f streams.OnFailure
+		Expect(json.Unmarshal([]byte(q.Bodies()[0]), &f)).To(Succeed())
+		Expect(f.ResponseContext.FunctionError).To(Equal("Unhandled"))
+	})
+
+	It("resumes after a partial failure without bisecting, even with bisect on", func(ctx SpecContext) {
+		inv.respond = func([]string) string {
+			if len(inv.Batches()) == 1 {
+				return `{"batchItemFailures":[{"itemIdentifier":"` + seqNum(2) + `"}]}`
+			}
+			return `{}`
+		}
+		deliver(ctx)
+		Expect(inv.Batches()).To(Equal([][]string{
+			{seqNum(1), seqNum(2), seqNum(3), seqNum(4), seqNum(5)},
+			{seqNum(2), seqNum(3), seqNum(4), seqNum(5)},
+		}))
 	})
 
 	It("delivers every batch twice with redelivery fault injection", func(ctx SpecContext) {

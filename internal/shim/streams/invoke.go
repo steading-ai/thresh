@@ -70,8 +70,12 @@ func (p *Pool) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 // emulator answers one with status 200 and no X-Amz-Function-Error
 // header, which the Invoke API would set
 // (https://docs.aws.amazon.com/lambda/latest/api/API_Invoke.html), so the
-// body's errorType is what tells it from a result.
+// body tells it from a result: an errorType, or the plain-text line the
+// emulator sends when the function times out.
 func functionError(response []byte) bool {
+	if bytes.HasPrefix(bytes.TrimSpace(response), []byte("Task timed out after")) {
+		return true
+	}
 	var e struct {
 		ErrorType *string `json:"errorType"`
 	}

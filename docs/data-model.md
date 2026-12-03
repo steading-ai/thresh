@@ -31,7 +31,7 @@ A second table would need a second stream and a second event-source mapping.
 - **IDs** are ULIDs, unless the agent protocol fixes them: job and agent IDs are UUIDs (`docs/specs/`).
 - **Placeholders** in angle brackets stand for IDs or values.
 - **`<n10>`** is a non-negative integer zero-padded to 10 digits.
-- **Timestamps** in sort-key positions are RFC 3339 in UTC with exactly three fractional digits, such as `2026-12-03T09:12:12.257Z`. They sort as strings in time order. These are `next_due`, `reconciled_at`, `runnable_at`, and the time inside `runnable_sk`.
+- **Timestamps** in sort-key positions are RFC 3339 in UTC with exactly three fractional digits, such as `2026-12-03T09:12:12.257Z`. They sort as strings in time order. These are `next_due`, `reconciled_at`, `runnable_at`, and `scheduled_at` inside `runnable_sk`.
 - **Money** is an integer number of micro-dollars.
 
 ## Keys
@@ -44,6 +44,7 @@ A second table would need a second stream and a second event-source mapping.
 | pipeline | `PIPELINE#<pipelineID>` | `PIPELINE` | carries `next_build_number`, incremented by a conditional update |
 | limit | `CAPACITY#<scope>` | `COUNTER` | not an item: a limit is the `limit` attribute of its scope's capacity counter, so one condition can compare the two |
 | capacity counter | `CAPACITY#<scope>` | `COUNTER` | `<scope>` is `GLOBAL`, `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts environments from reservation until they end (R11); created with `in_use = 0` in the transaction that creates its queue or pipeline |
+| fair share | `SHARE#<queueID>` | `PIPELINE#<pipelineID>` | the pipeline's environments in the queue (`envs`) and `since`, the round it was last served or first seen eligible (ADR 0005, "Fairness"); created by the scheduling pass that first sees the pipeline eligible |
 | concurrency group | `CONCURRENCY#<group>` | `COUNTER` | Buildkite `concurrency_group`; `in_use` and `limit` as for capacity (R15) |
 | activity shard | `ACTIVITY#<0-15>` | `COUNTER` | the 16 shards counting non-terminal builds and environments (ADR 0003) |
 | build | `BUILD#<buildID>` | `BUILD` | `jobs_open` counts its non-terminal jobs; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
@@ -70,7 +71,7 @@ Every index is a GSI with string keys and `ALL` projection. An index's key attri
 | Index | Partition key | Sort key | Serves |
 |---|---|---|---|
 | `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); credentials of an environment (`ENV#<id>`, `CRED#<kind>`); queues of a cluster; and the organization's clusters, queues, pipelines and operator tokens (`ORG#CLUSTERS`, `ORG#QUEUES`, `ORG#PIPELINES`, `ORG#TOKENS`) |
-| `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by `<n10 999999999 minus priority>#<runnable_at>#<jobID>`; set when a job becomes `runnable` and removed at every transition out |
+| `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by `<n10 2147483647 minus priority>#<scheduled_at>#<n10 upload order>#<jobID>`, Buildkite's dispatch order (ADR 0005, "Fairness"); set when a job becomes `runnable` and removed at every transition out |
 | `runnable_age` | `runnable_pk` | `runnable_at` | the reconciler's starvation check (R16): the oldest runnable job of a queue, whatever its priority, with a `Query` limited to one item |
 | `due` | `due_pk` | `next_due` | the reconciler's deadline sweep: `DUE#<0-15>` by a hash of the item's ID, sorted by the earliest due time across the item's deadlines (ADR 0003) |
 | `live_envs` | `live_pk` | `reconciled_at` | the reconciler's environment pass and `ListEnvironments` of live environments: `LIVE#<0-15>`, non-terminal environments by when each was last reconciled (ADR 0003) |
@@ -102,7 +103,7 @@ A scheduling pass reserves capacity for one job attempt in one `TransactWriteIte
 | # | Action | Item | Condition | Effect |
 |---|---|---|---|---|
 | 1 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `attribute_exists(#limit) AND in_use < #limit` | `in_use + 1` |
-| 2 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
+| 2 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1`, `rounds + 1` (ADR 0005, "Fairness") |
 | 3 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
 | 4 | Update, if the step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(in_use) OR in_use < :concurrency`, where `:concurrency` is the step's current value | `in_use + 1` and `#limit = :concurrency`, creating the item on first use |
 | 5 | Update | `JOB#<jobID>` / `JOB` | `#state = :runnable AND version = :v` | `#state = provisioning`, `env_id`, `version = :v + 1`; removes `runnable_pk`, `runnable_sk` and `runnable_at` |
@@ -110,8 +111,9 @@ A scheduling pass reserves capacity for one job attempt in one `TransactWriteIte
 | 7 | Update | `SPEND#<yyyy-mm>` / `LEDGER` | `attribute_exists(estimate) AND (attribute_not_exists(#limit) OR estimate < #limit)` | `estimate + <the environment's estimate>` |
 | 8 | Put | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_not_exists(pk)` | the environment's estimate |
 | 9 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | none | `#count + 1` (ADR 0003) |
+| 10 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | none | `envs + 1`, `since = :round`, the round the pass read (ADR 0005) |
 
-That is at most 9 items, far under the 100-item limit, and each is a few hundred bytes, far under 4 MB. At 2 write units per KB per item, a reservation costs about 18 write units.
+That is at most 10 items, far under the 100-item limit, and each is a few hundred bytes, far under 4 MB. At 2 write units per KB per item, a reservation costs about 20 write units. When the global limit also bounds vCPUs or memory, item 1 also conditions on `vcpu_free >= :vcpu AND memory_free >= :memory` and subtracts the environment template's size (ADR 0005, "Limits").
 
 **Limits.** The global limit is required (R12), so item 1 requires one. The other limits are optional, so their conditions pass when no limit is set. A condition is checked before its increment. A limit of 10 allows the 10th reservation, when `in_use` is 9, and refuses the 11th. The spending condition works the same way, so the last reservation under the spending limit can overshoot it by one environment's estimate. R18 says the limit is an estimate, so this is acceptable.
 
@@ -140,6 +142,7 @@ An environment holds its capacity, concurrency slot, spending reservation and ac
 | 6 | Update | `SPEND#<yyyy-mm of the reservation>` / `LEDGER` | none | `estimate + (actual cost − reserved estimate)`; a `failed` environment that never launched has an actual cost of 0 |
 | 7 | Delete | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_exists(pk)` | |
 | 8 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | `#count > 0` | `#count - 1` |
+| 9 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `envs > 0` | `envs - 1` |
 
 Item 1's condition makes the release happen once: a second attempt finds the environment already ended and is cancelled. The `> 0` guards can then only fail if a counter was corrupted, and the transaction refuses rather than driving the counter negative.
 

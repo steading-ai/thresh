@@ -126,7 +126,9 @@ var Job = newMachine("job",
 		{From: []JobState{JobPending, JobWaiting}, On: JobDependencyFailed, To: JobSkipped, Effects: jobEnded},
 		{From: []JobState{JobPending, JobWaiting, JobBlocked, JobLimiting, JobLimited, JobRunnable, JobProvisioning}, On: JobCancel, To: JobCanceled, Effects: jobEnded},
 		{From: []JobState{JobAcquired, JobRunning}, On: JobCancel, To: JobCanceling, Effects: jobStopping},
-		{From: []JobState{JobLimiting, JobLimited, JobRunnable}, On: JobExpire, To: JobExpired, Effects: jobEnded},
+		// Expiry is armed on becoming runnable, so only a runnable job
+		// expires.
+		{From: []JobState{JobRunnable}, On: JobExpire, To: JobExpired, Effects: jobEnded},
 		{From: []JobState{JobRunnable}, On: JobReserve, To: JobProvisioning},
 		// The expiry keeps its first due time, so requeueing arms nothing.
 		{From: []JobState{JobProvisioning}, On: JobRequeue, To: JobRunnable},

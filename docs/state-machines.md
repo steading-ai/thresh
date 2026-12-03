@@ -29,14 +29,17 @@ stateDiagram-v2
     creating --> not_run: not_run
     scheduled --> skipped: skip
     scheduled --> running: start
+    scheduled --> failing: job_failed
     running --> failing: job_failed
     scheduled --> blocked: block
     running --> blocked: block
     blocked --> running: unblock
     scheduled --> passed: all_passed
     running --> passed: all_passed
+    scheduled --> failed: all_done_with_failures
     running --> failed: all_done_with_failures
     failing --> failed: all_done_with_failures
+    blocked --> failed: all_done_with_failures
     creating --> canceled: cancel
     scheduled --> canceling: cancel, lifetime
     running --> canceling: cancel, lifetime
@@ -59,14 +62,17 @@ Created in `creating`, with effects: `ArmTimer(build_lifetime)`.
 | `creating` | `not_run` | `not_run` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
 | `scheduled` | `skip` | `skipped` | `CancelJobs`, `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
 | `scheduled` | `start` | `running` | none |
+| `scheduled` | `job_failed` | `failing` | none |
 | `running` | `job_failed` | `failing` | none |
 | `scheduled` | `block` | `blocked` | none |
 | `running` | `block` | `blocked` | none |
 | `blocked` | `unblock` | `running` | none |
 | `scheduled` | `all_passed` | `passed` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
 | `running` | `all_passed` | `passed` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
+| `scheduled` | `all_done_with_failures` | `failed` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
 | `running` | `all_done_with_failures` | `failed` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
 | `failing` | `all_done_with_failures` | `failed` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
+| `blocked` | `all_done_with_failures` | `failed` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
 | `creating` | `cancel` | `canceled` | `PublishBuildFinished`, `DisarmTimer(build_lifetime)` |
 | `scheduled` | `cancel` | `canceling` | `CancelJobs` |
 | `running` | `cancel` | `canceling` | `CancelJobs` |
@@ -106,8 +112,6 @@ stateDiagram-v2
     provisioning --> canceled: cancel
     acquired --> canceling: cancel
     running --> canceling: cancel
-    limiting --> expired: expire
-    limited --> expired: expire
     runnable --> expired: expire
     runnable --> provisioning: reserve
     provisioning --> runnable: requeue
@@ -157,8 +161,6 @@ Created in `pending`, with effects: none.
 | `provisioning` | `cancel` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `acquired` | `cancel` | `canceling` | `ArmTimer(termination_grace)` |
 | `running` | `cancel` | `canceling` | `ArmTimer(termination_grace)` |
-| `limiting` | `expire` | `expired` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
-| `limited` | `expire` | `expired` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `runnable` | `expire` | `expired` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `runnable` | `reserve` | `provisioning` | none |
 | `provisioning` | `requeue` | `runnable` | none |

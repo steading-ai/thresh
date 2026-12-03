@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -165,6 +164,19 @@ var _ = Describe("every machine under random event sequences", Label(testsupport
 	})
 })
 
+var _ = Describe("the build machine", Label(testsupport.Unit, testsupport.Req(2), testsupport.Op("job.finish")), func() {
+	BeforeEach(func() { testsupport.ForbidNetwork() })
+
+	It("fails a build whose jobs all ended without one starting", func() {
+		for _, from := range []state.BuildState{state.BuildScheduled, state.BuildBlocked} {
+			to, effects, err := state.Build.Next(from, state.BuildAllDone)
+			Expect(err).NotTo(HaveOccurred(), "from %s", from)
+			Expect(to).To(Equal(state.BuildFailed))
+			Expect(effects).To(ContainElement(state.PublishBuildFinished{}))
+		}
+	})
+})
+
 var _ = Describe("the environment machine", Label(testsupport.Unit, testsupport.Req(2), testsupport.Req(1), testsupport.Op("agent.register")), func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
 
@@ -225,12 +237,10 @@ var _ = Describe("docs/state-machines.md", Label(testsupport.Unit, testsupport.R
 				Expect(rendered).To(ContainSubstring(s))
 			}
 		}
-		Expect(slices.Collect(func(yield func(string) bool) {
-			for _, d := range state.Machines() {
-				if !yield(d.Name) {
-					return
-				}
-			}
-		})).To(Equal([]string{"build", "job", "environment"}))
+		var names []string
+		for _, d := range state.Machines() {
+			names = append(names, d.Name)
+		}
+		Expect(names).To(Equal([]string{"build", "job", "environment"}))
 	})
 })

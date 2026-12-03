@@ -141,7 +141,7 @@ func (m *Machine[S, E]) Describe() Description {
 			if to == "" {
 				to = from
 			}
-			d.Transitions = append(d.Transitions, Transition{From: string(from), To: string(to), Event: string(r.On), Effects: r.Effects})
+			d.Transitions = append(d.Transitions, Transition{From: string(from), To: string(to), Event: string(r.On), Effects: slices.Clone(r.Effects)})
 		}
 	}
 	return d

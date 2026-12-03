@@ -45,8 +45,6 @@ func rows(lines []string) [][]string {
 	return out[2:]
 }
 
-func plain(s string) string { return strings.ReplaceAll(s, "`", "") }
-
 var _ = Describe("the table definitions", Label(testsupport.Unit, testsupport.Req(12), testsupport.Req(34)), func() {
 	var doc string
 	BeforeEach(func() {
@@ -67,13 +65,12 @@ var _ = Describe("the table definitions", Label(testsupport.Unit, testsupport.Re
 	It("match every documented item key, in order", func() {
 		var documented []defs.ItemKey
 		for _, r := range rows(section(doc, "Keys")) {
+			if strings.HasPrefix(r[3], "not an item") {
+				continue
+			}
 			documented = append(documented, defs.ItemKey{Item: r[0], PartitionKey: r[1], SortKey: r[2]})
 		}
-		var defined []defs.ItemKey
-		for _, k := range defs.Items {
-			defined = append(defined, defs.ItemKey{Item: k.Item, PartitionKey: plain(k.PartitionKey), SortKey: plain(k.SortKey)})
-		}
-		Expect(defined).To(Equal(documented))
+		Expect(defs.Items).To(Equal(documented))
 	})
 
 	It("match every documented index, in order", func() {
@@ -84,13 +81,14 @@ var _ = Describe("the table definitions", Label(testsupport.Unit, testsupport.Re
 		Expect(defs.Thresh.Indexes).To(Equal(documented))
 	})
 
-	It("give every index its own key attributes", func() {
-		seen := map[string]string{defs.Thresh.PartitionKey: "table", defs.Thresh.SortKey: "table"}
+	It("give every index a sort key of its own, apart from the table's keys", func() {
+		tableKeys := []string{defs.Thresh.PartitionKey, defs.Thresh.SortKey}
+		sortKeys := map[string]string{}
 		for _, ix := range defs.Thresh.Indexes {
-			for _, attr := range []string{ix.PartitionKey, ix.SortKey} {
-				Expect(seen).NotTo(HaveKey(attr), "%s reuses %s", ix.Name, attr)
-				seen[attr] = ix.Name
-			}
+			Expect(tableKeys).NotTo(ContainElement(ix.PartitionKey), ix.Name)
+			Expect(tableKeys).NotTo(ContainElement(ix.SortKey), ix.Name)
+			Expect(sortKeys).NotTo(HaveKey(ix.SortKey), "%s reuses sort key %s", ix.Name, ix.SortKey)
+			sortKeys[ix.SortKey] = ix.Name
 		}
 	})
 })

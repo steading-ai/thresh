@@ -18,8 +18,9 @@ The AWS facts the decision rests on:
 | Fact | Source |
 |---|---|
 | An item is at most 400 KB; a `TransactWriteItems` call is at most 100 unique items and 4 MB, and no two of its actions may target the same item | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Constraints.html>, <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html> |
-| A transactional write costs 2 write request units per KB | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html> |
-| One partition serves at most 1,000 write units and 3,000 read units per second; an on-demand table defaults to 40,000 of each, an adjustable quota | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html> |
+| A transactional write costs 2 write request units per KB | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Constraints.html> |
+| One partition serves at most 1,000 write units and 3,000 read units per second | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html> |
+| An on-demand table defaults to 40,000 read and 40,000 write request units per second, an adjustable quota | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html> |
 | A stream record appears exactly once, records for one item are in modification order, records are kept 24 hours, and a write that changes nothing produces no record | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html> |
 | TTL deletes expired items "typically within a few days", and they stay readable until then | <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/howitworks-ttl.html> |
 | On demand costs $0.625 per million write request units and $0.125 per million read request units; storage is $0.25 per GB-month after a free 25 GB; stream reads by Lambda triggers are free (us-east-1) | <https://aws.amazon.com/dynamodb/pricing/on-demand/> |
@@ -45,6 +46,7 @@ DynamoDB, in on-demand mode, is Thresh's system of record. `docs/data-model.md` 
 - A single item takes at most 1,000 write units per second. Items every reservation writes (the global capacity counter and the spending ledger) cap the reservation rate. `docs/data-model.md` names those hot keys and the write-sharding fallback, which is documented and not built.
 - An item is at most 400 KB, so large payloads (pipeline definitions, log bytes, artifacts) live in S3 and items hold their keys.
 - DynamoDB Local never raises `TransactionConflictException`. ExtendDB, the local stand-in (ADR 0007), raises it only while another transaction holds the item. Conflict paths are therefore under-exercised locally, and `docs/local-limitations.md` records that.
+- A failed or terminated environment releases its capacity, spending reservation and activity count in one transaction (`docs/data-model.md`, "Release transaction").
 - Idle cost is storage plus nothing else: no instances, no VPC, no endpoints.
 
 ## Alternatives rejected
@@ -55,7 +57,7 @@ DynamoDB, in on-demand mode, is Thresh's system of record. `docs/data-model.md` 
   - It has no change feed that drives Lambda.
 - **Aurora DSQL.**
   - It scales to zero and needs no VPC, but it has no triggers, and whether it has `LISTEN`/`NOTIFY` is unverified.
-  - Its change data capture goes only to Kinesis, at least once and unordered ([CDC streams](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cdc-streams.html)).
+  - Its change data capture targets Kinesis, at least once and unordered ([CDC streams](https://docs.aws.amazon.com/aurora-dsql/latest/userguide/cdc-streams.html)).
   - Concurrency control is optimistic, so callers retry SQLSTATE `40001`, and a write transaction is capped at 3,000 rows.
   - There is no local emulator, which R34 needs.
 - **PostgreSQL in Compose only.** A second store for local runs is a local-only implementation, which `docs/architecture.md` decision 10 and R34 forbid: local runs would pass tests the deployed store fails.

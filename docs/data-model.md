@@ -1,6 +1,16 @@
 # Data model
 
-Thresh keeps all state in one DynamoDB table, `thresh` (ADR 0001). This page defines its keys, indexes, versioning rule, reservation transaction, hot keys and TTL use. `internal/infra/defs` holds the same definitions as data, and a `unit` spec fails if the two disagree.
+Thresh keeps all state in one DynamoDB table, `thresh` (ADR 0001). This page defines:
+
+- the table's keys and indexes;
+- the formats of key values;
+- the versioning rule;
+- the reservation and release transactions;
+- hot keys;
+- TTL use;
+- the access patterns this model deliberately leaves out.
+
+`internal/infra/defs` holds the same keys and indexes as data, and a `unit` spec fails if the two disagree.
 
 ## Table
 
@@ -9,102 +19,160 @@ Thresh keeps all state in one DynamoDB table, `thresh` (ADR 0001). This page def
 - Stream: `NEW_AND_OLD_IMAGES`, consumed by the reactor (ADR 0003).
 - TTL attribute: `expires_at`, epoch seconds.
 
-One table, rather than one per entity, because the reservation transaction spans counters, a job, an environment and the spending ledger, and because ADR 0003 makes the table's stream the single source of events. A second table would need a second stream and a second event-source mapping, and couldn't join a transaction's conditions with the first.
+Everything lives in one table rather than one per entity, for two reasons:
 
-IDs are ULIDs unless the agent protocol fixes them (job and agent IDs are UUIDs, `docs/specs/`). Placeholders in angle brackets are IDs. `<n10>` is a number zero-padded to 10 digits, so that it sorts as a string.
+- the reservation transaction spans counters, a job, an environment and the spending ledger;
+- ADR 0003 makes the table's stream the single source of events.
+
+A second table would need a second stream and a second event-source mapping.
+
+## Formats
+
+- **IDs** are ULIDs, unless the agent protocol fixes them: job and agent IDs are UUIDs (`docs/specs/`).
+- **Placeholders** in angle brackets stand for IDs or values.
+- **`<n10>`** is a non-negative integer zero-padded to 10 digits.
+- **Timestamps** in sort-key positions are RFC 3339 in UTC with exactly three fractional digits, such as `2026-12-03T09:12:12.257Z`. They sort as strings in time order. These are `next_due`, `reconciled_at`, `runnable_at`, and the time inside `runnable_sk`.
+- **Money** is an integer number of micro-dollars.
 
 ## Keys
 
 | Item | pk | sk | Notes |
 |---|---|---|---|
-| organization config | `ORG` | `CONFIG` | singleton: interval knobs (ADR 0006), default timeouts, the spending limit |
+| organization config | `ORG` | `CONFIG` | singleton: interval knobs (ADR 0006), default timeouts, the monthly spending limit; created with the global counter by `threshctl` at installation |
 | cluster | `CLUSTER#<clusterID>` | `CLUSTER` | |
 | queue | `QUEUE#<queueID>` | `QUEUE` | carries its cluster ID and environment template |
 | pipeline | `PIPELINE#<pipelineID>` | `PIPELINE` | carries `next_build_number`, incremented by a conditional update |
-| limit | `CAPACITY#<scope>` | `COUNTER` | a limit is the `limit` attribute of its scope's capacity counter, so a reservation can compare the two in one condition |
-| capacity counter | `CAPACITY#<scope>` | `COUNTER` | `<scope>` is `GLOBAL`, `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts environments from reservation through teardown (R11) |
+| limit | `CAPACITY#<scope>` | `COUNTER` | not an item: a limit is the `limit` attribute of its scope's capacity counter, so one condition can compare the two |
+| capacity counter | `CAPACITY#<scope>` | `COUNTER` | `<scope>` is `GLOBAL`, `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts environments from reservation until they end (R11); created with `in_use = 0` in the transaction that creates its queue or pipeline |
 | concurrency group | `CONCURRENCY#<group>` | `COUNTER` | Buildkite `concurrency_group`; `in_use` and `limit` as for capacity (R15) |
 | activity shard | `ACTIVITY#<0-15>` | `COUNTER` | the 16 shards counting non-terminal builds and environments (ADR 0003) |
-| build | `BUILD#<buildID>` | `BUILD` | the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
+| build | `BUILD#<buildID>` | `BUILD` | `jobs_open` counts its non-terminal jobs; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
 | step | `BUILD#<buildID>` | `STEP#<stepID>` | |
 | job | `JOB#<jobID>` | `JOB` | one item per attempt: a retry is a new job with a new ID and `retry_of` set, as in Buildkite |
 | environment | `ENV#<envID>` | `ENV` | bound to one job attempt (R1) |
 | agent registration | `AGENT#<agentID>` | `AGENT` | carries the environment ID; created by `register` |
-| credential | `CRED#<sha256 of token>` | `CRED` | maps a token hash to its subject, scope and expiry; tokens are stored only as hashes (R27) |
-| log chunk index | `LOG#<jobID>` | `CHUNK#<n10 sequence>` | offset, size and S3 key; keyed on `sequence` so a repeated upload is a conditional put that loses (R10); ADR 0008 owns the layout of the bytes |
+| credential | `CRED#<sha256 of token>` | `CRED` | maps a token hash to its subject, scope and expiry, and `revoked_at` once revoked; tokens are stored only as hashes (R27) |
+| log chunk index | `LOG#<jobID>` | `CHUNK#<n10 sequence>` | offset, size and S3 key; keyed on `sequence` so a repeated upload is a conditional put that loses (R10) |
 | artifact | `BUILD#<buildID>` | `ARTIFACT#<artifactID>` | in the build's partition, because agents search artifacts across a build |
 | artifact batch | `BUILD#<buildID>` | `ARTIFACTBATCH#<batchID>` | |
 | meta-data entry | `BUILD#<buildID>` | `META#<key>` | build-scoped key and value |
 | annotation | `BUILD#<buildID>` | `ANNOTATION#<context>` | one per context, replaced or appended in place |
 | pipeline upload | `UPLOAD#<uuid>` | `UPLOAD` | keyed on the agent's upload `uuid`, so a repeated upload is found, not reapplied |
 | idempotency receipt | `RECEIPT#<scope>#<key>` | `RECEIPT` | records a replayable request's outcome (R8); `expires_at` set |
-| spending ledger | `SPEND#<yyyy-mm>` | `LEDGER` | `estimate` in micro-dollars and the month's `limit` (R18) |
-| spending reservation | `SPEND#<yyyy-mm>` | `RESERVATION#<envID>` | one environment's estimate, released or settled when it ends |
+| spending ledger | `SPEND#<yyyy-mm>` | `LEDGER` | the month's `estimate` and `limit` (R18) |
+| spending reservation | `SPEND#<yyyy-mm>` | `RESERVATION#<envID>` | one environment's estimate, deleted when the environment ends |
 | timer epoch | the guarded item's `pk` | the guarded item's `sk` | not an item: `deadline.<kind>.epoch` and `deadline.<kind>.due` are attributes of the job, environment or build a deadline guards (ADR 0003) |
 
 ## Indexes
 
-Every index is a GSI with string keys and `ALL` projection. An index's key attributes are set only on the items that index serves, so every index is sparse.
+Every index is a GSI with string keys and `ALL` projection. An index's key attributes are set only on the items it serves, so every index is sparse.
 
 | Index | Partition key | Sort key | Serves |
 |---|---|---|---|
-| `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`), jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`), queues of a cluster, and the organization's clusters, pipelines and tokens (`ORG#CLUSTERS`, `ORG#PIPELINES`, `ORG#TOKENS`) |
-| `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by inverted priority, then by when the job became runnable; set at `runnable` and removed at every transition out |
+| `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); credentials of an environment (`ENV#<id>`, `CRED#<kind>`); queues of a cluster; and the organization's clusters, queues, pipelines and operator tokens (`ORG#CLUSTERS`, `ORG#QUEUES`, `ORG#PIPELINES`, `ORG#TOKENS`) |
+| `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by `<n10 999999999 minus priority>#<runnable_at>#<jobID>`; set when a job becomes `runnable` and removed at every transition out |
+| `runnable_age` | `runnable_pk` | `runnable_at` | the reconciler's starvation check (R16): the oldest runnable job of a queue, whatever its priority, with a `Query` limited to one item |
 | `due` | `due_pk` | `next_due` | the reconciler's deadline sweep: `DUE#<0-15>` by a hash of the item's ID, sorted by the earliest due time across the item's deadlines (ADR 0003) |
-| `live_envs` | `live_pk` | `reconciled_at` | the reconciler's environment pass: `LIVE#<0-15>`, non-terminal environments by when each was last reconciled (ADR 0003) |
+| `live_envs` | `live_pk` | `reconciled_at` | the reconciler's environment pass and `ListEnvironments` of live environments: `LIVE#<0-15>`, non-terminal environments by when each was last reconciled (ADR 0003) |
 
-The `due` and `live_envs` partition keys are sharded 16 ways, like the activity counter, so that no single index partition takes every deadline or every environment's writes. A sweep queries all 16 and merges.
+The `due` and `live_envs` partition keys are sharded 16 ways, like the activity counter, so that no single index partition takes every deadline's or every environment's writes. A sweep queries all 16 and merges.
+
+GSIs are eventually consistent, so no decision that must see its own write reads one. In particular, a build finishes on its own item: the transaction that makes a job terminal decrements the build's `jobs_open`, and the build is complete when that reaches 0, read strongly from the base table.
 
 ## Versioning
 
-Every mutable item carries an integer `version`, starting at 1. A transition is one conditional write: `version = :expected AND #state = :from`, setting the new state and `version = :expected + 1`. A handler that lost the race gets `ConditionalCheckFailedException`, rereads, and decides again. Events carry the version that produced them (ADR 0003), so a handler can tell a stale event from a current one.
+Every mutable item carries an integer `version`, starting at 1. A transition is one conditional write:
 
-Items written once and never changed (credentials, receipts, chunk index entries, pipeline uploads) carry no version. They are created with `attribute_not_exists(pk)`, so a replay finds the original.
+- the condition is `version = :expected AND #state = :from`;
+- the write sets the new state and `version = :expected + 1`.
+
+A handler that lost the race gets `ConditionalCheckFailedException`, rereads, and decides again. Events carry the version that produced them (ADR 0003), so a handler can tell a stale event from a current one.
+
+Some items never change, or change only one way, and carry no version:
+
+- receipts, chunk index entries and pipeline uploads are created with `attribute_not_exists(pk)`, so a replay finds the original;
+- a credential's revocation sets `revoked_at` under `attribute_not_exists(revoked_at)`.
+
+Counters (`in_use`, `estimate`, `count`, `jobs_open`) aren't versioned either. They change by `ADD`, guarded by their own conditions.
 
 ## Reservation transaction
 
-A scheduling pass reserves capacity for one job attempt in one `TransactWriteItems`. Every action targets a different item.
+A scheduling pass reserves capacity for one job attempt in one `TransactWriteItems`. Every action targets a different item. Attribute names that clash with DynamoDB's reserved words (`state`, `limit`, `count`) go through `ExpressionAttributeNames`, written `#state`, `#limit` and `#count`.
 
 | # | Action | Item | Condition | Effect |
 |---|---|---|---|---|
 | 1 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `attribute_exists(#limit) AND in_use < #limit` | `in_use + 1` |
-| 2 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `attribute_exists(pk) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
-| 3 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `attribute_exists(pk) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
-| 4 | Update, if the step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(#limit) OR in_use < #limit` | `in_use + 1`, and `limit = if_not_exists(limit, <the step's concurrency>)`, creating the item on first use; ordering within the group (`concurrency_method`) belongs to the scheduler |
-| 5 | Update | `JOB#<jobID>` / `JOB` | `#state = runnable AND version = :v` | `state = provisioning`, `env_id`, `version = :v + 1`, removes `runnable_pk` and `runnable_sk` |
-| 6 | Put | `ENV#<envID>` / `ENV` | `attribute_not_exists(pk)` | `state = requested`, `version = 1`, the job ID, the acquire-window deadline and `next_due`, `live_pk` and `reconciled_at` |
-| 7 | Update | `SPEND#<yyyy-mm>` / `LEDGER` | `attribute_not_exists(#limit) OR estimate < #limit` | `estimate + <the environment's estimate>` |
+| 2 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
+| 3 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `attribute_exists(in_use) AND (attribute_not_exists(#limit) OR in_use < #limit)` | `in_use + 1` |
+| 4 | Update, if the step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(in_use) OR in_use < #limit` | `in_use + 1` and `#limit = <the step's concurrency>`, creating the item on first use |
+| 5 | Update | `JOB#<jobID>` / `JOB` | `#state = :runnable AND version = :v` | `#state = provisioning`, `env_id`, `version = :v + 1`; removes `runnable_pk`, `runnable_sk` and `runnable_at` |
+| 6 | Put | `ENV#<envID>` / `ENV` | `attribute_not_exists(pk)` | `#state = requested`, `version = 1`, the job ID; `deadline.acquire_window.epoch` and `.due`, and `deadline.env_lifetime.epoch` and `.due` (ADR 0003); `next_due` and `due_pk`; `live_pk` and `reconciled_at`; `parent_pk = JOB#<jobID>` and `parent_sk = ENV#<envID>` |
+| 7 | Update | `SPEND#<yyyy-mm>` / `LEDGER` | `attribute_exists(estimate) AND (attribute_not_exists(#limit) OR estimate < #limit)` | `estimate + <the environment's estimate>` |
 | 8 | Put | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_not_exists(pk)` | the environment's estimate |
-| 9 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | none | `count + 1` (ADR 0003) |
+| 9 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | none | `#count + 1` (ADR 0003) |
 
 That is at most 9 items, far under the 100-item limit, and each is a few hundred bytes, far under 4 MB. At 2 write units per KB per item, a reservation costs about 18 write units.
 
-A failed condition cancels the whole transaction, and `CancellationReasons` names the item:
-- A capacity, concurrency or spending condition means the job stays `runnable` and waits (R14).
+**Limits.** The global limit is required (R12), so item 1 requires one. The other limits are optional, so their conditions pass when no limit is set. A condition is checked before its increment. A limit of 10 allows the 10th reservation, when `in_use` is 9, and refuses the 11th. The spending condition works the same way, so the last reservation under the spending limit can overshoot it by one environment's estimate. R18 says the limit is an estimate, so this is acceptable.
+
+**The ledger.** The month's ledger is created with `estimate = 0` and the organization's spending limit, by a `Put` conditioned on `attribute_not_exists(pk)`. Two actors create it:
+- the reconciler, before the month begins;
+- any reservation that finds it missing, after which the reservation retries.
+
+**The concurrency group.** The group's limit follows the step's current `concurrency` value: item 4 sets it on every reservation, so a pipeline edit takes effect at the next reservation.
+
+**When a transaction is cancelled.** A failed condition cancels the whole transaction. `CancellationReasons` lists one reason per action, in request order, with `None` for actions that didn't fail ([TransactWriteItems](https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_TransactWriteItems.html)). The position names the item:
+- A capacity, concurrency or spending condition leaves the job `runnable` to wait (R14).
 - A job condition means another pass or a cancel got there first.
 - A `TransactionConflict` is retried with jittered backoff.
 
-The global limit is required, so item 1 requires it. The other limits are optional, so their conditions pass when no limit is set.
+## Release transaction
 
-A counter's condition is checked before the increment. A limit of 10 allows the 10th reservation, when `in_use` is 9, and refuses the 11th. The spending condition works the same way, so the last reservation under the limit can overshoot it by one environment's estimate. R18 says the limit is an estimate, so this is acceptable.
+An environment holds its capacity, concurrency slot, spending reservation and activity count until it ends. ADR 0002 has two ends, `terminated` and `failed`, and both release the same way. Holding the concurrency slot until the environment ends, rather than until the job ends, is deliberate. An environment serves exactly one job (R1), so the difference is the teardown grace, and one release path is simpler than two. Every action targets a different item.
 
-Teardown reverses items 1 to 4, 8 and 9 in one transaction, conditioned on the environment's transition to `terminated`. The ledger keeps the environment's actual cost in place of its estimate.
+| # | Action | Item | Condition | Effect |
+|---|---|---|---|---|
+| 1 | Update | `ENV#<envID>` / `ENV` | `#state = :from AND version = :v`, where `:from` is a state ADR 0002 allows to reach the end state | `#state = terminated` or `failed`, `version = :v + 1`; removes `live_pk`, `reconciled_at`, `due_pk`, `next_due` and every `deadline.<kind>.due` |
+| 2 | Update | `CAPACITY#GLOBAL` / `COUNTER` | `in_use > 0` | `in_use - 1` |
+| 3 | Update | `CAPACITY#QUEUE#<queueID>` / `COUNTER` | `in_use > 0` | `in_use - 1` |
+| 4 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `in_use > 0` | `in_use - 1` |
+| 5 | Update, if the job's step has a `concurrency_group` | `CONCURRENCY#<group>` / `COUNTER` | `in_use > 0` | `in_use - 1` |
+| 6 | Update | `SPEND#<yyyy-mm of the reservation>` / `LEDGER` | none | `estimate + (actual cost − reserved estimate)`; a `failed` environment that never launched has an actual cost of 0 |
+| 7 | Delete | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_exists(pk)` | |
+| 8 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | `#count > 0` | `#count - 1` |
+
+Item 1's condition makes the release happen once: a second attempt finds the environment already ended and is cancelled. The `> 0` guards can then only fail if a counter was corrupted, and the transaction refuses rather than driving the counter negative.
 
 ## Hot keys
 
-Each item lives in one partition, and a partition takes at most 1,000 write units per second (ADR 0001).
+A partition takes at most 1,000 write units per second ([partition key design](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/bp-partition-key-design.html)), and each counter is one item in one partition.
 
-- **`CAPACITY#GLOBAL` and `SPEND#<yyyy-mm>` / `LEDGER`.** Every reservation and every teardown writes both. At 2 write units per transactional write, they cap the system at roughly 250 reservations plus teardowns per second.
-- **A busy queue's or pipeline's counter.** It takes the same load, limited to that queue or pipeline.
-- **`ORG#PIPELINES` and the other `by_parent` organization lists.** Written only when an operator changes configuration.
+- **`CAPACITY#GLOBAL` and the month's `SPEND#<yyyy-mm>` / `LEDGER`.** Every reservation and every release writes both, at 2 write units per transactional write.
+  - That caps each at 500 writes per second, or at most about 250 reservation-and-release cycles per second.
+  - The real ceiling is lower, because conditional failures and `TransactionConflict` retries also consume capacity, and every reservation contends on these items.
+- **A busy queue's or pipeline's counter.** The same load, limited to that queue or pipeline.
+- **`ORG#*` lists in `by_parent`.** Written only when an operator changes configuration.
 
-The fallback, which is documented here but not built, is write sharding. A counter is split into N shard items, each holding `limit / N`. A reservation picks a shard at random and conditions only that shard. When a pick fails its condition, the reservation tries other shards before giving up. This trades exactness at the limit for N times the throughput, and needs a rebalance when the limit changes. Build it only when measured reservation rates approach the cap.
+The fallback, which is documented here but not built, is write sharding:
+
+- A counter splits into N shard items, each holding `limit / N`.
+- A reservation picks a shard at random and conditions only that shard.
+- If that shard refuses, the reservation tries others before waiting.
+
+Sharding trades exactness at the limit for N times the throughput, and needs a rebalance when the limit changes. Build it only when measured reservation rates approach the cap.
 
 ## TTL
 
 `expires_at` removes garbage whose removal time doesn't matter:
+
 - idempotency receipts past their replay window;
 - chunk index entries after their log is compacted (ADR 0008);
 - terminal records past retention.
 
 TTL never drives a deadline, because expired items survive "typically within a few days" (ADR 0001). Deadlines are data with timers (ADR 0003).
+
+## Access patterns left out
+
+- **Event history for `WatchEvents` (R33).** The stream keeps records for 24 hours, so a resume cursor can't outlive that. The node that implements `EventService` designs an event item that the reactor writes, and adds it to this page.
+- **`ListBuilds` across every pipeline.** `by_parent` lists one pipeline's builds. A list across pipelines merges per-pipeline queries, which is bounded by the number of pipelines. A global index waits until that cost shows.
+- **`GetLog` by offset.** A query of `LOG#<jobID>` returns the job's chunk index in sequence order, and the offset is found within it. ADR 0008 bounds the index's size by compaction.

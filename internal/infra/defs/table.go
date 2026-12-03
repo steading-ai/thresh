@@ -38,18 +38,20 @@ var Thresh = Table{
 	Indexes: []Index{
 		{Name: "by_parent", PartitionKey: "parent_pk", SortKey: "parent_sk"},
 		{Name: "runnable", PartitionKey: "runnable_pk", SortKey: "runnable_sk"},
+		{Name: "runnable_age", PartitionKey: "runnable_pk", SortKey: "runnable_at"},
 		{Name: "due", PartitionKey: "due_pk", SortKey: "next_due"},
 		{Name: "live_envs", PartitionKey: "live_pk", SortKey: "reconciled_at"},
 	},
 }
 
 // Items lists every item type's key shape, in docs/data-model.md's order.
+// The document's rows marked "not an item" (limits and timer epochs, which
+// are attributes of other items) have no entry.
 var Items = []ItemKey{
 	{"organization config", "ORG", "CONFIG"},
 	{"cluster", "CLUSTER#<clusterID>", "CLUSTER"},
 	{"queue", "QUEUE#<queueID>", "QUEUE"},
 	{"pipeline", "PIPELINE#<pipelineID>", "PIPELINE"},
-	{"limit", "CAPACITY#<scope>", "COUNTER"},
 	{"capacity counter", "CAPACITY#<scope>", "COUNTER"},
 	{"concurrency group", "CONCURRENCY#<group>", "COUNTER"},
 	{"activity shard", "ACTIVITY#<0-15>", "COUNTER"},
@@ -68,5 +70,4 @@ var Items = []ItemKey{
 	{"idempotency receipt", "RECEIPT#<scope>#<key>", "RECEIPT"},
 	{"spending ledger", "SPEND#<yyyy-mm>", "LEDGER"},
 	{"spending reservation", "SPEND#<yyyy-mm>", "RESERVATION#<envID>"},
-	{"timer epoch", "the guarded item's `pk`", "the guarded item's `sk`"},
 }

@@ -65,8 +65,8 @@ func (k *Keys) Sign(ctx context.Context, keyID string, payload []byte) ([]byte, 
 	}
 	var sig struct{ R, S *big.Int }
 	rest, err := asn1.Unmarshal(out.Signature, &sig)
-	if err != nil || len(rest) != 0 {
-		return nil, errors.New("kms: the signature isn't a DER ECDSA signature")
+	if err != nil || len(rest) != 0 || !scalar(sig.R) || !scalar(sig.S) {
+		return nil, errors.New("kms: the signature isn't a DER P-256 ECDSA signature")
 	}
 	return keys.Raw(sig.R, sig.S), nil
 }
@@ -76,7 +76,7 @@ func (k *Keys) PublicKeys(ctx context.Context) ([]keys.PublicKey, error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if k.public != nil {
-		return k.public, nil
+		return slices.Clone(k.public), nil
 	}
 	var public []keys.PublicKey
 	for _, id := range k.ids {
@@ -98,5 +98,9 @@ func (k *Keys) PublicKeys(ctx context.Context) ([]keys.PublicKey, error) {
 		public = append(public, keys.PublicKey{ID: id, Key: pub})
 	}
 	k.public = public
-	return public, nil
+	return slices.Clone(public), nil
 }
+
+// scalar reports whether n is a positive integer of at most 256 bits, as
+// each half of a P-256 signature is.
+func scalar(n *big.Int) bool { return n != nil && n.Sign() > 0 && n.BitLen() <= 256 }

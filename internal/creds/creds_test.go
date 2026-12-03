@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -57,6 +59,60 @@ var _ = Describe("Credentials", Label(testsupport.Unit, testsupport.Req(24)), fu
 			_, err = svc.VerifyAcquisition(ctx, token)
 			Expect(err).To(MatchError(creds.ErrTokenUsed))
 			Expect(svc.SpendAcquisition(ctx, token)).To(MatchError(creds.ErrTokenUsed))
+		})
+
+		It("is spent by exactly one of concurrent spends", func(ctx SpecContext) {
+			token, err := svc.IssueAcquisition(ctx, "env-1", "job-1", now.Add(time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			errs := concurrently(8, func() error { return svc.SpendAcquisition(ctx, token) })
+			Expect(errs).To(ContainElement(BeNil()))
+			Expect(errs).To(HaveEach(Or(BeNil(), MatchError(creds.ErrTokenUsed))))
+			Expect(slices.DeleteFunc(errs, func(e error) bool { return e != nil })).To(HaveLen(1))
+		})
+
+		It("is refused as revoked, not used, when its environment was terminated first", func(ctx SpecContext) {
+			token, err := svc.IssueAcquisition(ctx, "env-1", "job-1", now.Add(time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(svc.RevokeAgentToken(ctx, "env-1")).To(Succeed())
+			Expect(svc.SpendAcquisition(ctx, token)).To(MatchError(creds.ErrTokenRevoked))
+		})
+
+		It("names in its header the kid the JWKS publishes its key under", Label(testsupport.Req(26)), func(ctx SpecContext) {
+			token, err := svc.IssueAcquisition(ctx, "env-1", "job-1", now.Add(time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			var h map[string]string
+			Expect(json.Unmarshal(segment(token, 0), &h)).To(Succeed())
+			pub, err := local.PublicKeys(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			doc, err := keys.JWKS(pub)
+			Expect(err).NotTo(HaveOccurred())
+			var set struct {
+				Keys []map[string]string `json:"keys"`
+			}
+			Expect(json.Unmarshal(doc, &set)).To(Succeed())
+			Expect(set.Keys).To(ContainElement(HaveKeyWithValue("kid", h["kid"])))
+		})
+
+		It("is refused when its header or payload is altered, before the store is read", func(ctx SpecContext) {
+			token, err := svc.IssueAcquisition(ctx, "env-1", "job-1", now.Add(time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			parts := strings.Split(strings.TrimPrefix(token, "bkjat_"), ".")
+			enc := func(v string) string { return base64.RawURLEncoding.EncodeToString([]byte(v)) }
+			kid := fmt.Sprintf("%q", local.ID())
+			cases := map[string]struct {
+				token string
+				want  error
+			}{
+				"alg none":          {"bkjat_" + enc(`{"alg":"none","typ":"JWT","kid":`+kid+`}`) + "." + parts[1] + ".", creds.ErrTokenMalformed},
+				"alg HS256":         {"bkjat_" + enc(`{"alg":"HS256","typ":"JWT","kid":`+kid+`}`) + "." + parts[1] + "." + parts[2], creds.ErrTokenMalformed},
+				"an extra header":   {"bkjat_" + enc(`{"alg":"ES256","typ":"JWT","kid":`+kid+`,"jku":"https://x"}`) + "." + parts[1] + "." + parts[2], creds.ErrTokenMalformed},
+				"a short signature": {"bkjat_" + parts[0] + "." + parts[1] + "." + parts[2][:40], creds.ErrTokenMalformed},
+				"another job":       {"bkjat_" + parts[0] + "." + enc(strings.Replace(string(segment(token, 1)), "job-1", "job-2", 1)) + "." + parts[2], creds.ErrTokenSignature},
+			}
+			for name, c := range cases {
+				_, err := svc.VerifyAcquisition(ctx, c.token)
+				Expect(err).To(MatchError(c.want), name)
+			}
 		})
 
 		It("is refused once expired", func(ctx SpecContext) {
@@ -139,6 +195,24 @@ var _ = Describe("Credentials", Label(testsupport.Unit, testsupport.Req(24)), fu
 			Expect(err).To(MatchError(creds.ErrTokenRevoked))
 		})
 
+		It("leaves one live agent token after concurrent registrations", func(ctx SpecContext) {
+			tokens := make(chan string, 8)
+			errs := concurrently(8, func() error {
+				t, err := svc.IssueAgent(ctx, "env-1")
+				tokens <- t
+				return err
+			})
+			close(tokens)
+			Expect(errs).To(HaveEach(BeNil()))
+			live := 0
+			for t := range tokens {
+				if _, err := svc.VerifyAgent(ctx, t); err == nil {
+					live++
+				}
+			}
+			Expect(live).To(Equal(1))
+		})
+
 		It("keeps one live agent token per environment, and revokes it with the environment", func(ctx SpecContext) {
 			first, err := svc.IssueAgent(ctx, "env-1")
 			Expect(err).NotTo(HaveOccurred())
@@ -180,3 +254,22 @@ var _ = Describe("Credentials", Label(testsupport.Unit, testsupport.Req(24)), fu
 		}
 	})
 })
+
+// concurrently runs f n times at once and returns each run's error.
+func concurrently(n int, f func() error) []error {
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { errs[i] = f() })
+	}
+	wg.Wait()
+	return errs
+}
+
+// segment decodes the i-th part of an acquisition token's JWS.
+func segment(token string, i int) []byte {
+	GinkgoHelper()
+	b, err := base64.RawURLEncoding.DecodeString(strings.Split(strings.TrimPrefix(token, "bkjat_"), ".")[i])
+	Expect(err).NotTo(HaveOccurred())
+	return b
+}

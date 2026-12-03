@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -42,24 +43,34 @@ func opaque(prefix string) (string, error) {
 	return prefix + base64.RawURLEncoding.EncodeToString(b), nil
 }
 
+// agentAttempts bounds IssueAgent's retries when concurrent registrations
+// of one environment race.
+const agentAttempts = 5
+
 // IssueAgent issues the agent access token of envID's agent. A repeated
-// registration calls it again: the environment's earlier agent tokens are
-// revoked as Replaced, so at most one is live (docs/security.md
-// "Acquisition token").
+// registration calls it again: the new token replaces the live one in the
+// same write, so at most one is live (docs/security.md "Acquisition
+// token"). Of concurrent registrations, each that loses rereads and
+// replaces the winner's token.
 func (s *Service) IssueAgent(ctx context.Context, envID string) (string, error) {
-	earlier, err := s.Records.ByEnvironment(ctx, envID, KindAgent)
-	if err != nil {
-		return "", err
-	}
-	now := s.now()
-	for _, r := range earlier {
-		if r.Revocation == "" {
-			if err := s.Records.Revoke(ctx, r.Hash, Replaced, now); err != nil {
-				return "", err
-			}
+	for range agentAttempts {
+		previous, err := s.Records.LiveAgent(ctx, envID)
+		if err != nil {
+			return "", err
+		}
+		token, err := opaque(PrefixAgent)
+		if err != nil {
+			return "", err
+		}
+		err = s.Records.ReplaceAgent(ctx, Record{Hash: Hash(token), Kind: KindAgent, EnvID: envID}, previous, s.now())
+		switch {
+		case err == nil:
+			return token, nil
+		case !errors.Is(err, ErrConflict):
+			return "", err
 		}
 	}
-	return s.issueOpaque(ctx, PrefixAgent, Record{Kind: KindAgent, EnvID: envID})
+	return "", fmt.Errorf("creds: agent token of %s: %w", envID, ErrConflict)
 }
 
 // IssueJob issues the job token of jobID, running in envID.

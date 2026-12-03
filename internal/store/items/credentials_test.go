@@ -3,7 +3,9 @@ package items_test
 import (
 	"fmt"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -88,6 +90,36 @@ var _ = Describe("Credential records in the table", Ordered, Label(testsupport.I
 		_, err = svc.VerifyAgent(ctx, "bkaa_"+strings.Repeat("B", 43))
 		Expect(err).To(MatchError(creds.ErrTokenUnknown))
 		Expect(items.Credentials{Table: table}.Revoke(ctx, "nothing", creds.Terminated, time.Now())).To(MatchError(creds.ErrTokenUnknown))
+	})
+
+	It("lets one of concurrent spends win, and leaves one live agent token after concurrent registrations", func(ctx SpecContext) {
+		env := testkit.RunName("env")
+		acquisition, err := svc.IssueAcquisition(ctx, env, "job-1", time.Now().Add(time.Hour))
+		Expect(err).NotTo(HaveOccurred())
+		const n = 6
+		spends := make([]error, n)
+		agents := make([]string, n)
+		registrations := make([]error, n)
+		var wg sync.WaitGroup
+		for i := range n {
+			wg.Go(func() { spends[i] = svc.SpendAcquisition(ctx, acquisition) })
+			wg.Go(func() { agents[i], registrations[i] = svc.IssueAgent(ctx, env) })
+		}
+		wg.Wait()
+		Expect(slices.DeleteFunc(slices.Clone(spends), func(e error) bool { return e != nil })).To(HaveLen(1))
+		Expect(spends).To(HaveEach(Or(BeNil(), MatchError(creds.ErrTokenUsed))))
+
+		live := 0
+		for i, t := range agents {
+			if registrations[i] != nil {
+				Expect(registrations[i]).To(MatchError(creds.ErrConflict))
+				continue
+			}
+			if _, err := svc.VerifyAgent(ctx, t); err == nil {
+				live++
+			}
+		}
+		Expect(live).To(Equal(1))
 	})
 
 	It("stores no token anywhere in the table, only hashes", Label(testsupport.Req(27)), func(ctx SpecContext) {

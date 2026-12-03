@@ -23,13 +23,20 @@ type Local struct {
 }
 
 // OpenLocal reads the key at path, generating it, readable by its owner
-// only, when the file doesn't exist.
+// only, when the file doesn't exist. It refuses a key file that anyone
+// but its owner may read.
 func OpenLocal(path string) (*Local, error) {
-	data, err := os.ReadFile(path)
+	info, err := os.Stat(path)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return generate(path)
 	case err != nil:
+		return nil, fmt.Errorf("keys: %w", err)
+	case info.Mode().Perm()&0o077 != 0:
+		return nil, fmt.Errorf("keys: %s is readable by others (mode %v)", path, info.Mode().Perm())
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
 		return nil, fmt.Errorf("keys: read %s: %w", path, err)
 	}
 	block, _ := pem.Decode(data)
@@ -56,24 +63,31 @@ func generate(path string) (*Local, error) {
 	if err != nil {
 		return nil, fmt.Errorf("keys: encode: %w", err)
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("keys: %w", err)
 	}
-	// O_EXCL: when two processes start on one volume, the second reads the
-	// first's key rather than replacing it.
-	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
-	if errors.Is(err, fs.ErrExist) {
-		return OpenLocal(path)
-	}
+	// Write the whole key to a temporary file, then link it into place:
+	// the link fails if the path exists, so when two processes start on
+	// one volume the second reads the first's complete key.
+	f, err := os.CreateTemp(dir, ".signing-*.pem")
 	if err != nil {
-		return nil, fmt.Errorf("keys: create %s: %w", path, err)
+		return nil, fmt.Errorf("keys: %w", err)
 	}
+	defer func() { _ = os.Remove(f.Name()) }()
 	if err := pem.Encode(f, &pem.Block{Type: "PRIVATE KEY", Bytes: der}); err != nil {
 		_ = f.Close()
-		return nil, fmt.Errorf("keys: write %s: %w", path, err)
+		return nil, fmt.Errorf("keys: write %s: %w", f.Name(), err)
 	}
 	if err := f.Close(); err != nil {
-		return nil, fmt.Errorf("keys: write %s: %w", path, err)
+		return nil, fmt.Errorf("keys: write %s: %w", f.Name(), err)
+	}
+	err = os.Link(f.Name(), path)
+	switch {
+	case errors.Is(err, fs.ErrExist):
+		return OpenLocal(path)
+	case err != nil:
+		return nil, fmt.Errorf("keys: %w", err)
 	}
 	return newLocal(key)
 }

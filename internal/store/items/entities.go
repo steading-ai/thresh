@@ -137,3 +137,17 @@ type CredentialRef struct {
 func (r CredentialRef) Key() store.Key {
 	return store.Key{PK: "ENV#" + r.EnvID, SK: "CRED#" + r.Kind + "#" + r.Hash}
 }
+
+// LiveAgent names an environment's live agent access token,
+// `ENV#<envID>` / `LIVE#agent`, so a registration replaces it with a
+// condition on the one it read.
+type LiveAgent struct {
+	EnvID string `dynamodbav:"env_id"`
+	Hash  string `dynamodbav:"hash"`
+}
+
+// LiveAgentKey is the key of envID's LiveAgent.
+func LiveAgentKey(envID string) store.Key { return store.Key{PK: "ENV#" + envID, SK: "LIVE#agent"} }
+
+// Key implements Keyed.
+func (l LiveAgent) Key() store.Key { return LiveAgentKey(l.EnvID) }

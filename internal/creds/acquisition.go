@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"strings"
@@ -93,11 +94,24 @@ func (s *Service) VerifyAcquisition(ctx context.Context, token string) (Acquisit
 
 // SpendAcquisition spends an acquisition token when its environment's
 // agent acquires the job; a later verification fails with ErrTokenUsed.
+// The spend is one conditional write, so of concurrent spends exactly one
+// succeeds, and the others fail as the token's revocation says.
 func (s *Service) SpendAcquisition(ctx context.Context, token string) error {
 	if _, err := s.VerifyAcquisition(ctx, token); err != nil {
 		return err
 	}
-	return s.Records.Revoke(ctx, Hash(token), Spent, s.now())
+	err := s.Records.Revoke(ctx, Hash(token), Spent, s.now())
+	if !errors.Is(err, ErrTokenRevoked) {
+		return err
+	}
+	r, err := s.Records.Get(ctx, Hash(token))
+	if err != nil {
+		return err
+	}
+	if r.Revocation == Spent {
+		return ErrTokenUsed
+	}
+	return ErrTokenRevoked
 }
 
 // verifySignature checks the token's form and its ES256 signature against

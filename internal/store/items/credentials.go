@@ -63,9 +63,74 @@ func (c Credentials) Revoke(ctx context.Context, hash string, why creds.Revocati
 	var cond *store.ConditionError
 	switch {
 	case errors.As(err, &cond):
-		return nil
+		return fmt.Errorf("items: credential already revoked: %w", creds.ErrTokenRevoked)
 	case errors.Is(err, store.ErrNotFound):
 		return creds.ErrTokenUnknown
+	}
+	return err
+}
+
+// LiveAgent implements creds.Records.
+func (c Credentials) LiveAgent(ctx context.Context, envID string) (string, error) {
+	it, err := c.Table.Get(ctx, LiveAgentKey(envID), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	live, err := Decode[LiveAgent](it)
+	if err != nil {
+		return "", err
+	}
+	return live.Hash, nil
+}
+
+// ReplaceAgent implements creds.Records in one transaction: the new
+// credential and its reference, the LiveAgent item conditioned on
+// previous, and previous's revocation.
+func (c Credentials) ReplaceAgent(ctx context.Context, r creds.Record, previous string, at time.Time) error {
+	cred, err := Encode(Credential{Hash: r.Hash, Kind: string(creds.KindAgent), Subject: r.EnvID, EnvID: r.EnvID, Expiry: timeOrEmpty(r.Expiry)})
+	if err != nil {
+		return err
+	}
+	ref, err := Encode(CredentialRef{EnvID: r.EnvID, Kind: string(creds.KindAgent), Hash: r.Hash})
+	if err != nil {
+		return err
+	}
+	live, err := Encode(LiveAgent{EnvID: r.EnvID, Hash: r.Hash})
+	if err != nil {
+		return err
+	}
+	absent := expression.AttributeNotExists(expression.Name("pk"))
+	liveCond := absent
+	if previous != "" {
+		liveCond = expression.Name("hash").Equal(expression.Value(previous))
+	}
+	tx := new(store.Tx).Put(cred, absent).Put(ref, absent).Put(live, liveCond)
+	if previous != "" {
+		revocation := expression.Name("revocation")
+		tx.Update(CredentialKey(previous),
+			expression.Set(revocation, expression.Value(string(creds.Replaced))).
+				Set(expression.Name("revoked_at"), expression.Value(Time(at))),
+			expression.AttributeExists(expression.Name("pk")).And(expression.AttributeNotExists(revocation)))
+	}
+	err = c.Table.Write(ctx, tx)
+	var txErr *store.TxError
+	if !errors.As(err, &txErr) {
+		return err
+	}
+	if txErr.Retryable() {
+		return fmt.Errorf("items: live agent token of %s: %w", r.EnvID, creds.ErrConflict)
+	}
+	if txErr.Code != store.CodeConditionalCheckFailed {
+		return err
+	}
+	switch txErr.Index {
+	case 2:
+		return fmt.Errorf("items: live agent token of %s moved: %w", r.EnvID, creds.ErrConflict)
+	case 3:
+		return fmt.Errorf("items: agent token being replaced: %w", creds.ErrTokenRevoked)
 	}
 	return err
 }

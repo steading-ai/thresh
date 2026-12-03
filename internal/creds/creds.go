@@ -72,12 +72,23 @@ type Records interface {
 	// Get returns the record for hash, strongly consistent, or an error
 	// wrapping ErrTokenUnknown.
 	Get(ctx context.Context, hash string) (Record, error)
-	// Revoke records why the credential stopped being accepted. It
-	// replaces no revocation but Outcome, so a repeat is a no-op, and it
-	// fails with ErrTokenUnknown when there is no record.
+	// Revoke records why the credential stopped being accepted, in one
+	// conditional write. It replaces no revocation but Outcome: when
+	// another stands, it changes nothing and fails with an error wrapping
+	// ErrTokenRevoked. It fails with ErrTokenUnknown when there is no
+	// record.
 	Revoke(ctx context.Context, hash string, why Revocation, at time.Time) error
 	// ByEnvironment lists an environment's credentials of kind.
 	ByEnvironment(ctx context.Context, envID string, kind Kind) ([]Record, error)
+	// LiveAgent returns the hash of envID's live agent access token, or ""
+	// when it has none.
+	LiveAgent(ctx context.Context, envID string) (string, error)
+	// ReplaceAgent creates r as its environment's live agent access token
+	// and revokes previous, the live one LiveAgent returned or "", as
+	// Replaced, all in one write. It fails with ErrConflict when the live
+	// token is no longer previous, and with an error wrapping
+	// ErrTokenRevoked when previous was revoked for another reason.
+	ReplaceAgent(ctx context.Context, r Record, previous string, at time.Time) error
 }
 
 // The reasons a credential is refused.
@@ -97,6 +108,8 @@ var (
 	ErrTokenUsed = errors.New("creds: acquisition token already used")
 	// ErrWrongJob: a job token presented for another job.
 	ErrWrongJob = errors.New("creds: token is for another job")
+	// ErrConflict: a concurrent write changed what the operation read.
+	ErrConflict = errors.New("creds: concurrent change")
 )
 
 // Hash returns the hex SHA-256 of a token, the only form it is stored in

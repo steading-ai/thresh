@@ -68,6 +68,8 @@ var _ = Describe("The item codecs", Label(testsupport.Unit, testsupport.Req(9)),
 			"credential", "CRED#ab12", "CRED", "", ""),
 		Entry("an environment's credential reference", items.CredentialRef{EnvID: "e1", Kind: "job", Hash: "ab12"},
 			"credential reference", "ENV#e1", "CRED#job#ab12", "", ""),
+		Entry("an environment's live agent token", items.LiveAgent{EnvID: "e1", Hash: "ab12"},
+			"live agent token", "ENV#e1", "LIVE#agent", "", ""),
 		Entry("an operator's credential", items.Credential{Hash: "cd34", Kind: "native", Subject: "op"},
 			"credential", "CRED#cd34", "CRED", "", ""),
 	)

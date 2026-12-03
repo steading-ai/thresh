@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
+	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -36,6 +38,34 @@ var _ = Describe("The local key", Label(testsupport.Unit, testsupport.Req(26)), 
 		Expect(again.ID()).To(Equal(first.ID()))
 		_, err = first.Sign(ctx, "another", []byte("x"))
 		Expect(err).To(MatchError(keys.ErrUnknownKey))
+	})
+
+	It("is refused when others may read its file", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "signing.pem")
+		_, err := keys.OpenLocal(path)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Chmod(path, 0o644)).To(Succeed())
+		_, err = keys.OpenLocal(path)
+		Expect(err).To(MatchError(ContainSubstring("readable by others")))
+	})
+
+	It("is one key when several processes generate it at once", func() {
+		path := filepath.Join(GinkgoT().TempDir(), "signing.pem")
+		ids := make([]string, 8)
+		errs := make([]error, len(ids))
+		var wg sync.WaitGroup
+		for i := range ids {
+			wg.Go(func() {
+				l, err := keys.OpenLocal(path)
+				errs[i] = err
+				if err == nil {
+					ids[i] = l.ID()
+				}
+			})
+		}
+		wg.Wait()
+		Expect(errs).To(HaveEach(BeNil()))
+		Expect(slices.Compact(ids)).To(HaveLen(1))
 	})
 
 	It("is published in the JWKS under the kid tokens carry", func(ctx SpecContext) {

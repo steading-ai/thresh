@@ -274,6 +274,16 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		Expect(bytesOf(readAll())).To(Equal(logs.Page{}))
 	})
 
+	// forge is a cursor naming sequence and offset, as the read's own are
+	// laid out.
+	forge := func(sequence, offset uint64) string {
+		b := make([]byte, 17)
+		b[0] = 1
+		binary.BigEndian.PutUint64(b[1:], sequence)
+		binary.BigEndian.PutUint64(b[9:], offset)
+		return base64.RawURLEncoding.EncodeToString(b)
+	}
+
 	// hundredThousand stores 100,000 chunks of "hi" in sequence and offset
 	// order, without Append's checks, which would take a while.
 	hundredThousand := func() {
@@ -300,6 +310,13 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		Expect(p.Next).To(Equal(uint64(200_000)))
 		Expect(mem.calls).To(BeNumerically("<=", 1+1+17+2), "the order marker, the last chunk, a probe per bit of the sequences, and the window's two reads of 4 and 8")
 		Expect(mem.items).To(BeNumerically("<=", 1+17+2*5), "the last chunk, the probes, and at most twice the window's 5 chunks")
+
+		By("searching for a cursor that names sequence 0, as an empty log's read returns")
+		mem.calls = 0
+		p0, err := svc.ReadFrom(ctx, "J", forge(0, 199_990), 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p0.Data).To(Equal([]byte("hihihihihi")))
+		Expect(mem.calls).To(BeNumerically("<=", 1+1+17+2))
 
 		By("resuming from its cursor with no search")
 		mem.calls, mem.items = 0, 0
@@ -369,19 +386,20 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 			mem.unordered["J"] = false
 			windowed, err := svc.Read(ctx, "J", from, limit)
 			Expect(err).NotTo(HaveOccurred())
-			// The last sequence, whose chunk starts after most offsets, so
-			// the read searches as it would for a bare offset.
-			forged := make([]byte, 17)
-			forged[0] = 1
-			binary.BigEndian.PutUint64(forged[1:], 117)
-			binary.BigEndian.PutUint64(forged[9:], from)
-			hinted, err := svc.ReadFrom(ctx, "J", base64.RawURLEncoding.EncodeToString(forged), limit)
+			// Sequence 117 is the last chunk, which starts after most
+			// offsets, so the read searches as it would for a bare offset;
+			// sequence 60 starts mid-log, so the read takes it as found
+			// when it starts at or before from.
+			hinted, err := svc.ReadFrom(ctx, "J", forge(117, from), limit)
+			Expect(err).NotTo(HaveOccurred())
+			midLog, err := svc.ReadFrom(ctx, "J", forge(60, from), limit)
 			Expect(err).NotTo(HaveOccurred())
 			mem.unordered["J"] = true
 			laidOut, err := svc.Read(ctx, "J", from, limit)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(bytesOf(windowed)).To(Equal(bytesOf(laidOut)), "from %d, limit %d", from, limit)
 			Expect(bytesOf(hinted)).To(Equal(bytesOf(laidOut)), "from %d, limit %d, forged cursor", from, limit)
+			Expect(bytesOf(midLog)).To(Equal(bytesOf(laidOut)), "from %d, limit %d, mid-log cursor", from, limit)
 		}
 	})
 

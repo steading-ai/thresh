@@ -358,7 +358,7 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 			if i%5 == 2 {
 				continue
 			}
-			u.seq = uint64(i*3 + 1)
+			u.seq = uint64(i * 3)
 			Expect(send(u)).To(Succeed())
 		}
 		Expect(mem.unordered).To(BeEmpty())
@@ -373,7 +373,7 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 			// the read searches as it would for a bare offset.
 			forged := make([]byte, 17)
 			forged[0] = 1
-			binary.BigEndian.PutUint64(forged[1:], 118)
+			binary.BigEndian.PutUint64(forged[1:], 117)
 			binary.BigEndian.PutUint64(forged[9:], from)
 			hinted, err := svc.ReadFrom(ctx, "J", base64.RawURLEncoding.EncodeToString(forged), limit)
 			Expect(err).NotTo(HaveOccurred())

@@ -160,6 +160,11 @@ func Up(ctx context.Context, root, project string, offline bool, profiles ...str
 	if err := build(ctx, root, cmds); err != nil {
 		return Endpoints{}, err
 	}
+	unlock, err := Lock(ctx, root, project)
+	if err != nil {
+		return Endpoints{}, err
+	}
+	defer unlock()
 	e, err := up(ctx, root, project, offline, profiles)
 	if err != nil {
 		return e, fmt.Errorf("devstack: stack %s: %w", project, err)
@@ -187,11 +192,18 @@ func up(ctx context.Context, root, project string, offline bool, profiles []stri
 
 // Ensure starts each of profiles' services that project isn't running,
 // building only their commands, and leaves the rest of the stack as it
-// is.
+// is. It holds the stack's lock throughout, so of concurrent callers,
+// even in other processes, one starts a profile and the rest find it
+// running.
 func Ensure(ctx context.Context, root, project string, offline bool, profiles ...string) error {
 	if err := validate(project); err != nil || len(profiles) == 0 {
 		return err
 	}
+	unlock, err := Lock(ctx, root, project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	out, err := compose(ctx, root, project, offline, "--profile", "*", "ps", "--services", "--status", "running")
 	if err != nil {
 		return err
@@ -247,6 +259,11 @@ func Restart(ctx context.Context, root, project string, offline bool, service st
 	if err := validate(project); err != nil {
 		return Endpoints{}, err
 	}
+	unlock, err := Lock(ctx, root, project)
+	if err != nil {
+		return Endpoints{}, err
+	}
+	defer unlock()
 	if _, err := compose(ctx, root, project, offline, "--profile", "*", "restart", service); err != nil {
 		return Endpoints{}, err
 	}
@@ -298,6 +315,11 @@ func Down(ctx context.Context, root, project string) error {
 	if err := validate(project); err != nil {
 		return err
 	}
+	unlock, err := Lock(ctx, root, project)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	if _, err := compose(ctx, root, project, true, "--profile", "*", "down", "--volumes", "--remove-orphans"); err != nil {
 		return err
 	}

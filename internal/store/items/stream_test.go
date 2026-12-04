@@ -92,7 +92,7 @@ var _ = Describe("the stream codec", Label(testsupport.Unit, testsupport.Req(20)
 var _ = Describe("the reactor stream's filter", Label(testsupport.Unit, testsupport.Req(20), testsupport.Op("job.finish")), func() {
 	It("passes the sort key of every entity DecodeStream decodes, and only those", func() {
 		Expect(defs.ReactorStream.FilterSortKeys).To(ConsistOf(
-			items.EntityBuild, items.EntityJob, items.EntityEnvironment, items.EntityAgent, items.EntityPipeline,
+			items.EntityBuild, items.EntityJob, items.EntityEnvironment, items.EntityAgent, items.EntityPipeline, items.EntityQueue,
 		))
 	})
 

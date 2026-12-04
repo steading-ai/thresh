@@ -26,6 +26,7 @@ const (
 	EntityEnvironment Entity = "ENV"
 	EntityAgent       Entity = "AGENT"
 	EntityPipeline    Entity = "PIPELINE"
+	EntityQueue       Entity = "QUEUE"
 )
 
 // Key is an item's primary key.

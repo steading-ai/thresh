@@ -119,7 +119,7 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 			if err != nil {
 				return build.Snapshot{}, err
 			}
-			bj := build.Job{ID: j.ID, State: j.State, Version: j.Version}
+			bj := build.Job{ID: j.ID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
 			if j.Finish != nil {
 				bj.ExitStatus = j.Finish.ExitStatus
 			}

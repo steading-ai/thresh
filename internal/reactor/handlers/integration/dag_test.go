@@ -372,7 +372,7 @@ steps:
 			alone, _ := newTable(ctx)
 			create(ctx, alone, yaml, map[string]state.JobState{"a": state.JobRunning})
 			finish(ctx, alone, "a", "0")
-			Expect((&build.Evaluator{Store: items.Builds{Table: alone}}).JobEnded(ctx, "b")).To(Succeed())
+			Expect((&build.Evaluator{Store: items.Builds{Table: alone}}).Evaluate(ctx, "b")).To(Succeed())
 
 			raced, _ := newTable(ctx)
 			create(ctx, raced, yaml, map[string]state.JobState{"a": state.JobRunning})
@@ -382,7 +382,7 @@ steps:
 			var wg sync.WaitGroup
 			errs := make([]error, 2)
 			for i := range errs {
-				wg.Go(func() { errs[i] = e.JobEnded(ctx, "b") })
+				wg.Go(func() { errs[i] = e.Evaluate(ctx, "b") })
 			}
 			// Both have read and planned at the same versions before
 			// either writes.
@@ -401,7 +401,7 @@ steps:
 			finish(ctx, t, "a", "0")
 			rec := &recording{Store: items.Builds{Table: t}, gate: make(chan struct{})}
 			done := make(chan error, 1)
-			go func() { done <- (&build.Evaluator{Store: rec, Attempts: 1}).JobEnded(ctx, "b") }()
+			go func() { done <- (&build.Evaluator{Store: rec, Attempts: 1}).Evaluate(ctx, "b") }()
 			Eventually(rec.waiting).WithTimeout(30 * time.Second).Should(Equal(1))
 			// A retry names a new latest attempt between the read and the
 			// write.

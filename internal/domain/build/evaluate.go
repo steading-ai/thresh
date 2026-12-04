@@ -31,6 +31,9 @@ type Job struct {
 	// SoftFail is the job's soft_fail, which a matrix combination may set
 	// apart from its step's.
 	SoftFail *pipeline.SoftFail
+	// Unplaced is a job no queue matched yet (internal/domain/targeting):
+	// it waits when its dependencies are met, until a queue matches.
+	Unplaced bool
 }
 
 // Snapshot is a build as the evaluation reads it, strongly consistent.
@@ -85,18 +88,19 @@ type Store interface {
 	Write(ctx context.Context, p Plan) error
 }
 
-// Evaluator re-evaluates a build's steps when one of its jobs ends, as
-// docs/dependencies.md states the rules.
+// Evaluator re-evaluates a build's steps when something they depend on
+// changes, such as one of its jobs ending, as docs/dependencies.md states
+// the rules.
 type Evaluator struct {
 	Store Store
 	// Attempts bounds the re-reads after lost races; 10 when zero.
 	Attempts int
 }
 
-// JobEnded re-evaluates buildID: it reads the build, decides every job the
+// Evaluate re-evaluates buildID: it reads the build, decides every job the
 // rules now settle and the build's state, and writes them in one plan. A
 // plan that loses a race to another write is read and decided again.
-func (e *Evaluator) JobEnded(ctx context.Context, buildID string) error {
+func (e *Evaluator) Evaluate(ctx context.Context, buildID string) error {
 	attempts := e.Attempts
 	if attempts == 0 {
 		attempts = 10
@@ -135,6 +139,7 @@ func live(s state.BuildState) bool {
 //     Defer to its pending ones alone, so every event is one the job
 //     machine accepts;
 //   - a ready job whose step has a concurrency group is limited instead;
+//   - a ready job that is unplaced waits instead, and stays waiting;
 //   - cancel_on_build_failing cancels the node's unfinished jobs;
 //   - a build that ends failed cancels the jobs left blocked, or waiting
 //     behind them, so no job of an ended build stays unfinished.
@@ -168,7 +173,12 @@ func Decide(s Snapshot) (Plan, error) {
 					continue
 				}
 				event := d.Event()
-				if d == dag.Ready && s.Limited[id] {
+				switch {
+				case d == dag.Ready && j.Unplaced && j.State == state.JobWaiting:
+					continue
+				case d == dag.Ready && j.Unplaced:
+					event = state.JobWait
+				case d == dag.Ready && s.Limited[id]:
 					event = state.JobLimit
 				}
 				if err := p.add(j, event); err != nil {

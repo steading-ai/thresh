@@ -79,6 +79,32 @@ var _ = Describe("Deciding a build", Label(testsupport.Unit, testsupport.Req(17)
 		Expect(moves(p)).To(Equal(map[string]state.JobState{"b": state.JobLimiting}))
 	})
 
+	It("holds a ready job that no queue matches in waiting, and moves nothing once it waits", Label(testsupport.Req(14)), func() {
+		s := snapshot(chain, state.BuildRunning, map[string]build.Job{
+			"a": {State: state.JobPending, Unplaced: true},
+			"b": {State: state.JobPending},
+		})
+		p, err := build.Decide(s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(moves(p)).To(Equal(map[string]state.JobState{"a": state.JobWaiting, "b": state.JobWaiting}))
+		Expect(p.Jobs).To(HaveEach(HaveField("BecameReady", BeFalse())))
+
+		s = snapshot(chain, state.BuildRunning, map[string]build.Job{
+			"a": {State: state.JobWaiting, Unplaced: true},
+			"b": {State: state.JobWaiting},
+		})
+		p, err = build.Decide(s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Empty()).To(BeTrue(), "the build keeps running and nothing moves")
+	})
+
+	It("releases a waiting job once it is placed", Label(testsupport.Req(14)), func() {
+		s := snapshot(chain, state.BuildRunning, map[string]build.Job{"a": {State: state.JobWaiting}, "b": {State: state.JobWaiting}})
+		p, err := build.Decide(s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(moves(p)).To(Equal(map[string]state.JobState{"a": state.JobRunnable}))
+	})
+
 	It("counts a soft-failed exit the job's soft_fail allows as passed", func() {
 		s := snapshot(chain, state.BuildRunning, map[string]build.Job{
 			"a": {State: state.JobFinished, ExitStatus: "3", SoftFail: &pipeline.SoftFail{ExitStatuses: []pipeline.ExitStatus{{Codes: []int{3}}}}},
@@ -214,13 +240,13 @@ var _ = Describe("Re-evaluating a build when a job ends", Label(testsupport.Unit
 
 	It("reads and decides again after losing a race", func(ctx SpecContext) {
 		st := &racingStore{snap: running(), stale: 2}
-		Expect((&build.Evaluator{Store: st}).JobEnded(ctx, "B")).To(Succeed())
+		Expect((&build.Evaluator{Store: st}).Evaluate(ctx, "B")).To(Succeed())
 		Expect(st.writes).To(HaveLen(1))
 	})
 
 	It("gives up after its attempts", func(ctx SpecContext) {
 		st := &racingStore{snap: running(), stale: 5}
-		err := (&build.Evaluator{Store: st, Attempts: 3}).JobEnded(ctx, "B")
+		err := (&build.Evaluator{Store: st, Attempts: 3}).Evaluate(ctx, "B")
 		Expect(errors.Is(err, build.ErrStale)).To(BeTrue())
 	})
 
@@ -228,7 +254,7 @@ var _ = Describe("Re-evaluating a build when a job ends", Label(testsupport.Unit
 		s := running()
 		s.Jobs[node(s.Graph, "b").ID][0].State = state.JobRunning
 		st := &racingStore{snap: s}
-		Expect((&build.Evaluator{Store: st}).JobEnded(ctx, "B")).To(Succeed())
+		Expect((&build.Evaluator{Store: st}).Evaluate(ctx, "B")).To(Succeed())
 		Expect(st.writes).To(BeEmpty())
 	})
 })

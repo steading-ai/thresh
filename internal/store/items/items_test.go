@@ -80,6 +80,8 @@ var _ = Describe("The item codecs", Label(testsupport.Unit, testsupport.Req(9)),
 			"queue", "QUEUE#q1", "QUEUE", "CLUSTER#c1", "linux"),
 		Entry("a queue's key", items.NameGuard{K: items.QueueKeyKey("c1", "linux")},
 			"queue key", "CLUSTER#c1", "QUEUEKEY#linux", "", ""),
+		Entry("an unplaced job's marker", items.UnplacedJob{ClusterID: "c1", JobID: "j1"},
+			"unplaced job", "CLUSTER#c1", "UNPLACED#j1", "", ""),
 		Entry("a pipeline", items.Pipeline{ID: "p1", Slug: "web", Version: 1},
 			"pipeline", "PIPELINE#p1", "PIPELINE", "ORG#PIPELINES", "web"),
 		Entry("a pipeline's slug", items.NameGuard{K: items.PipelineSlugKey("web")},
@@ -90,6 +92,7 @@ var _ = Describe("The item codecs", Label(testsupport.Unit, testsupport.Req(9)),
 		job := items.Job{
 			ID: "j1", BuildID: "b1", StepID: "s1", Attempt: 1, State: state.JobProvisioning, Version: 4,
 			PipelineID: "p1", QueueID: "q1", Priority: -3, EnvID: "e1", ScheduledAt: items.Time(time.Unix(0, 0)),
+			ClusterID: "c1", Agents: map[string]string{"queue": "linux", "docker": ""}, WaitReason: "",
 		}
 		it, err := items.Encode(job)
 		Expect(err).NotTo(HaveOccurred())

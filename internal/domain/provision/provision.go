@@ -41,6 +41,9 @@ type Job struct {
 	State      state.JobState
 	Version    state.Version
 	EnvID      string
+	// Unplaced is a job no queue matched yet, which never becomes
+	// runnable until one does (internal/domain/targeting).
+	Unplaced bool
 }
 
 // Env is what the use cases read of an environment.

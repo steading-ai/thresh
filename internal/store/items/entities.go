@@ -82,9 +82,16 @@ type Job struct {
 	State      state.JobState `dynamodbav:"state"`
 	Version    state.Version  `dynamodbav:"version"`
 	PipelineID string         `dynamodbav:"pipeline_id"`
-	QueueID    string         `dynamodbav:"queue_id,omitempty"`
-	Priority   int32          `dynamodbav:"priority"`
-	EnvID      string         `dynamodbav:"env_id,omitempty"`
+	// ClusterID is its pipeline's cluster, and Agents the merged agents
+	// rules that resolved, or failed to resolve, its queue.
+	ClusterID string            `dynamodbav:"cluster_id,omitempty"`
+	Agents    map[string]string `dynamodbav:"agents,omitempty"`
+	QueueID   string            `dynamodbav:"queue_id,omitempty"`
+	// WaitReason says why no queue matched its agents rules; a job with
+	// one has an UnplacedJob item in its cluster's partition.
+	WaitReason string `dynamodbav:"wait_reason,omitempty"`
+	Priority   int32  `dynamodbav:"priority"`
+	EnvID      string `dynamodbav:"env_id,omitempty"`
 	// RetryOf is the job this attempt retries.
 	RetryOf     string `dynamodbav:"retry_of,omitempty"`
 	ScheduledAt string `dynamodbav:"scheduled_at,omitempty"`

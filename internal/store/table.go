@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -25,6 +26,7 @@ type API interface {
 	TransactWriteItems(ctx context.Context, in *dynamodb.TransactWriteItemsInput, opts ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error)
 	Query(ctx context.Context, in *dynamodb.QueryInput, opts ...func(*dynamodb.Options)) (*dynamodb.QueryOutput, error)
 	Scan(ctx context.Context, in *dynamodb.ScanInput, opts ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error)
+	BatchGetItem(ctx context.Context, in *dynamodb.BatchGetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error)
 }
 
 // Item is one item's attributes.
@@ -125,6 +127,41 @@ func (t *Table) Get(ctx context.Context, key Key, consistent bool) (Item, error)
 		return nil, fmt.Errorf("store: get %s: %w", key, ErrNotFound)
 	}
 	return out.Item, nil
+}
+
+// maxBatchGet is the most keys one BatchGetItem takes
+// (https://docs.aws.amazon.com/amazondynamodb/latest/APIReference/API_BatchGetItem.html).
+const maxBatchGet = 100
+
+// GetMany reads the items at keys, strongly consistent when consistent is
+// set, in batches, sending again the keys a batch left unprocessed. It
+// returns the items that exist, in no particular order.
+func (t *Table) GetMany(ctx context.Context, keys []Key, consistent bool) ([]Item, error) {
+	var out []Item
+	for start := 0; start < len(keys); start += maxBatchGet {
+		batch := make([]map[string]types.AttributeValue, 0, maxBatchGet)
+		for _, k := range keys[start:min(start+maxBatchGet, len(keys))] {
+			batch = append(batch, k.attributes())
+		}
+		pending := map[string]types.KeysAndAttributes{t.name: {Keys: batch, ConsistentRead: aws.Bool(consistent)}}
+		for backoff := 50 * time.Millisecond; len(pending) > 0; backoff = min(2*backoff, time.Second) {
+			res, err := t.api.BatchGetItem(ctx, &dynamodb.BatchGetItemInput{RequestItems: pending})
+			if err != nil {
+				return nil, fmt.Errorf("store: get %d items: %w", len(keys), err)
+			}
+			out = append(out, res.Responses[t.name]...)
+			pending = res.UnprocessedKeys
+			if len(pending) == 0 {
+				continue
+			}
+			select {
+			case <-ctx.Done():
+				return nil, fmt.Errorf("store: get %d items: %w", len(keys), ctx.Err())
+			case <-time.After(backoff):
+			}
+		}
+	}
+	return out, nil
 }
 
 // Create writes item, which must carry its key, only if no item has that

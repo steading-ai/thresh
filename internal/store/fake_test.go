@@ -14,6 +14,7 @@ type fakeAPI struct {
 	get      func(*dynamodb.GetItemInput) (*dynamodb.GetItemOutput, error)
 	update   func(*dynamodb.UpdateItemInput) (*dynamodb.UpdateItemOutput, error)
 	transact func(*dynamodb.TransactWriteItemsInput) (*dynamodb.TransactWriteItemsOutput, error)
+	batchGet func(*dynamodb.BatchGetItemInput) (*dynamodb.BatchGetItemOutput, error)
 }
 
 var errUnexpected = errors.New("fakeAPI: unexpected call")
@@ -47,6 +48,14 @@ func (f *fakeAPI) Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb
 func (f *fakeAPI) Scan(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
 	f.calls++
 	return nil, errUnexpected
+}
+
+func (f *fakeAPI) BatchGetItem(_ context.Context, in *dynamodb.BatchGetItemInput, _ ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error) {
+	f.calls++
+	if f.batchGet == nil {
+		return nil, errUnexpected
+	}
+	return f.batchGet(in)
 }
 
 func (f *fakeAPI) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {

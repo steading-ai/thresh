@@ -136,3 +136,31 @@ var _ = Describe("A refused transition", Label(testsupport.Unit, testsupport.Req
 		Expect(err).To(MatchError(store.ErrNotFound))
 	})
 })
+
+var _ = Describe("A batched read", Label(testsupport.Unit, testsupport.Req(15)), func() {
+	BeforeEach(testsupport.ForbidNetwork)
+
+	It("reads in batches of 100, strongly consistent, sending again the keys a batch left unprocessed", func(ctx SpecContext) {
+		var sizes []int
+		api := &fakeAPI{batchGet: func(in *dynamodb.BatchGetItemInput) (*dynamodb.BatchGetItemOutput, error) {
+			ka := in.RequestItems["t"]
+			Expect(aws.ToBool(ka.ConsistentRead)).To(BeTrue())
+			sizes = append(sizes, len(ka.Keys))
+			out := &dynamodb.BatchGetItemOutput{Responses: map[string][]map[string]types.AttributeValue{"t": ka.Keys[:len(ka.Keys)-1]}}
+			if len(ka.Keys) > 1 {
+				out.UnprocessedKeys = map[string]types.KeysAndAttributes{"t": {Keys: ka.Keys[len(ka.Keys)-1:], ConsistentRead: aws.Bool(true)}}
+			} else {
+				out.Responses["t"] = ka.Keys
+			}
+			return out, nil
+		}}
+		keys := make([]store.Key, 150)
+		for i := range keys {
+			keys[i] = jobKey(i)
+		}
+		its, err := store.New(api, "t").GetMany(ctx, keys, true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(its).To(HaveLen(150))
+		Expect(sizes).To(Equal([]int{100, 1, 50, 1}))
+	})
+})

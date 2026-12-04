@@ -101,3 +101,7 @@ run = "go run ./internal/tools/devstack down"
 [tasks."dev:provision"]
 description = "Create or correct the table, queues and bucket in a running local stack"
 run = "go run ./internal/tools/provision"
+
+[tasks."dev:seed"]
+description = "Load config/dev.yaml's clusters, queues, pipelines and limits into a running local stack"
+run = "go run ./cmd/threshctl seed -image \"$(cat images/agent/TAG 2>/dev/null)\" config/dev.yaml"

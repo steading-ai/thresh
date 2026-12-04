@@ -1,0 +1,74 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/testkit"
+
+	"github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/testsupport/stack"
+)
+
+// devFile is the local stack's configuration, relative to this package.
+const devFile = "../../config/dev.yaml"
+
+var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport.Req(12)), func() {
+	BeforeEach(testsupport.ForbidNetwork)
+
+	DescribeTable("refuses with status 2 and its usage",
+		func(args ...string) {
+			var stderr bytes.Buffer
+			Expect(run(context.Background(), args, &bytes.Buffer{}, &stderr)).To(Equal(2))
+			Expect(stderr.String()).To(ContainSubstring("usage: threshctl seed"))
+		},
+		Entry("no command"),
+		Entry("an unknown command", "frobnicate"),
+		Entry("seed without a file", "seed"),
+		Entry("seed with two files", "seed", "a.yaml", "b.yaml"),
+	)
+
+	It("fails a file it can't read before reaching any table", func() {
+		var stderr bytes.Buffer
+		Expect(run(context.Background(), []string{"seed", "-table", "none", "testdata/missing.yaml"}, &bytes.Buffer{}, &stderr)).To(Equal(1))
+		Expect(stderr.String()).To(ContainSubstring("missing.yaml"))
+	})
+})
+
+var _ = Describe("threshctl seed against the stack", Label(testsupport.Integration, "config", testsupport.Req(12)), func() {
+	It("seeds the local stack's file into a table, with the image it is given", func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		for _, kv := range e.Env() {
+			k, v, _ := strings.Cut(kv, "=")
+			GinkgoT().Setenv(k, v)
+		}
+		db := provision.NewClients(e.Provision(), devstack.Credentials()).DynamoDB
+		def := defs.Thresh
+		def.Name = testkit.RunName("thresh-seed")
+		_, err := provision.EnsureTable(ctx, db, def)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) {
+			Expect(provision.DropTable(ctx, db, def.Name)).To(Succeed())
+		})
+
+		var stdout, stderr bytes.Buffer
+		Expect(run(ctx, []string{"seed", "-table", def.Name, "-image", "thresh-agent:built", devFile}, &stdout, &stderr)).To(Equal(0), stderr.String())
+		Expect(stdout.String()).To(ContainSubstring("matches"))
+
+		cfg := items.Config{Table: store.New(db, def.Name)}
+		c, err := cfg.ClusterNamed(ctx, "default")
+		Expect(err).NotTo(HaveOccurred())
+		q, err := cfg.QueueKeyed(ctx, c.ID, "default")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.Template.Image).To(Equal("thresh-agent:built"))
+		Expect(q.Default).To(BeTrue())
+	})
+})

@@ -74,6 +74,13 @@ func Run(ctx context.Context, c Clients) ([]Changed, error) {
 	return created, nil
 }
 
+// DropTable deletes the table name, for specs that made a copy of a
+// definition under a run's own name.
+func DropTable(ctx context.Context, db *dynamodb.Client, name string) error {
+	_, err := db.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: &name})
+	return err
+}
+
 // EnsureTable creates t, or makes sure an existing table matches it, as
 // Run does for every table of defs; suites use it for a table of their own.
 func EnsureTable(ctx context.Context, db *dynamodb.Client, t defs.Table) (changed bool, err error) {

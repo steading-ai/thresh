@@ -1,0 +1,126 @@
+package items_test
+
+import (
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/testkit"
+
+	"github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/testsupport/stack"
+)
+
+var _ = Describe("Submitted builds in the table", Ordered, Label(testsupport.Integration, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+	var (
+		table *store.Table
+		u     *build.Submitter
+	)
+
+	BeforeAll(func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		db := dynamodb.NewFromConfig(aws.Config{
+			Region:      devstack.Region,
+			Credentials: credentials.NewStaticCredentialsProvider(devstack.AccessKeyID, devstack.SecretAccessKey, ""),
+		}, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(e.DynamoDB) })
+		def := defs.Thresh
+		def.Name = testkit.RunName("thresh-submit")
+		_, err := provision.EnsureTable(ctx, db, def)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) {
+			_, err := db.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(def.Name)})
+			Expect(err).NotTo(HaveOccurred())
+		})
+		table = store.New(db, def.Name)
+		f, err := config.Parse([]byte(`
+global: {environments: 10, spending_micros: 1000000}
+clusters:
+  - name: default
+    queues:
+      - {key: default, default: true, image: agent, milli_cpu: 1000, memory_mib: 1024, disk_mib: 1024, arch: arm64}
+pipelines:
+  - {slug: hello, cluster: default, repository: git://git/fixture.git, default_branch: main}
+`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect((&config.Service{Store: items.Config{Table: table}}).Seed(ctx, f)).To(Succeed())
+		u = &build.Submitter{Store: items.Submissions{Table: table}, NewID: func() string { return ids.ULID(time.Now()) }}
+	})
+
+	get := func(ctx SpecContext, key store.Key) store.Item {
+		GinkgoHelper()
+		it, err := table.Get(ctx, key, true)
+		Expect(err).NotTo(HaveOccurred())
+		return it
+	}
+
+	It("writes a build of two command steps, scheduled, with its graph, steps and two pending jobs, numbered in turn", func(ctx SpecContext) {
+		yaml := "steps:\n  - command: echo one\n  - command: echo two\n"
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Commit: "HEAD", Branch: "main", YAML: yaml})
+		Expect(err).NotTo(HaveOccurred())
+		b, err := items.Decode[items.Build](get(ctx, items.BuildKey(out.BuildID)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.State).To(Equal(state.BuildScheduled))
+		Expect(b.Number).To(Equal(uint64(1)))
+		Expect(out.JobIDs).To(HaveLen(2))
+		for _, id := range out.JobIDs {
+			j, err := items.Decode[items.Job](get(ctx, items.JobKey(id)))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(j.State).To(Equal(state.JobPending))
+			Expect(j.BuildID).To(Equal(out.BuildID))
+			Expect(j.QueueID).NotTo(BeEmpty())
+			get(ctx, items.StepKey(out.BuildID, j.StepID))
+		}
+		get(ctx, items.BuildGraphKey(out.BuildID))
+
+		again, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: yaml})
+		Expect(err).NotTo(HaveOccurred())
+		b, err = items.Decode[items.Build](get(ctx, items.BuildKey(again.BuildID)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.Number).To(Equal(uint64(2)))
+	})
+
+	It("writes nothing when any item of the build can't be written, as one transaction", func(ctx SpecContext) {
+		// IDs are drawn as: the build, then each step's step and job.
+		prefix, n := testkit.RunName("id"), 0
+		id := func(i int) string { return fmt.Sprintf("%s-%d", prefix, i) }
+		clash := &build.Submitter{Store: items.Submissions{Table: table}, NewID: func() string { n++; return id(n) }}
+		existing, err := items.Encode(items.Job{ID: id(5), BuildID: "other", StepID: "s", Attempt: 1, State: state.JobPending, Version: state.First})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table.Create(ctx, existing)).To(Succeed())
+
+		_, err = clash.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n  - command: b\n"})
+		Expect(err).To(HaveOccurred())
+		for _, key := range []store.Key{items.BuildKey(id(1)), items.StepKey(id(1), id(2)), items.JobKey(id(3)), items.BuildGraphKey(id(1))} {
+			_, err := table.Get(ctx, key, true)
+			Expect(errors.Is(err, store.ErrNotFound)).To(BeTrue(), "%s", key)
+		}
+	})
+
+	It("releases the build's steps when the DAG first evaluates it", func(ctx SpecContext) {
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n  - command: b\n"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect((&build.Evaluator{Store: items.Builds{Table: table}}).Evaluate(ctx, out.BuildID)).To(Succeed())
+		for _, id := range out.JobIDs {
+			j, err := items.Decode[items.Job](get(ctx, items.JobKey(id)))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(j.State).To(Equal(state.JobRunnable))
+		}
+		b, err := items.Decode[items.Build](get(ctx, items.BuildKey(out.BuildID)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.State).To(Equal(state.BuildScheduled), "a build runs once one of its jobs does")
+	})
+})

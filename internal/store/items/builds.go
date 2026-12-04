@@ -87,6 +87,20 @@ func (s Builds) now() time.Time {
 	return time.Now()
 }
 
+// Job reads job id's state and outcome, as a build's snapshot holds it,
+// or build.ErrNotFound.
+func (s Builds) Job(ctx context.Context, id string) (build.Job, error) {
+	j, err := buildGet[Job](ctx, s.Table, JobKey(id))
+	if err != nil {
+		return build.Job{}, err
+	}
+	bj := build.Job{ID: j.ID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
+	if j.Finish != nil {
+		bj.ExitStatus = j.Finish.ExitStatus
+	}
+	return bj, nil
+}
+
 // Snapshot implements build.Store, reading the build, its graph and every
 // job it names strongly consistent.
 func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, error) {

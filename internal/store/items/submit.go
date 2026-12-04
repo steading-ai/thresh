@@ -1,0 +1,133 @@
+package items
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/targeting"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// Submissions creates submitted builds on the table: build.SubmitStore.
+type Submissions struct {
+	Table *store.Table
+}
+
+var _ build.SubmitStore = Submissions{}
+
+// PipelineSlugged implements build.SubmitStore.
+func (s Submissions) PipelineSlugged(ctx context.Context, slug string) (config.Pipeline, error) {
+	return Config(s).PipelineSlugged(ctx, slug)
+}
+
+// Cluster implements build.SubmitStore.
+func (s Submissions) Cluster(ctx context.Context, id string) (targeting.Cluster, error) {
+	return Targeting(s).Cluster(ctx, id)
+}
+
+// submitAttempts bounds how often Create takes its pipeline's next build
+// number again after another build took it first.
+const submitAttempts = 10
+
+// Create implements build.SubmitStore. It writes the build, its graph, its
+// steps, its jobs and the unplaced marker of each job no queue matched,
+// and takes its pipeline's next build number, in one transaction.
+func (s Submissions) Create(ctx context.Context, b build.NewBuild) (uint64, error) {
+	items, err := newBuildItems(b)
+	if err != nil {
+		return 0, err
+	}
+	for range submitAttempts {
+		p, err := get[Pipeline](ctx, s.Table, PipelineKey(b.PipelineID))
+		if err != nil {
+			return 0, fmt.Errorf("pipeline %s: %w", b.PipelineID, err)
+		}
+		n := p.NextBuildNumber
+		var tx store.Tx
+		tx.Update(PipelineKey(b.PipelineID),
+			expression.Set(expression.Name("next_build_number"), expression.Value(n+1)),
+			expression.Name("next_build_number").Equal(expression.Value(n)))
+		its, err := items(n)
+		if err != nil {
+			return 0, err
+		}
+		for _, it := range its {
+			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
+		}
+		err = s.Table.Write(ctx, &tx)
+		var txErr *store.TxError
+		if errors.As(err, &txErr) && txErr.Index == 0 {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		return n, nil
+	}
+	return 0, fmt.Errorf("pipeline %s: another build took its next number %d times", b.PipelineID, submitAttempts)
+}
+
+// newBuildItems encodes b, returning the items for build number n.
+func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), error) {
+	graph, err := json.Marshal(b.Graph)
+	if err != nil {
+		return nil, err
+	}
+	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Graph: string(graph), Nodes: make([]GraphNode, len(b.Graph.Nodes))}
+	var fixed []store.Item
+	for _, st := range b.Steps {
+		def, err := json.Marshal(st.Step)
+		if err != nil {
+			return nil, err
+		}
+		it, err := Encode(Step{ID: st.ID, BuildID: b.ID, Definition: string(def)})
+		if err != nil {
+			return nil, err
+		}
+		fixed = append(fixed, it)
+	}
+	steps := map[string]build.NewStep{}
+	for _, st := range b.Steps {
+		steps[st.ID] = st
+	}
+	for _, j := range b.Jobs {
+		gj := GraphJob{ID: j.ID}
+		if sf := steps[j.StepID].Step.SoftFail; sf != nil {
+			raw, err := json.Marshal(sf)
+			if err != nil {
+				return nil, err
+			}
+			gj.SoftFail = string(raw)
+		}
+		gi.Nodes[j.Node].Jobs = append(gi.Nodes[j.Node].Jobs, gj)
+		job := Job{
+			ID: j.ID, BuildID: b.ID, StepID: j.StepID, Attempt: 1, State: j.State.State, Version: j.State.Version,
+			PipelineID: b.PipelineID, Priority: int32(j.Priority), ScheduledAt: Time(b.CreatedAt), UploadOrder: j.UploadOrder,
+		}
+		for _, v := range PlacedJob(job, j.ClusterID, j.Placement) {
+			it, err := Encode(v)
+			if err != nil {
+				return nil, err
+			}
+			fixed = append(fixed, it)
+		}
+	}
+	git, err := Encode(gi)
+	if err != nil {
+		return nil, err
+	}
+	fixed = append(fixed, git)
+	return func(n uint64) ([]store.Item, error) {
+		bi, err := Encode(Build{
+			ID: b.ID, PipelineID: b.PipelineID, Number: n, State: b.State.State, Version: b.State.Version,
+			Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: Time(b.CreatedAt),
+		})
+		return append([]store.Item{bi}, fixed...), err
+	}, nil
+}

@@ -1,0 +1,37 @@
+package handlers_test
+
+import (
+	"context"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/reactor"
+	"github.com/steading-ai/thresh/internal/reactor/handlers"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// evaluated records the builds an evaluator was asked to evaluate, and
+// finds none of them.
+type evaluated struct{ ids []string }
+
+func (e *evaluated) Snapshot(_ context.Context, id string) (build.Snapshot, error) {
+	e.ids = append(e.ids, id)
+	return build.Snapshot{}, build.ErrNotFound
+}
+
+func (e *evaluated) Write(context.Context, build.Plan) error { return nil }
+
+var _ = Describe("the DAG trigger on builds", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+	It("evaluates a build when it is created, and not when it changes", func(ctx SpecContext) {
+		reg, e := &reactor.Registry{}, &evaluated{}
+		handlers.DAG(reg, &build.Evaluator{Store: e, Attempts: 1})
+		created := reactor.Change{Entity: reactor.EntityBuild, Key: reactor.Key{PK: "BUILD#b1", SK: "BUILD"}, Sequence: "1", New: struct{}{}}
+		Expect(reg.Dispatch(ctx, created)).To(MatchError(build.ErrNotFound))
+		changed := created
+		changed.Old = struct{}{}
+		Expect(reg.Dispatch(ctx, changed)).To(Succeed())
+		Expect(e.ids).To(Equal([]string{"b1"}))
+	})
+})

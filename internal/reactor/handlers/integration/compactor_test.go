@@ -95,14 +95,17 @@ var _ = Describe("a job's log compacted by the stack's compactor", Ordered,
 			Expect(err).NotTo(HaveOccurred())
 
 			By("the shim deleting the message the compactor handled")
+			// Delayed messages aren't counted: another spec that ends a job
+			// in the stack's table queues a compaction of its own, which
+			// the shim consumes once its delay passes.
 			url, err := queue.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: aws.String(defs.LogCompactionQueue.Queue)})
 			Expect(err).NotTo(HaveOccurred())
 			Eventually(func(g Gomega) {
 				out, err := queue.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: url.QueueUrl, AttributeNames: []sqstypes.QueueAttributeName{
-					sqstypes.QueueAttributeNameApproximateNumberOfMessages, sqstypes.QueueAttributeNameApproximateNumberOfMessagesNotVisible, sqstypes.QueueAttributeNameApproximateNumberOfMessagesDelayed,
+					sqstypes.QueueAttributeNameApproximateNumberOfMessages, sqstypes.QueueAttributeNameApproximateNumberOfMessagesNotVisible,
 				}})
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(out.Attributes).To(HaveEach("0"))
-			}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
+			}).WithContext(ctx).WithTimeout(time.Duration(defs.EdgeTimeout)*time.Second + 30*time.Second).Should(Succeed())
 		})
 	})

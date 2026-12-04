@@ -31,6 +31,15 @@ var _ = Describe("Stale services", Label(testsupport.Unit, testsupport.Req(34)),
 	It("leaves a service the Compose files no longer name to Compose", func() {
 		Expect(devstack.Stale(current, map[string][]string{"retired": {"z9"}})).To(BeEmpty())
 	})
+
+	It("are reported in one line naming the services, either cause, and the fix", func() {
+		msg := (&devstack.DriftError{Project: "thresh-x", Services: []string{"reactor", "sqs"}}).Error()
+		Expect(msg).NotTo(ContainSubstring("\n"))
+		Expect(msg).To(ContainSubstring("reactor, sqs"))
+		Expect(msg).To(ContainSubstring("other Compose files or variables"))
+		Expect(msg).To(ContainSubstring("THRESH_PROJECT=thresh-x mise run dev:down"))
+		Expect(msg).To(ContainSubstring("mise run dev:up"))
+	})
 })
 
 var _ = Describe("A reused stack", Label(testsupport.Integration, testsupport.Req(34)), Ordered, func() {
@@ -42,11 +51,16 @@ var _ = Describe("A reused stack", Label(testsupport.Integration, testsupport.Re
 		Expect(err).NotTo(HaveOccurred())
 		project = devstack.NewProject()
 		DeferCleanup(devstack.Down, root, project)
+		// A variable compose.yaml interpolates, set only while the stack
+		// starts, as `THRESH_SCHEDULER_FIRING_DELAY=60s mise run dev:up`
+		// sets it.
+		Expect(os.Setenv("THRESH_SCHEDULER_FIRING_DELAY", "60s")).To(Succeed())
 		_, err = devstack.Up(ctx, root, project, devstack.Mode{})
+		Expect(os.Unsetenv("THRESH_SCHEDULER_FIRING_DELAY")).To(Succeed())
 		Expect(err).NotTo(HaveOccurred())
 	})
 
-	It("shows no drift while its containers match compose.yaml", func(ctx SpecContext) {
+	It("shows no drift while its containers match its Compose files and the variables it started with", func(ctx SpecContext) {
 		Expect(devstack.CheckDrift(ctx, root, project, devstack.Mode{})).To(Succeed())
 	})
 

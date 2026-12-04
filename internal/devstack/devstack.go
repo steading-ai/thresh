@@ -189,6 +189,9 @@ func Up(ctx context.Context, root, project string, m Mode, profiles ...string) (
 }
 
 func up(ctx context.Context, root, project string, m Mode, profiles []string) (Endpoints, error) {
+	if err := recordInterpolation(root, project); err != nil {
+		return Endpoints{}, err
+	}
 	args := []string{"up", "--detach", "--wait", "--quiet-pull"}
 	for _, p := range profiles {
 		args = append([]string{"--profile", p}, args...)
@@ -466,6 +469,9 @@ func compose(ctx context.Context, root, project string, m Mode, args ...string) 
 	if m.Containers {
 		full = append(full, "--file", filepath.Join(root, "compose.containers.yaml"))
 	}
+	if exists(interpolationFile(root, project)) {
+		full = append(full, "--env-file", interpolationFile(root, project))
+	}
 	for attempt := 0; ; attempt++ {
 		cmd := exec.CommandContext(ctx, "docker-compose", append(full, args...)...)
 		cmd.Dir = root
@@ -515,8 +521,50 @@ type DriftError struct {
 }
 
 func (e *DriftError) Error() string {
-	return fmt.Sprintf("devstack: stack %s runs %s as defined by an older compose.yaml; remove it with THRESH_PROJECT=%s mise run dev:down, and a suite starts a new stack",
+	return fmt.Sprintf("devstack: stack %s runs %s as defined by other Compose files or variables than now; remove it with THRESH_PROJECT=%s mise run dev:down, then start a stack with mise run dev:up or let a suite start one",
 		e.Project, strings.Join(e.Services, ", "), e.Project)
+}
+
+// composeFiles are every Compose file a stack may run with.
+var composeFiles = []string{"compose.yaml", "compose.offline.yaml", "compose.containers.yaml"}
+
+// interpolated matches a variable a Compose file interpolates.
+var interpolated = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)`)
+
+// interpolationFile is where Up records the variables project's Compose
+// files interpolated when it started.
+func interpolationFile(root, project string) string {
+	return filepath.Join(dir(root, project), "compose.env")
+}
+
+// recordInterpolation writes each variable the Compose files interpolate,
+// other than the project's name, that this process's environment sets, so
+// every later Compose command for the stack, in any process, defines its
+// services as Up did.
+func recordInterpolation(root, project string) error {
+	var lines []string
+	seen := map[string]bool{"COMPOSE_PROJECT_NAME": true}
+	for _, f := range composeFiles {
+		data, err := os.ReadFile(filepath.Join(root, f))
+		if err != nil {
+			return err
+		}
+		for _, m := range interpolated.FindAllSubmatch(data, -1) {
+			name := string(m[1])
+			if seen[name] {
+				continue
+			}
+			seen[name] = true
+			if v, ok := os.LookupEnv(name); ok {
+				lines = append(lines, name+"="+v)
+			}
+		}
+	}
+	slices.Sort(lines)
+	if err := os.MkdirAll(dir(root, project), 0o755); err != nil {
+		return err
+	}
+	return os.WriteFile(interpolationFile(root, project), []byte(strings.Join(lines, "\n")+"\n"), 0o644)
 }
 
 // CheckDrift returns a *DriftError when any of project's containers,

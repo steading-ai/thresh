@@ -48,11 +48,12 @@ type Job struct {
 
 // Env is what the use cases read of an environment.
 type Env struct {
-	ID      string
-	JobID   string
-	QueueID string
-	State   state.EnvState
-	Version state.Version
+	ID         string
+	JobID      string
+	QueueID    string
+	PipelineID string
+	State      state.EnvState
+	Version    state.Version
 	// Ref is the backend's handle on it, recorded once the backend
 	// accepted it; empty before.
 	Ref string
@@ -74,8 +75,14 @@ type Store interface {
 	// to provisioning with env's ID, and creates env requested holding
 	// those slots, in one write. It fails with an error wrapping ErrLimit
 	// and a *capacity.LimitReached naming the limit when one is reached,
-	// and with ErrStale when j moved or env exists.
-	Reserve(ctx context.Context, j Job, env Env) error
+	// and with ErrStale when j moved or env exists. The same write counts
+	// env in j's pipeline's fair share of its queue and, when round isn't
+	// zero, counts a round of the queue and records it as the round that
+	// served the pipeline; it fails with ErrRound when a later round
+	// already served it (docs/adr/0005-capacity-and-scheduling.md,
+	// "Fairness"). Round zero is a reservation made outside a scheduling
+	// pass.
+	Reserve(ctx context.Context, j Job, env Env, round uint64) error
 	// Transition moves env to state to, conditioned on its version, and
 	// records ref, the backend's handle, when it isn't empty. It fails
 	// with ErrStale when env moved.
@@ -112,6 +119,7 @@ var (
 	ErrNotFound = errors.New("provision: not found")
 	ErrStale    = errors.New("provision: changed")
 	ErrLimit    = errors.New("provision: an environment limit is reached")
+	ErrRound    = errors.New("provision: a later round served the pipeline")
 )
 
 // Provisioner runs the use cases.
@@ -150,22 +158,29 @@ func (p *Provisioner) Reserve(ctx context.Context, id string) error {
 	if j.State != state.JobRunnable {
 		return nil
 	}
-	err = p.reserve(ctx, j)
+	err = p.reserve(ctx, j, 0)
 	if errors.Is(err, ErrStale) || errors.Is(err, ErrLimit) {
 		return nil
 	}
 	return err
 }
 
+// ReserveRound reserves an environment for j as round of its queue, as a
+// scheduling pass does (docs/adr/0005-capacity-and-scheduling.md,
+// "Fairness"). It returns what Store.Reserve returns.
+func (p *Provisioner) ReserveRound(ctx context.Context, j Job, round uint64) error {
+	return p.reserve(ctx, j, round)
+}
+
 // reserve reserves an environment for j. When the limit refuses, it
 // records j's queue as waiting, so a released slot finds it, and returns
 // ErrLimit; when j moved, it returns ErrStale.
-func (p *Provisioner) reserve(ctx context.Context, j Job) error {
+func (p *Provisioner) reserve(ctx context.Context, j Job, round uint64) error {
 	env := Env{
-		ID: p.NewID(), JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First,
+		ID: p.NewID(), JobID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.EnvRequested, Version: state.First,
 		Holds: capacity.Holds(j.QueueID, j.PipelineID),
 	}
-	err := p.Store.Reserve(ctx, j, env)
+	err := p.Store.Reserve(ctx, j, env, round)
 	if errors.Is(err, ErrLimit) {
 		if err := p.Store.Wait(ctx, j.QueueID); err != nil {
 			return err
@@ -209,7 +224,7 @@ func (p *Provisioner) Fill(ctx context.Context, queue string) error {
 			// The queue's limit refuses the rest of its jobs, and the
 			// global limit every queue's.
 			var reached *capacity.LimitReached
-			switch err := p.reserve(ctx, j); {
+			switch err := p.reserve(ctx, j, 0); {
 			case err == nil:
 				return nil
 			case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopePipeline:

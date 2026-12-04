@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"sort"
 	"strings"
@@ -75,12 +76,18 @@ func GlobalCapacity(ctx context.Context, t *store.Table) (capacity.Global, error
 // RunnablePartition is the runnable index's partition of queue.
 func RunnablePartition(queue string) string { return "RUNNABLE#" + queue }
 
+// RunnablePipelinePartition is the runnable_pipeline index's partition of
+// pipeline's jobs in queue.
+func RunnablePipelinePartition(queue, pipeline string) string {
+	return RunnablePartition(queue) + "#" + pipeline
+}
+
 // SetRunnable puts j in the runnable indexes, as runnable since at, in
 // Buildkite's dispatch order: priority descending, then scheduled_at, then
 // upload order, then job ID (docs/data-model.md, "runnable").
 func (j *Job) SetRunnable(at time.Time) {
 	j.RunnablePK = RunnablePartition(j.QueueID)
-	j.RunnablePPK = j.RunnablePK + "#" + j.PipelineID
+	j.RunnablePPK = RunnablePipelinePartition(j.QueueID, j.PipelineID)
 	j.RunnableSK = N10(uint64(math.MaxInt32-int64(j.Priority))) + "#" + j.ScheduledAt + "#" + N10(j.UploadOrder) + "#" + j.ID
 	j.RunnableAt = Time(at)
 }
@@ -142,7 +149,7 @@ func ProvisionJob(j Job) provision.Job {
 
 // ProvisionEnv is the provisioner's view of e.
 func ProvisionEnv(e Environment) provision.Env {
-	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds)}
+	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, PipelineID: e.PipelineID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds)}
 }
 
 // Job implements provision.Store.
@@ -181,28 +188,37 @@ func (s Provisioning) Runnable(ctx context.Context, queue string, n int) ([]prov
 // doesn't exist yet, because its configuration never created it, is
 // created with no limit and the reservation tried again, as the data
 // model's cancellation rules give it. A transaction another write
-// conflicted with is tried again once.
-func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provision.Env) error {
+// conflicted with is tried again, up to conflictRetries times, after a
+// jittered backoff (docs/data-model.md, "When a transaction is
+// cancelled"). The same transaction counts env in
+// its pipeline's share item and, for a round, the queue's rounds
+// (reservation items 2 and 9).
+func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provision.Env, round uint64) error {
 	holds := env.Holds
 	if !slices.Contains(holds, capacity.Key{Scope: capacity.ScopeGlobal}) {
 		return fmt.Errorf("provision: environment %s holds no global counter: %v", env.ID, holds)
 	}
-	e, err := Encode(Environment{ID: env.ID, JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First, Holds: holdsOf(holds)})
+	e, err := Encode(Environment{ID: env.ID, JobID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.EnvRequested, Version: state.First, Holds: holdsOf(holds)})
 	if err != nil {
 		return err
 	}
-	conflicted, created := false, map[capacity.Key]bool{}
+	conflicts, created := 0, map[capacity.Key]bool{}
 	for {
-		err := s.Table.Write(ctx, reservation(j, env, e, holds))
+		err := s.Table.Write(ctx, reservation(j, env, e, holds, round))
 		var txErr *store.TxError
 		switch {
 		case err == nil:
 			return nil
-		case errors.As(err, &txErr) && txErr.Retryable() && !conflicted:
-			conflicted = true
+		case errors.As(err, &txErr) && txErr.Retryable() && conflicts < conflictRetries:
+			conflicts++
+			if err := backoff(ctx, conflicts); err != nil {
+				return err
+			}
 			continue
 		case !errors.As(err, &txErr) || txErr.Code != store.CodeConditionalCheckFailed:
 			return err
+		case txErr.Index == len(holds)+2:
+			return fmt.Errorf("%w: %w", provision.ErrRound, err)
 		case txErr.Index >= len(holds):
 			return fmt.Errorf("%w: %w", provision.ErrStale, err)
 		}
@@ -222,9 +238,28 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 	}
 }
 
+// conflictRetries bounds how often Reserve tries a conflicted transaction
+// again.
+const conflictRetries = 5
+
+// backoff waits a random time up to 10 ms doubled for each attempt, or
+// until ctx ends.
+func backoff(ctx context.Context, attempt int) error {
+	t := time.NewTimer(rand.N(10 * time.Millisecond << attempt))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // reservation is the transaction that reserves env for j, counting it at
-// each of holds.
-func reservation(j provision.Job, env provision.Env, e store.Item, holds []capacity.Key) *store.Tx {
+// each of holds and in j's share item, and counting round when it isn't
+// zero. Its actions are holds in order, the job, the environment, then
+// the share item.
+func reservation(j provision.Job, env provision.Env, e store.Item, holds []capacity.Key, round uint64) *store.Tx {
 	tx := new(store.Tx)
 	under := expression.Name(inUse).LessThan(expression.Name("limit"))
 	for _, k := range holds {
@@ -232,7 +267,11 @@ func reservation(j provision.Job, env provision.Env, e store.Item, holds []capac
 		if k.Scope == capacity.ScopeGlobal {
 			cond = expression.AttributeExists(expression.Name("limit")).And(under)
 		}
-		tx.Update(CapacityKey(k), expression.Add(expression.Name(inUse), expression.Value(1)), cond)
+		upd := expression.Add(expression.Name(inUse), expression.Value(1))
+		if k.Scope == capacity.ScopeQueue && round != 0 {
+			upd = upd.Add(expression.Name("rounds"), expression.Value(1))
+		}
+		tx.Update(CapacityKey(k), upd, cond)
 	}
 	tx.Update(JobKey(j.ID),
 		runnableRemove(expression.
@@ -241,6 +280,17 @@ func reservation(j provision.Job, env provision.Env, e store.Item, holds []capac
 			Set(expression.Name("version"), expression.Value(j.Version.Next()))),
 		expression.Name("state").Equal(expression.Value(state.JobRunnable)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 	tx.Put(e, expression.AttributeNotExists(expression.Name("pk")))
+	if j.PipelineID == "" {
+		return tx
+	}
+	share := expression.Add(expression.Name("envs"), expression.Value(1)).
+		Add(expression.Name("runnable"), expression.Value(-1))
+	var cond expression.ConditionBuilder
+	if round != 0 {
+		share = share.Set(expression.Name("since"), expression.Value(round))
+		cond = expression.AttributeNotExists(expression.Name("since")).Or(expression.Name("since").LessThanEqual(expression.Value(round)))
+	}
+	tx.Update(ShareKey(j.QueueID, j.PipelineID), share, cond)
 	return tx
 }
 
@@ -260,8 +310,8 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 }
 
 // End implements provision.Store with the release transaction's
-// environment, the capacity counters it holds, and its job's item
-// (docs/data-model.md, "Release transaction"). It reads the job first: a
+// environment, the capacity counters it holds, its pipeline's share item,
+// and its job's item (docs/data-model.md, "Release transaction"). It reads the job first: a
 // job that moves before the write cancels it with an error that isn't
 // ErrStale, so the record is retried against the job's new state. A failed
 // in_use > 0 guard means a counter that was corrupted, and is returned as
@@ -283,13 +333,26 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 			expression.Name(inUse).GreaterThan(expression.Value(0)))
 	}
 	// A job item that is missing takes nothing back: the environment's
-	// release mustn't depend on it.
+	// release mustn't depend on it. An environment with no pipeline holds
+	// no share.
+	var share expression.UpdateBuilder
+	shared := env.PipelineID != ""
+	if shared {
+		share = expression.Add(expression.Name("envs"), expression.Value(-1))
+	}
 	j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
 	switch {
 	case errors.Is(err, provision.ErrNotFound):
 	case err != nil:
 		return err
 	case j.State == state.JobProvisioning && j.EnvID == env.ID:
+		// The job returns to its pipeline's runnable count, in the share
+		// item the environment releases.
+		if shared && ShareKey(j.QueueID, j.PipelineID) == ShareKey(env.QueueID, env.PipelineID) {
+			share = share.Add(expression.Name("runnable"), expression.Value(1))
+		} else if j.PipelineID != "" {
+			tx.Update(ShareKey(j.QueueID, j.PipelineID), shareRunnable(1), expression.ConditionBuilder{})
+		}
 		j.SetRunnable(s.now())
 		tx.Update(JobKey(j.ID),
 			runnableSet(expression.
@@ -297,6 +360,9 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 				Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
 				Remove(expression.Name("env_id")),
 			expression.Name("state").Equal(expression.Value(state.JobProvisioning)).And(expression.Name("version").Equal(expression.Value(j.Version))))
+	}
+	if shared {
+		tx.Update(ShareKey(env.QueueID, env.PipelineID), share, expression.Name("envs").GreaterThan(expression.Value(0)))
 	}
 	var txErr *store.TxError
 	if err := s.Table.Write(ctx, &tx); errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0 {

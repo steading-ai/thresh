@@ -113,7 +113,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 			wg.Go(func() {
 				defer GinkgoRecover()
 				env := envFor(j)
-				err := prov.Reserve(ctx, j, env)
+				err := prov.Reserve(ctx, j, env, 0)
 				var limit *capacity.LimitReached
 				mu.Lock()
 				defer mu.Unlock()
@@ -190,7 +190,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		errs := make([]error, 5)
 		for i := range errs {
 			j := runnable(ctx, fmt.Sprintf("j%d", i), "", "")
-			wg.Go(func() { errs[i] = prov.Reserve(ctx, j, envFor(j)) })
+			wg.Go(func() { errs[i] = prov.Reserve(ctx, j, envFor(j), 0) })
 		}
 		wg.Wait()
 		ok, global := 0, 0
@@ -209,10 +209,10 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 	It("leaves a job a limit refuses runnable at its version, with no environment", func(ctx SpecContext) {
 		q, _ := limits(ctx, 10, 1, 0)
 		first := runnable(ctx, "j1", q, "")
-		Expect(prov.Reserve(ctx, first, envFor(first))).To(Succeed())
+		Expect(prov.Reserve(ctx, first, envFor(first), 0)).To(Succeed())
 
 		j := runnable(ctx, "j2", q, "")
-		err := prov.Reserve(ctx, j, envFor(j))
+		err := prov.Reserve(ctx, j, envFor(j), 0)
 		var limit *capacity.LimitReached
 		Expect(errors.As(err, &limit)).To(BeTrue())
 		Expect(limit.Key).To(Equal(capacity.Key{Scope: capacity.ScopeQueue, ID: q}))
@@ -229,7 +229,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		j := runnable(ctx, "j1", q, p)
 		runnable(ctx, "queued", q, p)
 		env := envFor(j)
-		Expect(prov.Reserve(ctx, j, env)).To(Succeed())
+		Expect(prov.Reserve(ctx, j, env, 0)).To(Succeed())
 		for _, to := range []state.EnvState{state.EnvProvisioning, state.EnvBooting, state.EnvBound, state.EnvDraining} {
 			Expect(prov.Transition(ctx, env, to, "")).To(Succeed())
 			env.State, env.Version = to, env.Version.Next()
@@ -247,7 +247,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		q, p := limits(ctx, 10, 5, 5)
 		j := runnable(ctx, "j1", q, p)
 		env := envFor(j)
-		Expect(prov.Reserve(ctx, j, env)).To(Succeed())
+		Expect(prov.Reserve(ctx, j, env, 0)).To(Succeed())
 		Expect(prov.Transition(ctx, env, state.EnvProvisioning, "")).To(Succeed())
 		env.State, env.Version = state.EnvProvisioning, env.Version.Next()
 
@@ -264,7 +264,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 	It("creates the counter of a queue its configuration never created, with no limit", func(ctx SpecContext) {
 		limits(ctx, 10, 0, 0)
 		j := runnable(ctx, "j1", "unconfigured", "")
-		Expect(prov.Reserve(ctx, j, envFor(j))).To(Succeed())
+		Expect(prov.Reserve(ctx, j, envFor(j), 0)).To(Succeed())
 		snap, err := audit.Snapshot(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(snap.Environments).To(HaveKeyWithValue(capacity.Key{Scope: capacity.ScopeQueue, ID: "unconfigured"}, 1))
@@ -274,7 +274,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		q, p := limits(ctx, 10, 0, 0)
 		pj := runnable(ctx, "j1", q, p)
 		env := envFor(pj)
-		Expect(prov.Reserve(ctx, pj, env)).To(Succeed())
+		Expect(prov.Reserve(ctx, pj, env, 0)).To(Succeed())
 		for _, to := range []state.EnvState{state.EnvProvisioning, state.EnvBooting, state.EnvBound} {
 			Expect(prov.Transition(ctx, env, to, "")).To(Succeed())
 			env.State, env.Version = to, env.Version.Next()

@@ -123,7 +123,7 @@ func (s *store) Runnable(_ context.Context, queue string, n int) ([]provision.Jo
 	return out, nil
 }
 
-func (s *store) Reserve(_ context.Context, j provision.Job, env provision.Env) error {
+func (s *store) Reserve(_ context.Context, j provision.Job, env provision.Env, _ uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.reserves++
@@ -179,7 +179,7 @@ func (s *store) End(_ context.Context, env provision.Env, to state.EnvState) err
 	s.envs[env.ID] = cur
 	s.inUse--
 	if j := s.jobs[env.JobID]; j.State == state.JobProvisioning && j.EnvID == env.ID {
-		s.jobs[j.ID] = provision.Job{ID: j.ID, QueueID: j.QueueID, State: state.JobRunnable, Version: j.Version.Next()}
+		s.jobs[j.ID] = provision.Job{ID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.JobRunnable, Version: j.Version.Next()}
 		s.order = append(s.order, j.ID)
 	}
 	return nil

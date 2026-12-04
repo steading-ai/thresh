@@ -139,13 +139,16 @@ func (j Job) Parent() store.Key {
 // Environment is the execution environment of one job attempt:
 // `ENV#<envID>` / `ENV`.
 type Environment struct {
-	ID      string         `dynamodbav:"id"`
-	JobID   string         `dynamodbav:"job_id"`
-	QueueID string         `dynamodbav:"queue_id,omitempty"`
-	State   state.EnvState `dynamodbav:"state"`
-	Version state.Version  `dynamodbav:"version"`
-	VCPU    int            `dynamodbav:"vcpu,omitempty"`
-	Memory  int            `dynamodbav:"memory,omitempty"`
+	ID      string `dynamodbav:"id"`
+	JobID   string `dynamodbav:"job_id"`
+	QueueID string `dynamodbav:"queue_id,omitempty"`
+	// PipelineID is its job's pipeline, whose fair share of the queue
+	// counts it until it ends.
+	PipelineID string         `dynamodbav:"pipeline_id,omitempty"`
+	State      state.EnvState `dynamodbav:"state"`
+	Version    state.Version  `dynamodbav:"version"`
+	VCPU       int            `dynamodbav:"vcpu,omitempty"`
+	Memory     int            `dynamodbav:"memory,omitempty"`
 	// Ref is the backend's handle on it.
 	Ref string `dynamodbav:"ref,omitempty"`
 	// AgentID is the agent its first registration created.

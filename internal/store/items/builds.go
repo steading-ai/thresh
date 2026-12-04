@@ -148,28 +148,52 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 	version := p.Build.Version
 	jobs := p.Jobs
 	for {
-		n := min(len(jobs), maxActions-2)
-		chunk, rest := jobs[:n], jobs[n:]
-		last := len(rest) == 0
+		// A transaction holds the chunk's jobs, one update for each share
+		// item they move, the graph's check and the build's update.
 		tx := new(store.Tx)
-		for _, c := range chunk {
+		var shares shareKeyed
+		n := 0
+		for ; n < len(jobs); n++ {
+			c := jobs[n]
 			upd := expression.Set(expression.Name("state"), expression.Value(c.To)).
 				Set(expression.Name("version"), expression.Value(c.From.Version.Next()))
-			// A job leaving runnable leaves the provisioner's queue.
-			if c.From.State == state.JobRunnable && !c.BecameReady {
-				upd = runnableRemove(upd)
-			}
-			if c.BecameReady {
+			// A job entering or leaving runnable enters or leaves the
+			// runnable indexes and its pipeline's runnable count in its
+			// queue.
+			var share store.Key
+			delta := 1
+			leaving := c.From.State == state.JobRunnable && !c.BecameReady
+			if leaving || c.BecameReady {
 				j, err := buildGet[Job](ctx, s.Table, JobKey(c.ID))
 				if err != nil {
 					return err
 				}
-				j.SetRunnable(now)
-				upd = runnableSet(upd, j)
+				share = ShareKey(j.QueueID, j.PipelineID)
+				if leaving {
+					upd, delta = runnableRemove(upd), -1
+				} else {
+					j.SetRunnable(now)
+					upd = runnableSet(upd, j)
+				}
+			}
+			actions := tx.Len() + 1 + len(shares.order) + 2
+			if share != (store.Key{}) && !shares.has(share) {
+				actions++
+			}
+			if actions > maxActions {
+				// The job goes in the next transaction, which reads it
+				// again.
+				break
+			}
+			if share != (store.Key{}) {
+				shares.add(share, delta)
 			}
 			tx.Update(JobKey(c.ID), upd,
 				expression.Name("version").Equal(expression.Value(c.From.Version)))
 		}
+		rest := jobs[n:]
+		last := len(rest) == 0
+		shares.updates(tx)
 		bupd := expression.Set(expression.Name("version"), expression.Value(version.Next()))
 		if last {
 			bupd = bupd.Set(expression.Name("state"), expression.Value(p.State))

@@ -265,24 +265,25 @@ var _ = Describe("bounds", labels, func() {
 		}
 	})
 
-	// Timed by the growth of the fastest of three runs rather than by a
-	// wall-clock bound, which a loaded machine breaks: linear growth makes
-	// four times the input about four times slower, and quadratic sixteen.
+	// Timed by growth rather than by a wall-clock bound, which a loaded
+	// machine breaks: linear growth makes four times the input about four
+	// times slower, and quadratic sixteen. The sizes are timed in turn,
+	// keeping the fastest of each, so a change in load reaches both.
 	It("keeps a long match on the largest pattern it accepts linear in the input", func() {
 		e, err := cond.Parse("build.message =~ /"+strings.Repeat(`\pL{100}`, 4)+"x/", cond.Options{})
 		Expect(err).NotTo(HaveOccurred())
-		fastest := func(n int) time.Duration {
+		time1 := func(n int) time.Duration {
 			ctx := cond.MapContext{Vars: map[string]any{"build.message": strings.Repeat("é", n)}}
-			best := time.Duration(math.MaxInt64)
-			for range 3 {
-				start := time.Now()
-				_, err := e.Eval(ctx)
-				Expect(err).NotTo(HaveOccurred())
-				best = min(best, time.Since(start))
-			}
-			return best
+			start := time.Now()
+			_, err := e.Eval(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			return time.Since(start)
 		}
-		small, large := fastest(10000), fastest(40000)
+		small, large := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
+		for range 5 {
+			small = min(small, time1(10000))
+			large = min(large, time1(40000))
+		}
 		Expect(float64(large)/float64(small)).To(BeNumerically("<", 8), "%v for 10000 characters, %v for 40000", small, large)
 	})
 

@@ -4,11 +4,14 @@ import (
 	"bytes"
 	"context"
 	"net/http/httptest"
+	"strings"
 	"sync"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/creds/apitoken"
+	"github.com/steading-ai/thresh/internal/creds/apitoken/apitokentest"
 	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/logs"
@@ -107,5 +110,22 @@ var _ = Describe("thresh-dev", Label(testsupport.Unit, testsupport.Req(30), test
 		code, _, errOut := cli(ctx, "status", "b1")
 		Expect(code).To(Equal(1))
 		Expect(errOut).To(ContainSubstring("401"))
+	})
+
+	It("bootstraps one operator token, printed once and stored only as its hash", Label(testsupport.Req(31), testsupport.Req(27)), func(ctx SpecContext) {
+		store := &apitokentest.Memory{}
+		tokens := &apitoken.Service{Store: store, NewID: func() string { return "tok" }}
+		DeferCleanup(func(open func(context.Context, func(string) string) (*apitoken.Service, error)) { openTokens = open }, openTokens)
+		openTokens = func(context.Context, func(string) string) (*apitoken.Service, error) { return tokens, nil }
+		code, out, errOut := cli(ctx, "bootstrap-token", "-scopes", "operate")
+		Expect(code).To(BeZero(), errOut)
+		bearer := strings.TrimSpace(out)
+		Expect(bearer).To(HavePrefix(apitoken.Prefix))
+		Expect(strings.Count(out, "\n")).To(Equal(1))
+		t, err := tokens.Verify(ctx, bearer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(t.Scope).To(Equal(apitoken.Operate))
+		code, _, _ = cli(ctx, "bootstrap-token", "-scopes", "admin")
+		Expect(code).To(Equal(2))
 	})
 })

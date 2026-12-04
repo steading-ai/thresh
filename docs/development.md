@@ -128,6 +128,8 @@ The api profile's function serves the development submission route under `/dev/v
 
 `proto/thresh/v1` is the native API's contract (`docs/api.md`), and `gen/` is generated from it and committed. `mise run generate` regenerates it with the generators `devtool.toml` lists, from the plugins `go.mod` declares as tools, so it needs no network once modules and `buf.lock`'s googleapis are cached. `hk check` runs `buf lint` with Workshop's conventions plugin, fails when `gen/` is stale (`mise run check-generated`), and fails when a change breaks the API on `main` (`mise run proto:breaking`). `third_party/steading/surface/v1` holds Workshop's surface options at the version `go.mod` requires; after updating Workshop, copy them again from `$(go list -m -f '{{.Dir}}' github.com/steading-ai/workshop)/foundation/files/interfaces/surface/` and regenerate.
 
+The api profile's function serves every procedure through the gateway, behind native API token authentication (`docs/security.md`, "Native API token"). `go run ./cmd/thresh-dev bootstrap-token --scopes operate` writes the first operator token into the current stack's table, or `THRESH_PROJECT`'s, and prints it once; present it as `Authorization: Bearer <token>`, and issue every other token with `OperatorService.CreateToken`.
+
 ## Adding a package
 
 `.golangci.yml` enforces the boundaries in `docs/architecture.md` with depguard:

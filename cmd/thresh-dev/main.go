@@ -19,8 +19,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
 )
 
 // DefaultToken is the development token compose.yaml gives the api
@@ -34,7 +39,8 @@ const usage = `usage:
   thresh-dev submit [-pipeline slug] [-branch b] [-commit c] [-message m] <file.yml>
   thresh-dev status <build>
   thresh-dev wait <build>
-  thresh-dev logs [-follow] <job>`
+  thresh-dev logs [-follow] <job>
+  thresh-dev bootstrap-token [-scopes operate] [-description d]`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -43,10 +49,16 @@ func main() {
 	os.Exit(code)
 }
 
+// openTokens returns the token service of the stack getenv names.
+var openTokens = stackTokens
+
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
+	}
+	if args[0] == "bootstrap-token" {
+		return bootstrap(ctx, args[1:], getenv, stdout, stderr)
 	}
 	c, err := newClient(getenv)
 	if err != nil {
@@ -117,6 +129,69 @@ func newClient(getenv func(string) string) (*client, error) {
 	}
 	c.base = strings.TrimSuffix(c.base, "/")
 	return c, nil
+}
+
+// bootstrap issues a native API token straight into the local stack's
+// table and prints it, once: the first operator token, which nothing
+// else can issue (docs/security.md "Native API token").
+func bootstrap(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("bootstrap-token", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	scopes := fs.String("scopes", "operate", "the token's scope: read, submit or operate")
+	description := fs.String("description", "bootstrap operator token", "who or what uses the token")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	scope, err := apitoken.ParseScope(*scopes)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "thresh-dev:", err)
+		return 2
+	}
+	tokens, err := openTokens(ctx, getenv)
+	if err == nil {
+		var bearer string
+		if _, bearer, err = tokens.Issue(ctx, apitoken.Token{Description: *description, Scope: scope}, nil); err == nil {
+			_, err = fmt.Fprintln(stdout, bearer)
+		}
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "thresh-dev:", err)
+		return 1
+	}
+	return 0
+}
+
+// stackTokens opens the table of the local stack THRESH_PROJECT, or the
+// current one, through its DynamoDB endpoint and the stack's fixed
+// credentials, so it never reaches AWS.
+func stackTokens(ctx context.Context, getenv func(string) string) (*apitoken.Service, error) {
+	root, err := devstack.Root()
+	if err != nil {
+		return nil, err
+	}
+	project := getenv("THRESH_PROJECT")
+	if project == "" {
+		if project, err = devstack.Current(root); err != nil {
+			return nil, fmt.Errorf("no THRESH_PROJECT or current stack: %w", err)
+		}
+	}
+	e, err := devstack.Load(root, project)
+	if err != nil {
+		return nil, err
+	}
+	for k, v := range map[string]string{
+		"AWS_REGION": devstack.Region, "AWS_ACCESS_KEY_ID": devstack.AccessKeyID, "AWS_SECRET_ACCESS_KEY": devstack.SecretAccessKey,
+	} {
+		if err := os.Setenv(k, v); err != nil {
+			return nil, err
+		}
+	}
+	t, err := store.Open(ctx, store.Options{Table: defs.Thresh.Name, Endpoint: e.DynamoDB})
+	if err != nil {
+		return nil, err
+	}
+	return &apitoken.Service{Store: items.APITokens{Table: t}, NewID: func() string { return ids.ULID(time.Now()) }}, nil
 }
 
 // do sends a request to the route and returns its body and headers,

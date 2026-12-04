@@ -1,0 +1,45 @@
+# The local stack's operator configuration, which `mise run dev:seed`
+# loads (internal/domain/config, File). The task replaces each queue's
+# image with the one `mise run image:agent` last built, named in
+# images/agent/TAG, since that tag changes with the image's contents.
+global:
+  # The reactor profile's THRESH_GLOBAL_ENV_LIMIT in compose.yaml, which
+  # the reactor writes to the global counter when it starts.
+  environments: 10
+  spending_micros: 100000000
+
+clusters:
+  - name: default
+    queues:
+      - key: default
+        default: true
+        image: thresh-agent:local
+        milli_cpu: 1000
+        memory_mib: 2048
+        disk_mib: 10240
+        arch: arm64
+        limit: 10
+      - key: large
+        image: thresh-agent:local
+        milli_cpu: 4000
+        memory_mib: 8192
+        disk_mib: 20480
+        arch: arm64
+        limit: 4
+
+pipelines:
+  - slug: hello
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+  - slug: monorepo
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+    limit: 6
+  - slug: release
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+    limit: 2
+    priority: 10

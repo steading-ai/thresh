@@ -1,0 +1,231 @@
+// Package config holds the operator's configuration: clusters, the queues
+// of each cluster, pipelines, and the deployment's global limits (R12,
+// R13). Operator limits are environment counts. A cluster has no limit of
+// its own, because its queues' limits already bound it
+// (docs/adr/0005-capacity-and-scheduling.md, "Cluster limit decision").
+package config
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"regexp"
+	"strings"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+)
+
+// The errors a use case returns, wrapped with what they concern.
+var (
+	// ErrInvalid is a configuration that breaks a rule; a *ValidationError
+	// names every rule it breaks.
+	ErrInvalid = errors.New("invalid configuration")
+	// ErrNotFound is a cluster, queue or pipeline that doesn't exist.
+	ErrNotFound = errors.New("not found")
+	// ErrExists is a name, queue key or pipeline slug already taken, or a
+	// second default queue for a cluster.
+	ErrExists = errors.New("already exists")
+	// ErrStale is an update computed from a version that is no longer the
+	// entity's.
+	ErrStale = errors.New("version conflict")
+)
+
+// ValidationError lists every rule a configuration breaks.
+type ValidationError struct {
+	Problems []string
+}
+
+func (e *ValidationError) Error() string {
+	return fmt.Sprintf("%s: %s", ErrInvalid, strings.Join(e.Problems, "; "))
+}
+
+// Is makes a *ValidationError match ErrInvalid.
+func (e *ValidationError) Is(target error) bool { return target == ErrInvalid }
+
+type problems []string
+
+func (p *problems) addf(format string, args ...any) { *p = append(*p, fmt.Sprintf(format, args...)) }
+
+func (p problems) err() error {
+	if len(p) == 0 {
+		return nil
+	}
+	return &ValidationError{Problems: p}
+}
+
+// Limit is an operator limit on environments. Zero is no limit.
+type Limit int
+
+func (l Limit) check(p *problems, what string) {
+	if l < 0 {
+		p.addf("%s must be at least 1, or 0 for none, not %d", what, l)
+	}
+}
+
+// key is a queue key or pipeline slug: what a step's agents rule and a
+// URL name it by.
+var key = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$`)
+
+const maxName = 100
+
+// Cluster groups queues and the pipelines that target them.
+type Cluster struct {
+	ID      string
+	Name    string
+	Version state.Version
+}
+
+// Validate reports the rules c breaks.
+func (c Cluster) Validate() error {
+	var p problems
+	c.validate(&p)
+	return p.err()
+}
+
+func (c Cluster) validate(p *problems) {
+	if n := strings.TrimSpace(c.Name); n == "" || n != c.Name || len(n) > maxName {
+		p.addf("cluster name must be 1 to %d characters with no surrounding space, not %q", maxName, c.Name)
+	}
+}
+
+// Resources is the size of an environment.
+type Resources struct {
+	// MilliCPU is thousandths of a vCPU.
+	MilliCPU int
+	// MemoryMiB and DiskMiB are mebibytes; DiskMiB is ephemeral disk.
+	MemoryMiB int
+	DiskMiB   int
+	// Arch is amd64 or arm64.
+	Arch string
+}
+
+// Template is what an environment for a queue's jobs is made from
+// (docs/adr/0002-execution-model.md): a container image digest locally,
+// or an AMI ID on EC2, and its resources.
+type Template struct {
+	Image     string
+	Resources Resources
+}
+
+func (t Template) validate(p *problems, what string) {
+	if t.Image == "" {
+		p.addf("%s needs an image", what)
+	}
+	r := t.Resources
+	if r.MilliCPU < 1 {
+		p.addf("%s needs at least 1 milli-CPU, not %d", what, r.MilliCPU)
+	}
+	if r.MemoryMiB < 1 {
+		p.addf("%s needs at least 1 MiB of memory, not %d", what, r.MemoryMiB)
+	}
+	if r.DiskMiB < 0 {
+		p.addf("%s can't have %d MiB of disk", what, r.DiskMiB)
+	}
+	if r.Arch != "amd64" && r.Arch != "arm64" {
+		p.addf("%s architecture must be amd64 or arm64, not %q", what, r.Arch)
+	}
+}
+
+// Queue is a queue of a cluster. A job targets it with
+// `agents: {queue: <Key>}`, or, with no queue rule, targets its cluster's
+// Default queue.
+type Queue struct {
+	ID        string
+	ClusterID string
+	Key       string
+	Default   bool
+	Template  Template
+	Limit     Limit
+	Version   state.Version
+}
+
+// Validate reports the rules q breaks. That its key is unique within its
+// cluster, and that the cluster exists, is the store's to enforce.
+func (q Queue) Validate() error {
+	var p problems
+	q.validate(&p)
+	return p.err()
+}
+
+func (q Queue) validate(p *problems) {
+	what := fmt.Sprintf("queue %q", q.Key)
+	if q.ClusterID == "" {
+		p.addf("%s needs a cluster", what)
+	}
+	if !key.MatchString(q.Key) {
+		p.addf("queue key must be 1 to 100 letters, digits, '_', '.' or '-', starting with a letter or digit, not %q", q.Key)
+	}
+	q.Template.validate(p, what)
+	q.Limit.check(p, what+" limit")
+}
+
+// Pipeline is a pipeline of a cluster.
+type Pipeline struct {
+	ID            string
+	ClusterID     string
+	Slug          string
+	Repository    string
+	DefaultBranch string
+	Limit         Limit
+	// Priority is the priority its jobs take when their step sets none.
+	Priority int
+	Version  state.Version
+}
+
+// Validate reports the rules p breaks. That its slug is unique, and that
+// its cluster exists, is the store's to enforce.
+func (pl Pipeline) Validate() error {
+	var p problems
+	pl.validate(&p)
+	return p.err()
+}
+
+func (pl Pipeline) validate(p *problems) {
+	what := fmt.Sprintf("pipeline %q", pl.Slug)
+	if pl.ClusterID == "" {
+		p.addf("%s needs a cluster", what)
+	}
+	if !key.MatchString(pl.Slug) {
+		p.addf("pipeline slug must be 1 to 100 letters, digits, '_', '.' or '-', starting with a letter or digit, not %q", pl.Slug)
+	}
+	if pl.Repository == "" {
+		p.addf("%s needs a repository", what)
+	}
+	if pl.DefaultBranch == "" {
+		p.addf("%s needs a default branch", what)
+	}
+	pl.Limit.check(p, what+" limit")
+	// The job payload's priority is a JSON integer the agent decodes into
+	// an int (docs/adr/0005-capacity-and-scheduling.md), and the runnable
+	// sort key holds 2147483647 minus it.
+	if pl.Priority < math.MinInt32 || pl.Priority > math.MaxInt32 {
+		p.addf("%s priority must fit in 32 bits, not %d", what, pl.Priority)
+	}
+}
+
+// GlobalLimits are the deployment's limits.
+type GlobalLimits struct {
+	// Environments is the most environments that may exist at once. It is
+	// required (R12).
+	Environments int
+	// SpendingMicros is the monthly spending limit in micro-dollars, or 0
+	// for none.
+	SpendingMicros int64
+	Version        state.Version
+}
+
+// Validate reports the rules g breaks.
+func (g GlobalLimits) Validate() error {
+	var p problems
+	g.validate(&p)
+	return p.err()
+}
+
+func (g GlobalLimits) validate(p *problems) {
+	if g.Environments < 1 {
+		p.addf("global environment limit is required and must be at least 1, not %d", g.Environments)
+	}
+	if g.SpendingMicros < 0 {
+		p.addf("global spending limit must be at least 0, not %d", g.SpendingMicros)
+	}
+}

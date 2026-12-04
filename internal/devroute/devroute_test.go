@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -92,7 +93,17 @@ type logPage struct{}
 
 func (logPage) Read(_ context.Context, _ string, from, _ uint64) (logs.Page, error) {
 	data := []byte("hello\n")[from:]
-	return logs.Page{Data: data, Next: from + uint64(len(data)), Length: 6}, nil
+	next := from + uint64(len(data))
+	return logs.Page{Data: data, Next: next, Length: 6, Cursor: "at-" + strconv.FormatUint(next, 10)}, nil
+}
+
+func (p logPage) ReadFrom(ctx context.Context, jobID, cursor string, limit uint64) (logs.Page, error) {
+	from, ok := strings.CutPrefix(cursor, "at-")
+	if !ok {
+		return logs.Page{}, logs.ErrCursor
+	}
+	n, _ := strconv.ParseUint(from, 10, 64)
+	return p.Read(ctx, jobID, n, limit)
 }
 
 var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
@@ -204,6 +215,16 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 		Expect(body).To(Equal("llo\n"))
 		Expect(h.Get(devroute.HeaderNextOffset)).To(Equal("6"))
 		Expect(h.Get(devroute.HeaderLength)).To(Equal("6"))
+		Expect(h.Get(devroute.HeaderCursor)).To(Equal("at-6"))
+	})
+
+	It("resumes a log read from the cursor the last read returned, and refuses any other", func() {
+		status, body, h := call("GET", "/dev/v1/jobs/j1/log?cursor=at-4", "dev-secret", "")
+		Expect(status).To(Equal(http.StatusOK))
+		Expect(body).To(Equal("o\n"))
+		Expect(h.Get(devroute.HeaderNextOffset)).To(Equal("6"))
+		status, _, _ = call("GET", "/dev/v1/jobs/j1/log?cursor=forged", "dev-secret", "")
+		Expect(status).To(Equal(http.StatusBadRequest))
 	})
 
 	It("cancels a build or a job, with an optional reason, as the route's actor", Label(testsupport.Req(22)), func() {

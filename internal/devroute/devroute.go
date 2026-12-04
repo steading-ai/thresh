@@ -46,6 +46,7 @@ type Builds interface {
 // Logs reads a job's log: *logs.Service.
 type Logs interface {
 	Read(ctx context.Context, jobID string, from, limit uint64) (logs.Page, error)
+	ReadFrom(ctx context.Context, jobID, cursor string, limit uint64) (logs.Page, error)
 }
 
 // Canceler cancels builds and jobs: *cancel.Service.
@@ -127,6 +128,9 @@ type Error struct {
 const (
 	HeaderNextOffset = "Thresh-Next-Offset"
 	HeaderLength     = "Thresh-Log-Length"
+	// HeaderCursor resumes the read at its next offset, as the cursor
+	// query parameter, without the search an offset takes.
+	HeaderCursor = "Thresh-Log-Cursor"
 )
 
 // Routes returns the route's handler.
@@ -214,15 +218,26 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) log(w http.ResponseWriter, r *http.Request) {
-	var from uint64
-	if o := r.URL.Query().Get("offset"); o != "" {
-		var err error
-		if from, err = strconv.ParseUint(o, 10, 64); err != nil {
-			refuse(w, http.StatusBadRequest, "offset is not a byte offset")
-			return
+	var (
+		p   logs.Page
+		err error
+	)
+	if c := r.URL.Query().Get("cursor"); c != "" {
+		p, err = h.Logs.ReadFrom(r.Context(), r.PathValue("id"), c, LogPage)
+	} else {
+		var from uint64
+		if o := r.URL.Query().Get("offset"); o != "" {
+			if from, err = strconv.ParseUint(o, 10, 64); err != nil {
+				refuse(w, http.StatusBadRequest, "offset is not a byte offset")
+				return
+			}
 		}
+		p, err = h.Logs.Read(r.Context(), r.PathValue("id"), from, LogPage)
 	}
-	p, err := h.Logs.Read(r.Context(), r.PathValue("id"), from, LogPage)
+	if errors.Is(err, logs.ErrCursor) {
+		refuse(w, http.StatusBadRequest, "cursor is not one a log read returned")
+		return
+	}
 	if err != nil {
 		refuse(w, http.StatusInternalServerError, err.Error())
 		return
@@ -230,6 +245,7 @@ func (h *Handler) log(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set(HeaderNextOffset, strconv.FormatUint(p.Next, 10))
 	w.Header().Set(HeaderLength, strconv.FormatUint(p.Length, 10))
+	w.Header().Set(HeaderCursor, p.Cursor)
 	_, _ = w.Write(p.Data)
 }
 

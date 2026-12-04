@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -60,7 +61,17 @@ func (r *running) Read(_ context.Context, _ string, from, _ uint64) (logs.Page, 
 		log = "one\ntwo\n"
 	}
 	data := []byte(log)[from:]
-	return logs.Page{Data: data, Next: from + uint64(len(data)), Length: uint64(len(log))}, nil
+	next := from + uint64(len(data))
+	return logs.Page{Data: data, Next: next, Length: uint64(len(log)), Cursor: "at-" + strconv.FormatUint(next, 10)}, nil
+}
+
+// ReadFrom resumes at the offset a cursor of Read names.
+func (r *running) ReadFrom(ctx context.Context, jobID, cursor string, limit uint64) (logs.Page, error) {
+	from, err := strconv.ParseUint(strings.TrimPrefix(cursor, "at-"), 10, 64)
+	if err != nil {
+		return logs.Page{}, logs.ErrCursor
+	}
+	return r.Read(ctx, jobID, from, limit)
 }
 
 // acted records what the route was asked to cancel and unblock; b1 is

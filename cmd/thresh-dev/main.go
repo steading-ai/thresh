@@ -362,12 +362,18 @@ var jobEnded = map[string]bool{
 func (c *client) logs(ctx context.Context, w io.Writer, id string, follow bool) error {
 	var (
 		offset uint64
+		// cursor resumes at offset without searching for it.
+		cursor string
 		// ended is set once the job has ended: one more read through
 		// takes what it uploaded before its finish.
 		ended bool
 	)
 	for {
-		b, h, err := c.do(ctx, http.MethodGet, "jobs/"+id+"/log?offset="+strconv.FormatUint(offset, 10), nil, http.StatusOK)
+		q := "offset=" + strconv.FormatUint(offset, 10)
+		if cursor != "" {
+			q = "cursor=" + url.QueryEscape(cursor)
+		}
+		b, h, err := c.do(ctx, http.MethodGet, "jobs/"+id+"/log?"+q, nil, http.StatusOK)
 		if err != nil {
 			return err
 		}
@@ -377,6 +383,7 @@ func (c *client) logs(ctx context.Context, w io.Writer, id string, follow bool) 
 		if next, err := strconv.ParseUint(h.Get(devroute.HeaderNextOffset), 10, 64); err == nil {
 			offset = next
 		}
+		cursor = h.Get(devroute.HeaderCursor)
 		if len(b) > 0 {
 			continue
 		}

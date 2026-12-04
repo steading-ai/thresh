@@ -153,6 +153,13 @@ var _ = Describe("Event logs", Label(testsupport.Unit, testsupport.Req(33)), fun
 		oldest, err := l.Read(ctx, "P", "", 10)
 		Expect(err).NotTo(HaveOccurred(), "an empty cursor starts from the oldest event kept")
 		Expect(oldest.Events).To(HaveLen(3))
+
+		By("expiring every event after a cursor")
+		delete(mem.events["P"], 5)
+		_, err = l.Read(ctx, "P", event.Encode("P", 3), 10)
+		Expect(err).To(MatchError(event.ErrExpired), "event 5 was written and is gone")
+		_, err = l.Read(ctx, "P", event.Encode("P", 5), 10)
+		Expect(err).NotTo(HaveOccurred(), "nothing followed event 5")
 	})
 
 	It("gives up on a log that keeps moving under the write", func() {

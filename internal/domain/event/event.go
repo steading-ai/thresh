@@ -160,7 +160,9 @@ type Page struct {
 
 // Read returns at most limit events of pipelineID's log after cursor;
 // an empty cursor reads from the oldest event kept. It returns an error
-// wrapping ErrExpired when events after cursor are gone.
+// wrapping ErrExpired when events after cursor are gone: the first one
+// read isn't the next, or none is read and the log's counter is past the
+// cursor.
 func (l *Log) Read(ctx context.Context, pipelineID, cursor string, limit int) (Page, error) {
 	var after uint64
 	if cursor != "" {
@@ -175,6 +177,15 @@ func (l *Log) Read(ctx context.Context, pipelineID, cursor string, limit int) (P
 	}
 	if cursor != "" && len(es) > 0 && es[0].Sequence != after+1 {
 		return Page{}, fmt.Errorf("event: log of %s from %d: %w", pipelineID, after, ErrExpired)
+	}
+	if cursor != "" && len(es) == 0 {
+		last, err := l.Store.Last(ctx, pipelineID)
+		if err != nil {
+			return Page{}, err
+		}
+		if last > after {
+			return Page{}, fmt.Errorf("event: log of %s from %d to %d: %w", pipelineID, after, last, ErrExpired)
+		}
 	}
 	p := Page{Events: es, Cursor: Encode(pipelineID, after)}
 	if n := len(es); n > 0 {

@@ -399,8 +399,9 @@ services:
       s3: {condition: service_healthy}
 
   api:
-    # The native API's function, which serves only the development
-    # submission route (docs/development.md) until the native API exists.
+    # The native API's function: its unary procedures, and the development
+    # submission route (docs/development.md). The gateway shim serves its
+    # streaming procedures in process.
     # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
     profiles: [api]
@@ -455,10 +456,20 @@ services:
     volumes:
       - ./.thresh/bin:/opt/thresh/bin:ro
     environment:
+      <<: [*aws, *deadlines]
       SHIM_LISTEN: ":8080"
       FUNCTIONS: edge=8,api=2
+      # The api function's stream entry point, which runs in this process.
+      THRESH_ENTRY: stream
+      # How long a Watch streams before it ends with its cursor; the e2e
+      # suite shortens it to exercise resuming.
+      THRESH_STREAM_MAX_SECONDS: ${THRESH_STREAM_MAX_SECONDS:-840}
+      THRESH_S3_PATH_STYLE: "true"
       FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-{function}-{n}:8080/2015-03-31/functions/function/invocations
     ports: ["127.0.0.1::8080"]
+    depends_on:
+      dynamodb: {condition: service_healthy}
+      s3: {condition: service_healthy}
     healthcheck:
       test: ["CMD", "/opt/thresh/bin/shim-gateway", "-healthcheck"]
       interval: 1s

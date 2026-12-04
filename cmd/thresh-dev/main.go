@@ -53,7 +53,7 @@ const usage = `usage:
   thresh-dev logs [-follow] <job>
   thresh-dev cancel [-reason r] <build|job>
   thresh-dev unblock <job> [-field key=value ...]
-  thresh-dev bootstrap-token [-scopes operate] [-description d]`
+  thresh-dev bootstrap-token [-scopes operate] [-description d] [-pipeline slug ...]`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -164,6 +164,11 @@ func bootstrap(ctx context.Context, args []string, getenv func(string) string, s
 	fs.SetOutput(stderr)
 	scopes := fs.String("scopes", "operate", "the token's scope: read, submit or operate")
 	description := fs.String("description", "bootstrap operator token", "who or what uses the token")
+	var pipelines []string
+	fs.Func("pipeline", "restrict the token to the pipeline with this slug; repeat for more", func(slug string) error {
+		pipelines = append(pipelines, slug)
+		return nil
+	})
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
@@ -176,7 +181,7 @@ func bootstrap(ctx context.Context, args []string, getenv func(string) string, s
 	tokens, err := openTokens(ctx, getenv)
 	if err == nil {
 		var bearer string
-		if _, bearer, err = tokens.Issue(ctx, apitoken.Token{Description: *description, Scope: scope}, nil); err == nil {
+		if _, bearer, err = tokens.Issue(ctx, apitoken.Token{Description: *description, Scope: scope, Pipelines: pipelines}, nil); err == nil {
 			_, err = fmt.Fprintln(stdout, bearer)
 		}
 	}

@@ -1,0 +1,153 @@
+// Package apiserver is the api function's configuration and handler,
+// shared by its Lambda entry points in cmd/api and by the gateway shim,
+// which serves the stream entry point in process (ADR 0007).
+package apiserver
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"time"
+
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/spf13/pflag"
+	wsconfig "github.com/steading-ai/workshop/config"
+	"github.com/steading-ai/workshop/log"
+
+	"github.com/steading-ai/thresh/internal/adapters/artifacts"
+	"github.com/steading-ai/thresh/internal/adapters/blobs"
+	"github.com/steading-ai/thresh/internal/api"
+	apiobserve "github.com/steading-ai/thresh/internal/api/observe"
+	"github.com/steading-ai/thresh/internal/creds/apitoken"
+	"github.com/steading-ai/thresh/internal/devroute"
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/event"
+	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/domain/observe"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+)
+
+// Settings is the function's configuration.
+type Settings struct {
+	Addr             string `config:"addr"`
+	Entry            string `config:"entry"`
+	Env              string `config:"env"`
+	DevRoutes        bool   `config:"dev_routes"`
+	DevToken         string `config:"dev_token"`
+	Table            string `config:"table"`
+	DynamoDBEndpoint string `config:"dynamodb_endpoint"`
+	Bucket           string `config:"bucket"`
+	S3PathStyle      bool   `config:"s3_path_style"`
+	ArtifactEndpoint string `config:"artifact_endpoint_url"`
+	ArtifactExpiry   int    `config:"artifact_url_expiry_seconds"`
+	StreamMax        int    `config:"stream_max_seconds"`
+}
+
+// Table is how Settings are read from flags and THRESH_ variables.
+var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
+	{Name: "addr", Flag: "addr", Usage: "serve plain HTTP on this address instead of running as a Lambda function; for specs only"},
+	{Name: "entry", Default: "http", Usage: "the Lambda event the function serves: http for the HTTP API's payload v2, or stream for the REST API's stream mapping"},
+	{Name: "env", Default: "local", Usage: "where the function runs: local, or aws in a deployment"},
+	{Name: "dev_routes", Default: "false", Usage: "serve the development submission route under /dev/v1/; never in a deployment"},
+	{Name: "dev_token", Usage: "the token the development route requires; required with dev_routes"},
+	{Name: "table", Default: "thresh", Usage: "the DynamoDB table"},
+	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
+	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding job logs"},
+	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
+	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact download URLs it presigns name, when callers reach S3 at another address than the function does"},
+	{Name: "artifact_url_expiry_seconds", Default: "600", Usage: "how long an artifact download URL works"},
+	{Name: "stream_max_seconds", Default: "840", Usage: "how long a Watch procedure streams before it ends with its cursor; at most 840, under REST STREAM's 15 minutes"},
+}}
+
+// Load reads and checks the settings before anything reaches the network,
+// so a misconfigured function stops at once.
+func Load(args []string, getenv func(string) string) (Settings, error) {
+	flags := pflag.NewFlagSet("api", pflag.ContinueOnError)
+	if err := wsconfig.Bind(Table, flags); err != nil {
+		return Settings{}, err
+	}
+	if err := flags.Parse(args); err != nil {
+		return Settings{}, err
+	}
+	s, _, err := wsconfig.Load[Settings](Table, flags, getenv)
+	if err != nil {
+		return Settings{}, err
+	}
+	return s, check(s)
+}
+
+func check(s Settings) error {
+	switch {
+	case s.StreamMax <= 0 || time.Duration(s.StreamMax)*time.Second > apiobserve.DefaultMaxStream:
+		return fmt.Errorf("api: THRESH_STREAM_MAX_SECONDS must be from 1 to %d", int(apiobserve.DefaultMaxStream/time.Second))
+	case s.Entry != "http" && s.Entry != "stream":
+		return errors.New("api: THRESH_ENTRY must be http or stream")
+	case s.ArtifactExpiry <= 0 || time.Duration(s.ArtifactExpiry)*time.Second > artifacts.MaxExpiry:
+		return fmt.Errorf("api: THRESH_ARTIFACT_URL_EXPIRY_SECONDS must be from 1 to %d", int(artifacts.MaxExpiry/time.Second))
+	case s.Env != "local" && s.Env != "aws":
+		return errors.New("api: THRESH_ENV must be local or aws")
+	case s.DevRoutes && s.Env == "aws":
+		return errors.New("api: THRESH_DEV_ROUTES is for development and is refused where THRESH_ENV is aws")
+	case s.DevRoutes && s.DevToken == "":
+		return errors.New("api: THRESH_DEV_ROUTES needs THRESH_DEV_TOKEN")
+	}
+	return nil
+}
+
+// Wire builds the function's handler: the native API, the development
+// route when enabled, and 404 for every other request.
+func Wire(ctx context.Context, s Settings) (http.Handler, error) {
+	after, err := config.Deadlines(nil)
+	if err != nil {
+		return nil, err
+	}
+	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})
+	if err != nil {
+		return nil, err
+	}
+	newID := func() string { return ids.ULID(time.Now()) }
+	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, defs.LogChunks.Tagging())
+	if err != nil {
+		return nil, err
+	}
+	storage, err := artifacts.Open(ctx, s.Bucket, s.S3PathStyle, s.ArtifactEndpoint, time.Duration(s.ArtifactExpiry)*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	logService := &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour}
+	mux := http.NewServeMux()
+	mux.Handle("/", http.NotFoundHandler())
+	connecthttp.Mount(mux, api.NewServer(api.Options{
+		Tokens:   &apitoken.Service{Store: items.APITokens{Table: t}, NewID: newID},
+		Receipts: store.Receipts{Table: t},
+		Logger:   log.New("api"),
+		Observe: &apiobserve.Handlers{MaxStream: time.Duration(s.StreamMax) * time.Second, Service: &observe.Service{
+			Store:          items.Observe{Table: t},
+			Logs:           logService,
+			Events:         &event.Log{Store: items.Events{Table: t}},
+			Artifacts:      items.Artifacts{Table: t},
+			Downloads:      storage,
+			DownloadExpiry: time.Duration(s.ArtifactExpiry) * time.Second,
+			Settle:         defs.EdgeTimeout * time.Second,
+		}},
+	}))
+	if !s.DevRoutes {
+		return mux, nil
+	}
+	dev := &devroute.Handler{
+		Token:     s.DevToken,
+		Submitter: &build.Submitter{Store: items.Submissions{Table: t}, NewID: newID},
+		Builds:    items.Builds{Table: t},
+		Logs:      logService,
+		Canceler:  &cancel.Service{Store: items.Builds{Table: t}},
+		Unblocker: &build.Unblocker{Store: items.Builds{Table: t}},
+	}
+	mux.Handle(devroute.Prefix, dev.Routes())
+	return mux, nil
+}

@@ -1,0 +1,9 @@
+# 1,000 numbered lines over about 20 seconds, 50 a second, for
+# observe_test.go's log tail.
+steps:
+  - label: count
+    command: |
+      for i in $(seq 1 1000); do
+        printf 'line %04d\n' "$i"
+        if [ $((i % 50)) -eq 0 ]; then sleep 1; fi
+      done

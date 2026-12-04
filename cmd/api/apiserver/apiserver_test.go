@@ -1,4 +1,4 @@
-package main
+package apiserver_test
 
 import (
 	"net/http"
@@ -8,6 +8,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/cmd/api/apiserver"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -19,25 +20,25 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 	BeforeEach(func() { testsupport.ForbidNetwork() })
 
 	It("refuses to start with the development route where THRESH_ENV is aws", func() {
-		_, err := load(nil, getenv(map[string]string{"THRESH_DEV_ROUTES": "true", "THRESH_DEV_TOKEN": "t", "THRESH_ENV": "aws"}))
+		_, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_DEV_ROUTES": "true", "THRESH_DEV_TOKEN": "t", "THRESH_ENV": "aws"}))
 		Expect(err).To(MatchError(ContainSubstring("refused where THRESH_ENV is aws")))
 	})
 
 	It("refuses the development route without its token", func() {
-		_, err := load(nil, getenv(map[string]string{"THRESH_DEV_ROUTES": "true"}))
+		_, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_DEV_ROUTES": "true"}))
 		Expect(err).To(MatchError(ContainSubstring("needs THRESH_DEV_TOKEN")))
 	})
 
 	It("starts in a deployment without the development route", func() {
-		s, err := load(nil, getenv(map[string]string{"THRESH_ENV": "aws"}))
+		s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENV": "aws"}))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.DevRoutes).To(BeFalse())
 	})
 
 	It("answers 404 on the development route when it isn't enabled", func(ctx SpecContext) {
-		s, err := load(nil, getenv(nil))
+		s, err := apiserver.Load(nil, getenv(nil))
 		Expect(err).NotTo(HaveOccurred())
-		h, err := wire(ctx, s)
+		h, err := apiserver.Wire(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/dev/v1/builds", nil))
@@ -45,9 +46,9 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 	})
 
 	It("answers a native API call without a token unauthenticated, before reading any state", Label(testsupport.Req(31)), func(ctx SpecContext) {
-		s, err := load(nil, getenv(nil))
+		s, err := apiserver.Load(nil, getenv(nil))
 		Expect(err).NotTo(HaveOccurred())
-		h, err := wire(ctx, s)
+		h, err := apiserver.Wire(ctx, s)
 		Expect(err).NotTo(HaveOccurred())
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodPost, "/thresh.v1.OperatorService/ListTokens", strings.NewReader("{}"))

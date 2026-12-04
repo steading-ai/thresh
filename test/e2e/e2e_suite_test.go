@@ -94,8 +94,11 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	// gigabytes of data.
 	Expect(os.Setenv("THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", strconv.Itoa(multipartThreshold))).To(Succeed())
 	Expect(os.Setenv("THRESH_ARTIFACT_PART_SIZE_BYTES", strconv.Itoa(partSize))).To(Succeed())
+	// A Watch ends with its cursor after streamMax, so observe_test.go's
+	// streams resume several times.
+	Expect(os.Setenv("THRESH_STREAM_MAX_SECONDS", strconv.Itoa(int(streamMax/time.Second)))).To(Succeed())
 	e, err := devstack.Up(ctx, root, project, devstack.Mode{Offline: true, Containers: true}, "edge", "api", "reactor")
-	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES"} {
+	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES", "THRESH_STREAM_MAX_SECONDS"} {
 		Expect(os.Unsetenv(k)).To(Succeed())
 	}
 	Expect(err).NotTo(HaveOccurred())

@@ -1,0 +1,7 @@
+# Two short jobs, whose build and jobs change state a dozen times, for
+# observe_test.go's event watch.
+steps:
+  - label: first
+    command: sleep 2; echo first
+  - label: second
+    command: sleep 2; echo second

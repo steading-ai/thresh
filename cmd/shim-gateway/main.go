@@ -3,9 +3,10 @@
 // internal/infra/defs/routes on SHIM_LISTEN and invokes each buffered
 // route's function under the Lambda Runtime Interface Emulator, at most
 // one invocation per replica at a time. Streaming routes are served in
-// process (ADR 0007), so a function's streaming entry point is linked
-// into this command when it exists; until then a streaming route answers
-// 500, as API Gateway does for an integration that fails.
+// process (ADR 0007): the api function's stream entry point is linked
+// into this command and configured by the same THRESH_ variables as the
+// function, and a streaming route of any other function answers 500, as
+// API Gateway does for an integration that fails.
 package main
 
 import (
@@ -19,7 +20,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/steading-ai/workshop/lambdahttp"
 	"github.com/steading-ai/workshop/log"
+
+	"github.com/steading-ai/thresh/cmd/api/apiserver"
 
 	"github.com/steading-ai/thresh/internal/infra/defs/routes"
 	"github.com/steading-ai/thresh/internal/shim/gateway"
@@ -54,6 +58,15 @@ func run(ctx context.Context, cfg gateway.Config, lg *log.Logger) error {
 	for name, urls := range cfg.FunctionURLs {
 		gw.Functions[name] = streams.NewPool(urls)
 	}
+	s, err := apiserver.Load(nil, os.Getenv)
+	if err != nil {
+		return err
+	}
+	api, err := apiserver.Wire(ctx, s)
+	if err != nil {
+		return err
+	}
+	gw.Streams["api"] = lambdahttp.RESTStream(api)
 	// API Gateway's own limits are enforced by the Gateway; these only
 	// keep a stalled client from holding a connection.
 	srv := &http.Server{Addr: cfg.Listen, Handler: gw, ReadHeaderTimeout: 10 * time.Second}

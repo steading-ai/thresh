@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
@@ -82,18 +83,26 @@ const writeAttempts = 3
 // get past, and reports a cancellation without the key of the action
 // that caused it, which may be a credential's, holding its token's hash.
 func write(ctx context.Context, t *store.Table, tx *store.Tx) error {
-	var err error
-	for range writeAttempts {
-		err = t.Write(ctx, tx)
-		var txErr *store.TxError
+	var txErr *store.TxError
+	for attempt := range writeAttempts {
+		if attempt > 0 {
+			// Outlast the conflicting transaction, which usually clears
+			// within milliseconds.
+			select {
+			case <-ctx.Done():
+				return &keylessTxError{txErr}
+			case <-time.After(time.Duration(10+rand.IntN(40)) * time.Millisecond):
+			}
+		}
+		err := t.Write(ctx, tx)
 		if !errors.As(err, &txErr) {
 			return err
 		}
 		if !txErr.Retryable() {
-			return &keylessTxError{txErr}
+			break
 		}
 	}
-	return &keylessTxError{err.(*store.TxError)}
+	return &keylessTxError{txErr}
 }
 
 // keylessTxError is a cancelled transaction reported without its key.

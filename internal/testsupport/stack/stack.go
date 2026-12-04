@@ -54,6 +54,7 @@ func Use(ctx context.Context, profiles ...string) devstack.Endpoints {
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(running).To(gomega.BeTrue(),
 				"stack %s is recorded in .thresh but not running; remove it with THRESH_PROJECT=%s mise run dev:down", project, project)
+			gomega.Expect(devstack.CheckDrift(ctx, root, project, e.Mode)).To(gomega.Succeed())
 			reused.project, reused.e, reused.profiles = project, e, nil
 		}
 		var missing []string

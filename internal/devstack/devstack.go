@@ -220,6 +220,9 @@ func Ensure(ctx context.Context, root, project string, m Mode, profiles ...strin
 		return err
 	}
 	defer unlock()
+	if err := CheckDrift(ctx, root, project, m); err != nil {
+		return err
+	}
 	out, err := compose(ctx, root, project, m, "--profile", "*", "ps", "--services", "--status", "running")
 	if err != nil {
 		return err
@@ -481,8 +484,94 @@ func compose(ctx context.Context, root, project string, m Mode, args ...string) 
 				continue
 			}
 		}
-		return "", fmt.Errorf("docker-compose %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
+		return "", fmt.Errorf("docker-compose %s: %w\n%s", strings.Join(args, " "), err, tail(stderr.String(), stderrLines))
 	}
+}
+
+// stderrLines is how much of a failed Compose command's standard error
+// its error keeps: the last lines, which give the reason, after the
+// progress lines before them.
+const stderrLines = 8
+
+// tail returns the last n lines of s, noting how many it left out.
+func tail(s string, n int) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	if len(lines) <= n {
+		return strings.Join(lines, "\n")
+	}
+	return fmt.Sprintf("(%d earlier lines)\n%s", len(lines)-n, strings.Join(lines[len(lines)-n:], "\n"))
+}
+
+// configHashLabel is the label Compose gives each container: the hash of
+// the service definition it was created from, which `docker-compose config
+// --hash` prints for the Compose files as they are now.
+const configHashLabel = "com.docker.compose.config-hash"
+
+// DriftError reports a stack whose containers were created from service
+// definitions the Compose files no longer give.
+type DriftError struct {
+	Project  string
+	Services []string
+}
+
+func (e *DriftError) Error() string {
+	return fmt.Sprintf("devstack: stack %s runs %s as defined by an older compose.yaml; remove it with THRESH_PROJECT=%s mise run dev:down, and a suite starts a new stack",
+		e.Project, strings.Join(e.Services, ", "), e.Project)
+}
+
+// CheckDrift returns a *DriftError when any of project's containers,
+// running or stopped, was created from another definition of its service
+// than the Compose files, with m's overlays, give now. It never changes
+// the stack: a reused stack may hold state its owner wants.
+func CheckDrift(ctx context.Context, root, project string, m Mode) error {
+	out, err := compose(ctx, root, project, m, "--profile", "*", "config", "--hash", "*")
+	if err != nil {
+		return err
+	}
+	current := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+		if svc, hash, ok := strings.Cut(line, " "); ok {
+			current[svc] = hash
+		}
+	}
+	ps, err := exec.CommandContext(ctx, "docker", "ps", "--all", "--filter", "label=com.docker.compose.project="+project,
+		"--format", `{{.Label "com.docker.compose.service"}} {{.Label "`+configHashLabel+`"}}`).Output()
+	if err != nil {
+		return fmt.Errorf("devstack: listing stack %s's containers: %w", project, err)
+	}
+	running := map[string][]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(ps)), "\n") {
+		svc, hash, _ := strings.Cut(line, " ")
+		if svc != "" {
+			running[svc] = append(running[svc], hash)
+		}
+	}
+	if stale := Stale(current, running); len(stale) > 0 {
+		return &DriftError{Project: project, Services: stale}
+	}
+	return nil
+}
+
+// Stale returns, sorted, each service of running, which maps a service to
+// its containers' config hashes, with a container whose hash isn't the
+// service's hash in current, or has none. A service current doesn't name
+// is left to Compose's --remove-orphans.
+func Stale(current map[string]string, running map[string][]string) []string {
+	var stale []string
+	for svc, hashes := range running {
+		want, ok := current[svc]
+		if !ok {
+			continue
+		}
+		for _, h := range hashes {
+			if h != want {
+				stale = append(stale, svc)
+				break
+			}
+		}
+	}
+	slices.Sort(stale)
+	return stale
 }
 
 // daemonRetries is how many times compose retries a command the Docker

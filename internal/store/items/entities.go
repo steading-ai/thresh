@@ -69,6 +69,9 @@ type Pipeline struct {
 	// and maximum timeouts, in minutes.
 	DefaultTimeout int `dynamodbav:"default_timeout_minutes,omitempty"`
 	MaximumTimeout int `dynamodbav:"maximum_timeout_minutes,omitempty"`
+	// OIDCAudiences are the audiences its jobs' OIDC tokens may name
+	// besides the default.
+	OIDCAudiences []string `dynamodbav:"oidc_audiences,omitempty"`
 }
 
 // PipelineKey is the key of the pipeline id.

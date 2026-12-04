@@ -89,6 +89,22 @@ func (rt *Router) RegisterEncoded(op OperationID, method, pattern string, kinds 
 	rt.mux.Handle(method+" "+Base+pattern, rt.wrap(op, kinds, false, h))
 }
 
+// RegisterPublic serves h for method and path, at the origin's root
+// rather than below Base, to any caller: it reads no credential and no
+// body. It is for the documents relying parties read, such as OIDC
+// discovery (docs/security.md "Ingress authentication").
+func (rt *Router) RegisterPublic(op OperationID, method, path string, h http.Handler) {
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, Base+"/") {
+		panic(fmt.Sprintf("edge: public %s path %q must start with / and lie outside %s", op, path, Base))
+	}
+	rt.mux.Handle(method+" "+path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w}
+		defer func() { rt.access(r, op, sw.code(), start, Principal{}) }()
+		h.ServeHTTP(sw, r)
+	}))
+}
+
 // ServeHTTP implements http.Handler. A path that isn't in clean form,
 // such as one with `..`, `//` or a trailing slash, is answered 404 rather
 // than redirected, so nothing is answered before authentication.

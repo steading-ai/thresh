@@ -450,6 +450,7 @@ func (p Pipeline) domain() config.Pipeline {
 		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: config.Limit(p.Limit), Priority: p.Priority, Version: p.Version,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
+		OIDCAudiences: p.OIDCAudiences,
 	}
 }
 
@@ -459,6 +460,7 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline) error {
 		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: int(p.Limit), Priority: p.Priority, Version: p.Version, NextBuildNumber: 1,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
+		OIDCAudiences: p.OIDCAudiences,
 	})
 	if err != nil {
 		return err
@@ -491,6 +493,11 @@ func (c Config) UpdatePipeline(ctx context.Context, was, p config.Pipeline) erro
 		} else {
 			upd = upd.Remove(expression.Name(name))
 		}
+	}
+	if len(p.OIDCAudiences) > 0 {
+		upd = upd.Set(expression.Name("oidc_audiences"), expression.Value(p.OIDCAudiences))
+	} else {
+		upd = upd.Remove(expression.Name("oidc_audiences"))
 	}
 	tx := new(store.Tx).
 		Update(PipelineKey(p.ID), limitUpdate(upd, p.Limit), versioned.Equal(expression.Value(p.Version)))

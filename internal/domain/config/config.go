@@ -245,7 +245,10 @@ type Pipeline struct {
 	// none. The operator's own, which the edge holds, win over both (R13).
 	DefaultTimeout int
 	MaximumTimeout int
-	Version        state.Version
+	// OIDCAudiences are the audiences its jobs' OIDC tokens may name
+	// besides the deployment's default (docs/security.md "OIDC tokens").
+	OIDCAudiences []string
+	Version       state.Version
 }
 
 // Validate reports the rules p breaks. That its slug is unique, and that
@@ -280,7 +283,27 @@ func (pl Pipeline) validate(p *problems) {
 	if pl.DefaultTimeout < 0 || pl.MaximumTimeout < 0 {
 		p.addf("%s timeouts must be whole minutes, or 0 for none, not %d and %d", what, pl.DefaultTimeout, pl.MaximumTimeout)
 	}
+	if len(pl.OIDCAudiences) > MaxOIDCAudiences {
+		p.addf("%s may name at most %d OIDC audiences, not %d", what, MaxOIDCAudiences, len(pl.OIDCAudiences))
+	}
+	seen := map[string]bool{}
+	for _, a := range pl.OIDCAudiences {
+		if t := strings.TrimSpace(a); t == "" || t != a || len(a) > maxAudience {
+			p.addf("%s OIDC audiences must be 1 to %d characters with no surrounding space, not %q", what, maxAudience, a)
+		}
+		if seen[a] {
+			p.addf("%s names OIDC audience %q twice", what, a)
+		}
+		seen[a] = true
+	}
 }
+
+// MaxOIDCAudiences is the most OIDC audiences a pipeline names, and
+// maxAudience the longest one.
+const (
+	MaxOIDCAudiences = 100
+	maxAudience      = 1024
+)
 
 // GlobalLimits are the deployment's limits.
 type GlobalLimits struct {

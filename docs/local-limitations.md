@@ -46,6 +46,10 @@ Moto's STS issues credentials for any role, and ExtendDB's dev build skips SigV4
 
 The Compose stack signs with a file-backed P-256 key instead of KMS (`docs/security.md` "Keys"). KMS's request quota, its latency, key policies and rotation are not exercised locally. The KMS adapter (`internal/adapters/kms`) is specified against a fake client that signs digests with a local P-256 key and returns DER signatures and a DER public key, as the KMS `Sign` and `GetPublicKey` references describe; no spec calls real KMS. The deployment epic signs and verifies a token with the KMS key, and rotates it once with both keys published.
 
+## OIDC
+
+The Compose stack's OIDC issuer is `http://shim-gateway:8080`, the gateway's address on the stack's own network, so a relying party outside that network reads discovery through the gateway's published port instead, as `test/e2e/oidc_test.go` does. AWS requires an `https` issuer with no port (`docs/security.md` "OIDC tokens"), and Moto's `AssumeRoleWithWebIdentity` is its `AssumeRole`, which issues credentials without reading the token (`assume_role_with_web_identity` in <https://github.com/getmoto/moto/blob/master/moto/sts/models.py>), so no local run proves that AWS accepts a token. `keys.RotateLocal`, which specs use, rewrites the key file without a lock, so two concurrent rotations can lose a key, and an edge signs with a rotated key only from its next start, while replicas that started earlier still publish the set they read. The specs verify tokens against the published key set with their own relying party (`internal/creds/oidc/oidctest`); the deployment epic proves the exchange with STS.
+
 ## Container credential provider over HTTPS
 
 Jobs fetch AWS credentials from the edge's `GET /env/credentials` through the SDKs' container credential provider (`docs/security.md` "Workload identity"). Locally the gateway shim serves it over `https` with a Compose-generated CA, since `aws-sdk-go-v2` refuses an `http` full URI on a non-loopback host. API Gateway's certificate, and SDKs other than Go, are not exercised. The deployment epic runs a job that refreshes its credentials past an hour.

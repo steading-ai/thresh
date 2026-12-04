@@ -139,7 +139,7 @@ type PublicKey struct {
 - **Rotation** adds a new key, publishes both public keys, switches signing to the new one, and removes the old key after the longest-lived token it signed has expired.
 - **Locally**: a file-backed provider that generates a P-256 key on first use and keeps it in the Compose project's volume, so each Compose project has its own key.
 
-The edge serves `GET /.well-known/openid-configuration` and `GET /.well-known/jwks.json` at the domain root (ADR 0006). The JWKS lists every public key the port reports. OIDC tokens use the same port; their claims are `thresh#72`'s (Q-012-04).
+The edge serves `GET /.well-known/openid-configuration` and `GET /.well-known/jwks` at the domain root (ADR 0006), to any caller: they are the only routes no credential guards (see [Ingress authentication](#ingress-authentication)). The JWKS lists every public key the port reports, so a key rotated out of signing stays published while tokens it signed may still be live, and relying parties may cache both documents for five minutes. Locally, `keys.RotateLocal` adds a new key to the front of the key file and keeps the old ones after it; an edge signs with the new key from its next start. OIDC tokens use the same port, under [OIDC tokens](#oidc-tokens).
 
 ## Secrets
 
@@ -156,6 +156,19 @@ Thresh never logs a token, a secret value or a request or response body (R27):
 - tests set sentinel values for every token and secret and assert that no captured log line contains them.
 
 The agent's prefix-based redaction covers job logs for the `bk…_` tokens above.
+
+## OIDC tokens
+
+A job's token requests an OIDC token for its own job through `oidc.token` (`docs/specs/012-secrets-oidc-repository-credentials.md`), which the job trades with a relying party such as AWS STS `AssumeRoleWithWebIdentity`.
+
+- **The issuer** is the edge's `oidc_issuer` setting: the deployment's custom domain, `https` with no port and no query, as IAM requires of a provider URL (<https://docs.aws.amazon.com/IAM/latest/UserGuide/id_roles_providers_create_oidc.html>). An issuer may have a path, which an IAM policy naming the provider must then include in its `oidc-provider` ARN (same page). An edge with no issuer set serves no OIDC route.
+- **The signature** is ES256, through the key port, which IAM accepts (same page). Upstream's tokens are RS256 in its test fixture, which the agent never reads.
+- **The claims** come from the job's records, read strongly consistent, never from the request, which only selects claims, the audience and the lifetime. They are the claims Buildkite documents (Q-012-04 in `docs/compatibility/decisions.md`). A claim the job has no value for is left out, and a request naming one is refused. Records are not all the control plane's own: `agent_tag:NAME` is what the agent reported at registration, and `build_branch`, which the default `sub` joins with colons, is what the build's submitter sent, so a relying party's policy should match identifiers such as `pipeline_id` rather than those.
+- **The issuer setting** is checked when the edge starts. A local stack sets `oidc_insecure_issuer`, which lets the issuer be `http` and name a port.
+- **The audience** is the request's, when it is the default or one of the job's pipeline's `oidc_audiences` in the operator configuration, and the default when the request names none. The default is `https://<issuer host>/<organization slug>`.
+- **The lifetime** is 5 minutes by default, as Buildkite's, and at most 1 hour. A token can't be revoked, so it is kept short; a job that needs another asks again, and every request mints a new token.
+- **Refusals** answer as Q-012-05 decides: `403` for another job's ID, `401` for a token whose job reached its outcome, and `422` with a message naming what the policy refused.
+- **Logging** records each token's `jti`, never the token (R27).
 
 ## Workload identity
 
@@ -188,3 +201,5 @@ The HTTP API and the REST API (STREAM) hand every request to the same applicatio
 2. classifies the credential by prefix, and rejects with `401` a prefix the route does not accept;
 3. hashes it and reads its credential item with a consistent read, and rejects with `401` one that is missing, expired or revoked;
 4. passes the resolved subject and scope to the handler, which authorizes the operation's identifiers under [Isolation](#isolation).
+
+The OIDC discovery document and key set under `/.well-known/` are the exception: relying parties read them with no credential, and they hold only the issuer's metadata and public keys. The router serves them without reading a credential or a body (`Router.RegisterPublic`), and serves nothing else that way.

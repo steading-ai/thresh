@@ -22,6 +22,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/secrets"
 	"github.com/steading-ai/thresh/internal/creds"
+	"github.com/steading-ai/thresh/internal/creds/oidc"
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -36,6 +37,7 @@ import (
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
 	edgelogs "github.com/steading-ai/thresh/internal/edge/logs"
 	edgemetadata "github.com/steading-ai/thresh/internal/edge/metadata"
+	edgeoidc "github.com/steading-ai/thresh/internal/edge/oidc"
 	edgesecrets "github.com/steading-ai/thresh/internal/edge/secrets"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
@@ -65,6 +67,8 @@ type settings struct {
 	ArtifactExpiry    int      `config:"artifact_url_expiry_seconds"`
 	ArtifactThreshold int64    `config:"artifact_multipart_threshold_bytes"`
 	ArtifactPartSize  int64    `config:"artifact_part_size_bytes"`
+	OIDCIssuer        string   `config:"oidc_issuer"`
+	OIDCInsecure      bool     `config:"oidc_insecure_issuer"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -88,6 +92,8 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact URLs it presigns name, when environments reach S3 at another address than the edge does"},
 	{Name: "artifact_url_expiry_seconds", Default: fmt.Sprint(int(artifacts.MaxExpiry / time.Second)), Usage: "how long each presigned artifact URL lasts, in seconds; positive and at most an hour"},
 	{Name: "artifact_multipart_threshold_bytes", Default: fmt.Sprint(int64(artifact.DefaultThreshold)), Usage: "the size above which an artifact is uploaded in parts, in bytes; from 5 MiB to 5 GiB"},
+	{Name: "oidc_issuer", Usage: "the OIDC issuer, iss: the origin relying parties read /.well-known/openid-configuration from, such as https://ci.example.com; jobs get no OIDC tokens when it is empty"},
+	{Name: "oidc_insecure_issuer", Default: "false", Usage: "let oidc_issuer be http and name a port, for a local stack only"},
 	{Name: "artifact_part_size_bytes", Default: fmt.Sprint(int64(artifact.DefaultPartSize)), Usage: "the size each part of an artifact's upload is at least, in bytes; from 5 MiB to 2.5 GiB"},
 }}
 
@@ -145,6 +151,11 @@ func check(s settings) error {
 		return fmt.Errorf("edge: chunks_max_size_bytes %d is over the largest chunk the edge takes, %d", s.ChunksMaxSize, logs.DefaultMaxChunkSize)
 	case s.ArtifactExpiry <= 0 || time.Duration(s.ArtifactExpiry)*time.Second > artifacts.MaxExpiry:
 		return fmt.Errorf("edge: artifact_url_expiry_seconds must be from 1 to %d, got %d", int(artifacts.MaxExpiry/time.Second), s.ArtifactExpiry)
+	}
+	if s.OIDCIssuer != "" {
+		if err := oidc.CheckIssuer(s.OIDCIssuer, s.OIDCInsecure); err != nil {
+			return fmt.Errorf("edge: oidc_issuer: %w", err)
+		}
 	}
 	if err := artifact.CheckConfig(s.ArtifactThreshold, s.ArtifactPartSize); err != nil {
 		return fmt.Errorf("edge: %w", err)
@@ -235,5 +246,10 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		return nil, err
 	}
 	edgesecrets.Register(rt, edgesecrets.Options{Secrets: &secret.Service{Values: values, Jobs: items.Secrets{Table: t}}})
+	if s.OIDCIssuer != "" {
+		edgeoidc.Register(rt, edgeoidc.Options{Issuer: &oidc.Issuer{
+			URL: s.OIDCIssuer, Org: s.Organization, Keys: signing, SigningKey: signingKey, Jobs: items.OIDC{Table: t},
+		}})
+	}
 	return rt, nil
 }

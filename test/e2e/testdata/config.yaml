@@ -1,5 +1,6 @@
 # The e2e stack's operator configuration: the hello pipeline thresh-dev
-# submits to, and another whose secrets hello's jobs may not read, on one
+# submits to, whose jobs' OIDC tokens may name sts.amazonaws.com, and
+# another whose secrets hello's jobs may not read, on one
 # queue, under a global limit of 2 environments. The
 # suite replaces the queue's image with the one images/agent/TAG names.
 global:
@@ -23,6 +24,7 @@ pipelines:
     cluster: default
     repository: git://git/fixture.git
     default_branch: main
+    oidc_audiences: [sts.amazonaws.com]
   - slug: other
     cluster: default
     repository: git://git/fixture.git

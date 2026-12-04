@@ -1,0 +1,12 @@
+# One step requests an OIDC token and prints it in two halves, which the
+# agent's redactor, matching the whole token, leaves for oidc_test.go to
+# join and verify; another requests one for an audience the pipeline
+# doesn't allow and prints the CLI's exit status.
+steps:
+  - key: token
+    command: |
+      token=$(buildkite-agent oidc request-token --audience sts.amazonaws.com --claim cluster_id --aws-session-tag pipeline_id) || exit 1
+      printf 'header=%s\nrest=%s\n' "${token%%.*}" "${token#*.}"
+  - key: refused
+    command: |
+      buildkite-agent oidc request-token --audience https://not-allowed.example || echo "exit=$?"

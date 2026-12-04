@@ -102,6 +102,9 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 			Entry("a negative limit", func(p *config.Pipeline) { p.Limit = -2 }, "limit"),
 			Entry("a priority past 32 bits", func(p *config.Pipeline) { p.Priority = 1 << 40 }, "priority"),
 			Entry("a negative timeout", func(p *config.Pipeline) { p.MaximumTimeout = -1 }, "timeouts"),
+			Entry("a blank OIDC audience", func(p *config.Pipeline) { p.OIDCAudiences = []string{" "} }, "OIDC audiences"),
+			Entry("an OIDC audience named twice", func(p *config.Pipeline) { p.OIDCAudiences = []string{"a", "a"} }, `names OIDC audience "a" twice`),
+			Entry("too many OIDC audiences", func(p *config.Pipeline) { p.OIDCAudiences = make([]string, config.MaxOIDCAudiences+1) }, "at most 100 OIDC audiences"),
 		)
 	})
 

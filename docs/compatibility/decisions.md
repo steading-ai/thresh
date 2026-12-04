@@ -36,3 +36,20 @@ A secret key is matched without regard to case: `internal/domain/secret` stores 
 ## Q-012-03
 
 The response's `key` is the key as the job asked for it, and `uuid` is the RFC 9562 name-based (version 5) UUID of the secret's Parameter Store name, so it is the same on every read of one secret and needs no storage. The agent reads neither. Specs: `internal/domain/secret/secret_test.go` "reads a job's cluster's secret by any spelling of its key".
+
+## Q-012-04
+
+An OIDC token follows Buildkite's documented shape, with Thresh's own issuer, the edge's `oidc_issuer` (`docs/security.md` "OIDC tokens"):
+
+- every token carries `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti`, `organization_id`, `organization_slug`, `pipeline_id`, `pipeline_slug`, `build_id`, `build_number`, `build_branch`, `build_commit`, `build_source`, `step_key` (null for a step with no key), `job_id`, `agent_id` and `runner_environment`, and `build_tag` when the build has a tag;
+- `organization_id` is the RFC 9562 name-based (version 5) UUID of `urn:thresh:organization:<slug>`, because a deployment has one organization and no stored ID for it; `build_source` is `api`, the only way a build reaches Thresh; `runner_environment` is `self-hosted`;
+- `claims` may add `cluster_id`, `cluster_name`, `queue_id`, `queue_key` and `agent_tag:NAME`, and may name a standard claim, which changes nothing;
+- the default `sub` is `organization:ORG:pipeline:PIPELINE:ref:REF:commit:SHA:step:STEP_KEY`, REF being `refs/tags/TAG` for a tagged build and `refs/heads/BRANCH` otherwise; `subject_claim` may name `organization_id`, `pipeline_id`, `cluster_id`, `queue_id`, `build_id`, `job_id` or `agent_id`, whose value becomes `sub` and which the token then carries;
+- `aws_session_tags` may name any claim above; each is added to the token and to `https://aws.amazon.com/tags` `principal_tags` as a one-string array, numbers in decimal and null as `""`;
+- the default audience is `https://<issuer host>/<organization slug>`, and the default lifetime 5 minutes.
+
+Specs: `internal/creds/oidc/oidc_test.go`, and `test/e2e/oidc_test.go`, which verifies a token the pinned agent requested through discovery.
+
+## Q-012-05
+
+`oidc.token` answers `422` with a message for every request the policy refuses: an audience neither the default nor in the pipeline's `oidc_audiences`, a negative lifetime or one over an hour, a claim or session tag the token can't carry, `agent_tag:NAME` for a tag the job's agent doesn't have, a `subject_claim` outside the immutable identifiers, and a `subject_claim` with no value for the job. A body that isn't JSON answers `400`, a job token naming another job `403`, and a job that doesn't exist `404`. All of these make the CLI exit 77 without retrying. Specs: `internal/creds/oidc/oidc_test.go` "refuses, with a message, a request the policy doesn't allow", `internal/edge/oidc/oidc_test.go`, and `test/e2e/oidc_test.go`.

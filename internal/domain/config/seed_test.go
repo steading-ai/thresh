@@ -48,6 +48,24 @@ var _ = Describe("seeding the configuration from a file", Label(testsupport.Unit
 		Expect([]int{p.DefaultTimeout, p.MaximumTimeout}).To(Equal([]int{10, 30}))
 	})
 
+	It("reads a pipeline's OIDC audiences, and updates them when they change", Label(testsupport.Req(26)), func() {
+		file := func(audiences string) config.File {
+			GinkgoHelper()
+			f, err := config.Parse([]byte("global: {environments: 1}\nclusters: [{name: c, queues: [{key: q, default: true, image: i, milli_cpu: 1000, memory_mib: 512, arch: amd64}]}]\n" +
+				"pipelines: [{slug: app, cluster: c, repository: r, oidc_audiences: " + audiences + "}]\n"))
+			Expect(err).NotTo(HaveOccurred())
+			return f
+		}
+		Expect(svc.Seed(ctx, file("[sts.amazonaws.com]"))).To(Succeed())
+		writes := mem.writes
+		Expect(svc.Seed(ctx, file("[sts.amazonaws.com]"))).To(Succeed())
+		Expect(mem.writes).To(Equal(writes))
+		Expect(svc.Seed(ctx, file("[sts.amazonaws.com, https://vault.example]"))).To(Succeed())
+		p, err := svc.Store.PipelineSlugged(ctx, "app")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.OIDCAudiences).To(Equal([]string{"sts.amazonaws.com", "https://vault.example"}))
+	})
+
 	It("writes nothing when the same file is seeded again", func() {
 		f, err := config.Load(devFile)
 		Expect(err).NotTo(HaveOccurred())

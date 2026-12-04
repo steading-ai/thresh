@@ -384,6 +384,11 @@ services:
       # The file-backed signing key (docs/security.md "Keys"), on a volume
       # every replica shares; the first to start generates it.
       THRESH_KEY_FILE: /keys/signing.pem
+      # The OIDC issuer: the gateway's address on the stack's network,
+      # where relying parties there read discovery
+      # (docs/local-limitations.md "OIDC").
+      THRESH_OIDC_ISSUER: http://shim-gateway:8080
+      THRESH_OIDC_INSECURE_ISSUER: "true"
       # versitygw takes requests by path, not by bucket host name.
       THRESH_S3_PATH_STYLE: "true"
       # When artifacts are uploaded in parts; unset for the defaults.

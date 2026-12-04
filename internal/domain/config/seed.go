@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -66,6 +67,9 @@ type FilePipeline struct {
 	// maximum timeouts, in minutes.
 	DefaultTimeout int `yaml:"default_timeout_in_minutes"`
 	MaximumTimeout int `yaml:"maximum_timeout_in_minutes"`
+	// OIDCAudiences are the audiences its jobs' OIDC tokens may name
+	// besides the default.
+	OIDCAudiences []string `yaml:"oidc_audiences"`
 }
 
 // Load reads and validates the file at path.
@@ -133,6 +137,7 @@ func (p FilePipeline) pipeline(clusterID string) Pipeline {
 		ClusterID: clusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: branch,
 		Limit: Limit(p.Limit), Priority: p.Priority,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
+		OIDCAudiences: p.OIDCAudiences,
 	}
 }
 
@@ -263,11 +268,20 @@ func (s *Service) seedPipeline(ctx context.Context, want Pipeline) error {
 		return err
 	}
 	want.ID, want.Version = have.ID, have.Version
-	if have == want {
+	if samePipeline(have, want) {
 		return nil
 	}
 	_, err = s.UpdatePipeline(ctx, want)
 	return err
+}
+
+// samePipeline reports whether a and b are equal, audiences compared by
+// content.
+func samePipeline(a, b Pipeline) bool {
+	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Slug == b.Slug && a.Repository == b.Repository &&
+		a.DefaultBranch == b.DefaultBranch && a.Limit == b.Limit && a.Priority == b.Priority &&
+		a.DefaultTimeout == b.DefaultTimeout && a.MaximumTimeout == b.MaximumTimeout && a.Version == b.Version &&
+		slices.Equal(a.OIDCAudiences, b.OIDCAudiences)
 }
 
 // sameQueue reports whether a and b are equal, tags compared by content.

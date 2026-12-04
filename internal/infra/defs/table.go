@@ -52,8 +52,11 @@ var Thresh = Table{
 var Items = []ItemKey{
 	{"organization config", "ORG", "CONFIG"},
 	{"cluster", "CLUSTER#<clusterID>", "CLUSTER"},
+	{"cluster name", "ORG", "CLUSTERNAME#<name>"},
 	{"queue", "QUEUE#<queueID>", "QUEUE"},
+	{"queue key", "CLUSTER#<clusterID>", "QUEUEKEY#<key>"},
 	{"pipeline", "PIPELINE#<pipelineID>", "PIPELINE"},
+	{"pipeline slug", "ORG", "PIPELINESLUG#<slug>"},
 	{"capacity counter", "CAPACITY#<scope>", "COUNTER"},
 	{"fair share", "SHARE#<queueID>", "PIPELINE#<pipelineID>"},
 	{"executing counter", "EXECUTING#<scope>", "COUNTER"},

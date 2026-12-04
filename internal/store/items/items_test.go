@@ -72,6 +72,18 @@ var _ = Describe("The item codecs", Label(testsupport.Unit, testsupport.Req(9)),
 			"live agent token", "ENV#e1", "LIVE#agent", "", ""),
 		Entry("an operator's credential", items.Credential{Hash: "cd34", Kind: "native", Subject: "op"},
 			"credential", "CRED#cd34", "CRED", "", ""),
+		Entry("a cluster", items.Cluster{ID: "c1", Name: "default", Version: 1},
+			"cluster", "CLUSTER#c1", "CLUSTER", "ORG#CLUSTERS", "default"),
+		Entry("a cluster's name", items.NameGuard{K: items.ClusterNameKey("default")},
+			"cluster name", "ORG", "CLUSTERNAME#default", "", ""),
+		Entry("a queue", items.Queue{ID: "q1", ClusterID: "c1", QueueKey: "linux", Version: 1},
+			"queue", "QUEUE#q1", "QUEUE", "CLUSTER#c1", "linux"),
+		Entry("a queue's key", items.NameGuard{K: items.QueueKeyKey("c1", "linux")},
+			"queue key", "CLUSTER#c1", "QUEUEKEY#linux", "", ""),
+		Entry("a pipeline", items.Pipeline{ID: "p1", Slug: "web", Version: 1},
+			"pipeline", "PIPELINE#p1", "PIPELINE", "ORG#PIPELINES", "web"),
+		Entry("a pipeline's slug", items.NameGuard{K: items.PipelineSlugKey("web")},
+			"pipeline slug", "ORG", "PIPELINESLUG#web", "", ""),
 	)
 
 	It("decodes what it encodes", func() {

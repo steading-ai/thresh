@@ -106,6 +106,36 @@ func (t *Table) Index(ctx context.Context, index, attr, pk string, limit int32) 
 	return page.Items, nil
 }
 
+// IndexAll lists every item of index whose partition attribute attr is
+// pk, in sort-key order, reading page after page. Index reads are
+// eventually consistent.
+func (t *Table) IndexAll(ctx context.Context, index, attr, pk string) ([]Item, error) {
+	key := expression.Key(attr).Equal(expression.Value(pk))
+	expr, err := expression.NewBuilder().WithKeyCondition(key).Build()
+	if err != nil {
+		return nil, fmt.Errorf("store: %s of %s: %w", index, pk, err)
+	}
+	in := &dynamodb.QueryInput{
+		TableName:                 &t.name,
+		IndexName:                 &index,
+		KeyConditionExpression:    expr.KeyCondition(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+	}
+	var out []Item
+	for {
+		page, err := t.api.Query(ctx, in)
+		if err != nil {
+			return nil, fmt.Errorf("store: %s of %s: %w", index, pk, err)
+		}
+		out = append(out, page.Items...)
+		if len(page.LastEvaluatedKey) == 0 {
+			return out, nil
+		}
+		in.ExclusiveStartKey = page.LastEvaluatedKey
+	}
+}
+
 // Pages reads the items of partition pk whose sort keys are in [from,
 // to], in sort-key order, calling fn with each page of at most limit
 // items, or DynamoDB's own page size when limit is 0, until the range ends or fn returns false or an error.

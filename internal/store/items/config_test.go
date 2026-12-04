@@ -1,0 +1,166 @@
+package items_test
+
+import (
+	"context"
+	"strconv"
+	"sync"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/testkit"
+
+	"github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/testsupport/stack"
+)
+
+// devFile is the local stack's configuration, relative to this package.
+const devFile = "../../../config/dev.yaml"
+
+var _ = Describe("Operator configuration in the table", Label(testsupport.Integration, "config", testsupport.Req(12), testsupport.Req(13)), func() {
+	var (
+		db    *dynamodb.Client
+		table *store.Table
+		svc   *config.Service
+	)
+
+	// scan is every item of the table, keyed.
+	scan := func(ctx context.Context) map[store.Key]store.Item {
+		GinkgoHelper()
+		out := map[store.Key]store.Item{}
+		p := dynamodb.NewScanPaginator(db, &dynamodb.ScanInput{TableName: aws.String(table.Name()), ConsistentRead: aws.Bool(true)})
+		for p.HasMorePages() {
+			page, err := p.NextPage(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			for _, it := range page.Items {
+				k, err := store.KeyOf(it)
+				Expect(err).NotTo(HaveOccurred())
+				out[k] = it
+			}
+		}
+		return out
+	}
+
+	BeforeEach(func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		db = dynamodb.NewFromConfig(aws.Config{
+			Region:      devstack.Region,
+			Credentials: credentials.NewStaticCredentialsProvider(devstack.AccessKeyID, devstack.SecretAccessKey, ""),
+		}, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(e.DynamoDB) })
+		def := defs.Thresh
+		def.Name = testkit.RunName("thresh-config")
+		_, err := provision.EnsureTable(ctx, db, def)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) {
+			_, err := db.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(def.Name)})
+			Expect(err).NotTo(HaveOccurred())
+		})
+		table = store.New(db, def.Name)
+		svc = &config.Service{Store: items.Config{Table: table}}
+	})
+
+	It("loads the local stack's file into a fresh table, and loading it again changes no item", func(ctx SpecContext) {
+		f, err := config.Load(devFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Seed(ctx, f)).To(Succeed())
+		first := scan(ctx)
+
+		Expect(svc.Seed(ctx, f)).To(Succeed())
+		Expect(scan(ctx)).To(Equal(first), "the same items at the same versions, and no more")
+
+		Expect(svc.Clusters(ctx)).To(HaveLen(1))
+		c, err := items.Config{Table: table}.ClusterNamed(ctx, "default")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Queues(ctx, c.ID)).To(HaveLen(2))
+		Expect(svc.Pipelines(ctx)).To(HaveLen(3))
+		g, err := svc.GlobalLimits(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(g.Environments).To(Equal(10))
+
+		By("every limit being held by its scope's capacity counter, for the reservation to check")
+		global, err := items.GlobalCapacity(ctx, table)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(global.Limit).To(Equal(10))
+		q, err := items.Config{Table: table}.QueueKeyed(ctx, c.ID, "default")
+		Expect(err).NotTo(HaveOccurred())
+		counter := first[items.QueueCapacityKey(q.ID)]
+		Expect(counter).To(HaveKeyWithValue("limit", &types.AttributeValueMemberN{Value: "10"}))
+		Expect(counter).To(HaveKeyWithValue("in_use", &types.AttributeValueMemberN{Value: "0"}))
+		hello, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(first[items.PipelineCapacityKey(hello.ID)]).NotTo(HaveKey("limit"), "a pipeline with no limit has an unlimited counter")
+	})
+
+	It("lets one of ten concurrent updates of a queue from the same version through, and refuses the rest with a version conflict", func(ctx SpecContext) {
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		Expect(err).NotTo(HaveOccurred())
+		q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Template: config.Template{
+			Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		const writers = 10
+		errs := make([]error, writers)
+		var wg sync.WaitGroup
+		for i := range writers {
+			wg.Go(func() {
+				u := q
+				u.Limit = config.Limit(i + 1)
+				_, errs[i] = svc.UpdateQueue(ctx, u)
+			})
+		}
+		wg.Wait()
+		won := 0
+		for _, err := range errs {
+			if err == nil {
+				won++
+				continue
+			}
+			Expect(err).To(MatchError(config.ErrStale))
+		}
+		Expect(won).To(Equal(1))
+
+		now, err := svc.Queue(ctx, q.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(now.Version).To(Equal(q.Version.Next()))
+		counter := scan(ctx)[items.QueueCapacityKey(q.ID)]
+		Expect(counter).To(HaveKeyWithValue("limit", &types.AttributeValueMemberN{Value: strconv.Itoa(int(now.Limit))}), "the counter holds the winner's limit")
+	})
+
+	It("refuses a pipeline that names a cluster that doesn't exist as not found, and writes nothing", func(ctx SpecContext) {
+		_, err := svc.CreatePipeline(ctx, config.Pipeline{ClusterID: "missing", Slug: "web", Repository: "r", DefaultBranch: "main"})
+		Expect(err).To(MatchError(config.ErrNotFound))
+		Expect(scan(ctx)).To(BeEmpty())
+	})
+
+	It("refuses a queue key already taken in its cluster, and a second default queue, writing nothing", func(ctx SpecContext) {
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		Expect(err).NotTo(HaveOccurred())
+		t := config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"}}
+		_, err = svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Default: true, Template: t})
+		Expect(err).NotTo(HaveOccurred())
+		before := scan(ctx)
+
+		_, err = svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Template: t})
+		Expect(err).To(MatchError(config.ErrExists))
+		_, err = svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "mac", Default: true, Template: t})
+		Expect(err).To(MatchError(config.ErrExists))
+		_, err = svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		Expect(err).To(MatchError(config.ErrExists))
+		Expect(scan(ctx)).To(Equal(before))
+
+		other, err := svc.CreateCluster(ctx, config.Cluster{Name: "other"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = svc.CreateQueue(ctx, config.Queue{ClusterID: other.ID, Key: "linux", Template: t})
+		Expect(err).NotTo(HaveOccurred(), "a key is unique within its cluster only")
+	})
+})

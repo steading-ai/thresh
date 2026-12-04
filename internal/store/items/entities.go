@@ -21,16 +21,23 @@ type Build struct {
 	CreatedAt    string `dynamodbav:"created_at,omitempty"`
 }
 
-// Pipeline is a pipeline: `PIPELINE#<pipelineID>` / `PIPELINE`.
+// Pipeline is a pipeline: `PIPELINE#<pipelineID>` / `PIPELINE`, listed
+// under `ORG#PIPELINES` by slug.
 type Pipeline struct {
-	ID            string        `dynamodbav:"id"`
-	Slug          string        `dynamodbav:"slug"`
-	Repository    string        `dynamodbav:"repository"`
-	Provider      string        `dynamodbav:"provider,omitempty"`
-	DefaultBranch string        `dynamodbav:"default_branch,omitempty"`
-	Version       state.Version `dynamodbav:"version"`
+	ID            string `dynamodbav:"id"`
+	Slug          string `dynamodbav:"slug"`
+	Repository    string `dynamodbav:"repository"`
+	Provider      string `dynamodbav:"provider,omitempty"`
+	DefaultBranch string `dynamodbav:"default_branch,omitempty"`
+	ClusterID     string `dynamodbav:"cluster_id,omitempty"`
+	// Priority is the priority its jobs take when their step sets none.
+	Priority int           `dynamodbav:"priority,omitempty"`
+	Version  state.Version `dynamodbav:"version"`
 	// NextBuildNumber is the number the pipeline's next build takes.
 	NextBuildNumber uint64 `dynamodbav:"next_build_number"`
+	// Limit copies the limit its capacity counter holds, written in the
+	// same transaction; the counter's is the one a reservation checks.
+	Limit int `dynamodbav:"limit,omitempty"`
 }
 
 // PipelineKey is the key of the pipeline id.

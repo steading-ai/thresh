@@ -38,11 +38,14 @@ A second table would need a second stream and a second event-source mapping.
 
 | Item | pk | sk | Notes |
 |---|---|---|---|
-| organization config | `ORG` | `CONFIG` | singleton: interval knobs (ADR 0006), default timeouts, the monthly spending limit; created with the global counter by `threshctl` at installation |
-| cluster | `CLUSTER#<clusterID>` | `CLUSTER` | |
-| queue | `QUEUE#<queueID>` | `QUEUE` | carries its cluster ID and environment template |
-| pipeline | `PIPELINE#<pipelineID>` | `PIPELINE` | carries its slug, repository, provider and default branch, which every job payload reads, and `next_build_number`, incremented by a conditional update |
-| limit | `CAPACITY#<scope>` | `COUNTER` | not an item: a limit is the `limit` attribute of its scope's capacity counter, so one condition can compare the two |
+| organization config | `ORG` | `CONFIG` | singleton: interval knobs (ADR 0006), default timeouts, the monthly spending limit (`spending_limit`), a copy of the global environment limit and the global limits' `version`; written with the global counter's limit in one transaction |
+| cluster | `CLUSTER#<clusterID>` | `CLUSTER` | carries its name and `default_queue`, the ID of the queue a job with no queue rule targets, set and removed in that queue's own transaction on the condition that no other queue holds it |
+| cluster name | `ORG` | `CLUSTERNAME#<name>` | holds the cluster's ID; created with the cluster on the condition that it doesn't exist, so names are unique, and moved in the transaction that renames the cluster |
+| queue | `QUEUE#<queueID>` | `QUEUE` | carries its cluster ID, key, default flag, environment template and a copy of its limit |
+| queue key | `CLUSTER#<clusterID>` | `QUEUEKEY#<key>` | holds the queue's ID; created with the queue on the condition that it doesn't exist, so a key is unique within its cluster |
+| pipeline | `PIPELINE#<pipelineID>` | `PIPELINE` | carries its slug, cluster ID, repository, provider and default branch, which every job payload reads, its default priority, a copy of its limit, and `next_build_number`, incremented by a conditional update |
+| pipeline slug | `ORG` | `PIPELINESLUG#<slug>` | holds the pipeline's ID; created with the pipeline on the condition that it doesn't exist, so slugs are unique |
+| limit | `CAPACITY#<scope>` | `COUNTER` | not an item: a limit is the `limit` attribute of its scope's capacity counter, so one condition can compare the two, and has none when the scope is unlimited; the queue, pipeline and organization config items keep a copy, written in the same transaction, for reading the configuration back |
 | capacity counter | `CAPACITY#<scope>` | `COUNTER` | `<scope>` is `GLOBAL`, `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts environments from reservation until they end (R11); created with `in_use = 0` in the transaction that creates its queue or pipeline |
 | fair share | `SHARE#<queueID>` | `PIPELINE#<pipelineID>` | the pipeline's environments in the queue (`envs`), its runnable jobs in the queue (`runnable`), `since` and `eligible` (ADR 0005, "Fairness"); `runnable + 1`, with the job's `runnable_ppk` set, in every transition into `runnable` (`dependencies_met` from `pending` or `waiting`, `slot_acquired`, and `requeue` from `provisioning`), and `runnable - 1`, with `runnable_ppk` removed, in every transition out (`reserve`, `cancel` and `expire`), each in the job's own transaction; `capacity.Audit` recomputes it from the jobs; created by the first update that touches it, and deleted by the pass, conditioned on `runnable = 0 AND envs = 0`, once both reach zero |
 | executing counter | `EXECUTING#<scope>` | `COUNTER` | `<scope>` is `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts jobs from `acquired` until terminal (R11), updated in the acquire transaction and in every transition from `acquired`, `running`, `canceling` or `timing_out` into `finished`, `lost`, `canceled` or `timed_out`; it limits nothing |
@@ -75,7 +78,7 @@ Every index is a GSI with string keys and `ALL` projection. An index's key attri
 
 | Index | Partition key | Sort key | Serves |
 |---|---|---|---|
-| `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); queues of a cluster; and the organization's clusters, queues, pipelines and operator tokens (`ORG#CLUSTERS`, `ORG#QUEUES`, `ORG#PIPELINES`, `ORG#TOKENS`) |
+| `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); queues of a cluster by key (`CLUSTER#<id>`, `<key>`); the organization's clusters by name (`ORG#CLUSTERS`, `<name>`), pipelines by slug (`ORG#PIPELINES`, `<slug>`) and operator tokens (`ORG#TOKENS`) |
 | `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by `<n10 2147483647 minus priority>#<scheduled_at>#<n10 upload order>#<jobID>`, Buildkite's dispatch order (ADR 0005, "Fairness"); set when a job becomes `runnable` and removed at every transition out |
 | `runnable_pipeline` | `runnable_ppk` | `runnable_sk` | a pass's head of each pipeline: `RUNNABLE#<queueID>#<pipelineID>`, in the `runnable` index's order; set and removed with the `runnable` keys |
 | `limited` | `limited_pk` | `limited_sk` | a concurrency group's waiting jobs: `LIMITED#<group>`, by `scheduled_at`, upload order and job ID ("Concurrency slot") |

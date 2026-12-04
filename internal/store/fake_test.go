@@ -44,6 +44,11 @@ func (f *fakeAPI) Query(context.Context, *dynamodb.QueryInput, ...func(*dynamodb
 	return nil, errUnexpected
 }
 
+func (f *fakeAPI) Scan(context.Context, *dynamodb.ScanInput, ...func(*dynamodb.Options)) (*dynamodb.ScanOutput, error) {
+	f.calls++
+	return nil, errUnexpected
+}
+
 func (f *fakeAPI) TransactWriteItems(_ context.Context, in *dynamodb.TransactWriteItemsInput, _ ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
 	f.calls++
 	if f.transact == nil {

@@ -11,6 +11,36 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 )
 
+// Scan reads every item of the table that filter keeps, strongly
+// consistent, calling fn with each page. It reads the whole table, so it
+// is for audits, not request paths.
+func (t *Table) Scan(ctx context.Context, filter expression.ConditionBuilder, fn func([]Item) error) error {
+	expr, err := expression.NewBuilder().WithFilter(filter).Build()
+	if err != nil {
+		return fmt.Errorf("store: scan: %w", err)
+	}
+	in := &dynamodb.ScanInput{
+		TableName:                 &t.name,
+		ConsistentRead:            aws.Bool(true),
+		FilterExpression:          expr.Filter(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+	}
+	for {
+		page, err := t.api.Scan(ctx, in)
+		if err != nil {
+			return fmt.Errorf("store: scan: %w", err)
+		}
+		if err := fn(page.Items); err != nil {
+			return err
+		}
+		if len(page.LastEvaluatedKey) == 0 {
+			return nil
+		}
+		in.ExclusiveStartKey = page.LastEvaluatedKey
+	}
+}
+
 // Range lists the items of partition pk whose sort keys start with
 // skPrefix, with a strongly consistent read.
 func (t *Table) Range(ctx context.Context, pk, skPrefix string) ([]Item, error) {

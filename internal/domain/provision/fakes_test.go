@@ -35,6 +35,9 @@ type store struct {
 	// queues holds the queues jobs name, by ID; a queue not in it is
 	// missing.
 	queues map[string]config.Queue
+	// jobMoved is how many Ends fail with ErrJobMoved first, as when
+	// another writer moves the job between End's read and its write.
+	jobMoved int
 }
 
 // queueNamed is a queue with ID and key id, as addRunnableIn names one.
@@ -197,6 +200,10 @@ func (s *store) End(_ context.Context, env provision.Env, to state.EnvState) err
 	if cur.Version != env.Version || cur.State != env.State {
 		return provision.ErrStale
 	}
+	if s.jobMoved > 0 {
+		s.jobMoved--
+		return provision.ErrJobMoved
+	}
 	cur.State, cur.Version = to, cur.Version.Next()
 	s.envs[env.ID] = cur
 	s.inUse--
@@ -296,9 +303,13 @@ type calls struct {
 	mu        sync.Mutex
 	withdrawn map[string]int
 	revoked   map[string]int
+	// jobRevoked counts RevokeJobToken calls by "<envID>/<jobID>".
+	jobRevoked map[string]int
 }
 
-func newCalls() *calls { return &calls{withdrawn: map[string]int{}, revoked: map[string]int{}} }
+func newCalls() *calls {
+	return &calls{withdrawn: map[string]int{}, revoked: map[string]int{}, jobRevoked: map[string]int{}}
+}
 
 func (c *calls) add(m map[string]int, id string) {
 	c.mu.Lock()
@@ -316,6 +327,13 @@ func (c credentials) Bootstrap(_ context.Context, envID, _ string) (string, erro
 func (c credentials) Withdraw(_ context.Context, envID string) error {
 	if c.calls != nil {
 		c.calls.add(c.calls.withdrawn, envID)
+	}
+	return nil
+}
+
+func (c credentials) RevokeJobToken(_ context.Context, envID, jobID string) error {
+	if c.calls != nil {
+		c.calls.add(c.calls.jobRevoked, envID+"/"+jobID)
 	}
 	return nil
 }

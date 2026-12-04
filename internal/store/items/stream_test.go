@@ -6,6 +6,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -49,6 +50,21 @@ func streamValue(v types.AttributeValue) events.DynamoDBAttributeValue {
 }
 
 var _ = Describe("the stream codec", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	It("decodes the global environment counter, and leaves the other counters undecoded", Label(testsupport.Req(17), testsupport.Req(23)), func() {
+		image := map[string]events.DynamoDBAttributeValue{
+			"pk": events.NewStringAttribute(items.GlobalCapacityKey.PK), "sk": events.NewStringAttribute(items.GlobalCapacityKey.SK),
+			"in_use": events.NewNumberAttribute("2"), "limit": events.NewNumberAttribute("5"),
+		}
+		entity, v, err := items.DecodeStream(items.GlobalCapacityKey.PK, items.GlobalCapacityKey.SK, image)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entity).To(Equal(items.EntityCapacity))
+		Expect(v).To(Equal(capacity.Global{InUse: 2, Limit: 5}))
+
+		entity, _, err = items.DecodeStream("CAPACITY#QUEUE#q", "COUNTER", image)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entity).To(BeEmpty())
+	})
+
 	It("decodes a job's stream image into the job written", func() {
 		j := items.Job{
 			ID: "j1", BuildID: "b1", StepID: "s1", Attempt: 1, State: "finished", Version: 6,

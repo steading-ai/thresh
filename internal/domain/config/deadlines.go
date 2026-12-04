@@ -31,12 +31,21 @@ func ConfigurableDeadlines() []state.TimerKind {
 }
 
 // DefaultDeadlines are the kinds armed even when their DeadlineVar is
-// unset. The termination grace is one, so a job its agent never finishes
-// after a cancel or timeout still ends and its environment is terminated
-// (R1). A minute is longer than the pinned agent takes, by default, to
-// stop a job and upload its log.
+// unset, with the durations docs/adr/0003-events-and-deadlines.md gives:
+// those that end work nothing else ends. The termination grace ends a job
+// its agent never finishes after a cancel or timeout, and terminates its
+// environment (R1); a minute is longer than the pinned agent takes, by
+// default, to stop a job and upload its log. The recovery kinds find an
+// abandoned job or a stuck environment (R21): heartbeat loss after three
+// of the edge's default 60-second heartbeat intervals, the acquire window
+// after the acquisition token's default lifetime, accepted-not-started
+// after two minutes, and teardown grace after five.
 var DefaultDeadlines = map[state.TimerKind]time.Duration{
-	state.TerminationGraceTimer: time.Minute,
+	state.TerminationGraceTimer:   time.Minute,
+	state.HeartbeatLossTimer:      3 * time.Minute,
+	state.AcquireWindowTimer:      10 * time.Minute,
+	state.AcceptedNotStartedTimer: 2 * time.Minute,
+	state.TeardownGraceTimer:      5 * time.Minute,
 }
 
 // Deadlines reads each configurable kind's DeadlineVar through lookup,

@@ -30,7 +30,7 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 		s, b = newStore(limit), newBackend()
 		n := 0
 		p = &provision.Provisioner{
-			Store: s, Backend: b, Credentials: credentials{},
+			Store: s, Backend: b, Credentials: credentials{}, Tokens: credentials{},
 			NewID:    func() string { n++; return fmt.Sprintf("e%d", n) },
 			Endpoint: "http://edge/v3", Lifetime: time.Hour,
 		}
@@ -259,6 +259,77 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 		})
 	})
 
+	Describe("expiring an environment's deadlines", Label(testsupport.Req(21), testsupport.Req(1)), func() {
+		It("drains an environment whose acquire window passed, and leaves one the deadline no longer applies to", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			Expect(p.Expire(ctx, env.ID, state.EnvAcquireWindow)).To(Succeed())
+			Expect(s.env(env.ID).State).To(Equal(state.EnvDraining))
+			v := s.env(env.ID).Version
+			Expect(p.Expire(ctx, env.ID, state.EnvAcquireWindow)).To(Succeed(), "a redelivered deadline")
+			Expect(p.Expire(ctx, env.ID, state.EnvHeartbeatLoss)).To(Succeed(), "a deadline of a state it left")
+			Expect(s.env(env.ID).Version).To(Equal(v))
+			Expect(p.Expire(ctx, "missing", state.EnvAcquireWindow)).To(Succeed())
+		})
+
+		It("terminates a draining environment at its teardown grace, and ends it once the backend no longer knows it", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			s.endJob(state.JobFinished)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			Expect(p.TerminateDraining(ctx, env.ID)).To(Succeed())
+			Expect(b.count(b.terminates, env.ID)).To(Equal(1))
+			Expect(s.env(env.ID).State).To(Equal(state.EnvDraining), "the backend still describes it, so its event is awaited")
+			Expect(s.used()).To(Equal(1))
+
+			b.describeErr = exec.ErrUnknown
+			Expect(p.TerminateDraining(ctx, env.ID)).To(Succeed())
+			Expect(b.count(b.terminates, env.ID)).To(Equal(2), "terminating again is harmless")
+			Expect(s.env(env.ID).State).To(Equal(state.EnvTerminated), "its terminated event was lost")
+			Expect(s.used()).To(BeZero())
+			Expect(p.TerminateDraining(ctx, env.ID)).To(Succeed())
+			Expect(b.count(b.terminates, env.ID)).To(Equal(2), "an ended environment is left alone")
+		})
+
+		It("ends an environment whose job moved while its end was written, by reading the job again", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			s.endJob(state.JobFinished)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			s.jobMoved = 2
+			Expect(p.Observe(ctx, exec.Event{EnvID: env.ID, Kind: exec.Terminated})).To(Succeed())
+			Expect(s.env(env.ID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(BeZero())
+		})
+
+		It("fails, rather than treating it as done, an end refused because its job moved where a repeat is ignored", func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = &exec.CapacityError{Reason: "vCPU quota exhausted"}
+			s.jobMoved = 1
+			Expect(p.Launch(ctx, envID)).To(MatchError(provision.ErrJobMoved), "the record is delivered again")
+			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvFailed))
+		})
+
+		It("fails teardown grace when the backend can't say whether it has the environment, so the deadline is retried", func() {
+			setup(1)
+			s.addRunnable("j1")
+			env := launched("j1")
+			s.endJob(state.JobFinished)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			b.describeErr = errors.New("throttled")
+			Expect(p.TerminateDraining(ctx, env.ID)).To(MatchError("throttled"))
+			Expect(s.env(env.ID).State).To(Equal(state.EnvDraining))
+		})
+	})
+
 	Describe("observing the backend", Label(testsupport.Req(1), testsupport.Req(11)), func() {
 		It("moves an environment the backend reports on before Launch recorded it", func() {
 			setup(1)
@@ -377,6 +448,19 @@ var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsup
 		Expect(p.Registered(ctx, "e1")).To(Succeed())
 		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}))
 		Expect(c.revoked).To(BeEmpty())
+	})
+
+	It("revokes an ended job's token as it drains the job's environment", Label(testsupport.Req(21)), func(ctx SpecContext) {
+		s := newStore(1)
+		s.addRunnable("j1")
+		creds := credentials{calls: c}
+		p := &provision.Provisioner{Store: s, Backend: newBackend(), Credentials: creds, Tokens: creds, NewID: func() string { return "e1" }, Lifetime: time.Hour}
+		Expect(p.ReserveRound(ctx, s.job("j1"), 1)).To(Succeed())
+		Expect(p.Launch(ctx, "e1")).To(Succeed())
+		s.endJob(state.JobLost)
+		Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+		Expect(c.jobRevoked).To(Equal(map[string]int{"e1/j1": 1}))
+		Expect(c.revoked).To(BeEmpty(), "the agent's token lasts until the environment is gone")
 	})
 
 	It("withdraws the acquisition token and revokes every token once the environment is gone", func(ctx SpecContext) {

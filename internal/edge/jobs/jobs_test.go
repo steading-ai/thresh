@@ -251,6 +251,24 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 			Expect(do(http.MethodGet, "/jobs/job-1", jobToken, "").Code).To(Equal(http.StatusUnauthorized))
 		})
 
+		It("refuses a late finish from a lost job's environment, with 422 while it drains and 401 once it is gone, and leaves the job lost",
+			Label(testsupport.Op("job.finish"), testsupport.Req(21), testsupport.Req(2)), func() {
+				Expect(do(http.MethodPut, "/jobs/job-1/start", jobToken, `{"started_at":"2026-12-03T10:30:00Z"}`).Code).To(Equal(http.StatusOK))
+				Expect((&job.Service{Store: store}).Lose(ctx, "job-1", "env-1", state.JobHeartbeatLoss)).To(Succeed())
+				lost := store.job("job-1")
+				Expect(lost.State).To(Equal(state.JobLost))
+				Expect(lost.Finish.ExitStatus).To(Equal(job.LostExitStatus))
+
+				By("the outcome revokes the job token for everything but finish, which the lost job refuses")
+				Expect(svc.RevokeJobToken(ctx, "env-1", "job-1")).To(Succeed())
+				Expect(do(http.MethodPut, "/jobs/job-1/finish", jobToken, finishBody).Code).To(Equal(http.StatusUnprocessableEntity))
+
+				By("the environment's end revokes every token")
+				Expect(svc.RevokeAgentToken(ctx, "env-1")).To(Succeed())
+				Expect(do(http.MethodPut, "/jobs/job-1/finish", jobToken, finishBody).Code).To(Equal(http.StatusUnauthorized))
+				Expect(store.job("job-1")).To(Equal(lost), "nothing revives it")
+			})
+
 		It("answers the owner's acquire again with the same job (R9)", Label(testsupport.Op("job.acquire"), testsupport.Req(9)), func() {
 			again := acquire(agentToken("env-1"), "job-1")
 			Expect(again.ID).To(Equal("job-1"))

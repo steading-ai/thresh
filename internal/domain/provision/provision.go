@@ -94,9 +94,16 @@ type Store interface {
 	// with ErrStale when env moved.
 	Transition(ctx context.Context, env Env, to state.EnvState, ref string) error
 	// End moves env to to, terminated or failed, and releases the slots
-	// it holds, in one write conditioned on env's version; when env's job
-	// is still provisioning for env, the same write moves the job back to
-	// runnable. It fails with ErrStale when env moved.
+	// it holds, in one write conditioned on env's version. The same write
+	// settles env's job, conditioned on the job's version:
+	//   - one still provisioning for env goes back to runnable, counting
+	//     env against GiveUpAfter when env reached provisioning, and is
+	//     given up lost at the GiveUpAfter-th;
+	//   - one env holds acquired or running is lost, exit status -1, as
+	//     its environment is gone (docs/adr/0002-execution-model.md, "The
+	//     lost rule").
+	// It fails with ErrStale when env moved, and with ErrJobMoved when
+	// env's job moved after End read it.
 	End(ctx context.Context, env Env, to state.EnvState) error
 	// Wait records that queue has runnable jobs the limit turned away,
 	// so the end of an environment schedules it again.
@@ -112,16 +119,33 @@ type Credentials interface {
 	Withdraw(ctx context.Context, envID string) error
 }
 
-// Tokens revokes the tokens an environment holds once it is gone:
-// creds.Service.
+// Tokens revokes the tokens of a job that reached its outcome, and those
+// an environment holds once it is gone: creds.Service.
 type Tokens interface {
+	RevokeJobToken(ctx context.Context, envID, jobID string) error
 	RevokeAgentToken(ctx context.Context, envID string) error
 }
+
+// GiveUpAfter is how many environments that reached provisioning may end
+// before their job is acquired before the job is given up as lost, so a
+// template that can never boot can't loop forever
+// (docs/adr/0002-execution-model.md).
+const GiveUpAfter = 3
+
+// GiveUpSignalReason is the signal reason of a job given up: the one
+// Buildkite's retry rules match for an error in the infrastructure a job
+// runs on
+// (https://buildkite.com/docs/pipelines/configure/retry#automatic-retry-attributes).
+const GiveUpSignalReason = "stack_error"
 
 // The use cases' errors.
 var (
 	ErrNotFound = errors.New("provision: not found")
 	ErrStale    = errors.New("provision: changed")
+	// ErrJobMoved is a write that read a job another writer has since
+	// moved: unlike ErrStale, the write still has to happen, against the
+	// job's new state.
+	ErrJobMoved = errors.New("provision: the job changed")
 	ErrLimit    = errors.New("provision: an environment limit is reached")
 	ErrRound    = errors.New("provision: a later round served the pipeline")
 	ErrConflict = errors.New("provision: other writes kept conflicting with the reservation")
@@ -300,8 +324,9 @@ func (p *Provisioner) teardown(ctx context.Context, id string) error {
 	return p.Backend.Terminate(ctx, env.ID)
 }
 
-// JobEnded drains the environment of job id, which has reached a terminal
-// state. An environment already draining or ended is left as it is.
+// JobEnded revokes the job tokens of job id, which has reached a terminal
+// state (its RevokeJobToken effect), and drains its environment. An
+// environment already draining or ended is left as it is.
 func (p *Provisioner) JobEnded(ctx context.Context, id string) error {
 	return retry(func() error { return p.jobEnded(ctx, id) })
 }
@@ -313,6 +338,9 @@ func (p *Provisioner) jobEnded(ctx context.Context, id string) error {
 	}
 	if j.EnvID == "" {
 		return nil
+	}
+	if err := p.Tokens.RevokeJobToken(ctx, j.EnvID, j.ID); err != nil {
+		return err
 	}
 	env, err := p.Store.Env(ctx, j.EnvID)
 	if errors.Is(err, ErrNotFound) {
@@ -327,6 +355,56 @@ func (p *Provisioner) jobEnded(ctx context.Context, id string) error {
 	// A requested environment drains too, keeping its slot: Launch may be
 	// creating it, and Teardown ends it once that is settled.
 	return p.apply(ctx, env, state.EnvJobEnded, "")
+}
+
+// Expire applies e, an environment deadline that fired, to environment
+// id: the acquire window, heartbeat loss and lifetime drain it, and the
+// teardown grace records that it is still draining. An environment in a
+// state e doesn't take, because a transition got there first, is left as
+// it is.
+func (p *Provisioner) Expire(ctx context.Context, id string, e state.EnvEvent) error {
+	return retry(func() error {
+		env, err := p.Store.Env(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if _, _, err := state.Env.Next(env.State, e); err != nil {
+			return nil
+		}
+		return p.apply(ctx, env, e, "")
+	})
+}
+
+// TerminateDraining terminates environment id again, its teardown grace
+// having passed while it is still draining (the CallTerminate effect),
+// and ends it once the backend no longer knows it, as when the backend's
+// terminated event was lost. An environment no longer draining is left as
+// it is. The grace's due time stays set until the environment ends, so the
+// reconciler's sweep fires it again.
+func (p *Provisioner) TerminateDraining(ctx context.Context, id string) error {
+	return retry(func() error {
+		env, err := p.Store.Env(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if env.State != state.EnvDraining {
+			return nil
+		}
+		if err := p.Backend.Terminate(ctx, env.ID); err != nil {
+			return err
+		}
+		_, err = p.Backend.Describe(ctx, env.ID)
+		if errors.Is(err, exec.ErrUnknown) {
+			return p.apply(ctx, env, state.EnvTerminateConfirmed, "")
+		}
+		return err
+	})
 }
 
 // events maps the backend's events to the environment's.
@@ -383,13 +461,14 @@ func (p *Provisioner) observe(ctx context.Context, ev exec.Event, e state.EnvEve
 const attempts = 5
 
 // retry runs f again while another writer moves what f read between its
-// read and its write, since f's change still applies to the new state.
-// When the state keeps moving it gives up with an error that isn't
-// ErrStale, so the record carrying the change is delivered again.
+// read and its write, ErrStale or ErrJobMoved, since f's change still
+// applies to the new state. When the state keeps moving it gives up with
+// an error that is neither, so the record carrying the change is
+// delivered again.
 func retry(f func() error) error {
 	var err error
 	for range attempts {
-		if err = f(); !errors.Is(err, ErrStale) {
+		if err = f(); !errors.Is(err, ErrStale) && !errors.Is(err, ErrJobMoved) {
 			return err
 		}
 	}

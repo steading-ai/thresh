@@ -1,0 +1,213 @@
+package items_test
+
+import (
+	"strconv"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/testkit"
+
+	adapters "github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/job"
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/recovery"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/testsupport/stack"
+)
+
+var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.Integration, testsupport.Req(21), testsupport.Req(1), testsupport.Req(2)), func() {
+	var table *store.Table
+
+	BeforeAll(func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		db := dynamodb.NewFromConfig(aws.Config{
+			Region:      devstack.Region,
+			Credentials: credentials.NewStaticCredentialsProvider(devstack.AccessKeyID, devstack.SecretAccessKey, ""),
+		}, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(e.DynamoDB) })
+		def := defs.Thresh
+		def.Name = testkit.RunName("thresh-recovery-items")
+		_, err := adapters.EnsureTable(ctx, db, def)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) {
+			_, err := db.DeleteTable(ctx, &dynamodb.DeleteTableInput{TableName: aws.String(def.Name)})
+			Expect(err).NotTo(HaveOccurred())
+		})
+		table = store.New(db, def.Name)
+		table.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.HeartbeatLossTimer: time.Minute}})
+		Expect(items.EnsureGlobalCapacity(ctx, table, 100)).To(Succeed())
+	})
+
+	// put writes v with extra attributes.
+	put := func(ctx SpecContext, v items.Keyed, extra store.Item) {
+		GinkgoHelper()
+		it, err := items.Encode(v)
+		Expect(err).NotTo(HaveOccurred())
+		for k, a := range extra {
+			it[k] = a
+		}
+		Expect(table.Create(ctx, it)).To(Succeed())
+	}
+	jobOf := func(ctx SpecContext, id string) items.Job {
+		GinkgoHelper()
+		it, err := table.Get(ctx, items.JobKey(id), true)
+		Expect(err).NotTo(HaveOccurred())
+		j, err := items.Decode[items.Job](it)
+		Expect(err).NotTo(HaveOccurred())
+		return j
+	}
+	envItem := func(ctx SpecContext, id string) store.Item {
+		GinkgoHelper()
+		it, err := table.Get(ctx, items.EnvironmentKey(id), true)
+		Expect(err).NotTo(HaveOccurred())
+		return it
+	}
+	number := func(it store.Item, name string) string {
+		n, ok := it[name].(*types.AttributeValueMemberN)
+		if !ok {
+			return ""
+		}
+		return n.Value
+	}
+
+	// ending seeds an environment in from, holding job jobID in js and a
+	// slot of the global limit, and ends it terminated through the
+	// release transaction.
+	ending := func(ctx SpecContext, from state.EnvState, ref string, js state.JobState, unacquired int) (envID, jobID string, err error) {
+		envID, jobID = testkit.RunName("env"), testkit.RunName("job")
+		_, err = table.Update(ctx, items.GlobalCapacityKey, expression.Add(expression.Name("in_use"), expression.Value(1)), expression.ConditionBuilder{})
+		Expect(err).NotTo(HaveOccurred())
+		put(ctx, items.Environment{ID: envID, JobID: jobID, State: from, Version: state.First, Ref: ref, Holds: []string{"GLOBAL"}, LivePK: items.LivePK(envID), ReconciledAt: items.Time(time.Now())}, nil)
+		put(ctx, items.Job{ID: jobID, EnvID: envID, QueueID: "q", State: js, Version: state.First, UnacquiredEnvs: unacquired}, nil)
+		prov := items.Provisioning{Table: table}
+		env, err := prov.Env(ctx, envID)
+		Expect(err).NotTo(HaveOccurred())
+		return envID, jobID, prov.End(ctx, env, state.EnvTerminated)
+	}
+
+	DescribeTable("loses the job an ending environment holds acquired or running, with exit status -1 and no signal reason",
+		func(ctx SpecContext, js state.JobState) {
+			envID, jobID, err := ending(ctx, state.EnvDraining, "ref", js, 0)
+			Expect(err).NotTo(HaveOccurred())
+			j := jobOf(ctx, jobID)
+			Expect(j.State).To(Equal(state.JobLost))
+			Expect(j.Version).To(Equal(state.First.Next()))
+			Expect(j.Finish).To(Equal(&items.JobFinish{ExitStatus: job.LostExitStatus}))
+			Expect(j.FinishReceivedAt).NotTo(BeEmpty())
+			Expect(envItem(ctx, envID)).NotTo(HaveKey("live_pk"), "it leaves the live_envs index")
+		},
+		Entry("acquired", state.JobAcquired),
+		Entry("running", state.JobRunning),
+	)
+
+	It("leaves a job that already has an outcome as it is", func(ctx SpecContext) {
+		_, jobID, err := ending(ctx, state.EnvDraining, "ref", state.JobFinished, 0)
+		Expect(err).NotTo(HaveOccurred())
+		j := jobOf(ctx, jobID)
+		Expect(j.State).To(Equal(state.JobFinished))
+		Expect(j.Version).To(Equal(state.First))
+	})
+
+	It("returns a provisioning job to runnable, counting the environment only when it reached provisioning", func(ctx SpecContext) {
+		_, jobID, err := ending(ctx, state.EnvDraining, "ref", state.JobProvisioning, 0)
+		Expect(err).NotTo(HaveOccurred())
+		j := jobOf(ctx, jobID)
+		Expect(j.State).To(Equal(state.JobRunnable))
+		Expect(j.UnacquiredEnvs).To(Equal(1))
+		Expect(j.EnvID).To(BeEmpty())
+
+		_, jobID, err = ending(ctx, state.EnvDraining, "", state.JobProvisioning, 2)
+		Expect(err).NotTo(HaveOccurred())
+		j = jobOf(ctx, jobID)
+		Expect(j.State).To(Equal(state.JobRunnable))
+		Expect(j.UnacquiredEnvs).To(Equal(2), "an environment the backend never named doesn't count")
+	})
+
+	It("gives a provisioning job up as lost, with stack_error, at the environment that makes GiveUpAfter", func(ctx SpecContext) {
+		_, jobID, err := ending(ctx, state.EnvDraining, "ref", state.JobProvisioning, provision.GiveUpAfter-1)
+		Expect(err).NotTo(HaveOccurred())
+		j := jobOf(ctx, jobID)
+		Expect(j.State).To(Equal(state.JobLost))
+		Expect(j.Finish).To(Equal(&items.JobFinish{ExitStatus: job.LostExitStatus, SignalReason: provision.GiveUpSignalReason}))
+		Expect(j.UnacquiredEnvs).To(Equal(provision.GiveUpAfter))
+	})
+
+	It("arms heartbeat loss again on each heartbeat of a bound environment, and only records the heartbeat of one that isn't", func(ctx SpecContext) {
+		bound, draining := testkit.RunName("env"), testkit.RunName("env")
+		armed := store.Item{
+			"deadline.heartbeat_loss.epoch": &types.AttributeValueMemberN{Value: "1"},
+			"deadline.heartbeat_loss.due":   &types.AttributeValueMemberS{Value: items.Time(time.Now())},
+		}
+		put(ctx, items.Environment{ID: bound, State: state.EnvBound, Version: state.First}, armed)
+		put(ctx, items.Environment{ID: draining, State: state.EnvDraining, Version: state.First}, store.Item{
+			"deadline.heartbeat_loss.epoch": &types.AttributeValueMemberN{Value: "2"},
+		})
+		ags := items.Agents{Table: table}
+		for i := range 2 {
+			before := time.Now()
+			Expect(ags.Heartbeat(ctx, bound, before)).To(Succeed())
+			it := envItem(ctx, bound)
+			Expect(number(it, "deadline.heartbeat_loss.epoch")).To(Equal(strconv.Itoa(i + 2)))
+			due, err := time.Parse(state.DueLayout, it["deadline.heartbeat_loss.due"].(*types.AttributeValueMemberS).Value)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(due).To(BeTemporally("~", before.Add(time.Minute), 5*time.Second))
+			Expect(number(it, "version")).To(Equal("1"), "a heartbeat is no transition")
+		}
+
+		Expect(ags.Heartbeat(ctx, draining, time.Now())).To(Succeed())
+		it := envItem(ctx, draining)
+		Expect(number(it, "deadline.heartbeat_loss.epoch")).To(Equal("2"))
+		Expect(it).NotTo(HaveKey("deadline.heartbeat_loss.due"))
+		Expect(it).To(HaveKey("heartbeat_at"))
+	})
+
+	It("lists the live environments visited least recently first, with their own and their job's due deadlines, and records each visit", Label(testsupport.Req(23)), func(ctx SpecContext) {
+		sweeps := items.Sweeps{Table: table}
+		// Earlier specs left live environments of their own; these are
+		// older than any.
+		old, older := testkit.RunName("env"), testkit.RunName("env")
+		jobID := testkit.RunName("job")
+		at := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
+		due := time.Date(2001, 1, 1, 0, 5, 0, 0, time.UTC)
+		put(ctx, items.Environment{ID: old, JobID: jobID, State: state.EnvBound, Version: state.First, LivePK: items.LivePK(old), ReconciledAt: items.Time(at.Add(time.Hour))}, store.Item{
+			"deadline.heartbeat_loss.epoch": &types.AttributeValueMemberN{Value: "4"},
+			"deadline.heartbeat_loss.due":   &types.AttributeValueMemberS{Value: items.Time(due)},
+		})
+		put(ctx, items.Environment{ID: older, State: state.EnvBound, Version: state.First, LivePK: items.LivePK(older), ReconciledAt: items.Time(at)}, nil)
+		put(ctx, items.Job{ID: jobID, EnvID: old, State: state.JobAcquired, Version: state.First}, store.Item{
+			"deadline.accepted_not_started.epoch": &types.AttributeValueMemberN{Value: "2"},
+			"deadline.accepted_not_started.due":   &types.AttributeValueMemberS{Value: items.Time(due)},
+		})
+
+		stalest := func(limit int) func() ([]recovery.Live, error) {
+			return func() ([]recovery.Live, error) { return sweeps.Stalest(ctx, limit) }
+		}
+		// The index is eventually consistent.
+		Eventually(stalest(2)).WithTimeout(10 * time.Second).Should(Equal([]recovery.Live{
+			{EnvID: older},
+			{EnvID: old, Due: []recovery.Due{
+				{Kind: state.HeartbeatLossTimer, Entity: old, Epoch: 4, At: due},
+				{Kind: state.AcceptedNotStartedTimer, Entity: jobID, Epoch: 2, At: due},
+			}},
+		}))
+
+		now := time.Now().UTC().Truncate(time.Millisecond)
+		Expect(sweeps.Reconciled(ctx, older, now)).To(Succeed())
+		Eventually(stalest(1)).WithTimeout(10*time.Second).Should(HaveExactElements(HaveField("EnvID", old)), "the visited one goes to the back")
+
+		gone := testkit.RunName("env")
+		Expect(sweeps.Reconciled(ctx, gone, now)).To(Succeed(), "an environment that ended meanwhile")
+		_, err := table.Get(ctx, items.EnvironmentKey(gone), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "the visit creates nothing")
+	})
+})

@@ -8,6 +8,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
@@ -20,12 +21,26 @@ const (
 	EntityAgent       = "AGENT"
 	EntityPipeline    = "PIPELINE"
 	EntityQueue       = "QUEUE"
+	// EntityCapacity is the global environment counter, whose in_use
+	// says whether any environment is live.
+	EntityCapacity = "CAPACITY"
 )
 
 // DecodeStream decodes a stream image of the item at pk and sk into its
 // type, and names its entity. Any other item, such as a step or a counter,
 // decodes to an empty entity and nil.
 func DecodeStream(pk, sk string, image map[string]events.DynamoDBAttributeValue) (string, any, error) {
+	if pk == GlobalCapacityKey.PK && sk == GlobalCapacityKey.SK {
+		it, err := FromStream(image)
+		if err != nil {
+			return "", nil, err
+		}
+		g, err := Decode[struct {
+			InUse int `dynamodbav:"in_use"`
+			Limit int `dynamodbav:"limit"`
+		}](it)
+		return EntityCapacity, capacity.Global{InUse: g.InUse, Limit: g.Limit}, err
+	}
 	prefix, _, _ := strings.Cut(pk, "#")
 	if prefix != sk {
 		return "", nil, nil

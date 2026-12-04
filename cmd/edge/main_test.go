@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -42,6 +44,15 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 		Expect(check(over)).To(MatchError(ContainSubstring("chunks_max_size_bytes 8388609 is over the largest chunk the edge takes, 8388608")))
 		at := load(map[string]string{"THRESH_CHUNKS_MAX_SIZE_BYTES": fmt.Sprint(logs.DefaultMaxChunkSize)})
 		Expect(check(at)).To(Succeed())
+	})
+
+	It("refuses a heartbeat interval over half the heartbeat-loss deadline, which would lose healthy environments' jobs", Label(testsupport.Req(21)), func() {
+		testsupport.ForbidNetwork()
+		after := map[state.TimerKind]time.Duration{state.HeartbeatLossTimer: 3 * time.Minute}
+		Expect(checkHeartbeat(load(nil), after)).To(Succeed(), "the defaults fit")
+		Expect(checkHeartbeat(load(map[string]string{"THRESH_HEARTBEAT_INTERVAL": "90"}), after)).To(Succeed())
+		Expect(checkHeartbeat(load(map[string]string{"THRESH_HEARTBEAT_INTERVAL": "91"}), after)).To(MatchError(ContainSubstring("THRESH_DEADLINE_HEARTBEAT_LOSS_SECONDS")))
+		Expect(checkHeartbeat(load(map[string]string{"THRESH_HEARTBEAT_INTERVAL": "600"}), nil)).To(Succeed(), "no deadline, nothing to fit")
 	})
 
 	DescribeTable("refuses to start with a setting that isn't positive",

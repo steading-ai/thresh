@@ -28,6 +28,8 @@ const (
 	EntityAgent       Entity = "AGENT"
 	EntityPipeline    Entity = "PIPELINE"
 	EntityQueue       Entity = "QUEUE"
+	// EntityCapacity is the global environment counter.
+	EntityCapacity Entity = "CAPACITY"
 )
 
 // Key is an item's primary key.
@@ -104,8 +106,11 @@ func Decode(r events.DynamoDBEventRecord, codec Codec) (Change, error) {
 		if entity == "" {
 			continue
 		}
-		if *side.version, err = version(side.image); err != nil {
-			return c, fmt.Errorf("%s/%s %s image: %w", pk, sk, side.name, err)
+		if entity != EntityCapacity {
+			// A counter is no state machine, and carries no version.
+			if *side.version, err = version(side.image); err != nil {
+				return c, fmt.Errorf("%s/%s %s image: %w", pk, sk, side.name, err)
+			}
 		}
 		c.Entity, *side.into = entity, v
 	}

@@ -24,6 +24,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/edge"
 	"github.com/steading-ai/thresh/internal/edge/jobs"
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
@@ -130,11 +131,30 @@ func check(s settings) error {
 	return nil
 }
 
+// checkHeartbeat refuses a heartbeat interval the heartbeat-loss deadline
+// doesn't leave room for: each heartbeat arms the deadline again, so one
+// that comes less often than twice per loss window would lose healthy
+// environments' jobs whenever a heartbeat is late
+// (docs/adr/0003-events-and-deadlines.md).
+func checkHeartbeat(s settings, after map[state.TimerKind]time.Duration) error {
+	loss, armed := after[state.HeartbeatLossTimer]
+	if s.Heartbeat <= 0 {
+		return fmt.Errorf("edge: heartbeat_interval must be positive, got %d", s.Heartbeat)
+	}
+	if armed && 2*time.Duration(s.Heartbeat)*time.Second > loss {
+		return fmt.Errorf("edge: heartbeat_interval %ds is over half the heartbeat-loss deadline, %s; lower it or raise %s", s.Heartbeat, loss, config.DeadlineVar(state.HeartbeatLossTimer))
+	}
+	return nil
+}
+
 // build wires the credential, job and log services to the store, the
 // bucket and the key port.
 func build(ctx context.Context, s settings) (*edge.Router, error) {
 	after, err := config.Deadlines(nil)
 	if err != nil {
+		return nil, err
+	}
+	if err := checkHeartbeat(s, after); err != nil {
 		return nil, err
 	}
 	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})

@@ -28,7 +28,9 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/recovery"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
@@ -60,6 +62,7 @@ type settings struct {
 	TimersQueue      string   `config:"timers_queue_url"`
 	TimersQueueARN   string   `config:"timers_queue_arn"`
 	TimersRole       string   `config:"timers_role_arn"`
+	ReconcileEvery   int      `config:"reconcile_interval_seconds"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -80,6 +83,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, which deadlines are delayed messages to; required"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which deadline schedules target; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
+	{Name: "reconcile_interval_seconds", Default: "300", Usage: "how often the reconciler runs while any environment is live; at least 60, in whole minutes"},
 }}
 
 func main() {
@@ -131,6 +135,9 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, errors.New("reactor: THRESH_TIMERS_QUEUE_URL, THRESH_TIMERS_QUEUE_ARN and THRESH_TIMERS_ROLE_ARN are required")
 	case s.TokenTTL <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: acquisition_token_ttl_seconds must be positive, got %d", s.TokenTTL)
+	case s.ReconcileEvery < 60 || s.ReconcileEvery%60 != 0:
+		// The reconciler's schedule is a rate in whole minutes.
+		return settings{}, 0, fmt.Errorf("reactor: reconcile_interval_seconds must be a whole number of minutes, at least 60, got %d", s.ReconcileEvery)
 	}
 	return s, limit, nil
 }
@@ -203,13 +210,18 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	if err != nil {
 		return nil, err
 	}
-	deadlines, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole})
+	deadlines, schedules, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole})
 	if err != nil {
 		return nil, fmt.Errorf("reactor: %w", err)
 	}
 	reg := &reactor.Registry{}
 	handlers.Deadlines(reg, deadlines)
 	handlers.Provision(reg, p)
+	handlers.Reconciler(reg, schedules, func(ctx context.Context) (int, error) {
+		g, err := items.GlobalCapacity(ctx, t)
+		return g.InUse, err
+	}, time.Duration(s.ReconcileEvery)*time.Second)
+	handlers.Recovery(reg, &recovery.Service{Jobs: &job.Service{Store: items.Jobs{Table: t}}, Envs: p, Store: items.Provisioning{Table: t}}, p)
 	handlers.Scheduling(reg, passes, items.Provisioning{Table: t})
 	evaluator := &build.Evaluator{Store: items.Builds{Table: t}}
 	handlers.DAG(reg, evaluator)

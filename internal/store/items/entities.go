@@ -1,6 +1,9 @@
 package items
 
 import (
+	"fmt"
+	"hash/fnv"
+
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -147,6 +150,9 @@ type Job struct {
 	// Finish is the accepted finish, as the agent reported it.
 	Finish *JobFinish `dynamodbav:"finish,omitempty"`
 	Canceled
+	// UnacquiredEnvs counts the environments that reached provisioning
+	// for the job and ended before it was acquired (provision.GiveUpAfter).
+	UnacquiredEnvs int `dynamodbav:"unacquired_envs,omitempty"`
 	// UploadOrder is the job's position in its build's upload, which
 	// breaks ties in dispatch order.
 	UploadOrder uint64 `dynamodbav:"upload_order,omitempty"`
@@ -202,6 +208,23 @@ type Environment struct {
 	// incremented, `GLOBAL`, `QUEUE#<queueID>` and `PIPELINE#<pipelineID>`,
 	// which its end decrements.
 	Holds []string `dynamodbav:"holds,omitempty"`
+	// LivePK and ReconciledAt list a non-terminal environment in the
+	// live_envs index, by when the reconciler last visited it; its end
+	// removes LivePK.
+	LivePK       string `dynamodbav:"live_pk,omitempty"`
+	ReconciledAt string `dynamodbav:"reconciled_at,omitempty"`
+}
+
+// LiveShards is how many partitions the live_envs index spreads
+// environments over (docs/data-model.md, "Indexes").
+const LiveShards = 16
+
+// LivePK is the live_envs partition of environment id: `LIVE#<0-15>` by a
+// hash of its ID.
+func LivePK(id string) string {
+	h := fnv.New32a()
+	_, _ = h.Write([]byte(id))
+	return fmt.Sprintf("LIVE#%d", h.Sum32()%LiveShards)
 }
 
 // EnvironmentKey is the key of the environment id.

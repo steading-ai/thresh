@@ -23,6 +23,9 @@ type job struct{ State string }
 type codec struct{}
 
 func (codec) Decode(key reactor.Key, image map[string]events.DynamoDBAttributeValue) (reactor.Entity, any, error) {
+	if key.SK == "COUNTER" {
+		return reactor.EntityCapacity, image["in_use"].Number(), nil
+	}
 	if key.SK != "JOB" {
 		return "", nil, nil
 	}
@@ -116,6 +119,19 @@ var _ = Describe("the reactor", Label(testsupport.Unit, testsupport.Req(20)), fu
 			delete(r.Change.NewImage, "version")
 			_, err := reactor.Decode(r, codec{})
 			Expect(err).To(MatchError(ContainSubstring("entity has no version")))
+		})
+
+		It("decodes the capacity counter, which carries no version", Label(testsupport.Req(23)), func() {
+			r := record(1, "j1", 1, "x")
+			r.Change.Keys["sk"] = events.NewStringAttribute("COUNTER")
+			delete(r.Change.NewImage, "version")
+			delete(r.Change.OldImage, "version")
+			r.Change.NewImage["in_use"] = events.NewNumberAttribute("1")
+			r.Change.OldImage["in_use"] = events.NewNumberAttribute("0")
+			c, err := reactor.Decode(r, codec{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Entity).To(Equal(reactor.EntityCapacity))
+			Expect([]any{c.Old, c.New}).To(Equal([]any{"0", "1"}))
 		})
 
 		It("refuses a record without a string key", func() {

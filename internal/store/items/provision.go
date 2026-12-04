@@ -16,6 +16,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
@@ -191,7 +192,10 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 	if !slices.Contains(holds, capacity.Key{Scope: capacity.ScopeGlobal}) {
 		return fmt.Errorf("provision: environment %s holds no global counter: %v", env.ID, holds)
 	}
-	e, err := Encode(Environment{ID: env.ID, JobID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.EnvRequested, Version: state.First, Holds: holdsOf(holds)})
+	e, err := Encode(Environment{
+		ID: env.ID, JobID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.EnvRequested, Version: state.First, Holds: holdsOf(holds),
+		LivePK: LivePK(env.ID), ReconciledAt: Time(s.now()),
+	})
 	if err != nil {
 		return err
 	}
@@ -311,8 +315,7 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 // environment, the capacity counters it holds, its pipeline's share item,
 // and its job's item (docs/data-model.md, "Release transaction"). It
 // reads the job first: a job that moves before the write cancels it with
-// an error that isn't ErrStale, so the record is retried against the
-// job's new state. A failed in_use > 0 guard means a counter that was
+// provision.ErrJobMoved, and the caller reads the job again. A failed in_use > 0 guard means a counter that was
 // corrupted, and is returned as it is, so the record fails loudly rather
 // than driving the counter negative.
 func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState) error {
@@ -323,7 +326,8 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	tx.Update(EnvironmentKey(env.ID),
 		s.Table.Deadlines(expression.
 			Set(expression.Name("state"), expression.Value(to)).
-			Set(expression.Name("version"), expression.Value(env.Version.Next())),
+			Set(expression.Name("version"), expression.Value(env.Version.Next())).
+			Remove(expression.Name("live_pk")),
 			state.EntityEnvironment, state.Env.Timers(env.State, to)),
 		expression.Name("state").Equal(expression.Value(env.State)).And(expression.Name("version").Equal(expression.Value(env.Version))))
 	for _, k := range env.Holds {
@@ -340,10 +344,26 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		share = expression.Add(expression.Name("envs"), expression.Value(-1))
 	}
 	j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
+	// jobAt is the index of the job's update, if any: conditioned on the
+	// state and version just read, it fails when another writer, such as
+	// recovery losing the job, moved it first.
+	jobAt := -1
 	switch {
 	case errors.Is(err, provision.ErrNotFound):
 	case err != nil:
 		return err
+	case j.State == state.JobProvisioning && j.EnvID == env.ID && env.Ref != "" && j.UnacquiredEnvs+1 >= provision.GiveUpAfter:
+		jobAt = tx.Len()
+		tx.Update(JobKey(j.ID), s.lostJob(j, state.JobProvisioning, job.Finish{ExitStatus: job.LostExitStatus, SignalReason: provision.GiveUpSignalReason}).
+			Add(expression.Name("unacquired_envs"), expression.Value(1)),
+			expression.Name("state").Equal(expression.Value(j.State)).And(expression.Name("version").Equal(expression.Value(j.Version))))
+	case (j.State == state.JobAcquired || j.State == state.JobRunning) && j.EnvID == env.ID:
+		jobAt = tx.Len()
+		tx.Update(JobKey(j.ID), s.lostJob(j, j.State, job.Finish{ExitStatus: job.LostExitStatus}),
+			expression.Name("state").Equal(expression.Value(j.State)).And(expression.Name("version").Equal(expression.Value(j.Version))))
+		for _, k := range executingScopes(j.QueueID, j.PipelineID) {
+			tx.Update(ExecutingKey(k), expression.Add(expression.Name(inUse), expression.Value(-1)), expression.ConditionBuilder{})
+		}
 	case j.State == state.JobProvisioning && j.EnvID == env.ID:
 		// The job returns to its pipeline's runnable count, in the share
 		// item the environment releases.
@@ -353,24 +373,43 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 			tx.Update(ShareKey(j.QueueID, j.PipelineID), shareRunnable(1), expression.ConditionBuilder{})
 		}
 		j.SetRunnable(s.now())
-		tx.Update(JobKey(j.ID),
-			s.Table.Deadlines(runnableSet(expression.
-				Set(expression.Name("state"), expression.Value(state.JobRunnable)).
-				Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
-				Remove(expression.Name("env_id")),
-				state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable)),
+		requeue := s.Table.Deadlines(runnableSet(expression.
+			Set(expression.Name("state"), expression.Value(state.JobRunnable)).
+			Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
+			Remove(expression.Name("env_id")),
+			state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable))
+		if env.Ref != "" {
+			requeue = requeue.Add(expression.Name("unacquired_envs"), expression.Value(1))
+		}
+		jobAt = tx.Len()
+		tx.Update(JobKey(j.ID), requeue,
 			expression.Name("state").Equal(expression.Value(state.JobProvisioning)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 	}
 	if shared {
 		tx.Update(ShareKey(env.QueueID, env.PipelineID), share, expression.Name("envs").GreaterThan(expression.Value(0)))
 	}
 	var txErr *store.TxError
-	if err := s.Table.Write(ctx, &tx); errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0 {
+	err = s.Table.Write(ctx, &tx)
+	switch {
+	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0:
 		return fmt.Errorf("%w: %w", provision.ErrStale, err)
-	} else if err != nil {
+	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == jobAt:
+		return fmt.Errorf("%w: %w", provision.ErrJobMoved, err)
+	case err != nil:
 		return err
 	}
 	return nil
+}
+
+// lostJob is the update that ends j, in state from, lost with f, the
+// server's receive time of its outcome now.
+func (s Provisioning) lostJob(j Job, from state.JobState, f job.Finish) expression.UpdateBuilder {
+	return s.Table.Deadlines(expression.
+		Set(expression.Name("state"), expression.Value(state.JobLost)).
+		Set(expression.Name("version"), expression.Value(j.Version.Next())).
+		Set(expression.Name("finish"), expression.Value(JobFinish{ExitStatus: f.ExitStatus, SignalReason: f.SignalReason})).
+		Set(expression.Name("finish_received_at"), expression.Value(Time(s.now()))),
+		state.EntityJob, state.Job.Timers(from, state.JobLost))
 }
 
 // waitingQueues is the global counter's attribute naming the queues the

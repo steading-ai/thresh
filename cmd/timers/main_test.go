@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -49,7 +50,15 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 		s, d, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "30"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.Table).To(Equal(defs.Thresh.Name))
-		Expect(d.After).To(Equal(map[state.TimerKind]time.Duration{state.TerminationGraceTimer: 30 * time.Second}))
+		want := maps.Clone(config.DefaultDeadlines)
+		want[state.TerminationGraceTimer] = 30 * time.Second
+		Expect(d.After).To(Equal(want))
+	})
+
+	It("has a consequence for every kind armed without configuration, so none of its timers is redelivered for want of one", Label(testsupport.Req(21)), func() {
+		for k := range config.DefaultDeadlines {
+			Expect(consequences).To(HaveKey(k))
+		}
 	})
 
 	It("refuses a deadline it can't read, before reaching anything", func() {

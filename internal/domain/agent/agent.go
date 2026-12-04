@@ -64,7 +64,9 @@ type Store interface {
 	Transition(ctx context.Context, env Env, to state.EnvState) error
 	// Connected records the agent's connect or disconnect at.
 	Connected(ctx context.Context, agentID string, connected bool, at time.Time) error
-	// Heartbeat records the environment's agent was alive at.
+	// Heartbeat records the environment's agent was alive at, and, while
+	// the environment is bound, arms its heartbeat-loss deadline again, so
+	// it falls due only once heartbeats stop (R21).
 	Heartbeat(ctx context.Context, envID string, at time.Time) error
 }
 

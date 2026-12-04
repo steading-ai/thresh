@@ -84,6 +84,20 @@ func (t *Table) DeadlinesAt(u expression.UpdateBuilder, entity state.Entity, tm 
 	return u
 }
 
+// Rearm adds to u the arming of kind k again, due the deployment's
+// duration for k from now, as a write that renews a deadline without a
+// transition does, such as a heartbeat (docs/adr/0003-events-and-deadlines.md).
+// It reports false, and returns u as it is, when the deployment configures
+// no duration for k, which is then never armed. It adds to u, so u isn't
+// used again apart from the result.
+func (t *Table) Rearm(u expression.UpdateBuilder, k state.TimerKind) (expression.UpdateBuilder, bool) {
+	after, ok := t.deadlines.After[k]
+	if !ok {
+		return u, false
+	}
+	return Arm(u, k, t.deadlines.now().Add(after)), true
+}
+
 // Arm adds to u the arming of deadline k at due: its epoch moved on and
 // its due time set.
 func Arm(u expression.UpdateBuilder, k state.TimerKind, due time.Time) expression.UpdateBuilder {

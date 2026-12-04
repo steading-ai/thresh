@@ -163,6 +163,8 @@ func (params) Bootstrap(_ context.Context, envID, _ string) (string, error) {
 
 func (params) Withdraw(context.Context, string) error { return nil }
 
+func (params) RevokeJobToken(context.Context, string, string) error { return nil }
+
 func (params) RevokeAgentToken(context.Context, string) error { return nil }
 
 func newID() string {

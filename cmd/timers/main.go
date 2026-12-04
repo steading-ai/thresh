@@ -6,8 +6,10 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/spf13/pflag"
@@ -15,6 +17,8 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/recovery"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -25,16 +29,26 @@ import (
 type settings struct {
 	Table            string `config:"table"`
 	DynamoDBEndpoint string `config:"dynamodb_endpoint"`
+	ReconcilePage    int    `config:"reconcile_page_size"`
+	ReconcileLate    int    `config:"reconcile_tolerance_seconds"`
 }
+
+// reconcileBudget bounds one reconciler pass, well inside the timers
+// queue's 30-second visibility timeout, so its message isn't delivered
+// again while the pass runs.
+const reconcileBudget = 20 * time.Second
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "table", Default: "thresh", Usage: "the DynamoDB table"},
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
+	{Name: "reconcile_page_size", Default: "100", Usage: "how many live environments one reconciler pass visits; positive"},
+	{Name: "reconcile_tolerance_seconds", Default: "60", Usage: "how late a deadline's timer may be before the reconciler fires it instead; positive"},
 }}
 
 // services are the use cases the consequences apply.
 type services struct {
-	Jobs *job.Service
+	Jobs     *job.Service
+	Recovery *recovery.Service
 }
 
 // consequence applies a fired deadline of one kind, which the Dispatcher
@@ -52,6 +66,18 @@ var consequences = map[state.TimerKind]consequence{
 	},
 	state.JobTimeoutTimer: func(s services) func(context.Context, timers.Fired) error {
 		return func(ctx context.Context, f timers.Fired) error { return s.Jobs.Timeout(ctx, f.Entity) }
+	},
+	state.AcceptedNotStartedTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Recovery.AcceptedNotStarted(ctx, f.Entity) }
+	},
+	state.HeartbeatLossTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Recovery.HeartbeatLoss(ctx, f.Entity) }
+	},
+	state.AcquireWindowTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Recovery.AcquireWindow(ctx, f.Entity) }
+	},
+	state.TeardownGraceTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Recovery.TeardownGrace(ctx, f.Entity) }
 	},
 }
 
@@ -80,6 +106,9 @@ func load(args []string, lookup func(string) (string, bool)) (settings, store.De
 	if err != nil {
 		return settings{}, store.Deadlines{}, err
 	}
+	if s.ReconcilePage < 1 || s.ReconcileLate < 1 {
+		return settings{}, store.Deadlines{}, fmt.Errorf("timers: reconcile_page_size and reconcile_tolerance_seconds must be positive, got %d and %d", s.ReconcilePage, s.ReconcileLate)
+	}
 	after, err := config.Deadlines(lookup)
 	if err != nil {
 		return settings{}, store.Deadlines{}, err
@@ -98,10 +127,25 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	if err != nil {
 		return nil, err
 	}
-	svc := services{Jobs: &job.Service{Store: items.Jobs{Table: t}}}
+	jobs := &job.Service{Store: items.Jobs{Table: t}}
+	// The consequences only write transitions; the reactor carries out
+	// their effects, so the provisioner here needs no backend.
+	envs := &provision.Provisioner{Store: items.Provisioning{Table: t}}
+	svc := services{Jobs: jobs, Recovery: &recovery.Service{Jobs: jobs, Envs: envs, Store: items.Provisioning{Table: t}}}
 	d := &timers.Dispatcher{Log: logger}
+	kinds := map[state.TimerKind]bool{}
 	for k, c := range consequences {
 		d.Register(timers.Kind(k), timers.Handler{Epoch: items.Deadlines{Table: t}.Epoch(k), Fire: c(svc)})
+		kinds[k] = true
 	}
+	sweep := &recovery.Sweep{
+		Store: items.Sweeps{Table: t},
+		Fire: func(ctx context.Context, due recovery.Due) error {
+			return d.Dispatch(ctx, timers.Fired{Kind: timers.Kind(due.Kind), Entity: due.Entity, Epoch: due.Epoch})
+		},
+		Kinds:     kinds,
+		Tolerance: time.Duration(s.ReconcileLate) * time.Second,
+	}
+	d.Reconciler = &timers.Reconciler{Steps: []timers.Step{sweep}, Cursors: timers.MemoryCursors{}, PageSize: s.ReconcilePage, Budget: reconcileBudget}
 	return d, nil
 }

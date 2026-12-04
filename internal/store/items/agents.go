@@ -115,13 +115,31 @@ func (a Agents) Connected(ctx context.Context, agentID string, connected bool, a
 	return err
 }
 
-// Heartbeat implements agent.Store. The write is deliberately
-// unconditioned and leaves the environment's version alone, so a
-// heartbeat never races a state transition (docs/data-model.md).
+// Heartbeat implements agent.Store. It leaves the environment's version
+// alone, so a heartbeat never races a state transition (docs/data-model.md).
+// While the environment is bound, the same write arms its heartbeat loss
+// deadline again from now, which moves the deadline's epoch on, so the
+// timer the last heartbeat armed is dropped when it arrives
+// (docs/adr/0003-events-and-deadlines.md); in any other state, where the
+// deadline doesn't apply, it records the heartbeat alone.
 func (a Agents) Heartbeat(ctx context.Context, envID string, at time.Time) error {
-	_, err := a.Table.Update(ctx, EnvironmentKey(envID),
-		expression.Set(expression.Name("heartbeat_at"), expression.Value(Time(at))),
-		expression.ConditionBuilder{})
+	// Rearm adds to the update it is given, so the plain update is built
+	// afresh.
+	set := func() expression.UpdateBuilder {
+		return expression.Set(expression.Name("heartbeat_at"), expression.Value(Time(at)))
+	}
+	if renewed, ok := a.Table.Rearm(set(), state.HeartbeatLossTimer); ok {
+		_, err := a.Table.Update(ctx, EnvironmentKey(envID), renewed, expression.Name("state").Equal(expression.Value(state.EnvBound)))
+		var cond *store.ConditionError
+		if !errors.As(err, &cond) {
+			return heartbeatErr(envID, err)
+		}
+	}
+	_, err := a.Table.Update(ctx, EnvironmentKey(envID), set(), expression.ConditionBuilder{})
+	return heartbeatErr(envID, err)
+}
+
+func heartbeatErr(envID string, err error) error {
 	if errors.Is(err, store.ErrNotFound) {
 		return fmt.Errorf("environment %s: %w", envID, agent.ErrNotFound)
 	}

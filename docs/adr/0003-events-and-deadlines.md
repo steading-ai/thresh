@@ -90,6 +90,8 @@ A deadline of a Scheduler kind that is at most 15 minutes away still uses Schedu
 | environment lifetime | an environment being requested | Scheduler | the environment's `deadline.env_lifetime.epoch`, bumped at `requested` and at `terminated` | 60 s late is acceptable on a lifetime of the job timeout plus grace |
 | build lifetime | a build being created | Scheduler | the build's `deadline.build_lifetime.epoch`, bumped at creation and at the terminal state | 60 s late is acceptable on a lifetime measured in hours |
 
+Each kind's duration is operator configuration. The kinds that detect abandoned work and stuck environments are armed by default, so a deployment configured with none of them still finds them (R21): heartbeat loss after 180 seconds, three of the agent's default 60-second heartbeat intervals; the acquire window after 600 seconds, the acquisition token's default lifetime; accepted-not-started after 120 seconds; teardown grace after 300 seconds; and termination grace after 60 seconds, longer than the agent takes to stop a job and upload its log. The others are armed only when configured.
+
 The SQS kinds are short, re-armed often and guard live resources, so seconds matter and 60-second precision would be too coarse. The Scheduler kinds are long, usually end disarmed when the work finishes, and tolerate a minute. ADR 0002 defines the states these deadlines guard.
 
 Heartbeat loss is the busiest deadline: each heartbeat is a write, a stream record the reactor handles in a batch, and one SQS send. That is the price of a timer that fires seconds after the last heartbeat instead of up to a loss window later.

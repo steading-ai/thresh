@@ -114,6 +114,9 @@ services:
       # have.
       THRESH_BACKEND: fake
       THRESH_EDGE_ENDPOINT: http://shim-gateway:8080/v3
+      # Where a job's ended log is sent to be compacted; no compactor
+      # consumes it locally (docs/development.md).
+      THRESH_COMPACTION_QUEUE_URL: http://sqs:9324/000000000000/thresh-log-compaction
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
@@ -197,8 +200,11 @@ services:
       # The file-backed signing key (docs/security.md "Keys"), on a volume
       # every replica shares; the first to start generates it.
       THRESH_KEY_FILE: /keys/signing.pem
+      # versitygw takes requests by path, not by bucket host name.
+      THRESH_S3_PATH_STYLE: "true"
     depends_on:
       dynamodb: {condition: service_healthy}
+      s3: {condition: service_healthy}
 
   shim-gateway:
     # The stand-in for API Gateway (docs/adr/0007-local-emulation.md, shim

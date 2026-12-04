@@ -1,6 +1,7 @@
 // Command reactor is the Lambda consuming the table's DynamoDB stream
 // (docs/adr/0003-events-and-deadlines.md "Reactor"). It registers the
-// provisioner's handlers and the step graph's re-evaluation.
+// provisioner's handlers, the step graph's re-evaluation and the log
+// compaction's enqueue.
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/steading-ai/workshop/log"
 
 	"github.com/steading-ai/thresh/internal/adapters/acquisition"
+	"github.com/steading-ai/thresh/internal/adapters/compaction"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/build"
@@ -26,6 +28,7 @@ import (
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/exec/local"
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/reactor/handlers"
 	"github.com/steading-ai/thresh/internal/store"
@@ -47,6 +50,7 @@ type settings struct {
 	Network          string   `config:"env_network"`
 	EnvSSMEndpoint   string   `config:"env_ssm_endpoint"`
 	EnvSSMRegion     string   `config:"env_ssm_region"`
+	CompactionQueue  string   `config:"compaction_queue_url"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -56,12 +60,13 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "kms_keys", Usage: "KMS key IDs or ARNs whose tokens verify, the signing key first"},
 	{Name: "backend", Usage: "the execution backend: local (containers) or fake (in-process, for development)"},
 	{Name: "edge_endpoint", Usage: "the edge's /v3 URL, as an environment reaches it"},
-	{Name: "env_lifetime_seconds", Default: "14400", Usage: "how long an environment may exist; positive"},
+	{Name: "env_lifetime_seconds", Default: fmt.Sprint(defs.MaxJobRuntime * 3600), Usage: "how long an environment may exist; positive, and at most the longest a job may run"},
 	{Name: "acquisition_token_ttl_seconds", Default: "600", Usage: "how long an environment's acquisition token is accepted for; positive"},
 	{Name: "run_id", Usage: "the deployment's name, which the local backend labels its containers with; required by local"},
 	{Name: "env_network", Usage: "the container network the local backend's environments join"},
 	{Name: "env_ssm_endpoint", Usage: "the SSM endpoint, as the local backend's environments reach it"},
 	{Name: "env_ssm_region", Usage: "the SSM region the local backend's environments use"},
+	{Name: "compaction_queue_url", Usage: "the URL of the log compaction queue, thresh-log-compaction; required"},
 }}
 
 func main() {
@@ -101,6 +106,12 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, errors.New("reactor: THRESH_EDGE_ENDPOINT is required")
 	case s.EnvLifetime <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: env_lifetime_seconds must be positive, got %d", s.EnvLifetime)
+	case s.EnvLifetime > defs.MaxJobRuntime*3600:
+		// A job's log chunks expire on the assumption that no job runs
+		// longer.
+		return settings{}, 0, fmt.Errorf("reactor: env_lifetime_seconds %d is over the longest a job may run, %d", s.EnvLifetime, defs.MaxJobRuntime*3600)
+	case s.CompactionQueue == "":
+		return settings{}, 0, errors.New("reactor: THRESH_COMPACTION_QUEUE_URL is required")
 	case s.TokenTTL <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: acquisition_token_ttl_seconds must be positive, got %d", s.TokenTTL)
 	}
@@ -108,7 +119,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 }
 
 // wire wires the provisioner and the step graph's evaluator to the
-// store, the backend and the credentials, and registers their handlers.
+// store, the backend and the credentials, and registers their handlers
+// and the log compaction's.
 func wire(ctx context.Context, args []string, lookup func(string) (string, bool)) (*reactor.Reactor, error) {
 	s, limit, err := load(args, lookup)
 	if err != nil {
@@ -159,8 +171,13 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	case "fake":
 		p.Backend = fake.New(sink, fake.Options{})
 	}
+	compactions, err := compaction.Open(ctx, s.CompactionQueue, defs.EdgeTimeout*time.Second)
+	if err != nil {
+		return nil, err
+	}
 	reg := &reactor.Registry{}
 	handlers.Provision(reg, p)
 	handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: t}})
+	handlers.Logs(reg, compactions)
 	return &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}, nil
 }

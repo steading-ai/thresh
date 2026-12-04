@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 
 	"github.com/steading-ai/thresh/internal/domain/logs"
@@ -25,6 +26,16 @@ type Queue struct {
 	API   API
 	URL   string
 	Delay time.Duration
+}
+
+// Open returns the queue at url, with the AWS configuration the
+// environment gives.
+func Open(ctx context.Context, url string, delay time.Duration) (Queue, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return Queue{}, fmt.Errorf("compaction: AWS configuration: %w", err)
+	}
+	return Queue{API: sqs.NewFromConfig(cfg), URL: url, Delay: delay}, nil
 }
 
 // Enqueue asks for jobID's log to be compacted after the delay.

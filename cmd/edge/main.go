@@ -17,13 +17,17 @@ import (
 	"github.com/steading-ai/workshop/lambdahttp"
 	"github.com/steading-ai/workshop/log"
 
+	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/job"
+	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/edge"
 	"github.com/steading-ai/thresh/internal/edge/jobs"
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
+	edgelogs "github.com/steading-ai/thresh/internal/edge/logs"
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
 )
@@ -41,7 +45,10 @@ type settings struct {
 	Heartbeat        int      `config:"heartbeat_interval"`
 	JobStatus        int      `config:"job_status_interval"`
 	ChunksInterval   int      `config:"chunks_interval_seconds"`
+	ChunksMaxSize    int64    `config:"chunks_max_size_bytes"`
 	LogMaxSize       int64    `config:"log_max_size_bytes"`
+	Bucket           string   `config:"bucket"`
+	S3PathStyle      bool     `config:"s3_path_style"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -56,7 +63,10 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "heartbeat_interval", Default: "60", Usage: "seconds between an agent's heartbeats; positive"},
 	{Name: "job_status_interval", Default: "5", Usage: "seconds between an agent's job-state polls; positive"},
 	{Name: "chunks_interval_seconds", Default: "1", Usage: "seconds between an agent's log chunk uploads; positive"},
-	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns, in bytes"},
+	{Name: "chunks_max_size_bytes", Default: fmt.Sprint(job.ChunksMaxSizeBytes), Usage: "the largest log chunk an agent cuts, uncompressed, in bytes; positive and at most the edge's largest chunk"},
+	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns and the edge takes no more chunks, in bytes"},
+	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks"},
+	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 }}
 
 func main() {
@@ -78,6 +88,9 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := check(s); err != nil {
+		return err
+	}
 	router, err := build(ctx, s)
 	if err != nil {
 		return err
@@ -90,7 +103,26 @@ func run(ctx context.Context, args []string) error {
 	return srv.ListenAndServe()
 }
 
-// build wires the credential service to the store and the key port.
+// check refuses settings the edge can't serve, before anything reaches
+// the network.
+func check(s settings) error {
+	switch {
+	case s.ChunksInterval <= 0:
+		return fmt.Errorf("edge: chunks_interval_seconds must be positive, got %d", s.ChunksInterval)
+	case s.LogMaxSize <= 0:
+		return fmt.Errorf("edge: log_max_size_bytes must be positive, got %d", s.LogMaxSize)
+	case s.ChunksMaxSize <= 0:
+		return fmt.Errorf("edge: chunks_max_size_bytes must be positive, got %d", s.ChunksMaxSize)
+	case s.ChunksMaxSize > logs.DefaultMaxChunkSize:
+		// The agent would cut chunks the edge refuses with 413, and drop
+		// them.
+		return fmt.Errorf("edge: chunks_max_size_bytes %d is over the largest chunk the edge takes, %d", s.ChunksMaxSize, logs.DefaultMaxChunkSize)
+	}
+	return nil
+}
+
+// build wires the credential, job and log services to the store, the
+// bucket and the key port.
 func build(ctx context.Context, s settings) (*edge.Router, error) {
 	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint})
 	if err != nil {
@@ -113,19 +145,24 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.ChunksInterval <= 0 {
-		return nil, fmt.Errorf("edge: chunks_interval_seconds must be positive, got %d", s.ChunksInterval)
-	}
-	if s.LogMaxSize <= 0 {
-		return nil, fmt.Errorf("edge: log_max_size_bytes must be positive, got %d", s.LogMaxSize)
-	}
 	jobs.Register(rt, jobs.Options{Jobs: &job.Service{
 		Store:  items.Jobs{Table: t},
 		Tokens: svc,
 		Org: job.Org{
-			Slug: s.Organization, ChunksMaxSizeBytes: job.ChunksMaxSizeBytes,
+			Slug: s.Organization, ChunksMaxSizeBytes: uint64(s.ChunksMaxSize),
 			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: uint64(s.LogMaxSize),
 		},
+	}})
+	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, defs.LogChunks.Tagging())
+	if err != nil {
+		return nil, err
+	}
+	edgelogs.Register(rt, edgelogs.Options{Logs: &logs.Service{
+		Store:         items.Logs{Table: t},
+		Blobs:         bucket,
+		MaxJobRuntime: defs.MaxJobRuntime * time.Hour,
+		MaxLogSize:    uint64(s.LogMaxSize),
+		MaxChunkSize:  logs.DefaultMaxChunkSize,
 	}})
 	return rt, nil
 }

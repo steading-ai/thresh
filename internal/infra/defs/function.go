@@ -24,4 +24,5 @@ var Functions = []Function{
 	{Name: "reactor", LocalReplicas: 10},
 	{Name: "scheduler", LocalReplicas: 4},
 	{Name: "timers", LocalReplicas: 2},
+	{Name: "compactor", LocalReplicas: 1},
 }

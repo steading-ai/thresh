@@ -1,11 +1,16 @@
 package main
 
 import (
+	"fmt"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
 
+	"github.com/steading-ai/thresh/internal/domain/job"
+	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -17,5 +22,35 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 		s, _, err := wsconfig.Load[settings](table, flags, func(string) string { return "" })
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.LogMaxSize).To(Equal(int64(1 << 30)))
+		Expect(s.ChunksMaxSize).To(Equal(int64(job.ChunksMaxSizeBytes)))
+		Expect(s.Bucket).To(Equal(defs.Store.Name))
+		Expect(check(s)).To(Succeed())
 	})
+
+	load := func(vars map[string]string) settings {
+		GinkgoHelper()
+		flags := pflag.NewFlagSet("edge", pflag.ContinueOnError)
+		Expect(wsconfig.Bind(table, flags)).To(Succeed())
+		s, _, err := wsconfig.Load[settings](table, flags, func(k string) string { return vars[k] })
+		Expect(err).NotTo(HaveOccurred())
+		return s
+	}
+
+	It("refuses to start when the agent's chunk size is over the largest chunk the edge takes", func() {
+		testsupport.ForbidNetwork()
+		over := load(map[string]string{"THRESH_CHUNKS_MAX_SIZE_BYTES": fmt.Sprint(logs.DefaultMaxChunkSize + 1)})
+		Expect(check(over)).To(MatchError(ContainSubstring("chunks_max_size_bytes 8388609 is over the largest chunk the edge takes, 8388608")))
+		at := load(map[string]string{"THRESH_CHUNKS_MAX_SIZE_BYTES": fmt.Sprint(logs.DefaultMaxChunkSize)})
+		Expect(check(at)).To(Succeed())
+	})
+
+	DescribeTable("refuses to start with a setting that isn't positive",
+		func(key, message string) {
+			testsupport.ForbidNetwork()
+			Expect(check(load(map[string]string{key: "0"}))).To(MatchError(ContainSubstring(message)))
+		},
+		Entry("chunk size", "THRESH_CHUNKS_MAX_SIZE_BYTES", "chunks_max_size_bytes must be positive"),
+		Entry("chunk interval", "THRESH_CHUNKS_INTERVAL_SECONDS", "chunks_interval_seconds must be positive"),
+		Entry("log size", "THRESH_LOG_MAX_SIZE_BYTES", "log_max_size_bytes must be positive"),
+	)
 })

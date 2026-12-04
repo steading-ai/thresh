@@ -17,9 +17,10 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 
 	required := func() map[string]string {
 		return map[string]string{
-			"THRESH_GLOBAL_ENV_LIMIT": "5",
-			"THRESH_BACKEND":          "fake",
-			"THRESH_EDGE_ENDPOINT":    "http://edge/v3",
+			"THRESH_GLOBAL_ENV_LIMIT":     "5",
+			"THRESH_BACKEND":              "fake",
+			"THRESH_EDGE_ENDPOINT":        "http://edge/v3",
+			"THRESH_COMPACTION_QUEUE_URL": "http://sqs/q",
 		}
 	}
 
@@ -55,5 +56,7 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Entry("local without a run ID", "THRESH_BACKEND", "local", "THRESH_RUN_ID"),
 		Entry("no edge endpoint", "THRESH_EDGE_ENDPOINT", "", "THRESH_EDGE_ENDPOINT is required"),
 		Entry("a lifetime that isn't positive", "THRESH_ENV_LIFETIME_SECONDS", "0", "env_lifetime_seconds must be positive"),
+		Entry("a lifetime past the longest a job may run", "THRESH_ENV_LIFETIME_SECONDS", "14401", "over the longest a job may run, 14400"),
+		Entry("no compaction queue", "THRESH_COMPACTION_QUEUE_URL", "", "THRESH_COMPACTION_QUEUE_URL is required"),
 	)
 })

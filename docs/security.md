@@ -26,6 +26,15 @@ Thresh runs untrusted job code in disposable environments and gives each environ
 - **Environment to edge.** An environment is outside the control plane's trust. It reaches the control plane only through the edge, with the credentials below.
 - **Control plane to AWS APIs.** Control-plane Lambdas call AWS with their execution roles. An environment's AWS calls use only the workload identity described below, never a control-plane role.
 
+### Function permissions
+
+Each function's execution role allows only what its code calls. The deployment epic writes the policies; these are the actions the log path and the timers need, beyond each function's DynamoDB access to the table:
+
+- **The edge** puts and reads large log chunks: `s3:PutObject` and `s3:GetObject` on `logs/*` in the store bucket, and `s3:PutObjectTagging`, because each chunk object is written with the tag the log-chunk expiry matches (<https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutObject.html>).
+- **The reactor** enqueues compactions: `sqs:SendMessage` on `thresh-log-compaction`.
+- **The compactor** reads chunks and writes the compacted log: `s3:GetObject` and `s3:PutObject` on `logs/*`, which a multipart upload's create, part and complete calls need, and `s3:AbortMultipartUpload`, for an upload it abandons (<https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html>). Its event-source mapping needs `sqs:ReceiveMessage`, `sqs:DeleteMessage` and `sqs:GetQueueAttributes` on `thresh-log-compaction` (<https://docs.aws.amazon.com/lambda/latest/dg/with-sqs.html>).
+- **The timers' role** reads a schedule before it replaces it: `scheduler:GetSchedule`, beside `scheduler:CreateSchedule`, `scheduler:UpdateSchedule` and `scheduler:DeleteSchedule`, and `iam:PassRole` for the role a schedule's target runs as.
+
 ## Credentials
 
 Every opaque token is its prefix followed by 32 random bytes in unpadded base64url (43 characters). The body sits inside the agent redactor's accepted alphabet and its 24-to-2,048-byte length window, so the unmodified agent redacts the token from job logs by prefix alone (`docs/specs/002-authentication-and-credentials.md` "Token formats"). Thresh stores every token only as its SHA-256 hash, in the credential item `CRED#<sha256 of token>` (`docs/data-model.md`), with its subject, scope, expiry and, once revoked, `revoked_at`.

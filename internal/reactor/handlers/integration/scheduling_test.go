@@ -65,10 +65,20 @@ var _ = Describe("scheduling passes driven by events in the stack", Ordered,
 		}
 
 		It("doesn't invoke the scheduler while nothing changes", func(ctx SpecContext) {
-			before := invocations(ctx)
+			// stack.Use recreates a profile whose binaries changed, and the
+			// recreated reactor reads the stream from where its predecessor
+			// stopped, so the passes that catch up must end before the
+			// quiet minute starts.
+			before := -1
+			Eventually(func() bool {
+				n := invocations(ctx)
+				settled := n == before
+				before = n
+				return settled
+			}).WithContext(ctx).WithTimeout(2 * time.Minute).WithPolling(10 * time.Second).Should(BeTrue())
 			Consistently(func() int { return invocations(ctx) }).WithContext(ctx).
 				WithTimeout(60 * time.Second).WithPolling(5 * time.Second).Should(Equal(before))
-		}, SpecTimeout(2*time.Minute))
+		}, SpecTimeout(4*time.Minute))
 
 		// submit writes a runnable job of queue and its share's count, as
 		// the DAG does, and returns its ID.

@@ -1,0 +1,187 @@
+package scheduler_test
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"sync"
+	"time"
+
+	"github.com/aws/aws-lambda-go/events"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/scheduler"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// queues dispatches the Store and Reserver calls to the fake queue they
+// name.
+type queues map[string]*queue
+
+func (qs queues) Queue(ctx context.Context, q string) (scheduler.Queue, error) {
+	return qs[q].Queue(ctx, q)
+}
+
+func (qs queues) Shares(ctx context.Context, q string) ([]scheduler.Share, error) {
+	return qs[q].Shares(ctx, q)
+}
+
+func (qs queues) Heads(ctx context.Context, q, pipeline string, n int) ([]scheduler.Head, error) {
+	return qs[q].Heads(ctx, q, pipeline, n)
+}
+
+func (qs queues) PipelineFull(ctx context.Context, pipeline string) (bool, error) {
+	for _, q := range qs {
+		if _, ok := q.shares[pipeline]; ok {
+			return q.PipelineFull(ctx, pipeline)
+		}
+	}
+	return false, nil
+}
+
+func (qs queues) Mark(ctx context.Context, q, pipeline string, eligible bool, round uint64) error {
+	return qs[q].Mark(ctx, q, pipeline, eligible, round)
+}
+
+func (qs queues) Forget(ctx context.Context, q, pipeline string) error {
+	return qs[q].Forget(ctx, q, pipeline)
+}
+
+func (qs queues) ReserveRound(ctx context.Context, j provision.Job, round uint64) error {
+	return qs[j.QueueID].ReserveRound(ctx, j, round)
+}
+
+// waitingSet records Wait and Settle.
+type waitingSet struct {
+	mu      sync.Mutex
+	waiting map[string]bool
+}
+
+func (w *waitingSet) Wait(_ context.Context, q string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.waiting[q] = true
+	return nil
+}
+
+func (w *waitingSet) Settle(_ context.Context, q string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	delete(w.waiting, q)
+	return nil
+}
+
+// enqueued records each Enqueue.
+type enqueued struct {
+	mu   sync.Mutex
+	sent [][2]string
+}
+
+func (e *enqueued) Enqueue(_ context.Context, q, dedup string) error {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.sent = append(e.sent, [2]string{q, dedup})
+	return nil
+}
+
+func message(id, queue string) events.SQSMessage {
+	return events.SQSMessage{MessageId: id, Body: scheduler.Encode(queue)}
+}
+
+var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.Req(17)), func() {
+	var (
+		qs   queues
+		w    *waitingSet
+		enq  *enqueued
+		h    *scheduler.Handler
+		qa   *queue
+		qb   *queue
+		qc   *queue
+		noop = func(context.Context, time.Duration) error { return nil }
+	)
+
+	BeforeEach(func() {
+		qa, qb, qc = newQueue(0, 100), newQueue(0, 100), newQueue(0, 100)
+		qa.id, qb.id, qc.id = "a", "b", "c"
+		qs = queues{"a": qa, "b": qb, "c": qc}
+		w = &waitingSet{waiting: map[string]bool{}}
+		enq = &enqueued{}
+		h = &scheduler.Handler{
+			Scheduler: &scheduler.Scheduler{Store: qs, Reserver: qs, Sleep: noop},
+			Enqueuer:  enq, Waiting: w, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		}
+	})
+
+	It("reserves nothing more when a pass message is delivered again", Label(testsupport.Req(20)), func(ctx SpecContext) {
+		qa.add("p", 3, 0)
+		ev := events.SQSEvent{Records: []events.SQSMessage{message("m1", "a")}}
+		resp, err := h.Handle(ctx, ev)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(BeEmpty())
+		Expect(qa.served).To(HaveLen(3))
+
+		resp, err = h.Handle(ctx, ev)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(BeEmpty())
+		Expect(qa.served).To(HaveLen(3))
+		Expect(qa.globalInUse).To(Equal(3))
+	})
+
+	It("runs one pass for a queue however many of the batch's messages name it, and schedules another when the pass stops at the Burst cap", func(ctx SpecContext) {
+		qa.add("p", 3, 0)
+		h.Scheduler.Burst = 1
+		resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a"), message("m2", "a")}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(BeEmpty())
+		Expect(qa.served).To(HaveLen(1))
+		Expect(enq.sent).To(Equal([][2]string{{"a", scheduler.Dedup("m1", "capped")}}))
+	})
+
+	It("keeps a queue a limit stopped as waiting, and settles one whose pass served everything", func(ctx SpecContext) {
+		qa.add("p", 2, 0)
+		qa.limit = 1
+		qb.add("p", 1, 0)
+		w.waiting["b"] = true
+		_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a"), message("m2", "b")}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.waiting).To(Equal(map[string]bool{"a": true}))
+	})
+
+	It("keeps a queue whose runnable jobs a pipeline's limit turned away as waiting", func(ctx SpecContext) {
+		qa.add("p", 2, 0)
+		qa.pipeLimit["p"] = 1
+		_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a")}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(qa.served).To(HaveLen(1))
+		Expect(w.waiting).To(HaveKey("a"))
+	})
+
+	It("reports a queue whose pass can't see a pipeline's jobs as failed, and every message after it, so the FIFO order holds", func(ctx SpecContext) {
+		qa.add("p", 1, 0)
+		qb.add("p", 1, 0)
+		qb.hidden["p"] = 1
+		qc.add("p", 1, 0)
+		resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{
+			message("m1", "a"), message("m2", "b"), message("m3", "c"), message("m4", "b"),
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		var failed []string
+		for _, f := range resp.BatchItemFailures {
+			failed = append(failed, f.ItemIdentifier)
+		}
+		Expect(failed).To(ConsistOf("m2", "m4", "m3"))
+		Expect(qa.served).To(HaveLen(1))
+		Expect(qc.served).To(BeEmpty(), "a queue after a failure isn't passed")
+		Expect(w.waiting).To(HaveKey("b"))
+	})
+
+	It("drops a message that names no queue", func(ctx SpecContext) {
+		qa.add("p", 1, 0)
+		resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{{MessageId: "bad", Body: "{}"}, message("m1", "a")}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(BeEmpty())
+		Expect(qa.served).To(HaveLen(1))
+	})
+})

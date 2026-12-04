@@ -119,6 +119,10 @@ type Result struct {
 	// runnable index still didn't show once the pass had waited for it,
 	// so the pass couldn't serve them.
 	Lagging []string
+	// Blocked is whether it ended with runnable jobs that no pipeline
+	// could serve: their pipelines' limits were reached, or the index
+	// didn't show them.
+	Blocked bool
 }
 
 // maxMisses bounds the reservations in a row a pass may lose to a
@@ -175,7 +179,7 @@ func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 			res.Capped = true
 			return res, nil
 		}
-		cands, lagging, err := p.candidates(ctx, q.Rounds)
+		cands, lagging, runnable, err := p.candidates(ctx, q.Rounds)
 		if err != nil {
 			return res, err
 		}
@@ -188,6 +192,7 @@ func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 		}
 		res.Lagging = lagging
 		if len(cands) == 0 {
+			res.Blocked = runnable
 			return res, nil
 		}
 		round := q.Rounds + 1
@@ -262,14 +267,15 @@ func (p *pass) staleJob(pipeline string, j provision.Job) {
 }
 
 // candidates reads the queue's share items and returns the eligible
-// pipelines with their heads, marking each share item's eligibility as
-// it finds it at round count rounds. A pipeline is eligible when its head
+// pipelines with their heads, the pipelines whose heads the index
+// doesn't show, and whether any share counts runnable jobs, marking each
+// share item's eligibility as it finds it at round count rounds. A pipeline is eligible when its head
 // is in the highest priority class among every pipeline's head and its
 // pipeline limit isn't full. Share items that count nothing are deleted.
-func (p *pass) candidates(ctx context.Context, rounds uint64) ([]Candidate, []string, error) {
+func (p *pass) candidates(ctx context.Context, rounds uint64) ([]Candidate, []string, bool, error) {
 	shares, err := p.s.Store.Shares(ctx, p.queue)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, false, err
 	}
 	var (
 		withHead []Candidate
@@ -283,7 +289,7 @@ func (p *pass) candidates(ctx context.Context, rounds uint64) ([]Candidate, []st
 		}
 		h, ok, err := p.head(ctx, sh.PipelineID)
 		if err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if !ok {
 			lagging = append(lagging, sh.PipelineID)
@@ -304,12 +310,12 @@ func (p *pass) candidates(ctx context.Context, rounds uint64) ([]Candidate, []st
 		if ok {
 			full, err := p.pipelineFull(ctx, c.PipelineID)
 			if err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
 			ok = !full
 		}
 		if err := p.mark(ctx, &c.Share, ok, rounds); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if ok {
 			eligible = append(eligible, c)
@@ -317,15 +323,15 @@ func (p *pass) candidates(ctx context.Context, rounds uint64) ([]Candidate, []st
 	}
 	for _, sh := range idle {
 		if err := p.mark(ctx, &sh, false, rounds); err != nil {
-			return nil, nil, err
+			return nil, nil, false, err
 		}
 		if sh.Runnable <= 0 && sh.Envs <= 0 {
 			if err := p.s.Store.Forget(ctx, p.queue, sh.PipelineID); err != nil {
-				return nil, nil, err
+				return nil, nil, false, err
 			}
 		}
 	}
-	return eligible, lagging, nil
+	return eligible, lagging, len(withHead)+len(lagging) > 0, nil
 }
 
 // mark records sh's eligibility when it changed, and updates sh to match.

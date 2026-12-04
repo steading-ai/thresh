@@ -80,8 +80,12 @@ var _ = Describe("The scheduler shim in the stack", Ordered, Label(testsupport.I
 		Eventually(func() []string { got = append(got, receive(ctx, url, 1)...); return got }).
 			WithTimeout(7 * time.Second).WithPolling(10 * time.Millisecond).Should(Equal([]string{`{"kind":"job_timeout","epoch":2}`}))
 		Expect(time.Since(created)).To(BeNumerically("<", 7*time.Second))
-		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})
-		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		// The shim deletes a schedule after its send succeeds, so the
+		// message can arrive first.
+		Eventually(func(ctx context.Context) string {
+			_, err := api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})
+			return errorCode(err)
+		}).WithContext(ctx).WithTimeout(5 * time.Second).Should(Equal("ResourceNotFoundException"))
 	})
 
 	It("delivers nothing for a schedule deleted before it is due, and refuses a second delete", func(ctx SpecContext) {

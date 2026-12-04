@@ -21,7 +21,8 @@ func lockFile(root, project string) string {
 
 // Lock takes project's exclusive lock, which every process changing that
 // stack's containers holds while it does, and returns its release. It
-// waits for a holder in this process or another until ctx is done.
+// waits for a holder in this process or another until ctx is done. It
+// isn't reentrant: a holder that takes it again waits until ctx is done.
 func Lock(ctx context.Context, root, project string) (func(), error) {
 	path := lockFile(root, project)
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {

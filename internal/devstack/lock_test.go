@@ -2,6 +2,9 @@ package devstack_test
 
 import (
 	"context"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -53,5 +56,31 @@ var _ = Describe("A stack's lock", Label(testsupport.Unit, testsupport.Req(34)),
 		defer cancel()
 		_, err = devstack.Lock(short, root, "thresh-a")
 		Expect(err).To(MatchError(context.DeadlineExceeded))
+	})
+
+	// A docker-compose that records when each call starts and ends stands
+	// in for Docker, so the spec sees whether two changes to one stack
+	// overlap.
+	It("holds every change to a stack's containers apart, as concurrent Downs show", func(ctx SpecContext) {
+		bin := GinkgoT().TempDir()
+		log := filepath.Join(bin, "calls")
+		script := "#!/bin/sh\necho \"start $(date +%s%N)\" >> " + log + "\nsleep 0.3\necho \"end $(date +%s%N)\" >> " + log + "\n"
+		Expect(os.WriteFile(filepath.Join(bin, "docker-compose"), []byte(script), 0o755)).To(Succeed())
+		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		var wg sync.WaitGroup
+		for range 3 {
+			wg.Go(func() {
+				defer GinkgoRecover()
+				Expect(devstack.Down(ctx, root, "thresh-lock")).To(Succeed())
+			})
+		}
+		wg.Wait()
+		out, err := os.ReadFile(log)
+		Expect(err).NotTo(HaveOccurred())
+		lines := strings.Fields(string(out))
+		Expect(lines).To(HaveLen(12), "three calls, each a start and an end")
+		for i := 0; i < len(lines); i += 4 {
+			Expect([]string{lines[i], lines[i+2]}).To(Equal([]string{"start", "end"}), "calls never interleave: %v", lines)
+		}
 	})
 })

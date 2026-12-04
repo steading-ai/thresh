@@ -41,6 +41,7 @@ import (
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/reactor/handlers"
+	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/shim/streams"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -170,6 +171,30 @@ func newID() string {
 	return hex.EncodeToString(b)
 }
 
+// inline runs each pass it is sent at once, in process, through the
+// scheduler function's handler, as the scheduling queue delivers it to
+// the function: one pass at a time for each queue. A pass to be retried
+// fails the enqueue, so the stream record that triggered it is
+// delivered again.
+type inline struct {
+	h  *scheduler.Handler
+	mu sync.Map // queue → *sync.Mutex
+}
+
+func (in *inline) Enqueue(ctx context.Context, queue, dedup string) error {
+	m, _ := in.mu.LoadOrStore(queue, &sync.Mutex{})
+	m.(*sync.Mutex).Lock()
+	defer m.(*sync.Mutex).Unlock()
+	resp, err := in.h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{{MessageId: dedup, Body: scheduler.Encode(queue)}}})
+	if err != nil {
+		return err
+	}
+	if len(resp.BatchItemFailures) > 0 {
+		return fmt.Errorf("the pass for queue %s is to be retried", queue)
+	}
+	return nil
+}
+
 var _ = Describe("the provisioner fed by the table's stream", Ordered,
 	Label(testsupport.Integration, testsupport.Req(1), testsupport.Req(11), testsupport.Req(12), testsupport.Req(14), testsupport.Req(20)), func() {
 		var (
@@ -232,8 +257,18 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				c(f, p)
 			}
 
+			prov := items.Provisioning{Table: f.table}
+			reserver := &provision.Provisioner{Store: prov, NewID: newID}
+			passes := &inline{h: &scheduler.Handler{
+				Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: f.table}, Reserver: reserver},
+				Waiting:   prov, Log: log,
+			}}
+			// With no Burst cap, no pass enqueues another while it holds
+			// its queue.
+			passes.h.Enqueuer = passes
 			reg := &reactor.Registry{}
 			handlers.Provision(reg, p)
+			handlers.Scheduling(reg, passes, prov)
 			f.invoker = &invoker{r: &reactor.Reactor{Codec: codec{}, Registry: reg, Log: log}}
 
 			cfg := streams.FromMapping(defs.ReactorStream)
@@ -251,7 +286,8 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 		}
 
 		// submitIn creates n runnable jobs in queue, j01 to jn, in that
-		// order, after offset others.
+		// order, after offset others, each counted in its pipeline's share
+		// of the queue as a job's transition into runnable counts it.
 		submitIn := func(ctx context.Context, f *fixture, queue string, offset, n int) {
 			for i := offset + 1; i <= offset+n; i++ {
 				j := items.Job{
@@ -262,12 +298,15 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				j.SetRunnable(time.Now())
 				it, err := items.Encode(j)
 				Expect(err).NotTo(HaveOccurred())
-				Expect(f.table.Create(ctx, it)).To(Succeed())
+				var tx store.Tx
+				tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
+				tx.Update(items.ShareKey(queue, j.PipelineID), expression.Add(expression.Name("runnable"), expression.Value(1)), expression.ConditionBuilder{})
+				Expect(f.table.Write(ctx, &tx)).To(Succeed())
 			}
 		}
 
-		// submit creates n runnable jobs, j01 to jn, in the default queue.
-		submit := func(ctx context.Context, f *fixture, n int) { submitIn(ctx, f, "", 0, n) }
+		// submit creates n runnable jobs, j01 to jn, in queue q.
+		submit := func(ctx context.Context, f *fixture, n int) { submitIn(ctx, f, "q", 0, n) }
 
 		job := func(ctx context.Context, f *fixture, id string) items.Job {
 			GinkgoHelper()

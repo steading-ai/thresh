@@ -3,15 +3,15 @@
 // docs/adr/0003-events-and-deadlines.md). The reactor calls them from the
 // table's stream; none of them polls (R17, R23).
 //
-// A job becomes runnable: Reserve takes a slot under the global limit,
-// moves the job to provisioning and creates its environment requested, in
-// one transaction (R11, R12), or leaves the job runnable when the limit is
-// reached (R14). The environment is requested: Launch provisions it. The
+// A scheduling pass serves a runnable job (internal/scheduler):
+// ReserveRound takes a slot under the global limit, moves the job to
+// provisioning and creates its environment requested, in one transaction
+// (R11, R12), or leaves the job runnable when the limit is reached (R14). The environment is requested: Launch provisions it. The
 // job ends, or the backend reports the environment exited or lost: the
 // environment drains, and Teardown terminates it. The backend reports it
 // terminated or failed: Observe ends it, which releases its slot in the
-// same transaction (R1), and the end lets Fill reserve for the next
-// runnable job, of its queue or of a queue the limit turned away. An
+// same transaction (R1), and the end schedules passes for its queue and
+// for every queue the limit turned away. An
 // environment that failed after the backend accepted it is terminated, to
 // reclaim anything half-created.
 //
@@ -24,7 +24,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
@@ -67,9 +66,6 @@ type Store interface {
 	// Job and Env return an error wrapping ErrNotFound when there is none.
 	Job(ctx context.Context, id string) (Job, error)
 	Env(ctx context.Context, id string) (Env, error)
-	// Runnable returns up to n of queue's runnable jobs, first to be
-	// served first.
-	Runnable(ctx context.Context, queue string, n int) ([]Job, error)
 	// Reserve takes a slot under every limit that applies to j, its
 	// queue's, its pipeline's and the global one, moves j from runnable
 	// to provisioning with env's ID, and creates env requested holding
@@ -138,9 +134,6 @@ type Provisioner struct {
 	Lifetime time.Duration
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
-	// Candidates is how many runnable jobs Fill tries before giving up on
-	// a queue; 10 when zero.
-	Candidates int
 }
 
 func (p *Provisioner) now() time.Time {
@@ -148,23 +141,6 @@ func (p *Provisioner) now() time.Time {
 		return time.Now()
 	}
 	return p.Now()
-}
-
-// Reserve reserves an environment for job id if it is runnable. A reached
-// limit leaves it runnable for Fill (R14).
-func (p *Provisioner) Reserve(ctx context.Context, id string) error {
-	j, err := p.Store.Job(ctx, id)
-	if err != nil {
-		return err
-	}
-	if j.State != state.JobRunnable {
-		return nil
-	}
-	err = p.reserve(ctx, j, 0)
-	if errors.Is(err, ErrStale) || errors.Is(err, ErrLimit) {
-		return nil
-	}
-	return err
 }
 
 // ReserveRound reserves an environment for j as round of its queue, as a
@@ -189,57 +165,6 @@ func (p *Provisioner) reserve(ctx context.Context, j Job, round uint64) error {
 		}
 	}
 	return err
-}
-
-// Fill reserves one environment for the first runnable job that can still
-// take one, as when an environment has ended and released its slot. It
-// tries queue, the ended environment's, and then every queue the limit
-// turned away, and forgets a waiting queue it finds with nothing runnable.
-// The runnable index lags its writes, so a queue whose only job has just
-// turned runnable can be forgotten; the reconciler's starvation check
-// (docs/adr/0005-capacity-and-scheduling.md) finds such a job.
-func (p *Provisioner) Fill(ctx context.Context, queue string) error {
-	waiting, err := p.Store.Waiting(ctx)
-	if err != nil {
-		return err
-	}
-	queues := append([]string{queue}, slices.DeleteFunc(waiting, func(q string) bool { return q == queue })...)
-	n := p.Candidates
-	if n <= 0 {
-		n = 10
-	}
-	for _, q := range queues {
-		jobs, err := p.Store.Runnable(ctx, q, n)
-		if err != nil {
-			return err
-		}
-		if len(jobs) == 0 {
-			if err := p.Store.Settle(ctx, q); err != nil {
-				return err
-			}
-			continue
-		}
-	jobs:
-		for _, j := range jobs {
-			// ErrStale is a job another reservation took, and a pipeline's
-			// limit refuses only its own jobs: the next one may still fit.
-			// The queue's limit refuses the rest of its jobs, and the
-			// global limit every queue's.
-			var reached *capacity.LimitReached
-			switch err := p.reserve(ctx, j, 0); {
-			case err == nil:
-				return nil
-			case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopePipeline:
-			case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopeQueue:
-				break jobs
-			case errors.Is(err, ErrLimit):
-				return nil
-			case !errors.Is(err, ErrStale):
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // Launch provisions environment id if it is still requested. A backend

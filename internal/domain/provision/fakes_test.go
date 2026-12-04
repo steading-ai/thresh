@@ -185,13 +185,14 @@ func (s *store) End(_ context.Context, env provision.Env, to state.EnvState) err
 	return nil
 }
 
-// endJob moves job id to a terminal state, as the edge would.
-func (s *store) endJob(id string, to state.JobState) {
+// endJob moves job j1, the one every ending spec runs, to a terminal
+// state, as the edge would.
+func (s *store) endJob(to state.JobState) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	j := s.jobs[id]
+	j := s.jobs["j1"]
 	j.State, j.Version = to, j.Version.Next()
-	s.jobs[id] = j
+	s.jobs["j1"] = j
 }
 
 // backend is a scripted exec.Backend that counts its calls.

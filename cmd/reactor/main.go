@@ -20,6 +20,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/acquisition"
 	"github.com/steading-ai/thresh/internal/adapters/compaction"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
+	"github.com/steading-ai/thresh/internal/adapters/scheduling"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
@@ -52,6 +53,7 @@ type settings struct {
 	EnvSSMEndpoint   string   `config:"env_ssm_endpoint"`
 	EnvSSMRegion     string   `config:"env_ssm_region"`
 	CompactionQueue  string   `config:"compaction_queue_url"`
+	SchedulingQueue  string   `config:"scheduling_queue_url"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -68,6 +70,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "env_ssm_endpoint", Usage: "the SSM endpoint, as the local backend's environments reach it"},
 	{Name: "env_ssm_region", Usage: "the SSM region the local backend's environments use"},
 	{Name: "compaction_queue_url", Usage: "the URL of the log compaction queue, thresh-log-compaction; required"},
+	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo; required"},
 }}
 
 func main() {
@@ -113,6 +116,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, fmt.Errorf("reactor: env_lifetime_seconds %d is over the longest a job may run, %d", s.EnvLifetime, defs.MaxJobRuntime*3600)
 	case s.CompactionQueue == "":
 		return settings{}, 0, errors.New("reactor: THRESH_COMPACTION_QUEUE_URL is required")
+	case s.SchedulingQueue == "":
+		return settings{}, 0, errors.New("reactor: THRESH_SCHEDULING_QUEUE_URL is required")
 	case s.TokenTTL <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: acquisition_token_ttl_seconds must be positive, got %d", s.TokenTTL)
 	}
@@ -176,8 +181,13 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	if err != nil {
 		return nil, err
 	}
+	passes, err := scheduling.Open(ctx, s.SchedulingQueue)
+	if err != nil {
+		return nil, err
+	}
 	reg := &reactor.Registry{}
 	handlers.Provision(reg, p)
+	handlers.Scheduling(reg, passes, items.Provisioning{Table: t})
 	handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: t}})
 	handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: t}})
 	handlers.Logs(reg, compactions)

@@ -93,11 +93,13 @@ services:
 
   # The reactor profile (`mise run dev:up -- -profile reactor`): the
   # reactor under the Lambda Runtime Interface Emulator, and the streams
-  # shim that stands in for its event-source mapping. dev:up builds both
-  # from this checkout into .thresh/bin first. The replica count is
-  # LocalReplicas in internal/infra/defs, the shim's settings are
-  # defs.ReactorStream, and the image is devstack.RIEImage; a unit spec in
-  # internal/shim/streams holds this file to all three.
+  # shim that stands in for its event-source mapping; and the scheduler,
+  # with the SQS shim that feeds it the scheduling queue. dev:up builds
+  # them from this checkout into .thresh/bin first. The replica counts are
+  # LocalReplicas in internal/infra/defs, the shims' settings are
+  # defs.ReactorStream and defs.SchedulingQueue, and the image is
+  # devstack.RIEImage; unit specs in internal/shim/streams and
+  # internal/shim/sqs hold this file to them.
   reactor:
     # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
@@ -122,6 +124,9 @@ services:
       # Where a job's ended log is sent to be compacted; the compactor
       # profile consumes it (docs/development.md).
       THRESH_COMPACTION_QUEUE_URL: http://sqs:9324/000000000000/thresh-log-compaction
+      # Where the reactor sends "schedule queue Q"; the scheduler consumes
+      # it.
+      THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
@@ -129,14 +134,17 @@ services:
 
   shim-streams:
     # The same al2023 image, for its base system; the shim is not a Lambda.
+    # Every shim mounts .thresh/bin whole, not its one binary: a rebuild
+    # replaces a binary with a new file, which a mount of the old file
+    # would no longer see, and shim-sqs serves two profiles.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
     profiles: [reactor]
-    entrypoint: ["/usr/local/bin/shim-streams"]
+    entrypoint: ["/opt/thresh/bin/shim-streams"]
     # It exits on an error it can't wait out, such as a refused
     # DescribeTable; Compose starts it again.
     restart: on-failure
     volumes:
-      - ./.thresh/bin/shim-streams:/usr/local/bin/shim-streams:ro
+      - ./.thresh/bin:/opt/thresh/bin:ro
     environment:
       <<: *aws
       EVENT_SOURCE_TABLE: thresh
@@ -158,6 +166,47 @@ services:
     depends_on:
       reactor: {condition: service_started}
       dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
+
+  scheduler:
+    # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [reactor]
+    command: ["handler"]
+    deploy:
+      replicas: 4
+    volumes:
+      - ./.thresh/bin/scheduler:/var/runtime/bootstrap:ro
+    environment:
+      <<: *aws
+      THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
+    depends_on:
+      dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
+
+  shim-sqs-scheduler:
+    # The same al2023 image, for its base system; the shim is not a Lambda.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [reactor]
+    entrypoint: ["/opt/thresh/bin/shim-sqs"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin:/opt/thresh/bin:ro
+    environment:
+      <<: *aws
+      EVENT_SOURCE_QUEUE: thresh-scheduling.fifo
+      FUNCTION_NAME: scheduler
+      FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-scheduler-{n}:8080/2015-03-31/functions/function/invocations
+      FUNCTION_REPLICAS: "4"
+      BATCH_SIZE: "10"
+      FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
+    healthcheck:
+      test: ["CMD", "/opt/thresh/bin/shim-sqs", "-healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      scheduler: {condition: service_started}
       sqs: {condition: service_healthy}
 
   # The compactor profile (`mise run dev:up -- -profile compactor`): the
@@ -183,14 +232,14 @@ services:
       dynamodb: {condition: service_healthy}
       s3: {condition: service_healthy}
 
-  shim-sqs:
+  shim-sqs-compactor:
     # The same al2023 image, for its base system; the shim is not a Lambda.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
     profiles: [compactor]
-    entrypoint: ["/usr/local/bin/shim-sqs"]
+    entrypoint: ["/opt/thresh/bin/shim-sqs"]
     restart: on-failure
     volumes:
-      - ./.thresh/bin/shim-sqs:/usr/local/bin/shim-sqs:ro
+      - ./.thresh/bin:/opt/thresh/bin:ro
     environment:
       <<: *aws
       EVENT_SOURCE_QUEUE: thresh-log-compaction
@@ -200,6 +249,11 @@ services:
       FUNCTION_REPLICAS: "1"
       BATCH_SIZE: "1"
       FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
+    healthcheck:
+      test: ["CMD", "/opt/thresh/bin/shim-sqs", "-healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
     depends_on:
       compactor: {condition: service_started}
       sqs: {condition: service_healthy}
@@ -210,10 +264,10 @@ services:
     # endpoints.env points AWS_ENDPOINT_URL_SCHEDULER at it. The same al2023
     # image as the reactor, for its base system.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
-    entrypoint: ["/usr/local/bin/shim-timers"]
+    entrypoint: ["/opt/thresh/bin/shim-timers"]
     restart: on-failure
     volumes:
-      - ./.thresh/bin/shim-timers:/usr/local/bin/shim-timers:ro
+      - ./.thresh/bin:/opt/thresh/bin:ro
       - timers:/data
     environment:
       <<: *aws
@@ -223,7 +277,7 @@ services:
       SHIM_FIRING_DELAY: ${THRESH_SCHEDULER_FIRING_DELAY:-0s}
     ports: ["127.0.0.1::9090"]
     healthcheck:
-      test: ["CMD", "/usr/local/bin/shim-timers", "-healthcheck"]
+      test: ["CMD", "/opt/thresh/bin/shim-timers", "-healthcheck"]
       interval: 1s
       timeout: 5s
       retries: 60
@@ -262,17 +316,17 @@ services:
     # whose profile isn't running answers 500, as an integration that
     # fails does on AWS.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
-    entrypoint: ["/usr/local/bin/shim-gateway"]
+    entrypoint: ["/opt/thresh/bin/shim-gateway"]
     restart: on-failure
     volumes:
-      - ./.thresh/bin/shim-gateway:/usr/local/bin/shim-gateway:ro
+      - ./.thresh/bin:/opt/thresh/bin:ro
     environment:
       SHIM_LISTEN: ":8080"
       FUNCTIONS: edge=8
       FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-{function}-{n}:8080/2015-03-31/functions/function/invocations
     ports: ["127.0.0.1::8080"]
     healthcheck:
-      test: ["CMD", "/usr/local/bin/shim-gateway", "-healthcheck"]
+      test: ["CMD", "/opt/thresh/bin/shim-gateway", "-healthcheck"]
       interval: 1s
       timeout: 5s
       retries: 60

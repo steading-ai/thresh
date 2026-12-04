@@ -2,6 +2,7 @@ package emulators_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"os"
 	"os/exec"
@@ -12,6 +13,7 @@ import (
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
@@ -40,10 +42,26 @@ var _ = Describe("the local stack", Label(testsupport.Integration, testsupport.R
 		Expect(out.Item["payload"]).To(Equal(&ddbtypes.AttributeValueMemberS{Value: "hello"}))
 	})
 
-	It("delivers a message through the scheduling FIFO queue", func(ctx SpecContext) {
+	It("provisions the scheduling queue as FIFO, and delivers a message through a FIFO queue", func(ctx SpecContext) {
 		q := sqsClient()
 		u, err := q.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: aws.String(defs.Scheduling.Name)})
 		Expect(err).NotTo(HaveOccurred())
+		attrs, err := q.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: u.QueueUrl, AttributeNames: []sqstypes.QueueAttributeName{sqstypes.QueueAttributeNameFifoQueue}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(attrs.Attributes).To(HaveKeyWithValue("FifoQueue", "true"))
+
+		// A queue of the spec's own: the reactor profile's scheduler
+		// consumes the scheduling queue.
+		created, err := q.CreateQueue(ctx, &sqs.CreateQueueInput{
+			QueueName:  aws.String("smoke-" + randomID() + ".fifo"),
+			Attributes: map[string]string{"FifoQueue": "true"},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx context.Context) {
+			_, err := q.DeleteQueue(ctx, &sqs.DeleteQueueInput{QueueUrl: created.QueueUrl})
+			Expect(err).NotTo(HaveOccurred())
+		})
+		u = &sqs.GetQueueUrlOutput{QueueUrl: created.QueueUrl}
 		body := "schedule " + randomID()
 		_, err = q.SendMessage(ctx, &sqs.SendMessageInput{
 			QueueUrl: u.QueueUrl, MessageBody: &body,

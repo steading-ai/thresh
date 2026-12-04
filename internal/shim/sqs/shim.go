@@ -4,7 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"net/http"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -45,6 +48,17 @@ func New(cfg Config, api API, invoke streams.Invoker, log *slog.Logger) *Shim {
 
 // Invocations counts the function's invocations so far.
 func (s *Shim) Invocations() int64 { return s.invocations.Load() }
+
+// Handler serves GET /ping, which answers once the shim runs, and GET
+// /invocations, which answers Invocations as a decimal number.
+func (s *Shim) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ping", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })
+	mux.HandleFunc("GET /invocations", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, strconv.FormatInt(s.Invocations(), 10))
+	})
+	return mux
+}
 
 // Run polls the queue with one poller for each of the function's
 // replicas until ctx ends, waiting first for the queue to exist: the

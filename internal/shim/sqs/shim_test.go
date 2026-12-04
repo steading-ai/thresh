@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"time"
@@ -126,6 +128,20 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 		Expect(s.Invocations()).To(Equal(int64(1)))
 	})
 
+	It("serves how many times it has invoked the function", func(ctx SpecContext) {
+		q := newQueue("a")
+		s := newShim(q, &function{respond: failing()}, true)
+		_, err := s.Once(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		rec := httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/invocations", nil))
+		Expect(rec.Code).To(Equal(http.StatusOK))
+		Expect(rec.Body.String()).To(Equal("1"))
+		rec = httptest.NewRecorder()
+		s.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/ping", nil))
+		Expect(rec.Code).To(Equal(http.StatusOK))
+	})
+
 	It("waits for a queue the stack hasn't created yet, until it is stopped", func(ctx SpecContext) {
 		q := newQueue()
 		s := newShim(q, &function{respond: failing()}, true)
@@ -140,13 +156,13 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 		It("reads the environment", func() {
 			env := map[string]string{
 				"EVENT_SOURCE_QUEUE": "q", "FUNCTION_NAME": "fn", "FUNCTION_URL": "http://p-fn-{n}:8080/x", "FUNCTION_REPLICAS": "2",
-				"BATCH_SIZE": "3", "FUNCTION_RESPONSE_TYPES": "ReportBatchItemFailures", "SHIM_WAIT_TIME_SECONDS": "1", "AWS_REGION": "eu-west-1",
+				"BATCH_SIZE": "3", "FUNCTION_RESPONSE_TYPES": "ReportBatchItemFailures", "SHIM_WAIT_TIME_SECONDS": "1", "AWS_REGION": "eu-west-1", "SHIM_LISTEN": ":9000",
 			}
 			cfg, err := shim.FromEnv(func(k string) string { return env[k] })
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg).To(Equal(shim.Config{
 				Queue: "q", FunctionName: "fn", FunctionURLs: []string{"http://p-fn-1:8080/x", "http://p-fn-2:8080/x"},
-				BatchSize: 3, ReportBatchItemFailures: true, Region: "eu-west-1", WaitTime: time.Second,
+				BatchSize: 3, ReportBatchItemFailures: true, Region: "eu-west-1", WaitTime: time.Second, Listen: ":9000",
 			}))
 		})
 
@@ -165,44 +181,49 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 			Entry("no function", "FUNCTION_URL", "", "no function"),
 		)
 
-		It("gives compose.yaml's shim-sqs defs.LogCompactionQueue's settings, one URL per compactor replica, on the emulator image", func() {
-			data, err := os.ReadFile("../../../compose.yaml")
-			Expect(err).NotTo(HaveOccurred())
-			var doc struct {
-				Services map[string]struct {
-					Image       string            `yaml:"image"`
-					Environment map[string]string `yaml:"environment"`
-					Deploy      struct {
-						Replicas int `yaml:"replicas"`
-					} `yaml:"deploy"`
-				} `yaml:"services"`
-			}
-			Expect(yaml.Unmarshal(data, &doc)).To(Succeed())
-			Expect(doc.Services).To(HaveKey("compactor"))
-			Expect(doc.Services).To(HaveKey("shim-sqs"))
-			Expect(doc.Services["compactor"].Image).To(Equal(devstack.RIEImage))
-			Expect(doc.Services["shim-sqs"].Image).To(Equal(devstack.RIEImage))
-			var replicas int
-			for _, f := range defs.Functions {
-				if f.Name == defs.LogCompactionQueue.Function {
-					replicas = f.LocalReplicas
+		DescribeTable("compose.yaml gives each shim its mapping's settings, one URL per function replica, on the emulator image",
+			func(function, service string, m defs.QueueMapping) {
+				data, err := os.ReadFile("../../../compose.yaml")
+				Expect(err).NotTo(HaveOccurred())
+				var doc struct {
+					Services map[string]struct {
+						Image       string            `yaml:"image"`
+						Environment map[string]string `yaml:"environment"`
+						Deploy      struct {
+							Replicas int `yaml:"replicas"`
+						} `yaml:"deploy"`
+					} `yaml:"services"`
 				}
-			}
-			Expect(max(doc.Services["compactor"].Deploy.Replicas, 1)).To(Equal(replicas))
+				Expect(yaml.Unmarshal(data, &doc)).To(Succeed())
+				Expect(doc.Services).To(HaveKey(function))
+				Expect(doc.Services).To(HaveKey(service))
+				Expect(doc.Services[function].Image).To(Equal(devstack.RIEImage))
+				Expect(doc.Services[service].Image).To(Equal(devstack.RIEImage))
+				Expect(m.Function).To(Equal(function))
+				var replicas int
+				for _, f := range defs.Functions {
+					if f.Name == function {
+						replicas = f.LocalReplicas
+					}
+				}
+				Expect(max(doc.Services[function].Deploy.Replicas, 1)).To(Equal(replicas))
 
-			env := doc.Services["shim-sqs"].Environment
-			got, err := shim.FromEnv(func(k string) string {
-				if k == "AWS_REGION" {
-					return env[k]
-				}
-				return strings.ReplaceAll(env[k], "${COMPOSE_PROJECT_NAME}", "p")
-			})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(got.FunctionURLs).To(HaveLen(replicas))
-			Expect(got.FunctionURLs[0]).To(HavePrefix("http://p-compactor-1:8080/"))
-			want := shim.FromMapping(defs.LogCompactionQueue)
-			got.FunctionURLs = nil
-			Expect(got).To(Equal(want))
-		})
+				env := doc.Services[service].Environment
+				got, err := shim.FromEnv(func(k string) string {
+					if k == "AWS_REGION" {
+						return env[k]
+					}
+					return strings.ReplaceAll(env[k], "${COMPOSE_PROJECT_NAME}", "p")
+				})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got.FunctionURLs).To(HaveLen(replicas))
+				Expect(got.FunctionURLs[0]).To(HavePrefix("http://p-" + function + "-1:8080/"))
+				want := shim.FromMapping(m)
+				got.FunctionURLs = nil
+				Expect(got).To(Equal(want))
+			},
+			Entry("the compactor's", "compactor", "shim-sqs-compactor", defs.LogCompactionQueue),
+			Entry("the scheduler's", "scheduler", "shim-sqs-scheduler", defs.SchedulingQueue),
+		)
 	})
 })

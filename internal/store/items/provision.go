@@ -164,7 +164,8 @@ func (s Provisioning) Env(ctx context.Context, id string) (provision.Env, error)
 	return ProvisionEnv(e), err
 }
 
-// Runnable implements provision.Store, from the runnable index.
+// Runnable returns up to n of queue's runnable jobs, first to be served
+// first, from the runnable index.
 func (s Provisioning) Runnable(ctx context.Context, queue string, n int) ([]provision.Job, error) {
 	its, err := s.Table.Index(ctx, runnableIndex, "runnable_pk", RunnablePartition(queue), int32(min(n, math.MaxInt32)))
 	if err != nil {

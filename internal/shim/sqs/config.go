@@ -34,12 +34,14 @@ type Config struct {
 	Region string
 	// WaitTime is each ReceiveMessage's long poll, at most 20 seconds.
 	WaitTime time.Duration
+	// Listen is the address the shim serves its Handler on.
+	Listen string
 }
 
 // Defaults returns the settings CreateEventSourceMapping applies to an SQS
 // queue when a parameter is omitted, and the longest long poll.
 func Defaults() Config {
-	return Config{BatchSize: 10, Region: "us-east-1", WaitTime: 20 * time.Second}
+	return Config{BatchSize: 10, Region: "us-east-1", WaitTime: 20 * time.Second, Listen: ":8080"}
 }
 
 // FromMapping returns the settings of a mapping in internal/infra/defs.
@@ -60,6 +62,7 @@ const (
 	EnvBatchSize             = "BATCH_SIZE"
 	EnvFunctionResponseTypes = "FUNCTION_RESPONSE_TYPES"
 	EnvWaitTime              = "SHIM_WAIT_TIME_SECONDS"
+	EnvListen                = "SHIM_LISTEN"
 )
 
 // FromEnv reads a Config from the environment, starting from Defaults.
@@ -69,6 +72,9 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	c.FunctionName = getenv(streams.EnvFunctionName)
 	if r := getenv("AWS_REGION"); r != "" {
 		c.Region = r
+	}
+	if l := getenv(EnvListen); l != "" {
+		c.Listen = l
 	}
 	var errs []error
 	integer := func(name string, dst *int) {

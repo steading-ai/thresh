@@ -21,6 +21,7 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 			"THRESH_BACKEND":              "fake",
 			"THRESH_EDGE_ENDPOINT":        "http://edge/v3",
 			"THRESH_COMPACTION_QUEUE_URL": "http://sqs/q",
+			"THRESH_SCHEDULING_QUEUE_URL": "http://sqs/s.fifo",
 		}
 	}
 
@@ -58,5 +59,6 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Entry("a lifetime that isn't positive", "THRESH_ENV_LIFETIME_SECONDS", "0", "env_lifetime_seconds must be positive"),
 		Entry("a lifetime past the longest a job may run", "THRESH_ENV_LIFETIME_SECONDS", "14401", "over the longest a job may run, 14400"),
 		Entry("no compaction queue", "THRESH_COMPACTION_QUEUE_URL", "", "THRESH_COMPACTION_QUEUE_URL is required"),
+		Entry("no scheduling queue", "THRESH_SCHEDULING_QUEUE_URL", "", "THRESH_SCHEDULING_QUEUE_URL is required"),
 	)
 })

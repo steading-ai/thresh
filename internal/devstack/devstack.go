@@ -132,7 +132,7 @@ func Root() (string, error) {
 var (
 	Base     = []string{"shim-timers", "shim-gateway"}
 	Profiles = map[string][]string{
-		"reactor":   {"reactor", "shim-streams"},
+		"reactor":   {"reactor", "shim-streams", "scheduler", "shim-sqs"},
 		"edge":      {"edge"},
 		"compactor": {"compactor", "shim-sqs"},
 	}
@@ -202,8 +202,13 @@ func Ensure(ctx context.Context, root, project string, offline bool, profiles ..
 		if !ok {
 			return fmt.Errorf("devstack: unknown profile %q", p)
 		}
-		for _, c := range pc {
-			if !slices.Contains(running, c) {
+		// The services the profile enables, with every stack's.
+		out, err := compose(ctx, root, project, offline, "--profile", p, "config", "--services")
+		if err != nil {
+			return err
+		}
+		for _, svc := range strings.Fields(out) {
+			if !slices.Contains(running, svc) {
 				missing = append(missing, p)
 				cmds = append(cmds, pc...)
 				break
@@ -224,6 +229,15 @@ func Ensure(ctx context.Context, root, project string, offline bool, profiles ..
 		return fmt.Errorf("devstack: stack %s: %w", project, err)
 	}
 	return nil
+}
+
+// Exec runs args in the first container of project's service and returns
+// what it prints.
+func Exec(ctx context.Context, root, project string, offline bool, service string, args ...string) (string, error) {
+	if err := validate(project); err != nil {
+		return "", err
+	}
+	return compose(ctx, root, project, offline, append([]string{"--profile", "*", "exec", "-T", service}, args...)...)
 }
 
 // Restart restarts one of project's services and records the stack's

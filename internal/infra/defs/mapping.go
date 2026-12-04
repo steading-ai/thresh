@@ -85,3 +85,14 @@ var LogCompactionQueue = QueueMapping{
 	BatchSize:               1,
 	ReportBatchItemFailures: true,
 }
+
+// SchedulingQueue feeds "schedule queue Q" messages to the scheduler, up
+// to 10 at a time, the most one ReceiveMessage returns: a batch's
+// messages for one queue run one pass
+// (docs/adr/0003-events-and-deadlines.md, "Scheduling serialization").
+var SchedulingQueue = QueueMapping{
+	Function:                "scheduler",
+	Queue:                   Scheduling.Name,
+	BatchSize:               10,
+	ReportBatchItemFailures: true,
+}

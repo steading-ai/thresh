@@ -109,6 +109,9 @@ func (h *Handlers) ListClusters(ctx context.Context, req *threshv1.ListClustersR
 
 // CreateCluster implements OperatorService.
 func (h *Handlers) CreateCluster(ctx context.Context, req *threshv1.CreateClusterRequest) (*threshv1.CreateClusterResponse, error) {
+	if req.GetCluster() == nil {
+		return nil, request.Invalid("cluster", "cluster is required")
+	}
 	var resp *threshv1.CreateClusterResponse
 	_, err := h.Config.CreateCluster(ctx, clusterOf(req.GetCluster(), config.Cluster{}), func(c config.Cluster) (idempotency.Write, error) {
 		resp = &threshv1.CreateClusterResponse{Cluster: Cluster(c)}
@@ -123,6 +126,9 @@ func (h *Handlers) CreateCluster(ctx context.Context, req *threshv1.CreateCluste
 // UpdateCluster implements OperatorService: the fields update_mask names,
 // or those the request sets.
 func (h *Handlers) UpdateCluster(ctx context.Context, req *threshv1.UpdateClusterRequest) (*threshv1.UpdateClusterResponse, error) {
+	if req.GetCluster() == nil {
+		return nil, request.Invalid("cluster", "cluster is required")
+	}
 	var resp *threshv1.UpdateClusterResponse
 	err := retry(func() error {
 		was, err := h.Config.Cluster(ctx, req.GetCluster().GetClusterId())
@@ -160,6 +166,11 @@ func (h *Handlers) ListQueues(ctx context.Context, req *threshv1.ListQueuesReque
 	if err != nil {
 		return nil, err
 	}
+	if id := req.GetClusterId(); id != "" {
+		if _, err := h.Config.Cluster(ctx, id); err != nil {
+			return nil, fail(err, "cluster_id")
+		}
+	}
 	all, err := h.queues(ctx, req.GetClusterId())
 	if err != nil {
 		return nil, fail(err, "cluster_id")
@@ -195,6 +206,9 @@ func (h *Handlers) queues(ctx context.Context, clusterID string) ([]config.Queue
 // CreateQueue implements OperatorService. A new queue has no limit and no
 // price until SetLimits and SetPrices give it them.
 func (h *Handlers) CreateQueue(ctx context.Context, req *threshv1.CreateQueueRequest) (*threshv1.CreateQueueResponse, error) {
+	if req.GetQueue() == nil {
+		return nil, request.Invalid("queue", "queue is required")
+	}
 	var resp *threshv1.CreateQueueResponse
 	_, err := h.Config.CreateQueue(ctx, queueOf(req.GetQueue(), config.Queue{}), func(q config.Queue) (idempotency.Write, error) {
 		resp = &threshv1.CreateQueueResponse{Queue: Queue(q)}
@@ -210,6 +224,9 @@ func (h *Handlers) CreateQueue(ctx context.Context, req *threshv1.CreateQueueReq
 // or those the request sets. A template it names is replaced whole; the
 // queue's limit and price stay as they are.
 func (h *Handlers) UpdateQueue(ctx context.Context, req *threshv1.UpdateQueueRequest) (*threshv1.UpdateQueueResponse, error) {
+	if req.GetQueue() == nil {
+		return nil, request.Invalid("queue", "queue is required")
+	}
 	var resp *threshv1.UpdateQueueResponse
 	err := retry(func() error {
 		was, err := h.Config.Queue(ctx, req.GetQueue().GetQueueId())
@@ -260,6 +277,11 @@ func (h *Handlers) ListPipelines(ctx context.Context, req *threshv1.ListPipeline
 	if err != nil {
 		return nil, err
 	}
+	if id := req.GetClusterId(); id != "" {
+		if _, err := h.Config.Cluster(ctx, id); err != nil {
+			return nil, fail(err, "cluster_id")
+		}
+	}
 	all, err := h.Config.Pipelines(ctx)
 	if err != nil {
 		return nil, fail(err, "")
@@ -279,6 +301,9 @@ func (h *Handlers) ListPipelines(ctx context.Context, req *threshv1.ListPipeline
 // CreatePipeline implements OperatorService. A new pipeline has no limit
 // until SetLimits gives it one.
 func (h *Handlers) CreatePipeline(ctx context.Context, req *threshv1.CreatePipelineRequest) (*threshv1.CreatePipelineResponse, error) {
+	if req.GetPipeline() == nil {
+		return nil, request.Invalid("pipeline", "pipeline is required")
+	}
 	var resp *threshv1.CreatePipelineResponse
 	_, err := h.Config.CreatePipeline(ctx, pipelineOf(req.GetPipeline(), config.Pipeline{}), func(p config.Pipeline) (idempotency.Write, error) {
 		resp = &threshv1.CreatePipelineResponse{Pipeline: Pipeline(p)}
@@ -293,6 +318,9 @@ func (h *Handlers) CreatePipeline(ctx context.Context, req *threshv1.CreatePipel
 // UpdatePipeline implements OperatorService: the fields update_mask
 // names, or those the request sets. Its limit stays as it is.
 func (h *Handlers) UpdatePipeline(ctx context.Context, req *threshv1.UpdatePipelineRequest) (*threshv1.UpdatePipelineResponse, error) {
+	if req.GetPipeline() == nil {
+		return nil, request.Invalid("pipeline", "pipeline is required")
+	}
 	var resp *threshv1.UpdatePipelineResponse
 	err := retry(func() error {
 		was, err := h.pipeline(ctx, req.GetPipeline().GetSlug())
@@ -319,16 +347,30 @@ func (h *Handlers) UpdatePipeline(ctx context.Context, req *threshv1.UpdatePipel
 	return resp, nil
 }
 
-// SetLimits implements OperatorService. Each limit is its own write, in
-// the request's order, and the call's receipt goes with the last: a
-// failure part way leaves the earlier limits set, and a retry sets them
-// again to the same values.
+// maxEntries is the most limits or prices one SetLimits or SetPrices
+// sets.
+const maxEntries = 100
+
+// entry is one write of SetLimits or SetPrices: field names it in the
+// request, check reads and validates it before any entry is written, and
+// do writes it with the receipt w gives.
+type entry struct {
+	field string
+	check func() error
+	do    func(w write) error
+}
+
+// SetLimits implements OperatorService. It checks every limit before
+// writing any, then writes each on its own, in the request's order, with
+// the call's receipt on the last: a write that fails part way, which only
+// a concurrent change can cause, leaves the earlier limits set, and a
+// retry sets them again to the same values.
 func (h *Handlers) SetLimits(ctx context.Context, req *threshv1.SetLimitsRequest) (*threshv1.SetLimitsResponse, error) {
-	if len(req.GetLimits()) == 0 {
-		return nil, request.Invalid("limits", "limits names no limit to set")
+	if n := len(req.GetLimits()); n == 0 || n > maxEntries {
+		return nil, request.Invalid("limits", fmt.Sprintf("limits must name 1 to %d limits, not %d", maxEntries, n))
 	}
 	resp := &threshv1.SetLimitsResponse{}
-	writes := make([]func(w write) error, 0, len(req.GetLimits()))
+	entries := make([]entry, 0, len(req.GetLimits()))
 	for i, l := range req.GetLimits() {
 		field := "limits[" + strconv.Itoa(i) + "]"
 		n := int(l.GetMaxEnvironments())
@@ -337,51 +379,85 @@ func (h *Handlers) SetLimits(ctx context.Context, req *threshv1.SetLimitsRequest
 			if l.MaxEnvironments == nil {
 				return nil, request.Invalid(field+".max_environments", "the global limit can't be cleared")
 			}
+			change := func(g *config.GlobalLimits) { g.Environments = n }
 			resp.Limits = append(resp.Limits, limit(l.GetScope(), "", "", n))
-			writes = append(writes, func(w write) error {
-				return h.global(ctx, func(g *config.GlobalLimits) { g.Environments = n }, true, w)
+			entries = append(entries, entry{
+				field: field,
+				check: func() error {
+					g := config.GlobalLimits{}
+					change(&g)
+					return g.Validate()
+				},
+				do: func(w write) error { return h.global(ctx, change, true, w) },
 			})
 		case threshv1.LimitScope_LIMIT_SCOPE_QUEUE:
 			id := l.GetQueueId()
+			change := func(q *config.Queue) { q.Limit = config.Limit(n) }
 			resp.Limits = append(resp.Limits, limit(l.GetScope(), id, "", n))
-			writes = append(writes, func(w write) error {
-				return h.queue(ctx, id, func(q *config.Queue) { q.Limit = config.Limit(n) }, w)
+			entries = append(entries, entry{
+				field: field + ".queue_id",
+				check: func() error { return h.checkQueue(ctx, id, change) },
+				do:    func(w write) error { return h.queue(ctx, id, change, w) },
 			})
 		case threshv1.LimitScope_LIMIT_SCOPE_PIPELINE:
 			slug := l.GetPipelineSlug()
+			change := func(p *config.Pipeline) { p.Limit = config.Limit(n) }
 			resp.Limits = append(resp.Limits, limit(l.GetScope(), "", slug, n))
-			writes = append(writes, func(w write) error {
-				return h.updatePipeline(ctx, slug, func(p *config.Pipeline) { p.Limit = config.Limit(n) }, w)
+			entries = append(entries, entry{
+				field: field + ".pipeline_slug",
+				check: func() error {
+					p, err := h.pipeline(ctx, slug)
+					if err != nil {
+						return err
+					}
+					change(&p)
+					return p.Validate()
+				},
+				do: func(w write) error { return h.updatePipeline(ctx, slug, change, w) },
 			})
 		default:
 			return nil, request.Invalid(field+".scope", "scope must be global, queue or pipeline")
 		}
 	}
-	if err := h.each(ctx, writes, resp); err != nil {
-		return nil, fail(err, "limits")
+	if err := h.each(ctx, entries, resp); err != nil {
+		return nil, err
 	}
 	return resp, nil
 }
 
-// SetPrices implements OperatorService, one write a queue as SetLimits
-// does.
+// SetPrices implements OperatorService: every price checked, then one
+// write a queue, as SetLimits does.
 func (h *Handlers) SetPrices(ctx context.Context, req *threshv1.SetPricesRequest) (*threshv1.SetPricesResponse, error) {
-	if len(req.GetPrices()) == 0 {
-		return nil, request.Invalid("prices", "prices names no queue to price")
+	if n := len(req.GetPrices()); n == 0 || n > maxEntries {
+		return nil, request.Invalid("prices", fmt.Sprintf("prices must name 1 to %d queues, not %d", maxEntries, n))
 	}
 	resp := &threshv1.SetPricesResponse{}
-	writes := make([]func(w write) error, 0, len(req.GetPrices()))
-	for _, p := range req.GetPrices() {
+	entries := make([]entry, 0, len(req.GetPrices()))
+	for i, p := range req.GetPrices() {
 		id, micros := p.GetQueueId(), p.GetHourlyMicros()
+		change := func(q *config.Queue) { q.Template.HourlyPriceMicros = micros }
 		resp.Prices = append(resp.Prices, &threshv1.QueuePrice{QueueId: id, HourlyMicros: micros})
-		writes = append(writes, func(w write) error {
-			return h.queue(ctx, id, func(q *config.Queue) { q.Template.HourlyPriceMicros = micros }, w)
+		entries = append(entries, entry{
+			field: "prices[" + strconv.Itoa(i) + "].queue_id",
+			check: func() error { return h.checkQueue(ctx, id, change) },
+			do:    func(w write) error { return h.queue(ctx, id, change, w) },
 		})
 	}
-	if err := h.each(ctx, writes, resp); err != nil {
-		return nil, fail(err, "prices")
+	if err := h.each(ctx, entries, resp); err != nil {
+		return nil, err
 	}
 	return resp, nil
+}
+
+// checkQueue reports whether queue id exists and would be valid changed
+// by change.
+func (h *Handlers) checkQueue(ctx context.Context, id string, change func(*config.Queue)) error {
+	q, err := h.Config.Queue(ctx, id)
+	if err != nil {
+		return err
+	}
+	change(&q)
+	return q.Validate()
 }
 
 // SetSpendingLimit implements OperatorService. The response is the
@@ -505,15 +581,21 @@ func estimate(st spending.Status) *threshv1.SpendingEstimate {
 // write returns the receipt a write commits, or nil for none.
 type write func() (idempotency.Write, error)
 
-// each runs writes in order, the last with the receipt of resp.
-func (h *Handlers) each(ctx context.Context, writes []func(w write) error, resp proto.Message) error {
-	for i, w := range writes {
+// each checks every entry, then writes them in order, the last with the
+// receipt of resp. An error names the entry it came from.
+func (h *Handlers) each(ctx context.Context, entries []entry, resp proto.Message) error {
+	for _, e := range entries {
+		if err := e.check(); err != nil {
+			return fail(err, e.field)
+		}
+	}
+	for i, e := range entries {
 		var rcpt write = func() (idempotency.Write, error) { return nil, nil }
-		if i == len(writes)-1 {
+		if i == len(entries)-1 {
 			rcpt = func() (idempotency.Write, error) { return request.Receipt(ctx, resp) }
 		}
-		if err := w(rcpt); err != nil {
-			return err
+		if err := e.do(rcpt); err != nil {
+			return fail(err, e.field)
 		}
 	}
 	return nil
@@ -603,6 +685,9 @@ func fail(err error, field string) error {
 	switch {
 	case errors.As(err, &verr):
 		opts := []rpcerror.Option{rpcerror.WithCause(err)}
+		if field != "" {
+			opts = append(opts, rpcerror.WithMetadata("field", field))
+		}
 		for i, p := range verr.Problems {
 			opts = append(opts, rpcerror.WithMetadata("problems."+strconv.Itoa(i), p))
 		}

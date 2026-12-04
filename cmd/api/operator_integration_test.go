@@ -13,7 +13,9 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/rpcerror"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/dynamicpb"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
@@ -32,6 +34,7 @@ import (
 var _ = Describe("OperatorService and CapacityService through the gateway", Ordered, Label(testsupport.Integration, "synthetic", testsupport.Req(30), testsupport.Req(31)), func() {
 	var (
 		operate, submit, read string
+		gateway               string
 		operator              threshv1connect.OperatorServiceClient
 		capacity              threshv1connect.CapacityServiceClient
 		builds                threshv1connect.BuildServiceClient
@@ -67,7 +70,8 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 			_, *t.bearer, err = tokens.Issue(ctx, apitoken.Token{Description: "operator_integration_test.go", Scope: t.scope}, nil)
 			Expect(err).NotTo(HaveOccurred())
 		}
-		c := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, e.Gateway))
+		gateway = e.Gateway
+		c := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, gateway))
 		operator, capacity, builds = threshv1connect.NewOperatorServiceClient(c), threshv1connect.NewCapacityServiceClient(c), threshv1connect.NewBuildServiceClient(c)
 	})
 
@@ -175,15 +179,31 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		Expect(e.GetDisclaimer()).To(Equal(spending.Disclaimer))
 	})
 
-	It("refuses configuration from read and submit tokens, which still read capacity", func(ctx SpecContext) {
-		for _, bearer := range []string{read, submit} {
-			_, err := operator.ListClusters(as(ctx, bearer), &threshv1.ListClustersRequest{})
-			Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied))
-			r, _ := rpcerror.Reason(err)
-			Expect(r).To(Equal("permission_denied"))
-			_, err = capacity.GetLimits(as(ctx, bearer), &threshv1.GetLimitsRequest{})
-			Expect(err).NotTo(HaveOccurred())
+	It("refuses every OperatorService procedure to read and submit tokens, which still read capacity", func(ctx SpecContext) {
+		c := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, gateway))
+		checked := 0
+		for _, svc := range []protoreflect.ServiceDescriptor{
+			threshv1.File_thresh_v1_operator_service_proto.Services().ByName("OperatorService"),
+			threshv1.File_thresh_v1_operator_service_proto.Services().ByName("CapacityService"),
+		} {
+			Expect(svc).NotTo(BeNil())
+			for i := range svc.Methods().Len() {
+				m := svc.Methods().Get(i)
+				spec := connect.Spec{Schema: m, Procedure: "/" + string(svc.FullName()) + "/" + string(m.Name())}
+				for _, bearer := range []string{read, submit} {
+					err := c.CallUnary(as(ctx, bearer), spec, dynamicpb.NewMessage(m.Input()), dynamicpb.NewMessage(m.Output()))
+					if svc.Name() == "CapacityService" {
+						Expect(connect.CodeOf(err)).NotTo(BeElementOf(connect.CodePermissionDenied, connect.CodeUnauthenticated), "%s: %v", spec.Procedure, err)
+						continue
+					}
+					Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied), "%s: %v", spec.Procedure, err)
+					r, _ := rpcerror.Reason(err)
+					Expect(r).To(Equal("permission_denied"))
+					checked++
+				}
+			}
 		}
+		Expect(checked).To(Equal(2 * threshv1.File_thresh_v1_operator_service_proto.Services().ByName("OperatorService").Methods().Len()))
 	})
 
 	It("answers a repeated mutation from its receipt, refuses a request_id reused for another request, and pages through a list", func(ctx SpecContext) {
@@ -246,15 +266,16 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		Expect(err).NotTo(HaveOccurred())
 		Expect(limits.GetLimits()[1].GetMaxEnvironments()).To(Equal(int32(5)), "the repeat wrote nothing")
 
-		By("setting the limits before a missing queue, and refusing the rest")
+		By("refusing limits naming a missing queue before setting any")
 		_, err = operator.SetLimits(as(ctx, operate), &threshv1.SetLimitsRequest{Limits: []*threshv1.Limit{
 			{Scope: threshv1.LimitScope_LIMIT_SCOPE_QUEUE, QueueId: queue, MaxEnvironments: new(int32(4))},
 			{Scope: threshv1.LimitScope_LIMIT_SCOPE_QUEUE, QueueId: "missing", MaxEnvironments: new(int32(4))},
 		}})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+		Expect(rpcerror.Detail(err).GetMetadata()).To(HaveKeyWithValue("field", "limits[1].queue_id"))
 		limits, err = capacity.GetLimits(as(ctx, read), &threshv1.GetLimitsRequest{QueueId: queue})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(limits.GetLimits()[1].GetMaxEnvironments()).To(Equal(int32(4)))
+		Expect(limits.GetLimits()[1].GetMaxEnvironments()).To(Equal(int32(5)), "the first entry wasn't written either")
 
 		By("paging one queue at a time through the cluster's three")
 		for _, key := range []string{"a", "b"} {

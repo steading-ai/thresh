@@ -125,6 +125,30 @@ var _ = Describe("Native API tokens in the table", Ordered, Label(testsupport.In
 		}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
 	})
 
+	It("bounds the index pages one listing reads, resuming after the last token it read", func(ctx SpecContext) {
+		Eventually(func(g Gomega) {
+			page, _, err := svc.List(ctx, false, "", 1)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(page).NotTo(BeEmpty())
+		}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
+		for range 20 {
+			t, _, err := svc.Issue(ctx, apitoken.Token{Description: "revoked", Scope: apitoken.Read}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			_, err = svc.Revoke(ctx, t.ID, nil)
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Eventually(func(g Gomega) {
+			page, next, err := svc.List(ctx, false, "", 1)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(page).To(BeEmpty(), "eight pages of two revoked tokens each, and no more")
+			g.Expect(next).NotTo(BeEmpty())
+			for page, next, err = svc.List(ctx, false, next, 1); len(page) == 0 && next != ""; page, next, err = svc.List(ctx, false, next, 1) {
+				g.Expect(err).NotTo(HaveOccurred())
+			}
+			g.Expect(page).To(HaveLen(1), "resuming reaches the unrevoked tokens before them")
+		}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
+	})
+
 	It("stores no token anywhere in the table, only its hash", Label(testsupport.Req(27)), func(ctx SpecContext) {
 		var bearers []string
 		for _, s := range []apitoken.Scope{apitoken.Read, apitoken.Submit, apitoken.Operate} {

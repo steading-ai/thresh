@@ -71,8 +71,40 @@ func (a APITokens) Create(ctx context.Context, t apitoken.Token, hash string, re
 	if err := withReceipt(tx, receipt); err != nil {
 		return err
 	}
-	return a.Table.Write(ctx, tx)
+	return write(ctx, a.Table, tx)
 }
+
+// writeAttempts bounds the sends of a token's transaction that DynamoDB
+// cancels for a conflict with another write or for throttling.
+const writeAttempts = 3
+
+// write sends tx, again when DynamoDB cancels it for a reason a retry may
+// get past, and reports a cancellation without the key of the action
+// that caused it, which may be a credential's, holding its token's hash.
+func write(ctx context.Context, t *store.Table, tx *store.Tx) error {
+	var err error
+	for range writeAttempts {
+		err = t.Write(ctx, tx)
+		var txErr *store.TxError
+		if !errors.As(err, &txErr) {
+			return err
+		}
+		if !txErr.Retryable() {
+			return &keylessTxError{txErr}
+		}
+	}
+	return &keylessTxError{err.(*store.TxError)}
+}
+
+// keylessTxError is a cancelled transaction reported without its key.
+type keylessTxError struct{ *store.TxError }
+
+func (e *keylessTxError) Error() string {
+	return fmt.Sprintf("items: token transaction cancelled by action %d (%s): %s", e.Index, e.Action, e.Code)
+}
+
+// Unwrap returns the store's TxError, for errors.As.
+func (e *keylessTxError) Unwrap() error { return e.TxError }
 
 // ByHash implements apitoken.Store from the credential alone, so a
 // request's verification is one read.
@@ -143,7 +175,7 @@ func (a APITokens) Revoke(ctx context.Context, id string, at time.Time, receipt 
 	if err := withReceipt(tx, receipt); err != nil {
 		return err
 	}
-	err = a.Table.Write(ctx, tx)
+	err = write(ctx, a.Table, tx)
 	var txErr *store.TxError
 	if errors.As(err, &txErr) && txErr.Index < 2 && txErr.Code == store.CodeConditionalCheckFailed {
 		return fmt.Errorf("items: token %s: %w", id, apitoken.ErrRevoked)
@@ -160,7 +192,7 @@ func (a APITokens) Commit(ctx context.Context, receipt idempotency.Write) error 
 	if tx.Len() == 0 {
 		return nil
 	}
-	return a.Table.Write(ctx, tx)
+	return write(ctx, a.Table, tx)
 }
 
 // listPages bounds the index pages one List reads to fill a page of

@@ -1,0 +1,178 @@
+// Command recorder is the e2e replay suite's proxy in front of the gateway
+// shim, on an agent's path to the edge. It forwards every request
+// unchanged. A job whose acquired payload holds Marker is one it repeats:
+// when the agent's own acquire, start or finish of that job succeeds, it
+// sends the same request again before answering the agent, while the
+// tokens it carries are still live, and records both answers with the
+// job's version, read through the development route, before and after
+// the repeat. It writes one JSON line per repeat to RECORDINGS.
+//
+//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/recordings/replays.jsonl recorder
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"regexp"
+	"sync"
+	"time"
+)
+
+// Replay is one recorded repeat of an agent's request.
+type Replay struct {
+	Op              string          `json:"op"`
+	JobID           string          `json:"job_id"`
+	Status          int             `json:"status"`
+	Body            json.RawMessage `json:"body,omitempty"`
+	ReplayStatus    int             `json:"replay_status"`
+	ReplayBody      json.RawMessage `json:"replay_body,omitempty"`
+	VersionBefore   uint64          `json:"version_before"`
+	VersionAfter    uint64          `json:"version_after"`
+	VersionReadFail string          `json:"version_read_error,omitempty"`
+}
+
+// repeated are the agent's requests the recorder repeats.
+var repeated = regexp.MustCompile(`^/v3/jobs/([^/]+)/(acquire|start|finish)$`)
+
+// Marker, in a job's command, makes the job one the recorder repeats.
+const Marker = "thresh-e2e-replay"
+
+// devToken is the development route's token in compose.yaml.
+const devToken = "thresh-dev"
+
+func main() {
+	upstream, out := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS")
+	if upstream == "" || out == "" {
+		log.Fatal("recorder: UPSTREAM and RECORDINGS are required")
+	}
+	r := &recorder{upstream: upstream, out: out, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
+	log.Fatal((&http.Server{Addr: ":8080", Handler: r, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
+}
+
+type recorder struct {
+	upstream, out string
+	client        *http.Client
+	mu            sync.Mutex
+	marked        map[string]bool
+}
+
+func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+	body, err := io.ReadAll(req.Body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	status, header, respBody, err := r.send(req.Context(), req, body)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadGateway)
+		return
+	}
+	if m := repeated.FindStringSubmatch(req.URL.Path); m != nil && status/100 == 2 && r.repeats(m[1], m[2], respBody) {
+		r.repeat(req, body, Replay{Op: "job." + m[2], JobID: m[1], Status: status, Body: jsonOrNil(respBody)})
+	}
+	for k, vs := range header {
+		for _, v := range vs {
+			w.Header().Add(k, v)
+		}
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(respBody)
+}
+
+// repeats reports whether op on job is one to repeat, marking the job
+// when its acquired payload holds Marker.
+func (r *recorder) repeats(job, op string, respBody []byte) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if op == "acquire" && bytes.Contains(respBody, []byte(Marker)) {
+		r.marked[job] = true
+	}
+	return r.marked[job]
+}
+
+// repeat sends req again and records both answers with the job's version
+// around the repeat.
+func (r *recorder) repeat(req *http.Request, body []byte, rec Replay) {
+	ctx := req.Context()
+	var err error
+	if rec.VersionBefore, err = r.version(ctx, rec.JobID); err != nil {
+		rec.VersionReadFail = err.Error()
+	}
+	status, _, replayBody, err := r.send(ctx, req, body)
+	if err != nil {
+		rec.ReplayBody = jsonOrNil([]byte(fmt.Sprintf("%q", err.Error())))
+	} else {
+		rec.ReplayStatus, rec.ReplayBody = status, jsonOrNil(replayBody)
+	}
+	if rec.VersionAfter, err = r.version(ctx, rec.JobID); err != nil {
+		rec.VersionReadFail = err.Error()
+	}
+	line, _ := json.Marshal(rec)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	f, err := os.OpenFile(r.out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		log.Printf("recorder: %v", err)
+		return
+	}
+	_, err = f.Write(append(line, '\n'))
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		log.Printf("recorder: %v", err)
+	}
+}
+
+// send forwards req, with body, upstream and returns the answer.
+func (r *recorder) send(ctx context.Context, req *http.Request, body []byte) (int, http.Header, []byte, error) {
+	out, err := http.NewRequestWithContext(ctx, req.Method, r.upstream+req.URL.RequestURI(), bytes.NewReader(body))
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	out.Header = req.Header.Clone()
+	// Left to the transport, which then hands back the body decoded, so
+	// repeats can look for Marker in it.
+	out.Header.Del("Accept-Encoding")
+	resp, err := r.client.Do(out)
+	if err != nil {
+		return 0, nil, nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, err := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, b, err
+}
+
+// version reads the job's version through the development route.
+func (r *recorder) version(ctx context.Context, jobID string) (uint64, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.upstream+"/dev/v1/jobs/"+jobID, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+devToken)
+	resp, err := r.client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return 0, fmt.Errorf("GET job %s: %s", jobID, resp.Status)
+	}
+	var j struct {
+		Version uint64 `json:"version"`
+	}
+	return j.Version, json.NewDecoder(resp.Body).Decode(&j)
+}
+
+func jsonOrNil(b []byte) json.RawMessage {
+	if json.Valid(b) {
+		return b
+	}
+	return nil
+}

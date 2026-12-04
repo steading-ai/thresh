@@ -1,0 +1,9 @@
+# 5,000 numbered lines, each with multi-byte UTF-8 and ANSI colour
+# sequences, so the agent's log chunks split some of them. slice_test.go
+# builds the same lines to compare the job's log with.
+steps:
+  - label: lines
+    command: |
+      for i in $(seq 1 5000); do
+        printf 'line %05d \342\234\223 caf\303\251 \033[32mgreen\033[0m 日本語\n' "$i"
+      done

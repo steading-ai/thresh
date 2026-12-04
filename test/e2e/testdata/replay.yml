@@ -1,0 +1,5 @@
+# The marker below makes the recorder (test/e2e/recorder) repeat this
+# job's acquire, start and finish.
+steps:
+  - label: replay
+    command: echo thresh-e2e-replay

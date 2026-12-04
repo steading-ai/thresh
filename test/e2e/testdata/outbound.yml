@@ -1,0 +1,9 @@
+# Passes only when the environment has no route to a public address.
+steps:
+  - label: outbound
+    command: |
+      if wget -q -T 5 -O /dev/null http://1.1.1.1/; then
+        echo "reached 1.1.1.1"
+        exit 1
+      fi
+      echo "no route to 1.1.1.1"

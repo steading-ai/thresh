@@ -67,8 +67,11 @@ description = "Specs against the emulators in the Compose stack"
 run = "go tool ginkgo -r --label-filter=integration"
 
 [tasks."test:e2e"]
-description = "Specs with the real pinned agent"
-run = "go tool ginkgo -r --label-filter=e2e"
+description = "Specs with the real pinned agent, under test/e2e, with no AWS credentials in the environment"
+# From test/e2e, so a --label-filter passed after -- selects among the e2e
+# specs alone.
+dir = "{{config_root}}/test/e2e"
+run = "env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u AWS_PROFILE go tool ginkgo -r --label-filter=e2e"
 
 [tasks."test:load"]
 description = "Synthetic agents at scale"

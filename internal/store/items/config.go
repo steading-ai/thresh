@@ -104,8 +104,11 @@ func clusterNameKey(name string) store.Key {
 	return store.Key{PK: "ORG", SK: "CLUSTERNAME#" + name}
 }
 
+// queueKeyPrefix starts the sort key of every queue key guard.
+const queueKeyPrefix = "QUEUEKEY#"
+
 func queueKeyKey(clusterID, key string) store.Key {
-	return store.Key{PK: "CLUSTER#" + clusterID, SK: "QUEUEKEY#" + key}
+	return store.Key{PK: "CLUSTER#" + clusterID, SK: queueKeyPrefix + key}
 }
 
 func pipelineSlugKey(slug string) store.Key {

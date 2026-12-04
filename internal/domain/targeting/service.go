@@ -3,7 +3,7 @@ package targeting
 import (
 	"context"
 	"errors"
-	"slices"
+	"fmt"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -41,57 +41,92 @@ type Unplaced struct {
 
 // Store reads a cluster's queues and its unplaced jobs, and places one.
 type Store interface {
-	// Cluster returns cluster id with its queues, which it may list from
-	// an index that lags their writes.
+	// Cluster returns cluster id with its queues as they are now, read
+	// strongly consistent, so it holds every queue written before it was
+	// called.
 	Cluster(ctx context.Context, id string) (Cluster, error)
 	// Unplaced lists clusterID's unplaced jobs, strongly consistent.
 	Unplaced(ctx context.Context, clusterID string) ([]Unplaced, error)
+	// Waiting returns job id when it is still unplaced and hasn't ended,
+	// strongly consistent, and false otherwise.
+	Waiting(ctx context.Context, id string) (Unplaced, bool, error)
 	// Place records queueID as u's queue and forgets that it was
 	// unplaced, in one write conditioned on u's version. It fails with
 	// ErrStale when u moved.
 	Place(ctx context.Context, clusterID string, u Unplaced, queueID string) error
 }
 
-// Service places jobs that waited for a queue.
+// Service places jobs that waited for a queue. A queue's change places
+// the unplaced jobs written before it; a new unplaced job places itself
+// against the queues written before it. Each reads what the other wrote
+// strongly consistent, so a job created while a queue it matches is
+// written is placed by one of the two.
 type Service struct {
 	Store Store
 }
 
-// QueueChanged resolves again every unplaced job of changed's cluster,
-// with changed as its write left it unless the cluster lists a later
-// version, and places each one a queue now matches. Placing a job is a
-// write to it, whose own change re-evaluates its build. A job that moved
-// meanwhile is left to the write that moved it; any other failure is
-// returned, for the record to be redelivered.
+// QueueChanged resolves again every unplaced job of the cluster of the
+// queue changed, against the cluster as it is now, and places each one a
+// queue now matches. Placing a job is a write to it, whose own change
+// re-evaluates its build. A failure is returned, for the record to be
+// redelivered.
 func (s *Service) QueueChanged(ctx context.Context, changed config.Queue) error {
 	c, err := s.Store.Cluster(ctx, changed.ClusterID)
 	if err != nil {
 		return err
-	}
-	if i := slices.IndexFunc(c.Queues, func(q config.Queue) bool { return q.ID == changed.ID }); i >= 0 && c.Queues[i].Version > changed.Version {
-		changed = c.Queues[i]
-	}
-	c.Queues = slices.DeleteFunc(slices.Clone(c.Queues), func(q config.Queue) bool { return q.ID == changed.ID })
-	c.Queues = append(c.Queues, changed)
-	if changed.Default {
-		// The queue just made default may still be listed with the flag
-		// it took from another.
-		for i := range c.Queues[:len(c.Queues)-1] {
-			c.Queues[i].Default = false
-		}
 	}
 	waiting, err := s.Store.Unplaced(ctx, c.ID)
 	if err != nil {
 		return err
 	}
 	for _, u := range waiting {
-		q, err := ResolveRules(c, u.Rules)
-		if err != nil {
-			continue
-		}
-		if err := s.Store.Place(ctx, c.ID, u, q.ID); err != nil && !errors.Is(err, ErrStale) {
+		if err := s.place(ctx, c, u); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// JobCreated resolves a job created unplaced in clusterID again, against
+// the cluster as it is now, and places it when a queue matches: a queue
+// written after the job's creator read the cluster, and whose change read
+// the cluster's unplaced jobs before the job was written, is found here.
+func (s *Service) JobCreated(ctx context.Context, clusterID, jobID string) error {
+	u, ok, err := s.Store.Waiting(ctx, jobID)
+	if err != nil || !ok {
+		return err
+	}
+	c, err := s.Store.Cluster(ctx, clusterID)
+	if err != nil {
+		return err
+	}
+	return s.place(ctx, c, u)
+}
+
+// placeAttempts is how many times place reads a job that moved under it
+// and tries again.
+const placeAttempts = 5
+
+// place places u in the queue of c its rules resolve to, if any. A job
+// that moved since it was read, such as a pending job its build's
+// evaluation made waiting, is read again and placed while it still
+// waits: no later write to it is a queue change or its creation, so
+// nothing else would. A job that keeps moving fails with ErrStale, for
+// the record to be redelivered.
+func (s *Service) place(ctx context.Context, c Cluster, u Unplaced) error {
+	for range placeAttempts {
+		q, err := ResolveRules(c, u.Rules)
+		if err != nil {
+			return nil
+		}
+		err = s.Store.Place(ctx, c.ID, u, q.ID)
+		if !errors.Is(err, ErrStale) {
+			return err
+		}
+		var ok bool
+		if u, ok, err = s.Store.Waiting(ctx, u.JobID); err != nil || !ok {
+			return err
+		}
+	}
+	return fmt.Errorf("job %s: %w", u.JobID, ErrStale)
 }

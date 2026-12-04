@@ -49,6 +49,8 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			st = dynamodbstreams.NewFromConfig(cfg, func(o *dynamodbstreams.Options) { o.BaseEndpoint = aws.String(endpoints.DynamoDB) })
 		})
 
+		var uploadAs func(context.Context, string, targeting.Cluster)
+
 		var (
 			table    *store.Table
 			svc      *config.Service
@@ -99,6 +101,15 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 		// would.
 		upload := func(ctx context.Context, yaml string) {
 			GinkgoHelper()
+			cluster, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
+			Expect(err).NotTo(HaveOccurred())
+			uploadAs(ctx, yaml, cluster)
+		}
+
+		// uploadAs is upload with the job placed against cluster, as its
+		// creator read it.
+		uploadAs = func(ctx context.Context, yaml string, cluster targeting.Cluster) {
+			GinkgoHelper()
 			p, err := pipeline.Parse(strings.NewReader(yaml))
 			Expect(err).NotTo(HaveOccurred())
 			g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
@@ -106,8 +117,6 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			raw, err := json.Marshal(g)
 			Expect(err).NotTo(HaveOccurred())
 			gi := items.BuildGraph{BuildID: "b", Version: state.First, Graph: string(raw), Nodes: []items.GraphNode{{Jobs: []items.GraphJob{{ID: "a"}}}}}
-			cluster, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
-			Expect(err).NotTo(HaveOccurred())
 			pipelineAgents, err := p.Agents()
 			Expect(err).NotTo(HaveOccurred())
 			placement := targeting.Place(cluster, p.Steps[0].Agents, pipelineAgents)
@@ -186,6 +195,25 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 					return q
 				}),
 		)
+
+		It("places a job written unplaced after a queue that matches it was created and handled, with no other queue change", func(ctx SpecContext) {
+			before, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
+			Expect(err).NotTo(HaveOccurred())
+			q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, nil))
+			Expect(err).NotTo(HaveOccurred())
+			// The queue's change finds no unplaced job: the job isn't
+			// written yet.
+			time.Sleep(2 * time.Second)
+
+			uploadAs(ctx, "agents: {queue: mac}\nsteps: [{key: a, command: \"true\"}]", before)
+			Expect(jobA(ctx).WaitReason).To(ContainSubstring(`has no queue "mac"`), "its creator read the cluster before the queue was written")
+			Eventually(func(g Gomega) {
+				j := jobA(ctx)
+				g.Expect(j.State).To(Equal(state.JobRunnable))
+				g.Expect(j.QueueID).To(Equal(q.ID))
+			}).WithTimeout(30 * time.Second).Should(Succeed())
+			Expect(marked(ctx)).To(BeFalse())
+		})
 
 		It("leaves a job waiting when a queue that doesn't match it changes", func(ctx SpecContext) {
 			upload(ctx, `steps: [{key: a, command: "true", agents: {os: windows}}]`)

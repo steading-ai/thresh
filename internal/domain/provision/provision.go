@@ -45,8 +45,10 @@ type Job struct {
 	Version    state.Version
 	EnvID      string
 	// Unplaced is a job no queue matched yet, which never becomes
-	// runnable until one does (internal/domain/targeting).
-	Unplaced bool
+	// runnable until one does (internal/domain/targeting), and ClusterID
+	// the cluster whose queues it waits for.
+	Unplaced  bool
+	ClusterID string
 	// RetryOf is the job this attempt retries, if it is a retry.
 	RetryOf string
 	// Group is its step's concurrency group, empty for none.

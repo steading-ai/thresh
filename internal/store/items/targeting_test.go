@@ -11,6 +11,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -113,5 +114,34 @@ var _ = Describe("Unplaced jobs in the table", Ordered, Label(testsupport.Integr
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(BeEmpty())
 		Expect(marked(ctx, cluster, id)).To(BeFalse())
+		_, waiting, err := tg.Waiting(ctx, id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(waiting).To(BeFalse(), "an ended job no longer waits")
+	})
+
+	It("reads a cluster's queues as they are the moment after they are written, and a waiting job", func(ctx SpecContext) {
+		svc := &config.Service{Store: items.Config{Table: table}}
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: testkit.RunName("c")})
+		Expect(err).NotTo(HaveOccurred())
+		q, err := svc.CreateQueue(ctx, config.Queue{
+			ClusterID: c.ID, Key: "mac", Default: true,
+			Template: config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		q.Template.Tags = map[string]string{"os": "macos"}
+		q, err = svc.UpdateQueue(ctx, q)
+		Expect(err).NotTo(HaveOccurred())
+		got, err := tg.Cluster(ctx, c.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Queues).To(ConsistOf(q))
+
+		id := unplaced(ctx, c.ID)
+		u, waiting, err := tg.Waiting(ctx, id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(waiting).To(BeTrue())
+		Expect(u).To(Equal(targeting.Unplaced{JobID: id, Rules: targeting.Rules{"os": "windows"}, Version: state.First}))
+		_, waiting, err = tg.Waiting(ctx, "no-such-job")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(waiting).To(BeFalse())
 	})
 })

@@ -7,6 +7,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/store"
@@ -50,11 +51,46 @@ type Targeting struct {
 
 var _ targeting.Store = Targeting{}
 
-// Cluster implements targeting.Store: the cluster's queues come from the
-// index that lists them under it.
+// Cluster implements targeting.Store. A queue's key guard,
+// `CLUSTER#<clusterID>` / `QUEUEKEY#<key>`, is written with the queue and
+// holds its ID, so a strongly consistent query of the guards finds every
+// queue written so far, and a strongly consistent read of each gives it
+// as it is now; the by_parent index that also lists them lags.
 func (t Targeting) Cluster(ctx context.Context, id string) (targeting.Cluster, error) {
-	qs, err := Config{Table: t.Table}.Queues(ctx, id)
-	return targeting.Cluster{ID: id, Queues: qs}, err
+	guards, err := t.Table.Range(ctx, "CLUSTER#"+id, queueKeyPrefix)
+	if err != nil {
+		return targeting.Cluster{}, err
+	}
+	c := targeting.Cluster{ID: id}
+	for _, it := range guards {
+		g, err := Decode[struct {
+			ID string `dynamodbav:"id"`
+		}](it)
+		if err != nil {
+			return targeting.Cluster{}, err
+		}
+		q, err := get[Queue](ctx, t.Table, QueueKey(g.ID))
+		if err != nil {
+			return targeting.Cluster{}, fmt.Errorf("queue %s of cluster %s: %w", g.ID, id, err)
+		}
+		c.Queues = append(c.Queues, q.domain())
+	}
+	return c, nil
+}
+
+// Waiting implements targeting.Store.
+func (t Targeting) Waiting(ctx context.Context, id string) (targeting.Unplaced, bool, error) {
+	j, err := get[Job](ctx, t.Table, JobKey(id))
+	if errors.Is(err, store.ErrNotFound) || errors.Is(err, job.ErrNotFound) {
+		return targeting.Unplaced{}, false, nil
+	}
+	if err != nil {
+		return targeting.Unplaced{}, false, err
+	}
+	if j.WaitReason == "" || state.Job.Terminal(j.State) {
+		return targeting.Unplaced{}, false, nil
+	}
+	return targeting.Unplaced{JobID: j.ID, Rules: j.Agents, Version: j.Version}, true, nil
 }
 
 // Unplaced implements targeting.Store, reading each marked job. It

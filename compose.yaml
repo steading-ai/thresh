@@ -25,10 +25,15 @@ x-aws: &aws
 
 services:
   dynamodb:
-    # extenddb/extenddb-dev 1.1.0, in memory, so a stack starts empty.
+    # extenddb/extenddb-dev 1.1.0. The database is a file on a tmpfs, new
+    # with each container, so a stack starts empty. Not ":memory:": the
+    # emulator's pool can open a replacement connection, and a new
+    # connection to ":memory:" is a new, empty database
+    # (https://github.com/ExtendDB/extenddb/blob/v1.1.0/crates/storage-sqlite/src/store.rs).
     image: extenddb/extenddb-dev@sha256:599486b1c2729e2898bb9b1e734112dca6c083c3683be5249967536fbaecb51a
     environment:
-      EXTENDDB__STORAGE__SQLITE__PATH: ":memory:"
+      EXTENDDB__STORAGE__SQLITE__PATH: /data/extenddb.sqlite
+    tmpfs: [/data]
     ports: ["127.0.0.1::18080"]
     healthcheck:
       test: ["CMD", "extenddb", "healthcheck"]

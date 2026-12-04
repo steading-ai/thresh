@@ -204,6 +204,14 @@ var _ = Describe("BuildService and JobService through the gateway", Ordered, Lab
 
 		native, err := builds.SubmitBuild(as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: "hello", Message: "native", PipelineYaml: yaml})
 		Expect(err).NotTo(HaveOccurred())
+		// Their first jobs hold environments that no agent acquires in this
+		// stack, which runs no timers to end them, so the builds end here.
+		DeferCleanup(func(ctx SpecContext) {
+			for _, id := range []string{dev.BuildID, native.GetBuild().GetBuildId()} {
+				_, err := builds.CancelBuild(as(ctx), &threshv1.CancelBuildRequest{BuildId: id})
+				Expect(err).NotTo(HaveOccurred())
+			}
+		})
 
 		// shape is a graph by its jobs' labels, which the two builds share,
 		// in place of their IDs, which they don't.

@@ -129,8 +129,12 @@ var _ = Describe("The scheduler shim in the stack", Ordered, Label(testsupport.I
 			}
 			return false
 		}).WithContext(ctx).WithTimeout(5 * time.Second).Should(BeTrue())
-		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})
-		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		// The shim deletes a schedule after its send succeeds, so the
+		// message can arrive first.
+		Eventually(func(ctx context.Context) string {
+			_, err := api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})
+			return errorCode(err)
+		}).WithContext(ctx).WithTimeout(5 * time.Second).Should(Equal("ResourceNotFoundException"))
 	})
 
 	It("fires schedules created before the shim's container restarts", func(ctx SpecContext) {

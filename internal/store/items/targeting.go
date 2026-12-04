@@ -7,6 +7,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -56,7 +57,9 @@ func (t Targeting) Cluster(ctx context.Context, id string) (targeting.Cluster, e
 	return targeting.Cluster{ID: id, Queues: qs}, err
 }
 
-// Unplaced implements targeting.Store, reading each marked job.
+// Unplaced implements targeting.Store, reading each marked job. It
+// deletes the marker of a job that ended unplaced, canceled or skipped,
+// which no queue change may place.
 func (t Targeting) Unplaced(ctx context.Context, clusterID string) ([]targeting.Unplaced, error) {
 	marks, err := t.Table.Range(ctx, "CLUSTER#"+clusterID, unplacedPrefix)
 	if err != nil {
@@ -78,14 +81,21 @@ func (t Targeting) Unplaced(ctx context.Context, clusterID string) ([]targeting.
 		if j.WaitReason == "" {
 			continue
 		}
+		if state.Job.Terminal(j.State) {
+			if err := t.Table.Write(ctx, new(store.Tx).Delete(UnplacedJobKey(clusterID, j.ID), expression.ConditionBuilder{})); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		out = append(out, targeting.Unplaced{JobID: j.ID, Rules: j.Agents, Version: j.Version})
 	}
 	return out, nil
 }
 
 // Place implements targeting.Store: it sets the job's queue and removes
-// its reason, conditioned on its version and its being unplaced, and
-// deletes its marker, in one transaction.
+// its reason, conditioned on its version, its being unplaced and its not
+// having ended, and deletes its marker, in one transaction. A conflict
+// with another transaction is returned as it is, for the caller to retry.
 func (t Targeting) Place(ctx context.Context, clusterID string, u targeting.Unplaced, queueID string) error {
 	version := expression.Name(store.VersionAttribute)
 	tx := new(store.Tx).
@@ -93,11 +103,13 @@ func (t Targeting) Place(ctx context.Context, clusterID string, u targeting.Unpl
 			expression.Set(expression.Name("queue_id"), expression.Value(queueID)).
 				Remove(expression.Name("wait_reason")).
 				Set(version, expression.Value(u.Version.Next())),
-			version.Equal(expression.Value(u.Version)).And(expression.AttributeExists(expression.Name("wait_reason")))).
+			version.Equal(expression.Value(u.Version)).
+				And(expression.AttributeExists(expression.Name("wait_reason"))).
+				And(expression.Name("state").In(expression.Value(state.JobPending), expression.Value(state.JobWaiting)))).
 		Delete(UnplacedJobKey(clusterID, u.JobID), expression.ConditionBuilder{})
 	err := t.Table.Write(ctx, tx)
 	var txErr *store.TxError
-	if errors.As(err, &txErr) && (txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()) {
+	if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed {
 		return fmt.Errorf("job %s: %w", u.JobID, targeting.ErrStale)
 	}
 	return err

@@ -348,6 +348,7 @@ func common(errs *Errors, path string, st *Step, m map[string]any) {
 	}
 	v, hasAgents := take(m, "agents")
 	alias, hasAlias := take(m, "agent_query_rules")
+	hasAgents, hasAlias = hasAgents && v != nil, hasAlias && alias != nil
 	switch {
 	case hasAgents && hasAlias:
 		errs.add(field(path, "agent_query_rules"), "repeats agents; set one of them")

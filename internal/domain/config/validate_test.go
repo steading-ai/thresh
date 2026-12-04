@@ -59,6 +59,9 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 			Entry("an empty tag value", func(q *config.Queue) { q.Template.Tags = map[string]string{"os": ""} }, "tag os"),
 			Entry("a wildcard tag value", func(q *config.Queue) { q.Template.Tags = map[string]string{"os": "*"} }, "tag os"),
 			Entry("a tag value with =", func(q *config.Queue) { q.Template.Tags = map[string]string{"os": "a=b"} }, "tag os"),
+			Entry("a tag value with a comma, which splits BUILDKITE_AGENT_TAGS", func(q *config.Queue) { q.Template.Tags = map[string]string{"os": "a,b"} }, "tag os"),
+			Entry("a tag whose variable is the queue's", func(q *config.Queue) { q.Template.Tags = map[string]string{"Queue": "x"} }, "tag Queue has the variable name of tag queue"),
+			Entry("two tags with one variable", func(q *config.Queue) { q.Template.Tags = map[string]string{"node.pool": "a", "node_pool": "b"} }, "tag node_pool has the variable name of tag node.pool"),
 		)
 
 		It("accepts tags", func() {

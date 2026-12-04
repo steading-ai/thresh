@@ -2,6 +2,7 @@ package targeting_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -20,6 +21,7 @@ type fakeStore struct {
 	unplaced []targeting.Unplaced
 	stale    map[string]bool
 	placed   map[string]string
+	fail     error
 }
 
 func (f *fakeStore) Cluster(_ context.Context, id string) (targeting.Cluster, error) {
@@ -31,6 +33,9 @@ func (f *fakeStore) Unplaced(context.Context, string) ([]targeting.Unplaced, err
 }
 
 func (f *fakeStore) Place(_ context.Context, _ string, u targeting.Unplaced, queueID string) error {
+	if f.fail != nil {
+		return f.fail
+	}
 	if f.stale[u.JobID] {
 		return fmt.Errorf("job %s: %w", u.JobID, targeting.ErrStale)
 	}
@@ -88,5 +93,43 @@ var _ = Describe("placing waiting jobs when a queue changes", Label(testsupport.
 		p := targeting.Place(main, map[string]string{"os": "windows"}, nil)
 		Expect(p.QueueID).To(BeEmpty())
 		Expect(p.Reason).To(Equal("no queue matches the agents rules {os=windows}"))
+	})
+})
+
+var _ = Describe("placing waiting jobs, when the store fails or the record is old", Label(testsupport.Unit, testsupport.Req(14)), func() {
+	var f *fakeStore
+
+	BeforeEach(func() {
+		testsupport.ForbidNetwork()
+		f = &fakeStore{stale: map[string]bool{}, placed: map[string]string{}}
+	})
+
+	It("returns a failure other than a moved job, for the record to be redelivered", func(ctx SpecContext) {
+		f.listed = []config.Queue{defaultQ}
+		f.unplaced = []targeting.Unplaced{{JobID: "j", Rules: targeting.Rules{}}}
+		f.fail = errors.New("transaction conflict")
+		Expect((&targeting.Service{Store: f}).QueueChanged(ctx, defaultQ)).To(MatchError(f.fail))
+	})
+
+	It("resolves with the listed queue when the record is older than it", func(ctx SpecContext) {
+		listed := defaultQ
+		listed.Version = 3
+		f.listed = []config.Queue{listed}
+		old := defaultQ
+		old.Version = 2
+		old.Template.Tags = map[string]string{"os": "windows"}
+		f.unplaced = []targeting.Unplaced{{JobID: "win", Rules: targeting.Rules{"os": "windows"}}}
+		Expect((&targeting.Service{Store: f}).QueueChanged(ctx, old)).To(Succeed())
+		Expect(f.placed).To(BeEmpty())
+	})
+
+	It("places a job again without harm when the record is redelivered", func(ctx SpecContext) {
+		f.listed = []config.Queue{defaultQ}
+		f.unplaced = []targeting.Unplaced{{JobID: "j", Rules: targeting.Rules{}}}
+		s := &targeting.Service{Store: f}
+		Expect(s.QueueChanged(ctx, defaultQ)).To(Succeed())
+		f.unplaced = nil
+		Expect(s.QueueChanged(ctx, defaultQ)).To(Succeed())
+		Expect(f.placed).To(Equal(map[string]string{"j": defaultQ.ID}))
 	})
 })

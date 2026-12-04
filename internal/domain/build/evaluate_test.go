@@ -230,7 +230,7 @@ func (r *racingStore) Write(_ context.Context, p build.Plan) error {
 	return nil
 }
 
-var _ = Describe("Re-evaluating a build when a job ends", Label(testsupport.Unit, testsupport.Req(20), testsupport.Op("job.finish")), func() {
+var _ = Describe("Re-evaluating a build when a job ends or is placed", Label(testsupport.Unit, testsupport.Req(20), testsupport.Op("job.finish")), func() {
 	running := func() build.Snapshot {
 		return snapshot(chain, state.BuildRunning, map[string]build.Job{
 			"a": {State: state.JobFinished, ExitStatus: "0"},

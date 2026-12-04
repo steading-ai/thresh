@@ -19,15 +19,16 @@ type Pipeline struct {
 }
 
 // Agents is the pipeline's top-level agents, the rules its steps default
-// to, in the form a step's Agents takes; nil when it sets none. Parse
-// refuses a top-level agents of the wrong shape.
-func (p *Pipeline) Agents() map[string]string {
+// to, in the form a step's Agents takes; nil when it sets none. It fails
+// on a top-level agents of the wrong shape, which Parse also refuses.
+func (p *Pipeline) Agents() (map[string]string, error) {
 	v, ok := p.Raw["agents"]
 	if !ok || v == nil {
-		return nil
+		return nil, nil
 	}
 	var errs Errors
-	return agents(&errs, "agents", v)
+	a := agents(&errs, "agents", v)
+	return a, errs.err()
 }
 
 // Kind is a step's type.

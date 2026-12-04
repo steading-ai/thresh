@@ -19,9 +19,8 @@
 //     (https://buildkite.com/docs/pipelines/configure/defining-steps#step-defaults).
 //   - Tag names and values match case-sensitively, as agent tags are
 //     stored as given.
-//   - A tag's `BUILDKITE_AGENT_META_DATA_<NAME>` variable upper-cases the
-//     name and turns every character other than a letter, digit or
-//     underscore into an underscore, so the name is a shell variable.
+//   - A tag's `BUILDKITE_AGENT_META_DATA_<NAME>` variable is named by
+//     config.TagVariable, so the name is a shell variable.
 package targeting
 
 import (
@@ -175,21 +174,9 @@ func MetaData(q config.Queue) map[string]string {
 	tags := Tags(q)
 	env := make(map[string]string, len(tags))
 	for k, v := range tags {
-		env[metaDataPrefix+envName(k)] = v
+		env[metaDataPrefix+config.TagVariable(k)] = v
 	}
 	return env
-}
-
-func envName(tag string) string {
-	return strings.Map(func(r rune) rune {
-		switch {
-		case r >= 'a' && r <= 'z':
-			return r - 'a' + 'A'
-		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
-			return r
-		}
-		return '_'
-	}, tag)
 }
 
 // tagsVar is the agent's own variable for its tags.

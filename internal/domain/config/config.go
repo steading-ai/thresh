@@ -6,8 +6,10 @@
 package config
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"regexp"
 	"slices"
@@ -131,25 +133,36 @@ func (t Template) validate(p *problems, what string) {
 	if r.Arch != "amd64" && r.Arch != "arm64" {
 		p.addf("%s architecture must be amd64 or arm64, not %q", what, r.Arch)
 	}
-	for _, k := range sortedKeys(t.Tags) {
+	vars := map[string]string{TagVariable("queue"): "queue"}
+	for _, k := range slices.Sorted(maps.Keys(t.Tags)) {
 		switch v := t.Tags[k]; {
 		case k == "queue":
 			p.addf("%s can't set the tag queue, which is its key", what)
 		case !key.MatchString(k):
 			p.addf("%s tag name must be 1 to 100 letters, digits, '_', '.' or '-', starting with a letter or digit, not %q", what, k)
-		case v == "" || len(v) > maxTag || v == "*" || strings.ContainsAny(v, "=\n"):
-			p.addf("%s tag %s must be 1 to %d characters other than '=' and newlines, and not *, not %q", what, k, maxTag, v)
+		case vars[TagVariable(k)] != "":
+			p.addf("%s tag %s has the variable name of tag %s", what, k, vars[TagVariable(k)])
+		case v == "" || len(v) > maxTag || v == "*" || strings.ContainsAny(v, "=,\n"):
+			p.addf("%s tag %s must be 1 to %d characters other than '=', ',' and newlines, and not *, not %q", what, k, maxTag, v)
 		}
+		vars[TagVariable(k)] = cmp.Or(vars[TagVariable(k)], k)
 	}
 }
 
-func sortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
+// TagVariable is the suffix of the BUILDKITE_AGENT_META_DATA_ variable that
+// carries tag name into a job: the name upper-cased, with every character
+// other than a letter, digit or underscore turned into an underscore, so
+// that it is a shell variable. Two tags of one queue never share it.
+func TagVariable(name string) string {
+	return strings.Map(func(r rune) rune {
+		switch {
+		case r >= 'a' && r <= 'z':
+			return r - 'a' + 'A'
+		case r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+			return r
+		}
+		return '_'
+	}, name)
 }
 
 // Queue is a queue of a cluster. A job targets it with

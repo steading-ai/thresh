@@ -172,6 +172,8 @@ steps:
 		Expect(p.Steps[1].Agents).To(BeNil())
 		Expect(p.Agents()).To(Equal(map[string]string{"queue": "build", "docker": ""}))
 		Expect(parse("steps: [{command: a}]").Agents()).To(BeNil())
+		Expect(parse("steps: [{command: a, agents: {os: linux}, agent_query_rules: ~}]").Steps[0].Agents).To(Equal(map[string]string{"os": "linux"}))
+		Expect(parse("steps: [{command: a, agents: ~, agent_query_rules: [os=linux]}]").Steps[0].Agents).To(Equal(map[string]string{"os": "linux"}))
 	})
 
 	It("refuses a step that sets agents and agent_query_rules, and a top-level agents of the wrong shape", func() {

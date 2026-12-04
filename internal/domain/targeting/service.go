@@ -58,14 +58,18 @@ type Service struct {
 }
 
 // QueueChanged resolves again every unplaced job of changed's cluster,
-// with changed as its write left it, and places each one a queue now
-// matches. Placing a job is a write to it, whose own change re-evaluates
-// its build. A job that moved meanwhile is left to the write that moved
-// it.
+// with changed as its write left it unless the cluster lists a later
+// version, and places each one a queue now matches. Placing a job is a
+// write to it, whose own change re-evaluates its build. A job that moved
+// meanwhile is left to the write that moved it; any other failure is
+// returned, for the record to be redelivered.
 func (s *Service) QueueChanged(ctx context.Context, changed config.Queue) error {
 	c, err := s.Store.Cluster(ctx, changed.ClusterID)
 	if err != nil {
 		return err
+	}
+	if i := slices.IndexFunc(c.Queues, func(q config.Queue) bool { return q.ID == changed.ID }); i >= 0 && c.Queues[i].Version > changed.Version {
+		changed = c.Queues[i]
 	}
 	c.Queues = slices.DeleteFunc(slices.Clone(c.Queues), func(q config.Queue) bool { return q.ID == changed.ID })
 	c.Queues = append(c.Queues, changed)

@@ -108,7 +108,9 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			gi := items.BuildGraph{BuildID: "b", Version: state.First, Graph: string(raw), Nodes: []items.GraphNode{{Jobs: []items.GraphJob{{ID: "a"}}}}}
 			cluster, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
 			Expect(err).NotTo(HaveOccurred())
-			placement := targeting.Place(cluster, p.Steps[0].Agents, p.Agents())
+			pipelineAgents, err := p.Agents()
+			Expect(err).NotTo(HaveOccurred())
+			placement := targeting.Place(cluster, p.Steps[0].Agents, pipelineAgents)
 			j := items.Job{
 				ID: "a", BuildID: "b", StepID: "a", Attempt: 1, PipelineID: "p",
 				State: state.JobPending, Version: state.First, ScheduledAt: items.Time(time.Unix(0, 0)),

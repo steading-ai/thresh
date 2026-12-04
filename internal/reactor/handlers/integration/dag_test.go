@@ -152,8 +152,8 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 
 		// createWith writes a build of yaml in buildState, its graph and one
 		// job per step with jobs, named after the step's key, in the state
-		// jobs gives it or waiting. nodes sets a step's concurrency group
-		// and its job's soft_fail.
+		// jobs gives it or waiting. nodes sets a step's concurrency group,
+		// its retry attribute and its job's soft_fail.
 		createWith := func(ctx context.Context, t *store.Table, yaml string, buildState state.BuildState, jobs map[string]state.JobState, nodes map[string]items.GraphNode) {
 			GinkgoHelper()
 			p, err := pipeline.Parse(strings.NewReader(yaml))
@@ -170,7 +170,7 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 				}
 				gi.Nodes[i] = items.GraphNode{Jobs: []items.GraphJob{{ID: n.Key}}}
 				if o, ok := nodes[n.Key]; ok {
-					gi.Nodes[i].ConcurrencyGroup = o.ConcurrencyGroup
+					gi.Nodes[i].ConcurrencyGroup, gi.Nodes[i].Retry = o.ConcurrencyGroup, o.Retry
 					if len(o.Jobs) > 0 {
 						gi.Nodes[i].Jobs[0].SoftFail = o.Jobs[0].SoftFail
 					}
@@ -286,6 +286,73 @@ steps:
 				Should(Equal(snapshot(ctx, f.table, "a", "b", "c")))
 			return snapshot(ctx, f.table, "a", "b", "c")
 		}
+
+		// graph reads the build's graph item.
+		graph := func(ctx context.Context, t *store.Table) items.BuildGraph {
+			GinkgoHelper()
+			it, err := t.Get(ctx, items.BuildGraphKey("b"), true)
+			Expect(err).NotTo(HaveOccurred())
+			g, err := items.Decode[items.BuildGraph](it)
+			Expect(err).NotTo(HaveOccurred())
+			return g
+		}
+		latest := func(ctx context.Context, t *store.Table) func() string {
+			return func() string { return graph(ctx, t).Nodes[0].Jobs[0].ID }
+		}
+
+		It("retries a job its step's rule retries as one new attempt, with every record delivered twice, and the build goes on with it", Label(testsupport.Req(21), testsupport.Req(1)), func(ctx SpecContext) {
+			f := newFixture(ctx, true)
+			yaml := "steps:\n  - key: a\n    command: x\n    retry:\n      automatic:\n        - exit_status: 255\n          limit: 1\n  - wait\n  - key: b\n    command: y\n"
+			p, err := pipeline.Parse(strings.NewReader(yaml))
+			Expect(err).NotTo(HaveOccurred())
+			rules, err := json.Marshal(p.Steps[0].Retry)
+			Expect(err).NotTo(HaveOccurred())
+			createWith(ctx, f.table, yaml, state.BuildRunning, map[string]state.JobState{"a": state.JobRunning},
+				map[string]items.GraphNode{"a": {Retry: string(rules)}})
+			finish(ctx, f.table, "a", "255")
+
+			Eventually(latest(ctx, f.table)).WithTimeout(30 * time.Second).ShouldNot(Equal("a"))
+			id := latest(ctx, f.table)()
+			Eventually(stateOf(ctx, f.table, id)).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
+			Consistently(func() state.Version { return graph(ctx, f.table).Version }).WithTimeout(2*time.Second).Should(Equal(state.First.Next()), "one retry")
+			j := job(ctx, f.table, id)
+			Expect(j.Attempt).To(Equal(uint64(2)))
+			Expect(j.RetryOf).To(Equal("a"))
+			Expect(j.AutoRetries).To(Equal([]int{1}))
+			Expect(job(ctx, f.table, "a").RetriedBy).To(Equal(id))
+			Expect(job(ctx, f.table, "a").State).To(Equal(state.JobFinished), "the old attempt keeps its outcome")
+			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning))
+
+			By("going on past the wait once the new attempt passes")
+			start(ctx, f.table, id)
+			finish(ctx, f.table, id, "0")
+			Eventually(stateOf(ctx, f.table, "b")).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
+		})
+
+		It("retries a failed job by hand while the build is failing, recording why and by whom, and the build goes on to pass", Label(testsupport.Req(1)), func(ctx SpecContext) {
+			f := newFixture(ctx, false)
+			create(ctx, f.table, "steps:\n  - key: a\n    command: x\n  - key: b\n    command: y\n", map[string]state.JobState{"a": state.JobRunning, "b": state.JobRunning})
+			finish(ctx, f.table, "a", "1")
+			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildFailing))
+
+			r := &build.Retrier{Store: items.Builds{Table: f.table}}
+			id, err := r.Retry(ctx, "a", "flaky network", "ivy")
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(stateOf(ctx, f.table, id)).WithTimeout(30*time.Second).Should(Equal(state.JobRunnable), "the retry's insert releases it")
+			j := job(ctx, f.table, id)
+			Expect([]string{j.RetryOf, j.RetryReason, j.RetryActor}).To(Equal([]string{"a", "flaky network", "ivy"}))
+			Expect(j.AutoRetries).To(BeEmpty(), "a retry by hand counts against no rule")
+			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning), "the retry replaced the build's only failure")
+
+			_, err = r.Retry(ctx, "a", "", "ivy")
+			Expect(err).To(MatchError(build.ErrSuperseded))
+
+			By("passing once the retry and the other job pass")
+			start(ctx, f.table, id)
+			finish(ctx, f.table, id, "0")
+			finish(ctx, f.table, "b", "0")
+			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
+		})
 
 		It("releases the step after a wait once the step before it passes, and keeps the build running", func(ctx SpecContext) {
 			f := newFixture(ctx, false)

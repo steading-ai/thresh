@@ -115,6 +115,13 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 			gj.SoftFail = string(raw)
 		}
 		gi.Nodes[j.Node].Jobs = append(gi.Nodes[j.Node].Jobs, gj)
+		if r := steps[j.StepID].Step.Retry; r != nil && gi.Nodes[j.Node].Retry == "" {
+			raw, err := json.Marshal(r)
+			if err != nil {
+				return nil, err
+			}
+			gi.Nodes[j.Node].Retry = string(raw)
+		}
 		job := Job{
 			ID: j.ID, BuildID: b.ID, StepID: j.StepID, Attempt: 1, State: j.State.State, Version: j.State.Version,
 			PipelineID: b.PipelineID, Priority: int32(j.Priority), ScheduledAt: Time(b.CreatedAt), UploadOrder: j.UploadOrder,

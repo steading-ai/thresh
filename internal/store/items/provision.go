@@ -144,7 +144,7 @@ func provisionGet[T any](ctx context.Context, t *store.Table, key store.Key) (T,
 func ProvisionJob(j Job) provision.Job {
 	return provision.Job{
 		ID: j.ID, BuildID: j.BuildID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: j.State, Version: j.Version, EnvID: j.EnvID,
-		Unplaced: j.WaitReason != "",
+		Unplaced: j.WaitReason != "", RetryOf: j.RetryOf,
 	}
 }
 

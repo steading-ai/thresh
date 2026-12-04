@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
+	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
@@ -28,9 +30,18 @@ type Job struct {
 	StepID  string
 	State   state.JobState
 	Version state.Version
+	// Attempt counts its step's attempts from 1.
+	Attempt uint64
 	// ExitStatus is a finished job's exit status, as the agent reported
-	// it.
-	ExitStatus string
+	// it, and Signal and SignalReason its signal and signal reason, empty
+	// for none.
+	ExitStatus   string
+	Signal       string
+	SignalReason string
+	// AutoRetries counts, for each of its step's automatic retry rules,
+	// the retries that rule has made of the step's job before this
+	// attempt.
+	AutoRetries []int
 	// SoftFail is the job's soft_fail, which a matrix combination may set
 	// apart from its step's.
 	SoftFail *pipeline.SoftFail
@@ -63,6 +74,8 @@ type Snapshot struct {
 	// Limited holds the nodes whose steps have a concurrency group, whose
 	// ready jobs take state.JobLimit (R15).
 	Limited map[dag.ID]bool
+	// Retry holds the retry attribute of the nodes whose steps have one.
+	Retry map[dag.ID]*pipeline.Retry
 }
 
 // JobChange is one job transition a plan writes.
@@ -92,6 +105,9 @@ type Plan struct {
 	// MetaData is the build meta-data the plan sets, each value under its
 	// key, such as an unblocked step's fields.
 	MetaData map[string]string
+	// Retries are the new attempts the plan creates, each its node's
+	// latest in place of the job it retries.
+	Retries []Retry
 }
 
 // Cancel is who canceled and why.
@@ -102,7 +118,7 @@ type Cancel struct {
 
 // Empty reports whether the plan changes nothing.
 func (p Plan) Empty() bool {
-	return len(p.Jobs) == 0 && p.State == p.Build.State && p.BlockedState == p.WasBlockedState && len(p.MetaData) == 0
+	return len(p.Jobs) == 0 && p.State == p.Build.State && p.BlockedState == p.WasBlockedState && len(p.MetaData) == 0 && len(p.Retries) == 0
 }
 
 // Store reads builds and writes plans. Write fails with ErrStale when a
@@ -119,17 +135,20 @@ type Evaluator struct {
 	Store Store
 	// Attempts bounds the re-reads after lost races; 10 when zero.
 	Attempts int
+	// NewID names a retry's new job; a ULID when nil.
+	NewID func() string
 }
 
 // Evaluate re-evaluates buildID: it reads the build, decides every job the
 // rules now settle and the build's state, and writes them in one plan. A
-// plan that loses a race to another write is read and decided again.
+// plan that loses a race to another write is read and decided again, and
+// so is one that retried jobs, whose new attempts the rules then settle.
 func (e *Evaluator) Evaluate(ctx context.Context, buildID string) error {
 	attempts := e.Attempts
 	if attempts == 0 {
 		attempts = 10
 	}
-	for range attempts {
+	for stale := 0; stale < attempts; {
 		s, err := e.Store.Snapshot(ctx, buildID)
 		if err != nil {
 			return err
@@ -141,12 +160,28 @@ func (e *Evaluator) Evaluate(ctx context.Context, buildID string) error {
 		if p.Empty() {
 			return nil
 		}
+		for i := range p.Retries {
+			p.Retries[i].ID = newID(e.NewID)
+		}
 		err = e.Store.Write(ctx, p)
-		if !errors.Is(err, ErrStale) {
+		switch {
+		case errors.Is(err, ErrStale):
+			stale++
+		case err != nil:
 			return err
+		case len(p.Retries) == 0:
+			return nil
 		}
 	}
 	return fmt.Errorf("build %s: %w after %d attempts", buildID, ErrStale, attempts)
+}
+
+// newID names a new job by gen, or a ULID when gen is nil.
+func newID(gen func() string) string {
+	if gen != nil {
+		return gen()
+	}
+	return ids.ULID(time.Now())
 }
 
 // live reports whether a build in s releases work.
@@ -159,6 +194,9 @@ func live(s state.BuildState) bool {
 }
 
 // Decide plans what the rules decide for s:
+//   - a job whose outcome its step's automatic retry rules retry is
+//     retried first, and the plan does nothing else, so no decision is
+//     made from an outcome a retry supersedes;
 //   - each node's decision applies to its pending and waiting jobs, and a
 //     Defer to its pending ones alone, so every event is one the job
 //     machine accepts;
@@ -177,6 +215,11 @@ func Decide(s Snapshot) (Plan, error) {
 	}
 	if !live(s.State) && s.State != state.BuildCanceling {
 		return p, nil
+	}
+	if live(s.State) {
+		if p.Retries = automatic(s); len(p.Retries) > 0 {
+			return p, nil
+		}
 	}
 	states := dag.States{}
 	for id, jobs := range s.Jobs {

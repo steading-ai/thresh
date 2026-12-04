@@ -19,6 +19,8 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/pipeline"
+	"github.com/steading-ai/thresh/internal/pipeline/dag"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -100,6 +102,18 @@ pipelines:
 		b, err = items.Decode[items.Build](get(ctx, items.BuildKey(again.BuildID)))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(b.Number).To(Equal(uint64(2)))
+	})
+
+	It("records each step's retry attribute in the graph, where the build's evaluation reads it", Label(testsupport.Req(21)), func(ctx SpecContext) {
+		yaml := "steps:\n  - command: x\n    retry:\n      automatic:\n        - exit_status: 255\n          limit: 1\n      manual:\n        allowed: false\n  - command: y\n"
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Commit: "HEAD", Branch: "main", YAML: yaml})
+		Expect(err).NotTo(HaveOccurred())
+		snap, err := items.Builds{Table: table}.Snapshot(ctx, out.BuildID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Retry).To(Equal(map[dag.ID]*pipeline.Retry{0: {
+			Automatic: []pipeline.AutomaticRetry{{ExitStatus: pipeline.ExitStatus{Codes: []int{255}}, Signal: pipeline.Match{Any: true}, SignalReason: pipeline.Match{Any: true}, Limit: 1}},
+			Manual:    &pipeline.ManualRetry{},
+		}}))
 	})
 
 	It("writes nothing when any item of the build can't be written, as one transaction", func(ctx SpecContext) {

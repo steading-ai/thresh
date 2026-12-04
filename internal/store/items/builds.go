@@ -14,6 +14,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
 	"github.com/steading-ai/thresh/internal/store"
@@ -37,6 +38,8 @@ type BuildGraph struct {
 type GraphNode struct {
 	Jobs             []GraphJob `dynamodbav:"jobs,omitempty"`
 	ConcurrencyGroup string     `dynamodbav:"concurrency_group,omitempty"`
+	// Retry is its step's retry attribute, as JSON, when it has one.
+	Retry string `dynamodbav:"retry,omitempty"`
 }
 
 // GraphJob is one of a node's jobs: its latest attempt's ID and its
@@ -96,11 +99,19 @@ func (s Builds) Job(ctx context.Context, id string) (build.Job, error) {
 	if err != nil {
 		return build.Job{}, err
 	}
-	bj := build.Job{ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
-	if j.Finish != nil {
-		bj.ExitStatus = j.Finish.ExitStatus
+	return j.build(), nil
+}
+
+// build is what an evaluation reads of j.
+func (j Job) build() build.Job {
+	bj := build.Job{
+		ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, Attempt: j.Attempt, State: j.State, Version: j.Version,
+		Unplaced: j.WaitReason != "", AutoRetries: j.AutoRetries,
 	}
-	return bj, nil
+	if f := j.Finish; f != nil {
+		bj.ExitStatus, bj.Signal, bj.SignalReason = f.ExitStatus, f.Signal, f.SignalReason
+	}
+	return bj
 }
 
 // Snapshot implements build.Store, reading the build, its graph and every
@@ -123,22 +134,26 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 	}
 	snap := build.Snapshot{
 		BuildID: buildID, State: b.State, Version: b.Version, BlockedState: b.BlockedState, Graph: &g, GraphVersion: gi.Version,
-		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{},
+		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{}, Retry: map[dag.ID]*pipeline.Retry{},
 	}
 	for i, n := range gi.Nodes {
 		id := dag.ID(i)
 		if n.ConcurrencyGroup != "" {
 			snap.Limited[id] = true
 		}
+		if n.Retry != "" {
+			r := &pipeline.Retry{}
+			if err := json.Unmarshal([]byte(n.Retry), r); err != nil {
+				return build.Snapshot{}, fmt.Errorf("build %s: node %d: retry: %w", buildID, i, err)
+			}
+			snap.Retry[id] = r
+		}
 		for _, gj := range n.Jobs {
 			j, err := buildGet[Job](ctx, s.Table, JobKey(gj.ID))
 			if err != nil {
 				return build.Snapshot{}, err
 			}
-			bj := build.Job{ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
-			if j.Finish != nil {
-				bj.ExitStatus = j.Finish.ExitStatus
-			}
+			bj := j.build()
 			if gj.SoftFail != "" {
 				bj.SoftFail = &pipeline.SoftFail{}
 				if err := json.Unmarshal([]byte(gj.SoftFail), bj.SoftFail); err != nil {
@@ -196,8 +211,10 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 					upd = runnableSet(upd, j)
 				}
 			}
-			// The last transaction also holds the meta-data entries.
-			actions := tx.Len() + 1 + len(shares.order) + 2 + len(p.MetaData)
+			// The last transaction also holds the meta-data entries, and
+			// each retry's items: its job, its job's unplaced marker and
+			// the job it retries.
+			actions := tx.Len() + 1 + len(shares.order) + 2 + len(p.MetaData) + 3*len(p.Retries)
 			if share != (store.Key{}) && !shares.has(share) {
 				actions++
 			}
@@ -238,7 +255,16 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 				bupd = bupd.Remove(expression.Name("blocked_state"))
 			}
 		}
-		tx.ConditionCheck(BuildGraphKey(p.BuildID), expression.Name("version").Equal(expression.Value(p.GraphVersion)))
+		graphAt := expression.Name("version").Equal(expression.Value(p.GraphVersion))
+		if last && len(p.Retries) > 0 {
+			gupd, err := s.retries(ctx, tx, p)
+			if err != nil {
+				return err
+			}
+			tx.Update(BuildGraphKey(p.BuildID), gupd, graphAt)
+		} else {
+			tx.ConditionCheck(BuildGraphKey(p.BuildID), graphAt)
+		}
 		tx.Update(BuildKey(p.BuildID), bupd, expression.Name("version").Equal(expression.Value(version)))
 		if err := s.Table.Write(ctx, tx); err != nil {
 			if store.Refused(err) {
@@ -274,4 +300,49 @@ func recordCancel(u expression.UpdateBuilder, c *build.Cancel) expression.Update
 		}
 	}
 	return u
+}
+
+// retries adds to tx each of p's retries: its new job, the latest attempt
+// of its step, pending, and the link from the job it retries, conditioned
+// on that job's version and its having no retry yet. It returns the
+// graph's update, which names each new job in its node in place of the
+// one it retries and moves the graph's version on.
+func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expression.UpdateBuilder, error) {
+	gupd := expression.Set(expression.Name("version"), expression.Value(p.GraphVersion.Next()))
+	initial, _ := state.Job.Create()
+	for _, r := range p.Retries {
+		old, err := buildGet[Job](ctx, s.Table, JobKey(r.Of.ID))
+		if err != nil {
+			return gupd, err
+		}
+		used := slices.Clone(old.AutoRetries)
+		if r.Rule >= 0 {
+			if len(used) <= r.Rule {
+				used = append(used, make([]int, r.Rule+1-len(used))...)
+			}
+			used[r.Rule]++
+		}
+		job := Job{
+			ID: r.ID, BuildID: old.BuildID, StepID: old.StepID, Attempt: old.Attempt + 1,
+			State: initial.State, Version: initial.Version, PipelineID: old.PipelineID, Priority: old.Priority,
+			RetryOf: old.ID, AutoRetries: used, RetryReason: r.Reason, RetryActor: r.Actor,
+			// A retry keeps its place in its queue and its concurrency
+			// group (pipelines/configure/retry.md "Retry behavior").
+			ScheduledAt: old.ScheduledAt, UploadOrder: old.UploadOrder,
+		}
+		// A retry is placed where its job was, or waits for a queue as it
+		// did.
+		for _, v := range PlacedJob(job, old.ClusterID, targeting.Placement{QueueID: old.QueueID, Rules: old.Agents, Reason: old.WaitReason}) {
+			it, err := Encode(v)
+			if err != nil {
+				return gupd, err
+			}
+			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
+		}
+		tx.Update(JobKey(old.ID), expression.Set(expression.Name("retried_by"), expression.Value(r.ID)).
+			Set(expression.Name("version"), expression.Value(r.Of.Version.Next())),
+			expression.Name("version").Equal(expression.Value(r.Of.Version)).And(expression.AttributeNotExists(expression.Name("retried_by"))))
+		gupd = gupd.Set(expression.Name(fmt.Sprintf("nodes[%d].jobs[%d].id", r.Node, r.Index)), expression.Value(r.ID))
+	}
+	return gupd, nil
 }

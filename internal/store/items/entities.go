@@ -120,8 +120,17 @@ type Job struct {
 	WaitReason string `dynamodbav:"wait_reason,omitempty"`
 	Priority   int32  `dynamodbav:"priority"`
 	EnvID      string `dynamodbav:"env_id,omitempty"`
-	// RetryOf is the job this attempt retries.
-	RetryOf     string `dynamodbav:"retry_of,omitempty"`
+	// RetryOf is the job this attempt retries, and RetriedBy the attempt
+	// that retries this one, once one does.
+	RetryOf   string `dynamodbav:"retry_of,omitempty"`
+	RetriedBy string `dynamodbav:"retried_by,omitempty"`
+	// AutoRetries counts, for each of its step's automatic retry rules,
+	// the retries that rule made of the step's job before this attempt.
+	AutoRetries []int `dynamodbav:"auto_retries,omitempty"`
+	// RetryReason and RetryActor are why and by whom this attempt was
+	// made by hand.
+	RetryReason string `dynamodbav:"retry_reason,omitempty"`
+	RetryActor  string `dynamodbav:"retry_actor,omitempty"`
 	ScheduledAt string `dynamodbav:"scheduled_at,omitempty"`
 	// TimeoutMinutes is its effective timeout, and TimeoutCapMinutes the
 	// lower of its pipeline's and the organization's maximums, set by the

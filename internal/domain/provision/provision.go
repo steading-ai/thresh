@@ -46,6 +46,8 @@ type Job struct {
 	// Unplaced is a job no queue matched yet, which never becomes
 	// runnable until one does (internal/domain/targeting).
 	Unplaced bool
+	// RetryOf is the job this attempt retries, if it is a retry.
+	RetryOf string
 }
 
 // Env is what the use cases read of an environment.

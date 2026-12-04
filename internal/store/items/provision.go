@@ -133,12 +133,12 @@ func provisionGet[T any](ctx context.Context, t *store.Table, key store.Key) (T,
 
 // ProvisionJob is the provisioner's view of j.
 func ProvisionJob(j Job) provision.Job {
-	return provision.Job{ID: j.ID, BuildID: j.BuildID, QueueID: j.QueueID, State: j.State, Version: j.Version, EnvID: j.EnvID}
+	return provision.Job{ID: j.ID, BuildID: j.BuildID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: j.State, Version: j.Version, EnvID: j.EnvID}
 }
 
 // ProvisionEnv is the provisioner's view of e.
 func ProvisionEnv(e Environment) provision.Env {
-	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version}
+	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version, Holds: heldBy(e.Holds)}
 }
 
 // Job implements provision.Store.
@@ -171,17 +171,64 @@ func (s Provisioning) Runnable(ctx context.Context, queue string, n int) ([]prov
 }
 
 // Reserve implements provision.Store with the reservation transaction's
-// global counter, job and environment items (docs/data-model.md,
-// "Reservation transaction").
+// capacity counters, job and environment items (docs/data-model.md,
+// "Reservation transaction"): one conditional increment for each counter
+// env holds, the global one first. A queue or pipeline counter that
+// doesn't exist yet, for a queue or pipeline its configuration never
+// created, is created with no limit and the reservation tried again, and
+// a transaction another write conflicted with is tried again once.
 func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provision.Env) error {
-	e, err := Encode(Environment{ID: env.ID, JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First})
+	holds := env.Holds
+	if len(holds) == 0 {
+		holds = capacity.Holds(j.QueueID, j.PipelineID)
+	}
+	e, err := Encode(Environment{ID: env.ID, JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First, Holds: holdsOf(holds)})
 	if err != nil {
 		return err
 	}
-	var tx store.Tx
-	tx.Update(GlobalCapacityKey,
-		expression.Add(expression.Name(inUse), expression.Value(1)),
-		expression.AttributeExists(expression.Name("limit")).And(expression.Name(inUse).LessThan(expression.Name("limit"))))
+	conflicted, created := false, map[capacity.Key]bool{}
+	for {
+		err := s.Table.Write(ctx, reservation(j, env, e, holds))
+		var txErr *store.TxError
+		switch {
+		case err == nil:
+			return nil
+		case errors.As(err, &txErr) && txErr.Retryable() && !conflicted:
+			conflicted = true
+			continue
+		case !errors.As(err, &txErr) || txErr.Code != store.CodeConditionalCheckFailed:
+			return err
+		case txErr.Index >= len(holds):
+			return fmt.Errorf("%w: %w", provision.ErrStale, err)
+		}
+		k := holds[txErr.Index]
+		switch {
+		case len(txErr.Current) > 0:
+			return fmt.Errorf("%w: %w", provision.ErrLimit, &capacity.LimitReached{Key: k})
+		case k.Scope == capacity.ScopeGlobal:
+			return fmt.Errorf("provision: no global capacity counter; create it with the global limit: %w", err)
+		case created[k]:
+			return err
+		}
+		created[k] = true
+		if err := s.Table.Create(ctx, counter(CapacityKey(k), 0)); err != nil && !errors.Is(err, store.ErrExists) {
+			return err
+		}
+	}
+}
+
+// reservation is the transaction that reserves env for j, counting it at
+// each of holds.
+func reservation(j provision.Job, env provision.Env, e store.Item, holds []capacity.Key) *store.Tx {
+	tx := new(store.Tx)
+	under := expression.Name(inUse).LessThan(expression.Name("limit"))
+	for _, k := range holds {
+		cond := expression.AttributeExists(expression.Name(inUse)).And(expression.AttributeNotExists(expression.Name("limit")).Or(under))
+		if k.Scope == capacity.ScopeGlobal {
+			cond = expression.AttributeExists(expression.Name("limit")).And(under)
+		}
+		tx.Update(CapacityKey(k), expression.Add(expression.Name(inUse), expression.Value(1)), cond)
+	}
 	tx.Update(JobKey(j.ID),
 		runnableRemove(expression.
 			Set(expression.Name("state"), expression.Value(state.JobProvisioning)).
@@ -189,21 +236,7 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 			Set(expression.Name("version"), expression.Value(j.Version.Next()))),
 		expression.Name("state").Equal(expression.Value(state.JobRunnable)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 	tx.Put(e, expression.AttributeNotExists(expression.Name("pk")))
-
-	var txErr *store.TxError
-	switch err := s.Table.Write(ctx, &tx); {
-	case err == nil:
-		return nil
-	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0:
-		if len(txErr.Current) == 0 {
-			return fmt.Errorf("provision: no global capacity counter; create it with the global limit: %w", err)
-		}
-		return fmt.Errorf("%w: %w", provision.ErrLimit, err)
-	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed:
-		return fmt.Errorf("%w: %w", provision.ErrStale, err)
-	default:
-		return err
-	}
+	return tx
 }
 
 // Transition implements provision.Store.
@@ -222,7 +255,7 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 }
 
 // End implements provision.Store with the release transaction's
-// environment, global counter and job items (docs/data-model.md, "Release
+// environment, the capacity counters it holds, and its job's item (docs/data-model.md, "Release
 // transaction"). It reads the job first: a job that moves before the write
 // cancels it with an error that isn't ErrStale, so the record is retried
 // against the job's new state. A failed in_use > 0 guard means a counter
@@ -235,9 +268,11 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 			Set(expression.Name("state"), expression.Value(to)).
 			Set(expression.Name("version"), expression.Value(env.Version.Next())),
 		expression.Name("state").Equal(expression.Value(env.State)).And(expression.Name("version").Equal(expression.Value(env.Version))))
-	tx.Update(GlobalCapacityKey,
-		expression.Add(expression.Name(inUse), expression.Value(-1)),
-		expression.Name(inUse).GreaterThan(expression.Value(0)))
+	for _, k := range heldOrGlobal(env.Holds) {
+		tx.Update(CapacityKey(k),
+			expression.Add(expression.Name(inUse), expression.Value(-1)),
+			expression.Name(inUse).GreaterThan(expression.Value(0)))
+	}
 	// A job item that is missing takes nothing back: the environment's
 	// release mustn't depend on it.
 	j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
@@ -302,4 +337,13 @@ func (s Provisioning) Waiting(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
+}
+
+// heldOrGlobal is holds, or the global counter alone for an environment
+// reserved before environments recorded what they hold.
+func heldOrGlobal(holds []capacity.Key) []capacity.Key {
+	if len(holds) == 0 {
+		return []capacity.Key{{Scope: capacity.ScopeGlobal}}
+	}
+	return holds
 }

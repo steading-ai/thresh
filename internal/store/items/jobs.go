@@ -41,7 +41,7 @@ func (s Jobs) Job(ctx context.Context, id string) (job.Job, error) {
 		return job.Job{}, err
 	}
 	out := job.Job{
-		ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, PipelineID: j.PipelineID, EnvID: j.EnvID,
+		ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, PipelineID: j.PipelineID, QueueID: j.QueueID, EnvID: j.EnvID,
 		Attempt: j.Attempt, Priority: j.Priority, State: j.State, Version: j.Version, StartedAt: j.StartedAt,
 	}
 	if f := j.Finish; f != nil {
@@ -94,8 +94,9 @@ func (s Jobs) Context(ctx context.Context, j job.Job, env job.Env) (job.Context,
 }
 
 // Acquire implements job.Store in one transaction: the job's move,
-// conditioned on its version and environment, and a check that the
-// environment is bound.
+// conditioned on its version and environment, a check that the
+// environment is bound, and the increment of its queue's and pipeline's
+// executing counters, which the first one creates.
 func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 	version := expression.Name(store.VersionAttribute)
 	tx := new(store.Tx).
@@ -105,6 +106,9 @@ func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 				Set(version, expression.Value(j.Version.Next())),
 			version.Equal(expression.Value(j.Version)).And(expression.Name("env_id").Equal(expression.Value(j.EnvID)))).
 		ConditionCheck(EnvironmentKey(j.EnvID), expression.Name("state").Equal(expression.Value(state.EnvBound)))
+	for _, k := range executingScopes(j.QueueID, j.PipelineID) {
+		tx.Update(ExecutingKey(k), expression.Add(expression.Name(inUse), expression.Value(1)), expression.ConditionBuilder{})
+	}
 	err := s.Table.Write(ctx, tx)
 	var txErr *store.TxError
 	if errors.As(err, &txErr) && (txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()) {
@@ -113,28 +117,40 @@ func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 	return err
 }
 
-// Transition implements job.Store.
+// Transition implements job.Store. A move from acquired, running,
+// canceling or timing out into a terminal state decrements the job's
+// queue's and pipeline's executing counters in the same transaction.
 func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f job.Fields) error {
-	_, err := s.Table.Transition(ctx, JobKey(j.ID), j.Version, func(m *store.Mutation) {
-		u := expression.Set(expression.Name("state"), expression.Value(to))
-		if f.StartedAt != "" {
-			u = u.Set(expression.Name("started_at"), expression.Value(f.StartedAt)).
-				Set(expression.Name("start_received_at"), expression.Value(Time(f.StartReceivedAt)))
-		}
-		if f.Finish != nil {
-			u = u.Set(expression.Name("finish"), expression.Value(JobFinish{
-				ExitStatus: f.Finish.ExitStatus, Signal: f.Finish.Signal, SignalReason: f.Finish.SignalReason,
-				FinishedAt: f.Finish.FinishedAt, ChunksFailedCount: f.Finish.ChunksFailedCount,
-			})).Set(expression.Name("finish_received_at"), expression.Value(Time(f.FinishReceivedAt)))
-		}
-		m.Update = u
-	})
-	var stale store.ErrStale
-	if errors.As(err, &stale) {
-		return fmt.Errorf("job %s: %w", j.ID, job.ErrStale)
+	version := expression.Name(store.VersionAttribute)
+	u := expression.Set(expression.Name("state"), expression.Value(to)).
+		Set(version, expression.Value(j.Version.Next()))
+	if f.StartedAt != "" {
+		u = u.Set(expression.Name("started_at"), expression.Value(f.StartedAt)).
+			Set(expression.Name("start_received_at"), expression.Value(Time(f.StartReceivedAt)))
 	}
-	if errors.Is(err, store.ErrNotFound) {
+	if f.Finish != nil {
+		u = u.Set(expression.Name("finish"), expression.Value(JobFinish{
+			ExitStatus: f.Finish.ExitStatus, Signal: f.Finish.Signal, SignalReason: f.Finish.SignalReason,
+			FinishedAt: f.Finish.FinishedAt, ChunksFailedCount: f.Finish.ChunksFailedCount,
+		})).Set(expression.Name("finish_received_at"), expression.Value(Time(f.FinishReceivedAt)))
+	}
+	tx := new(store.Tx).Update(JobKey(j.ID), u,
+		expression.AttributeExists(expression.Name("pk")).And(version.Equal(expression.Value(j.Version))))
+	if executing(j.State) && state.Job.Terminal(to) {
+		for _, k := range executingScopes(j.QueueID, j.PipelineID) {
+			// Unconditional: the counter limits nothing, so a count off by
+			// one must not hold the job back; the job's version makes the
+			// decrement happen once, and capacity.Audit reports drift.
+			tx.Update(ExecutingKey(k), expression.Add(expression.Name(inUse), expression.Value(-1)), expression.ConditionBuilder{})
+		}
+	}
+	err := s.Table.Write(ctx, tx)
+	var txErr *store.TxError
+	switch {
+	case errors.As(err, &txErr) && txErr.Index == 0 && txErr.Code == store.CodeConditionalCheckFailed && len(txErr.Current) == 0:
 		return fmt.Errorf("job %s: %w", j.ID, job.ErrNotFound)
+	case errors.As(err, &txErr) && txErr.Index == 0 && (txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()):
+		return fmt.Errorf("job %s: %w", j.ID, job.ErrStale)
 	}
 	return err
 }

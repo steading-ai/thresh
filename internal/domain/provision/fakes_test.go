@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec"
@@ -28,18 +29,22 @@ type store struct {
 	// Reserve calls.
 	waiting  map[string]bool
 	reserves int
+	// full holds the queue and pipeline counters whose limit is reached.
+	full map[capacity.Key]bool
 }
 
 func newStore(limit int) *store {
-	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}}
+	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}}
 }
 
 func (s *store) addRunnable(id string) { s.addRunnableIn(id, "q") }
 
-func (s *store) addRunnableIn(id, queue string) {
+func (s *store) addRunnableIn(id, queue string) { s.addRunnableOf(id, queue, "") }
+
+func (s *store) addRunnableOf(id, queue, pipeline string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.jobs[id] = provision.Job{ID: id, QueueID: queue, State: state.JobRunnable, Version: state.First}
+	s.jobs[id] = provision.Job{ID: id, QueueID: queue, PipelineID: pipeline, State: state.JobRunnable, Version: state.First}
 	s.order = append(s.order, id)
 }
 
@@ -123,7 +128,12 @@ func (s *store) Reserve(_ context.Context, j provision.Job, env provision.Env) e
 	defer s.mu.Unlock()
 	s.reserves++
 	if s.inUse >= s.limit {
-		return provision.ErrLimit
+		return fmt.Errorf("%w: %w", provision.ErrLimit, &capacity.LimitReached{Key: capacity.Key{Scope: capacity.ScopeGlobal}})
+	}
+	for _, k := range env.Holds {
+		if s.full[k] {
+			return fmt.Errorf("%w: %w", provision.ErrLimit, &capacity.LimitReached{Key: k})
+		}
 	}
 	if cur := s.jobs[j.ID]; cur.State != state.JobRunnable || cur.Version != j.Version {
 		return provision.ErrStale
@@ -133,7 +143,7 @@ func (s *store) Reserve(_ context.Context, j provision.Job, env provision.Env) e
 	}
 	s.inUse++
 	s.peak = max(s.peak, s.inUse)
-	s.jobs[j.ID] = provision.Job{ID: j.ID, QueueID: j.QueueID, State: state.JobProvisioning, Version: j.Version.Next(), EnvID: env.ID}
+	s.jobs[j.ID] = provision.Job{ID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.JobProvisioning, Version: j.Version.Next(), EnvID: env.ID}
 	s.envs[env.ID] = env
 	s.order = slices.DeleteFunc(s.order, func(id string) bool { return id == j.ID })
 	return nil

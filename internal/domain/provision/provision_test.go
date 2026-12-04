@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec"
@@ -51,7 +52,10 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(p.Reserve(ctx, "j1")).To(Succeed())
 			j := s.job("j1")
 			Expect(j.State).To(Equal(state.JobProvisioning))
-			Expect(s.env(j.EnvID)).To(Equal(provision.Env{ID: j.EnvID, JobID: "j1", QueueID: "q", State: state.EnvRequested, Version: state.First}))
+			Expect(s.env(j.EnvID)).To(Equal(provision.Env{
+				ID: j.EnvID, JobID: "j1", QueueID: "q", State: state.EnvRequested, Version: state.First,
+				Holds: []capacity.Key{{Scope: capacity.ScopeGlobal}, {Scope: capacity.ScopeQueue, ID: "q"}},
+			}), "a job with no pipeline holds the global and its queue's counters")
 			Expect(s.used()).To(Equal(1))
 		})
 
@@ -110,6 +114,31 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.job("b1").State).To(Equal(state.JobProvisioning))
 			Expect(p.Fill(ctx, "a")).To(Succeed())
 			Expect(s.waiting).To(BeEmpty(), "queues found with nothing runnable are forgotten")
+		})
+
+		It("passes over a job whose pipeline's limit is reached for the queue's next job of another pipeline", func() {
+			setup(10)
+			s.addRunnableOf("a1", "q", "pa")
+			s.addRunnableOf("b1", "q", "pb")
+			s.full[capacity.Key{Scope: capacity.ScopePipeline, ID: "pa"}] = true
+			Expect(p.Fill(ctx, "q")).To(Succeed())
+			Expect(s.job("a1").State).To(Equal(state.JobRunnable))
+			Expect(s.job("b1").State).To(Equal(state.JobProvisioning))
+		})
+
+		It("passes over a queue whose limit is reached for another queue the limit turned away", func() {
+			setup(10)
+			s.addRunnableIn("q1", "q")
+			s.addRunnableIn("q2", "q")
+			s.addRunnableIn("r1", "r")
+			s.waiting["r"] = true
+			s.full[capacity.Key{Scope: capacity.ScopeQueue, ID: "q"}] = true
+			before := s.reserves
+			Expect(p.Fill(ctx, "q")).To(Succeed())
+			Expect(s.reserves-before).To(Equal(2), "one refusal ends the queue: its next job isn't tried")
+			Expect(s.job("q2").State).To(Equal(state.JobRunnable))
+			Expect(s.job("r1").State).To(Equal(state.JobProvisioning))
+			Expect(s.waiting).To(HaveKey("q"), "the refused queue waits for its own slot")
 		})
 
 		It("stops at the limit rather than trying every candidate", func() {

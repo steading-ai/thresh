@@ -21,6 +21,7 @@ type Job struct {
 	BuildID    string
 	StepID     string
 	PipelineID string
+	QueueID    string
 	EnvID      string
 	// Attempt counts from 1.
 	Attempt  uint64

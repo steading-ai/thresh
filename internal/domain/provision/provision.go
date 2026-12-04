@@ -27,18 +27,20 @@ import (
 	"slices"
 	"time"
 
+	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec"
 )
 
 // Job is what the use cases read of a job attempt.
 type Job struct {
-	ID      string
-	BuildID string
-	QueueID string
-	State   state.JobState
-	Version state.Version
-	EnvID   string
+	ID         string
+	BuildID    string
+	QueueID    string
+	PipelineID string
+	State      state.JobState
+	Version    state.Version
+	EnvID      string
 }
 
 // Env is what the use cases read of an environment.
@@ -48,6 +50,9 @@ type Env struct {
 	QueueID string
 	State   state.EnvState
 	Version state.Version
+	// Holds are the counters its reservation took, which its end gives
+	// back.
+	Holds []capacity.Key
 }
 
 // Store keeps jobs and environments.
@@ -58,16 +63,19 @@ type Store interface {
 	// Runnable returns up to n of queue's runnable jobs, first to be
 	// served first.
 	Runnable(ctx context.Context, queue string, n int) ([]Job, error)
-	// Reserve takes a slot under the global limit, moves j from runnable
-	// to provisioning with env's ID, and creates env requested, in one
-	// write. It fails with ErrLimit when the limit is reached, and with
-	// ErrStale when j moved or env exists.
+	// Reserve takes a slot under every limit that applies to j, its
+	// queue's, its pipeline's and the global one, moves j from runnable
+	// to provisioning with env's ID, and creates env requested holding
+	// those slots, in one write. It fails with an error wrapping ErrLimit
+	// and a *capacity.LimitReached naming the limit when one is reached,
+	// and with ErrStale when j moved or env exists.
 	Reserve(ctx context.Context, j Job, env Env) error
 	// Transition moves env to state to, conditioned on its version, and
 	// records ref, the backend's handle, when it isn't empty. It fails
 	// with ErrStale when env moved.
 	Transition(ctx context.Context, env Env, to state.EnvState, ref string) error
-	// End moves env to to, terminated or failed, and releases its slot,
+	// End moves env to to, terminated or failed, and releases the slots
+	// it holds,
 	// in one write conditioned on env's version; when env's job is still
 	// provisioning for env, the same write moves the job back to
 	// runnable. It fails with ErrStale when env moved.
@@ -98,7 +106,7 @@ type Tokens interface {
 var (
 	ErrNotFound = errors.New("provision: not found")
 	ErrStale    = errors.New("provision: changed")
-	ErrLimit    = errors.New("provision: global environment limit reached")
+	ErrLimit    = errors.New("provision: an environment limit is reached")
 )
 
 // Provisioner runs the use cases.
@@ -148,7 +156,10 @@ func (p *Provisioner) Reserve(ctx context.Context, id string) error {
 // records j's queue as waiting, so a released slot finds it, and returns
 // ErrLimit; when j moved, it returns ErrStale.
 func (p *Provisioner) reserve(ctx context.Context, j Job) error {
-	env := Env{ID: p.NewID(), JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First}
+	env := Env{
+		ID: p.NewID(), JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First,
+		Holds: capacity.Holds(j.QueueID, j.PipelineID),
+	}
 	err := p.Store.Reserve(ctx, j, env)
 	if errors.Is(err, ErrLimit) {
 		if err := p.Store.Wait(ctx, j.QueueID); err != nil {
@@ -186,11 +197,20 @@ func (p *Provisioner) Fill(ctx context.Context, queue string) error {
 			}
 			continue
 		}
+	jobs:
 		for _, j := range jobs {
-			// ErrStale is a job another reservation took; the next one
-			// may still be free.
+			// ErrStale is a job another reservation took, and a pipeline's
+			// limit refuses only its own jobs: the next one may still fit.
+			// The queue's limit refuses the rest of its jobs, and the
+			// global limit every queue's.
+			var reached *capacity.LimitReached
 			switch err := p.reserve(ctx, j); {
-			case err == nil, errors.Is(err, ErrLimit):
+			case err == nil:
+				return nil
+			case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopePipeline:
+			case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopeQueue:
+				break jobs
+			case errors.Is(err, ErrLimit):
 				return nil
 			case !errors.Is(err, ErrStale):
 				return err

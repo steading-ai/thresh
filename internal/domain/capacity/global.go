@@ -1,5 +1,12 @@
 // Package capacity holds the operator's limits on how many environments
-// may exist at once (R11, R12).
+// may exist at once, the counters that enforce them, and the audit that
+// checks those counters against the records they count (R11, R12).
+//
+// A reservation and its release are each one write together with the
+// job and environment they move, so they are provision.Store's Reserve
+// and End: a reservation succeeds, fails with a *LimitReached naming the
+// limit, or fails because its job moved. Holds says which counters it
+// takes.
 package capacity
 
 import (

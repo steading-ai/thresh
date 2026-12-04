@@ -341,7 +341,7 @@ func Down(ctx context.Context, root, project string) error {
 		return err
 	}
 	defer unlock()
-	_, stopErr := compose(ctx, root, project, everything, "--profile", "*", "stop")
+	_, stopErr := compose(ctx, root, project, everything, "--profile", "*", "stop", "--timeout", "2")
 	envErr := removeEnvironments(ctx, project)
 	if _, err := compose(ctx, root, project, everything, "--profile", "*", "down", "--volumes", "--remove-orphans"); err != nil {
 		return errors.Join(stopErr, envErr, err)

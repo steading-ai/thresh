@@ -250,7 +250,7 @@ func expectNoResidue(ctx context.Context, project string) {
 	compose := "label=com.docker.compose.project=" + project
 	for _, args := range [][]string{
 		{"ps", "--all", "--quiet", "--filter", compose},
-		{"ps", "--all", "--quiet", "--filter", "name=" + project},
+		{"ps", "--all", "--quiet", "--filter", "name=^" + project},
 		{"ps", "--all", "--quiet", "--filter", "label=" + devstack.RunLabel + "=" + project},
 		{"volume", "ls", "--quiet", "--filter", compose},
 		{"network", "ls", "--quiet", "--filter", compose},

@@ -1,8 +1,7 @@
 # 5,000 numbered lines, each with multi-byte UTF-8 and ANSI sequences, one
-# of them 700 bytes of SGR parameters, so the output passes the agent's
-# 1 MiB chunk size several times and its chunk boundaries split
-# sequences. slice_test.go builds the same lines to compare the job's log
-# with.
+# of them 700 bytes of SGR parameters, so the output spans several log
+# chunks whose boundaries split sequences, as slice_test.go asserts. The
+# spec builds the same lines to compare the job's log with.
 steps:
   - label: lines
     command: |

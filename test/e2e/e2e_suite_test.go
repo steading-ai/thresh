@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,8 +89,15 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	// forwards to the gateway shim (compose.containers.yaml). Compose
 	// reads the variable when it creates the reactor's container.
 	Expect(os.Setenv("THRESH_ENV_EDGE_ENDPOINT", "http://recorder:8080/v3")).To(Succeed())
+	// The edge uploads artifacts over 16 MiB in parts of 8 MiB, so
+	// artifacts_test.go's large file takes the multipart path without
+	// gigabytes of data.
+	Expect(os.Setenv("THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", strconv.Itoa(multipartThreshold))).To(Succeed())
+	Expect(os.Setenv("THRESH_ARTIFACT_PART_SIZE_BYTES", strconv.Itoa(partSize))).To(Succeed())
 	e, err := devstack.Up(ctx, root, project, devstack.Mode{Offline: true, Containers: true}, "edge", "api", "reactor")
-	Expect(os.Unsetenv("THRESH_ENV_EDGE_ENDPOINT")).To(Succeed())
+	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES"} {
+		Expect(os.Unsetenv(k)).To(Succeed())
+	}
 	Expect(err).NotTo(HaveOccurred())
 	startRecorder(ctx, project, recorder, filepath.Join(bin, "recorder"))
 
@@ -118,6 +126,9 @@ func goBuild(ctx context.Context, root, dir string, env []string, pkgs ...string
 const (
 	replaysFile = "/tmp/replays.jsonl"
 	chunksFile  = "/tmp/chunks.jsonl"
+	// artifactsFile is where the recorder writes the artifact state
+	// updates it forwarded.
+	artifactsFile = "/tmp/artifacts.jsonl"
 )
 
 // startRecorder runs the recorder as the container name, on project's
@@ -127,7 +138,7 @@ func startRecorder(ctx context.Context, project, name, binary string) {
 	image := docker(ctx, "inspect", "--format", "{{.Config.Image}}", project+"-shim-gateway-1")
 	docker(ctx, "create", "--name", name,
 		"--network", project+"_default", "--network-alias", "recorder",
-		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile,
+		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile, "--env", "ARTIFACTS="+artifactsFile,
 		"--entrypoint", "/opt/recorder", image)
 	docker(ctx, "cp", binary, name+":/opt/recorder")
 	docker(ctx, "start", name)

@@ -5,10 +5,11 @@
 // sends the same request again before answering the agent, while the
 // tokens it carries are still live, and records both answers with the
 // job's version, read through the development route, before and after
-// the repeat. It writes one JSON line per repeat to RECORDINGS, and one
-// per log chunk an agent uploads, for any job, to CHUNKS.
+// the repeat. It writes one JSON line per repeat to RECORDINGS, one per
+// log chunk an agent uploads, for any job, to CHUNKS, and one per
+// accepted artifact state update to ARTIFACTS.
 //
-//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl recorder
+//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl ARTIFACTS=/tmp/artifacts.jsonl recorder
 package main
 
 import (
@@ -46,6 +47,16 @@ type Chunk struct {
 	Size   uint64 `json:"size"`
 }
 
+// ArtifactUpdate is one accepted artifacts.batch.update: its job and the
+// states it carried, as the agent sent them.
+type ArtifactUpdate struct {
+	JobID string          `json:"job_id"`
+	Body  json.RawMessage `json:"body"`
+}
+
+// artifactUpdate is the path of an agent's artifact state update.
+var artifactUpdate = regexp.MustCompile(`^/v3/jobs/([^/]+)/artifacts$`)
+
 // chunkUpload is the path of an agent's log chunk upload.
 var chunkUpload = regexp.MustCompile(`^/v3/jobs/([^/]+)/chunks$`)
 
@@ -59,16 +70,17 @@ const Marker = "thresh-e2e-replay"
 const devToken = "thresh-dev"
 
 func main() {
-	upstream, out, chunks := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS"), os.Getenv("CHUNKS")
-	if upstream == "" || out == "" || chunks == "" {
-		log.Fatal("recorder: UPSTREAM, RECORDINGS and CHUNKS are required")
+	upstream, out, chunks, artifacts := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS"), os.Getenv("CHUNKS"), os.Getenv("ARTIFACTS")
+	if upstream == "" || out == "" || chunks == "" || artifacts == "" {
+		log.Fatal("recorder: UPSTREAM, RECORDINGS, CHUNKS and ARTIFACTS are required")
 	}
-	r := &recorder{upstream: upstream, out: out, chunks: chunks, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
+	r := &recorder{upstream: upstream, out: out, chunks: chunks, artifacts: artifacts, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
 	log.Fatal((&http.Server{Addr: ":8080", Handler: r, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 type recorder struct {
 	upstream, out, chunks string
+	artifacts             string
 	client                *http.Client
 	mu                    sync.Mutex
 	marked                map[string]bool
@@ -92,6 +104,9 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		if err1 == nil && err2 == nil {
 			r.append(r.chunks, Chunk{JobID: m[1], Offset: offset, Size: size})
 		}
+	}
+	if m := artifactUpdate.FindStringSubmatch(req.URL.Path); m != nil && req.Method == http.MethodPut && status/100 == 2 {
+		r.append(r.artifacts, ArtifactUpdate{JobID: m[1], Body: jsonOrNil(body)})
 	}
 	if m := repeated.FindStringSubmatch(req.URL.Path); m != nil && status/100 == 2 && r.repeats(m[1], m[2], respBody) {
 		r.repeat(req, body, Replay{Op: "job." + m[2], JobID: m[1], Status: status, Body: jsonOrNil(respBody)})

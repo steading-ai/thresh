@@ -1,0 +1,24 @@
+# One job uploads a small file and a 20 MiB one, which the suite's 16 MiB
+# multipart threshold sends in parts, then their SHA-256 sums; another job
+# of the build downloads all three and checks the sums, as
+# artifacts_test.go asserts. A submission's steps all run at once, so the
+# downloading job waits for the sums, which are uploaded last.
+steps:
+  - key: upload
+    command: |
+      set -eu
+      mkdir -p dist
+      echo "a small artifact" > dist/small.txt
+      head -c 20971520 /dev/urandom > dist/large.bin
+      sha256sum dist/small.txt dist/large.bin > sums.txt
+      buildkite-agent artifact upload "dist/*"
+      buildkite-agent artifact upload sums.txt
+  - key: download
+    command: |
+      set -eu
+      for i in $(seq 1 60); do
+        if buildkite-agent artifact download sums.txt .; then break; fi
+        sleep 5
+      done
+      buildkite-agent artifact download "dist/*" .
+      sha256sum -c sums.txt

@@ -82,7 +82,7 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 			Submitter: &build.Submitter{Store: store, NewID: func() string { n++; return strings.Repeat("x", n) }},
 			Builds: snapshots{"b1": {
 				BuildID: "b1", State: state.BuildRunning, Graph: &dag.Graph{Nodes: []dag.Node{{ID: 0}, {ID: 1}}},
-				Jobs: map[dag.ID][]build.Job{0: {{ID: "j1", State: state.JobFinished, ExitStatus: "0"}}, 1: {{ID: "j2", State: state.JobRunnable}}},
+				Jobs: map[dag.ID][]build.Job{0: {{ID: "j1", State: state.JobFinished, ExitStatus: "0", Version: 7}}, 1: {{ID: "j2", State: state.JobRunnable}}},
 			}},
 			Logs: logPage{},
 		}
@@ -153,16 +153,16 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 		var out devroute.BuildResponse
 		Expect(json.Unmarshal([]byte(body), &out)).To(Succeed())
 		Expect(out).To(Equal(devroute.BuildResponse{BuildID: "b1", State: "running", Jobs: []devroute.Job{
-			{ID: "j1", State: "finished", ExitStatus: "0"}, {ID: "j2", State: "runnable"},
+			{ID: "j1", State: "finished", ExitStatus: "0", Version: 7}, {ID: "j2", State: "runnable"},
 		}}))
 		status, _, _ = call("GET", "/dev/v1/builds/nope", "dev-secret", "")
 		Expect(status).To(Equal(http.StatusNotFound))
 	})
 
-	It("reports a job's state and exit status", func() {
+	It("reports a job's state, exit status and version", func() {
 		status, body, _ := call("GET", "/dev/v1/jobs/j1", "dev-secret", "")
 		Expect(status).To(Equal(http.StatusOK))
-		Expect(body).To(MatchJSON(`{"id": "j1", "state": "finished", "exit_status": "0"}`))
+		Expect(body).To(MatchJSON(`{"id": "j1", "state": "finished", "exit_status": "0", "version": 7}`))
 		status, _, _ = call("GET", "/dev/v1/jobs/nope", "dev-secret", "")
 		Expect(status).To(Equal(http.StatusNotFound))
 	})

@@ -84,6 +84,9 @@ type Job struct {
 	ID         string `json:"id"`
 	State      string `json:"state"`
 	ExitStatus string `json:"exit_status,omitempty"`
+	// Version is the job record's version, which each transition
+	// advances.
+	Version uint64 `json:"version"`
 }
 
 // Error is the body of every refusal.
@@ -156,7 +159,7 @@ func (h *Handler) build(w http.ResponseWriter, r *http.Request) {
 	resp := BuildResponse{BuildID: s.BuildID, State: string(s.State), Jobs: []Job{}}
 	for i := range s.Graph.Nodes {
 		for _, j := range s.Jobs[dag.ID(i)] {
-			resp.Jobs = append(resp.Jobs, Job{ID: j.ID, State: string(j.State), ExitStatus: j.ExitStatus})
+			resp.Jobs = append(resp.Jobs, Job{ID: j.ID, State: string(j.State), ExitStatus: j.ExitStatus, Version: uint64(j.Version)})
 		}
 	}
 	reply(w, http.StatusOK, resp)
@@ -170,7 +173,7 @@ func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		refuse(w, http.StatusInternalServerError, err.Error())
 	default:
-		reply(w, http.StatusOK, Job{ID: j.ID, State: string(j.State), ExitStatus: j.ExitStatus})
+		reply(w, http.StatusOK, Job{ID: j.ID, State: string(j.State), ExitStatus: j.ExitStatus, Version: uint64(j.Version)})
 	}
 }
 

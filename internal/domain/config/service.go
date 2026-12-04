@@ -9,7 +9,9 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/state"
 )
 
-// Store keeps the configuration. Every write is conditional: a create
+// Store keeps the configuration. Gets are strongly consistent; lists read
+// an index, so on DynamoDB one can briefly miss an entity just created.
+// Every write is conditional: a create
 // refuses with ErrExists when its ID, cluster name, queue key or pipeline
 // slug is taken, and with ErrNotFound when the cluster it names doesn't
 // exist, writing nothing either way; an update applies only at the
@@ -37,8 +39,8 @@ type Store interface {
 	// CreatePipeline creates p with its capacity counter.
 	CreatePipeline(ctx context.Context, p Pipeline) error
 	// UpdatePipeline writes p at p.Version's next version, with its
-	// counter's limit.
-	UpdatePipeline(ctx context.Context, p Pipeline) error
+	// counter's limit. was is p as last read.
+	UpdatePipeline(ctx context.Context, was, p Pipeline) error
 	Pipeline(ctx context.Context, id string) (Pipeline, error)
 	PipelineSlugged(ctx context.Context, slug string) (Pipeline, error)
 	Pipelines(ctx context.Context) ([]Pipeline, error)
@@ -172,7 +174,7 @@ func (s *Service) UpdatePipeline(ctx context.Context, p Pipeline) (Pipeline, err
 	if err := immutable("pipeline", p.ID, [][2]string{{"cluster", was.ClusterID}, {"slug", was.Slug}}, [][2]string{{"cluster", p.ClusterID}, {"slug", p.Slug}}); err != nil {
 		return Pipeline{}, err
 	}
-	if err := s.Store.UpdatePipeline(ctx, p); err != nil {
+	if err := s.Store.UpdatePipeline(ctx, was, p); err != nil {
 		return Pipeline{}, fmt.Errorf("pipeline %s: %w", p.ID, err)
 	}
 	p.Version = p.Version.Next()

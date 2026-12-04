@@ -11,9 +11,11 @@ type Limits struct {
 func (l Limits) Min() Limit { return tighter(l.Queue, l.Pipeline) }
 
 // EffectiveLimits returns the limits that apply to p's jobs on q. declared
-// is the limit p's own configuration asks for, or 0. It can only lower
-// p's limit, never raise it, and never touches the queue's (R13,
-// docs/adr/0005-capacity-and-scheduling.md, "Precedence").
+// is the environment limit p's own configuration asks for, or 0. It can
+// only lower p's limit, never raise it, and never touches the queue's
+// (R13, docs/adr/0005-capacity-and-scheduling.md, "Precedence"). It is
+// not a step's concurrency, which limits a Buildkite concurrency group
+// apart from capacity (R15).
 func EffectiveLimits(p Pipeline, q Queue, declared Limit) Limits {
 	return Limits{Queue: max(q.Limit, 0), Pipeline: tighter(p.Limit, declared)}
 }

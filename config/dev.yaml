@@ -3,8 +3,8 @@
 # image with the one `mise run image:agent` last built, named in
 # images/agent/TAG, since that tag changes with the image's contents.
 global:
-  # The reactor profile's THRESH_GLOBAL_ENV_LIMIT in compose.yaml, which
-  # the reactor writes to the global counter when it starts.
+  # The same as the reactor profile's THRESH_GLOBAL_ENV_LIMIT in
+  # compose.yaml, which applies only until this is seeded.
   environments: 10
   spending_micros: 100000000
 

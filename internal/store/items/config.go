@@ -258,8 +258,10 @@ func (c Config) UpdateCluster(ctx context.Context, cl config.Cluster) error {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}
 	switch i, current := cancelled(err); i {
-	case 0, 1:
+	case 0:
 		return stale(current, cl.Version)
+	case 1:
+		return fmt.Errorf("its name %q was changed by another write: %w", was.Name, config.ErrStale)
 	case 2:
 		return fmt.Errorf("name %q: %w", cl.Name, config.ErrExists)
 	}
@@ -345,7 +347,9 @@ func (c Config) CreateQueue(ctx context.Context, q config.Queue) error {
 	return err
 }
 
-// UpdateQueue implements config.Store.
+// UpdateQueue implements config.Store. The capacity counter, which every
+// reservation in the queue writes, joins the transaction only when the
+// limit changes.
 func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 	r := q.Template.Resources
 	upd := expression.Set(expression.Name("default"), expression.Value(q.Default)).
@@ -356,8 +360,11 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 		Set(expression.Name("arch"), expression.Value(r.Arch)).
 		Set(versioned, expression.Value(q.Version.Next()))
 	tx := new(store.Tx).
-		Update(QueueKey(q.ID), limitUpdate(upd, q.Limit), versioned.Equal(expression.Value(q.Version))).
-		Update(QueueCapacityKey(q.ID), limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))), q.Limit), expression.ConditionBuilder{})
+		Update(QueueKey(q.ID), limitUpdate(upd, q.Limit), versioned.Equal(expression.Value(q.Version)))
+	if q.Limit != was.Limit {
+		tx.Update(QueueCapacityKey(q.ID), limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))), q.Limit), expression.ConditionBuilder{})
+	}
+	cluster := tx.Len()
 	switch {
 	case q.Default && !was.Default:
 		tx.Update(ClusterKey(q.ClusterID), expression.Set(defaultQueue, expression.Value(q.ID)),
@@ -373,7 +380,7 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 	switch i, current := cancelled(err); i {
 	case 0:
 		return stale(current, q.Version)
-	case 2:
+	case cluster:
 		if q.Default {
 			return fmt.Errorf("cluster %s already has a default queue: %w", q.ClusterID, config.ErrExists)
 		}
@@ -437,8 +444,8 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline) error {
 }
 
 // UpdatePipeline implements config.Store. It leaves the build number
-// alone.
-func (c Config) UpdatePipeline(ctx context.Context, p config.Pipeline) error {
+// alone, and writes the capacity counter only when the limit changes.
+func (c Config) UpdatePipeline(ctx context.Context, was, p config.Pipeline) error {
 	upd := expression.Set(expression.Name("repository"), expression.Value(p.Repository)).
 		Set(expression.Name("default_branch"), expression.Value(p.DefaultBranch)).
 		Set(versioned, expression.Value(p.Version.Next()))
@@ -447,9 +454,12 @@ func (c Config) UpdatePipeline(ctx context.Context, p config.Pipeline) error {
 	} else {
 		upd = upd.Remove(expression.Name("priority"))
 	}
-	err := c.Table.Write(ctx, new(store.Tx).
-		Update(PipelineKey(p.ID), limitUpdate(upd, p.Limit), versioned.Equal(expression.Value(p.Version))).
-		Update(PipelineCapacityKey(p.ID), limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))), p.Limit), expression.ConditionBuilder{}))
+	tx := new(store.Tx).
+		Update(PipelineKey(p.ID), limitUpdate(upd, p.Limit), versioned.Equal(expression.Value(p.Version)))
+	if p.Limit != was.Limit {
+		tx.Update(PipelineCapacityKey(p.ID), limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))), p.Limit), expression.ConditionBuilder{})
+	}
+	err := c.Table.Write(ctx, tx)
 	if conflicted(err) {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}
@@ -489,8 +499,7 @@ func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits) erro
 	if g.Version == 0 {
 		cond = expression.AttributeNotExists(versioned)
 	}
-	spending := expression.Set(expression.Name("environment_limit"), expression.Value(g.Environments)).
-		Set(versioned, expression.Value(g.Version.Next()))
+	spending := expression.Set(versioned, expression.Value(g.Version.Next()))
 	if g.SpendingMicros > 0 {
 		spending = spending.Set(expression.Name("spending_limit"), expression.Value(g.SpendingMicros))
 	} else {

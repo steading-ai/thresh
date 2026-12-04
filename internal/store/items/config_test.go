@@ -7,6 +7,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -162,5 +163,107 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 		Expect(err).NotTo(HaveOccurred())
 		_, err = svc.CreateQueue(ctx, config.Queue{ClusterID: other.ID, Key: "linux", Template: t})
 		Expect(err).NotTo(HaveOccurred(), "a key is unique within its cluster only")
+	})
+	It("keeps the operator's global limits when the reactor starts with its own default", func(ctx SpecContext) {
+		Expect(items.EnsureGlobalCapacity(ctx, table, 10)).To(Succeed())
+		global, err := items.GlobalCapacity(ctx, table)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(global.Limit).To(Equal(10), "with no operator limits, the default applies")
+
+		g, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 20, SpendingMicros: 5})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(items.EnsureGlobalCapacity(ctx, table, 10)).To(Succeed())
+		Expect(svc.GlobalLimits(ctx)).To(Equal(g))
+		global, err = items.GlobalCapacity(ctx, table)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(global.Limit).To(Equal(20))
+
+		By("updating at the current version, and refusing the old one")
+		g.Environments = 30
+		g2, err := svc.SetGlobalLimits(ctx, g)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = svc.SetGlobalLimits(ctx, g)
+		Expect(err).To(MatchError(config.ErrStale))
+		Expect(svc.GlobalLimits(ctx)).To(Equal(g2))
+	})
+
+	It("moves a cluster's name guard when it is renamed, and refuses a name another cluster has", func(ctx SpecContext) {
+		a, err := svc.CreateCluster(ctx, config.Cluster{Name: "a"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = svc.CreateCluster(ctx, config.Cluster{Name: "b"})
+		Expect(err).NotTo(HaveOccurred())
+
+		a.Name = "b"
+		_, err = svc.UpdateCluster(ctx, a)
+		Expect(err).To(MatchError(config.ErrExists))
+		a.Name = "c"
+		a, err = svc.UpdateCluster(ctx, a)
+		Expect(err).NotTo(HaveOccurred())
+
+		cfg := items.Config{Table: table}
+		Expect(cfg.ClusterNamed(ctx, "c")).To(Equal(a))
+		_, err = cfg.ClusterNamed(ctx, "a")
+		Expect(err).To(MatchError(config.ErrNotFound))
+		_, err = svc.CreateCluster(ctx, config.Cluster{Name: "a"})
+		Expect(err).NotTo(HaveOccurred(), "the old name is free again")
+	})
+
+	It("moves a cluster's default queue, and refuses a second default", func(ctx SpecContext) {
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		Expect(err).NotTo(HaveOccurred())
+		t := config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"}}
+		a, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "a", Default: true, Template: t})
+		Expect(err).NotTo(HaveOccurred())
+		b, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "b", Template: t})
+		Expect(err).NotTo(HaveOccurred())
+
+		b.Default = true
+		_, err = svc.UpdateQueue(ctx, b)
+		Expect(err).To(MatchError(config.ErrExists))
+		a.Default = false
+		_, err = svc.UpdateQueue(ctx, a)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = svc.UpdateQueue(ctx, b)
+		Expect(err).NotTo(HaveOccurred())
+		cl, err := items.Decode[items.Cluster](scan(ctx)[items.ClusterKey(c.ID)])
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cl.DefaultQueue).To(Equal(b.ID))
+	})
+
+	It("writes a capacity counter only when its limit changes", func(ctx SpecContext) {
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		Expect(err).NotTo(HaveOccurred())
+		t := config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"}}
+		q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Template: t, Limit: 4})
+		Expect(err).NotTo(HaveOccurred())
+		p, err := svc.CreatePipeline(ctx, config.Pipeline{ClusterID: c.ID, Slug: "web", Repository: "r", DefaultBranch: "main", Limit: 2})
+		Expect(err).NotTo(HaveOccurred())
+
+		// A reservation's increment stands in for the counter changing
+		// apart from the configuration.
+		_, err = table.Update(ctx, items.QueueCapacityKey(q.ID), expression.Set(expression.Name("in_use"), expression.Value(3)), expression.ConditionBuilder{})
+		Expect(err).NotTo(HaveOccurred())
+		before := scan(ctx)[items.QueueCapacityKey(q.ID)]
+		q.Template.Image = "agent:2"
+		q, err = svc.UpdateQueue(ctx, q)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scan(ctx)[items.QueueCapacityKey(q.ID)]).To(Equal(before))
+
+		q.Limit = 0
+		_, err = svc.UpdateQueue(ctx, q)
+		Expect(err).NotTo(HaveOccurred())
+		after := scan(ctx)[items.QueueCapacityKey(q.ID)]
+		Expect(after).NotTo(HaveKey("limit"))
+		Expect(after).To(HaveKeyWithValue("in_use", &types.AttributeValueMemberN{Value: "3"}), "the count in use is kept")
+
+		stalePipeline := p
+		p.Limit = 5
+		p, err = svc.UpdatePipeline(ctx, p)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(scan(ctx)[items.PipelineCapacityKey(p.ID)]).To(HaveKeyWithValue("limit", &types.AttributeValueMemberN{Value: "5"}))
+		stalePipeline.Repository = "other"
+		_, err = svc.UpdatePipeline(ctx, stalePipeline)
+		Expect(err).To(MatchError(config.ErrStale))
+		Expect(svc.Pipeline(ctx, p.ID)).To(Equal(p))
 	})
 })

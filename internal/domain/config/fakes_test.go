@@ -173,7 +173,7 @@ func (m *memory) CreatePipeline(_ context.Context, p config.Pipeline) error {
 	return nil
 }
 
-func (m *memory) UpdatePipeline(_ context.Context, p config.Pipeline) error {
+func (m *memory) UpdatePipeline(_ context.Context, _, p config.Pipeline) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.pipelines[p.ID].Version != p.Version {

@@ -48,7 +48,7 @@ var _ = Describe("scheduling passes driven by events in the stack", Ordered,
 		// invoked the scheduler.
 		invocations := func(ctx context.Context) int {
 			GinkgoHelper()
-			out, err := devstack.Exec(ctx, root, endpoints.Project, endpoints.Offline, "shim-sqs-scheduler", "/opt/thresh/bin/shim-sqs", "-invocations")
+			out, err := devstack.Exec(ctx, root, endpoints.Project, endpoints.Mode, "shim-sqs-scheduler", "/opt/thresh/bin/shim-sqs", "-invocations")
 			Expect(err).NotTo(HaveOccurred())
 			n, err := strconv.Atoi(strings.TrimSpace(out))
 			Expect(err).NotTo(HaveOccurred())

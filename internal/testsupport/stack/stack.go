@@ -50,7 +50,7 @@ func Use(ctx context.Context, profiles ...string) devstack.Endpoints {
 		if reused.project != project {
 			e, err := devstack.Load(root, project)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
-			running, err := devstack.Running(ctx, root, project, e.Offline)
+			running, err := devstack.Running(ctx, root, project, e.Mode)
 			gomega.Expect(err).NotTo(gomega.HaveOccurred())
 			gomega.Expect(running).To(gomega.BeTrue(),
 				"stack %s is recorded in .thresh but not running; remove it with THRESH_PROJECT=%s mise run dev:down", project, project)
@@ -62,7 +62,7 @@ func Use(ctx context.Context, profiles ...string) devstack.Endpoints {
 				missing = append(missing, p)
 			}
 		}
-		gomega.Expect(devstack.Ensure(ctx, root, project, reused.e.Offline, missing...)).To(gomega.Succeed())
+		gomega.Expect(devstack.Ensure(ctx, root, project, reused.e.Mode, missing...)).To(gomega.Succeed())
 		reused.profiles = append(reused.profiles, missing...)
 		return reused.e
 	}
@@ -71,7 +71,7 @@ func Use(ctx context.Context, profiles ...string) devstack.Endpoints {
 	ginkgo.DeferCleanup(func(ctx context.Context) {
 		gomega.Expect(devstack.Down(ctx, root, project)).To(gomega.Succeed())
 	})
-	e, err := devstack.Up(ctx, root, project, false, profiles...)
+	e, err := devstack.Up(ctx, root, project, devstack.Mode{}, profiles...)
 	gomega.Expect(err).NotTo(gomega.HaveOccurred())
 	return e
 }

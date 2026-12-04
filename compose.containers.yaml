@@ -1,0 +1,33 @@
+# Overlay for a stack whose reactor provisions each environment as a
+# container running the agent image (internal/exec/local), instead of the
+# in-process fake: `go run ./internal/tools/devstack up -containers`, and
+# the e2e suite. The reactor reaches the container runtime through its
+# socket, and labels its environments with the project as run ID, which
+# devstack's Down removes. An environment joins the stack's default
+# network, where it reaches the gateway shim (the edge), moto (its
+# acquisition token) and the git daemon by name; with compose.offline.yaml
+# that network is internal, so an environment has no outbound route.
+#
+# One reactor replica: each replica's backend follows the runtime's events
+# for the run, so a second would report another replica's termination as
+# a loss.
+
+services:
+  reactor:
+    deploy:
+      replicas: 1
+    volumes:
+      - ${THRESH_DOCKER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock
+    environment:
+      # The edge as an environment reaches it; the e2e replay suite puts
+      # its recording proxy in front of the gateway shim here.
+      THRESH_EDGE_ENDPOINT: ${THRESH_ENV_EDGE_ENDPOINT:-http://shim-gateway:8080/v3}
+      THRESH_BACKEND: local
+      THRESH_RUN_ID: ${COMPOSE_PROJECT_NAME}
+      THRESH_ENV_NETWORK: ${COMPOSE_PROJECT_NAME}_default
+      THRESH_ENV_SSM_ENDPOINT: http://moto:5000
+      THRESH_ENV_SSM_REGION: us-east-1
+
+  shim-streams:
+    environment:
+      FUNCTION_REPLICAS: "1"

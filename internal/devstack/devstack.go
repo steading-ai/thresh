@@ -34,10 +34,23 @@ const (
 	SecretAccessKey = "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
 )
 
+// Mode is the overlays a stack runs with. Offline adds compose.offline.yaml,
+// which cuts the stack off from the network; Containers adds
+// compose.containers.yaml, whose reactor provisions each environment as a
+// container running the agent image (internal/exec/local) instead of the
+// in-process fake.
+type Mode struct {
+	Offline, Containers bool
+}
+
+// everything is every overlay, for commands that must see every service
+// any stack may run.
+var everything = Mode{Offline: true, Containers: true}
+
 // Endpoints is where one stack's services listen, as seen from the host.
 type Endpoints struct {
 	Project string
-	Offline bool
+	Mode
 	// AWS service endpoints, as URLs. Scheduler is the scheduler shim.
 	DynamoDB, SQS, S3, STS, SSM, Scheduler string
 	// Git is the git daemon's base URL; repositories are below it, such
@@ -53,13 +66,16 @@ type Endpoints struct {
 // so code that loads its configuration from the environment reaches the
 // stack with no code of its own.
 func (e Endpoints) Env() []string {
-	offline := "0"
-	if e.Offline {
-		offline = "1"
+	flag := func(b bool) string {
+		if b {
+			return "1"
+		}
+		return "0"
 	}
 	return []string{
 		"THRESH_PROJECT=" + e.Project,
-		"THRESH_OFFLINE=" + offline,
+		"THRESH_OFFLINE=" + flag(e.Offline),
+		"THRESH_CONTAINERS=" + flag(e.Containers),
 		"AWS_REGION=" + Region,
 		"AWS_ACCESS_KEY_ID=" + AccessKeyID,
 		"AWS_SECRET_ACCESS_KEY=" + SecretAccessKey,
@@ -141,11 +157,11 @@ var (
 
 // Up starts the stack for project, waits until every service is healthy,
 // provisions it, and records its endpoints in .thresh/<project>/endpoints.env.
-// Offline adds compose.offline.yaml. Each of profiles adds that Compose
+// m names the overlays it runs with. Each of profiles adds that Compose
 // profile's services, built from this checkout. When it fails after
 // starting containers, it leaves them for inspection; its error names the
 // project, which Down removes.
-func Up(ctx context.Context, root, project string, offline bool, profiles ...string) (Endpoints, error) {
+func Up(ctx context.Context, root, project string, m Mode, profiles ...string) (Endpoints, error) {
 	if err := validate(project); err != nil {
 		return Endpoints{}, err
 	}
@@ -165,22 +181,22 @@ func Up(ctx context.Context, root, project string, offline bool, profiles ...str
 		return Endpoints{}, err
 	}
 	defer unlock()
-	e, err := up(ctx, root, project, offline, profiles)
+	e, err := up(ctx, root, project, m, profiles)
 	if err != nil {
 		return e, fmt.Errorf("devstack: stack %s: %w", project, err)
 	}
 	return e, nil
 }
 
-func up(ctx context.Context, root, project string, offline bool, profiles []string) (Endpoints, error) {
+func up(ctx context.Context, root, project string, m Mode, profiles []string) (Endpoints, error) {
 	args := []string{"up", "--detach", "--wait", "--quiet-pull"}
 	for _, p := range profiles {
 		args = append([]string{"--profile", p}, args...)
 	}
-	if _, err := compose(ctx, root, project, offline, args...); err != nil {
+	if _, err := compose(ctx, root, project, m, args...); err != nil {
 		return Endpoints{}, err
 	}
-	e, err := discover(ctx, root, project, offline)
+	e, err := discover(ctx, root, project, m)
 	if err != nil {
 		return e, err
 	}
@@ -195,7 +211,7 @@ func up(ctx context.Context, root, project string, offline bool, profiles []stri
 // is. It holds the stack's lock throughout, so of concurrent callers,
 // even in other processes, one starts a profile and the rest find it
 // running.
-func Ensure(ctx context.Context, root, project string, offline bool, profiles ...string) error {
+func Ensure(ctx context.Context, root, project string, m Mode, profiles ...string) error {
 	if err := validate(project); err != nil || len(profiles) == 0 {
 		return err
 	}
@@ -204,7 +220,7 @@ func Ensure(ctx context.Context, root, project string, offline bool, profiles ..
 		return err
 	}
 	defer unlock()
-	out, err := compose(ctx, root, project, offline, "--profile", "*", "ps", "--services", "--status", "running")
+	out, err := compose(ctx, root, project, m, "--profile", "*", "ps", "--services", "--status", "running")
 	if err != nil {
 		return err
 	}
@@ -216,7 +232,7 @@ func Ensure(ctx context.Context, root, project string, offline bool, profiles ..
 			return fmt.Errorf("devstack: unknown profile %q", p)
 		}
 		// The services the profile enables, with every stack's.
-		out, err := compose(ctx, root, project, offline, "--profile", p, "config", "--services")
+		out, err := compose(ctx, root, project, m, "--profile", p, "config", "--services")
 		if err != nil {
 			return err
 		}
@@ -238,7 +254,7 @@ func Ensure(ctx context.Context, root, project string, offline bool, profiles ..
 	for _, p := range missing {
 		args = append([]string{"--profile", p}, args...)
 	}
-	if _, err := compose(ctx, root, project, offline, args...); err != nil {
+	if _, err := compose(ctx, root, project, m, args...); err != nil {
 		return fmt.Errorf("devstack: stack %s: %w", project, err)
 	}
 	return nil
@@ -246,16 +262,16 @@ func Ensure(ctx context.Context, root, project string, offline bool, profiles ..
 
 // Exec runs args in the first container of project's service and returns
 // what it prints.
-func Exec(ctx context.Context, root, project string, offline bool, service string, args ...string) (string, error) {
+func Exec(ctx context.Context, root, project string, m Mode, service string, args ...string) (string, error) {
 	if err := validate(project); err != nil {
 		return "", err
 	}
-	return compose(ctx, root, project, offline, append([]string{"--profile", "*", "exec", "-T", service}, args...)...)
+	return compose(ctx, root, project, m, append([]string{"--profile", "*", "exec", "-T", service}, args...)...)
 }
 
 // Restart restarts one of project's services and records the stack's
 // endpoints again, as a restarted container publishes new ports.
-func Restart(ctx context.Context, root, project string, offline bool, service string) (Endpoints, error) {
+func Restart(ctx context.Context, root, project string, m Mode, service string) (Endpoints, error) {
 	if err := validate(project); err != nil {
 		return Endpoints{}, err
 	}
@@ -264,25 +280,25 @@ func Restart(ctx context.Context, root, project string, offline bool, service st
 		return Endpoints{}, err
 	}
 	defer unlock()
-	if _, err := compose(ctx, root, project, offline, "--profile", "*", "restart", service); err != nil {
+	if _, err := compose(ctx, root, project, m, "--profile", "*", "restart", service); err != nil {
 		return Endpoints{}, err
 	}
-	if _, err := compose(ctx, root, project, offline, "--profile", "*", "up", "--wait", "--no-recreate", "--no-deps", service); err != nil {
+	if _, err := compose(ctx, root, project, m, "--profile", "*", "up", "--wait", "--no-recreate", "--no-deps", service); err != nil {
 		return Endpoints{}, err
 	}
-	return discover(ctx, root, project, offline)
+	return discover(ctx, root, project, m)
 }
 
 // discover reads the host ports of project's services and records them
 // in its endpoints file.
-func discover(ctx context.Context, root, project string, offline bool) (Endpoints, error) {
-	e := Endpoints{Project: project, Offline: offline}
+func discover(ctx context.Context, root, project string, m Mode) (Endpoints, error) {
+	e := Endpoints{Project: project, Mode: m}
 	for _, p := range ports {
 		service := p.service
-		if offline {
+		if m.Offline {
 			service = "gateway"
 		}
-		out, err := compose(ctx, root, project, offline, "port", service, p.port)
+		out, err := compose(ctx, root, project, m, "port", service, p.port)
 		if err != nil {
 			return e, err
 		}
@@ -308,9 +324,11 @@ func discover(ctx context.Context, root, project string, offline bool) (Endpoint
 }
 
 // Down removes project's containers, networks and volumes, and its
-// directory under .thresh. It names both Compose files and every profile
+// directory under .thresh. It names every overlay and every profile
 // whatever the stack started with, so the offline gateway's network and
-// the profiles' services go too even when the endpoints file is missing.
+// the profiles' services go too even when the endpoints file is missing;
+// and first removes the environment containers a Containers stack's
+// reactor left, which hold the stack's network.
 func Down(ctx context.Context, root, project string) error {
 	if err := validate(project); err != nil {
 		return err
@@ -320,7 +338,10 @@ func Down(ctx context.Context, root, project string) error {
 		return err
 	}
 	defer unlock()
-	if _, err := compose(ctx, root, project, true, "--profile", "*", "down", "--volumes", "--remove-orphans"); err != nil {
+	if err := removeEnvironments(ctx, project); err != nil {
+		return err
+	}
+	if _, err := compose(ctx, root, project, everything, "--profile", "*", "down", "--volumes", "--remove-orphans"); err != nil {
 		return err
 	}
 	if current, err := Current(root); err == nil && current == project {
@@ -348,11 +369,11 @@ func Current(root string) (string, error) {
 }
 
 // Running reports whether every service of project's stack is running.
-func Running(ctx context.Context, root, project string, offline bool) (bool, error) {
+func Running(ctx context.Context, root, project string, m Mode) (bool, error) {
 	if err := validate(project); err != nil {
 		return false, err
 	}
-	out, err := compose(ctx, root, project, offline, "ps", "--services", "--status", "running")
+	out, err := compose(ctx, root, project, m, "ps", "--services", "--status", "running")
 	if err != nil {
 		return false, err
 	}
@@ -383,7 +404,7 @@ func Load(root, project string) (Endpoints, error) {
 	}
 	return Endpoints{
 		Project:   vars["THRESH_PROJECT"],
-		Offline:   vars["THRESH_OFFLINE"] == "1",
+		Mode:      Mode{Offline: vars["THRESH_OFFLINE"] == "1", Containers: vars["THRESH_CONTAINERS"] == "1"},
 		DynamoDB:  vars["AWS_ENDPOINT_URL_DYNAMODB"],
 		SQS:       vars["AWS_ENDPOINT_URL_SQS"],
 		S3:        vars["AWS_ENDPOINT_URL_S3"],
@@ -403,7 +424,7 @@ func EnvFile(root, project string) string {
 // Images lists every image the stack's Compose files name, the offline
 // gateway's included.
 func Images(ctx context.Context, root string) ([]string, error) {
-	out, err := compose(ctx, root, "thresh", true, "config", "--images")
+	out, err := compose(ctx, root, "thresh", everything, "config", "--images")
 	if err != nil {
 		return nil, err
 	}
@@ -432,10 +453,13 @@ func currentFile(root string) string { return filepath.Join(root, ".thresh", "cu
 
 // compose runs the first docker-compose on the PATH, which under mise is
 // the version mise.toml pins, not the Compose plugin Docker carries.
-func compose(ctx context.Context, root, project string, offline bool, args ...string) (string, error) {
+func compose(ctx context.Context, root, project string, m Mode, args ...string) (string, error) {
 	full := []string{"--project-name", project, "--file", filepath.Join(root, "compose.yaml")}
-	if offline {
+	if m.Offline {
 		full = append(full, "--file", filepath.Join(root, "compose.offline.yaml"))
+	}
+	if m.Containers {
+		full = append(full, "--file", filepath.Join(root, "compose.containers.yaml"))
 	}
 	for attempt := 0; ; attempt++ {
 		cmd := exec.CommandContext(ctx, "docker-compose", append(full, args...)...)
@@ -485,4 +509,26 @@ func build(ctx context.Context, root string, cmds []string) error {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// RunLabel is the label, with the project as its value, that a Containers
+// stack's environments carry: internal/exec/local's run label, as
+// compose.containers.yaml sets the reactor's run ID to the project.
+const RunLabel = "thresh.run_id"
+
+// removeEnvironments removes every container labelled as project's
+// environment, through the docker CLI on the PATH.
+func removeEnvironments(ctx context.Context, project string) error {
+	out, err := exec.CommandContext(ctx, "docker", "ps", "--all", "--quiet", "--filter", "label="+RunLabel+"="+project).Output()
+	if err != nil {
+		return fmt.Errorf("devstack: listing stack %s's environments: %w", project, err)
+	}
+	ids := strings.Fields(string(out))
+	if len(ids) == 0 {
+		return nil
+	}
+	if out, err := exec.CommandContext(ctx, "docker", append([]string{"rm", "--force", "--volumes"}, ids...)...).CombinedOutput(); err != nil {
+		return fmt.Errorf("devstack: removing stack %s's environments: %w\n%s", project, err, bytes.TrimSpace(out))
+	}
+	return nil
 }

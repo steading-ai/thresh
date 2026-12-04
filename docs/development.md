@@ -68,6 +68,10 @@ An integration suite that needs a profile's services names the profile to `stack
 
 `mise run dev:up:offline` starts the same stack with `compose.offline.yaml`, whose network is `internal: true`, so no emulator has an outbound route. Docker publishes no ports from an internal network, so an nginx gateway, on that network and an ordinary one, forwards each loopback port to its service. The gateway is the only container with an outbound route, and it runs nothing but TCP forwarding; a service added to the stack goes on the internal network alone. Endpoints, specs and `dev:down` work as for any stack. Later milestones use this task to prove a feature works with no network.
 
+### Real environments
+
+`go run ./internal/tools/devstack up -containers -profile edge -profile api -profile reactor` adds `compose.containers.yaml`, whose reactor provisions each environment as a container running the agent image (`internal/exec/local`) instead of the in-process fake, so a submitted build runs the real agent. The reactor reaches the container runtime through its socket, `/var/run/docker.sock` or `THRESH_DOCKER_SOCKET`, and runs as one replica, since each replica follows the runtime's events for every environment of the run. An environment joins the stack's network, reaches the edge through the gateway shim, reads its acquisition token from moto and clones from the git daemon, and carries the label `thresh.run_id=<project>`, which `dev:down` removes before the stack. `threshctl seed -image "$(cat images/agent/TAG)"` points the seeded queues at the image `mise run image:agent` last built. With `-offline` as well, the network is internal, so an environment has no outbound route either.
+
 ## The offline rule
 
 After `mise run fetch`, building, linting and every test label run with no network and no AWS credentials (R34 in `docs/requirements.md`). A step that needs the network belongs in `fetch`, never in a build or a test.
@@ -90,8 +94,12 @@ Specs are Ginkgo and Gomega. Each carries one label from `AGENTS.md`, and a task
 |---|---|---|
 | `mise run test:unit` | `unit` | nothing; specs call `testsupport.ForbidNetwork` to stay off the network |
 | `mise run test:integration` | `integration` | the Compose stack (`mise run dev:up`); the agent image specs and the container backend's token spec need `mise run image:agent` |
-| `mise run test:e2e` | `e2e` | the Compose stack and the agent image |
+| `mise run test:e2e` | `e2e` | the agent image (`mise run image:agent`); it starts its own stack |
 | `mise run test:load` | `load` | the Compose stack |
+
+### End to end
+
+The e2e specs live under `test/e2e`, and `mise run test:e2e` runs them from there, with the AWS credential variables unset, so `mise run test:e2e -- --label-filter='req:R1'` selects among them alone. The suite starts its own offline stack with real environments (above), under a `testkit.RunName` project, and removes it when it ends, failed or not, then checks no container, volume or network of the project is left; the volumes hold every emulator's tables, queues and buckets. It submits `test/e2e/testdata`'s pipelines with `thresh-dev` and reads the outcome through the development route. One pipeline proves the no-route rule: its job fails if `wget` reaches a public address. The replay spec runs `test/e2e/recorder` on the stack's network as the environments' edge: a proxy in front of the gateway shim that repeats the agent's own `acquire`, `start` and `finish` of any job whose command holds `thresh-e2e-replay`, and records both answers with the job's version around each repeat.
 
 `internal/testsupport` holds the label constants and the `Req` and `Op` helpers for the `req:R<n>` and `op:<id>` labels.
 

@@ -149,7 +149,7 @@ var _ = Describe("The scheduler shim in the stack", Ordered, Label(testsupport.I
 		Expect(err).NotTo(HaveOccurred())
 		root, err := devstack.Root()
 		Expect(err).NotTo(HaveOccurred())
-		e, err := devstack.Restart(ctx, root, endpoints.Project, endpoints.Offline, "shim-timers")
+		e, err := devstack.Restart(ctx, root, endpoints.Project, endpoints.Mode, "shim-timers")
 		Expect(err).NotTo(HaveOccurred())
 		connect(e)
 		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})

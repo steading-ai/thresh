@@ -44,28 +44,51 @@ func (t *Table) SetDeadlines(d Deadlines) { t.deadlines = d }
 // already ended. Kinds of another entity are left out. The caller writes
 // u in the same conditional write as the state change.
 func (t *Table) Deadlines(u expression.UpdateBuilder, entity state.Entity, tm state.Timers) expression.UpdateBuilder {
+	return t.DeadlinesAt(u, entity, tm, nil)
+}
+
+// DeadlinesAt is Deadlines with the due times of the armed kinds whose
+// duration is the item's own (state.TimerKind.OwnDuration), which the
+// caller gives in at. Such a kind is always configured: it is armed when
+// at holds its due time, and its disarm moves its epoch on.
+func (t *Table) DeadlinesAt(u expression.UpdateBuilder, entity state.Entity, tm state.Timers, at map[state.TimerKind]time.Time) expression.UpdateBuilder {
 	var now time.Time
 	for _, k := range tm.Arm {
-		after, ok := t.deadlines.After[k]
-		if !ok || k.Entity() != entity {
+		if k.Entity() != entity {
 			continue
 		}
-		if now.IsZero() {
-			now = t.deadlines.now()
+		due, ok := at[k]
+		if !k.OwnDuration() {
+			var after time.Duration
+			if after, ok = t.deadlines.After[k]; ok {
+				if now.IsZero() {
+					now = t.deadlines.now()
+				}
+				due = now.Add(after)
+			}
 		}
-		u = u.Add(expression.NameNoDotSplit(k.EpochAttribute()), expression.Value(1)).
-			Set(expression.NameNoDotSplit(k.DueAttribute()), expression.Value(Due(now.Add(after))))
+		if !ok {
+			continue
+		}
+		u = Arm(u, k, due)
 	}
 	for _, k := range tm.Disarm {
 		if k.Entity() != entity || armed(tm, k) {
 			continue
 		}
 		u = u.Remove(expression.NameNoDotSplit(k.DueAttribute()))
-		if _, ok := t.deadlines.After[k]; ok {
+		if _, ok := t.deadlines.After[k]; ok || k.OwnDuration() {
 			u = u.Add(expression.NameNoDotSplit(k.EpochAttribute()), expression.Value(1))
 		}
 	}
 	return u
+}
+
+// Arm adds to u the arming of deadline k at due: its epoch moved on and
+// its due time set.
+func Arm(u expression.UpdateBuilder, k state.TimerKind, due time.Time) expression.UpdateBuilder {
+	return u.Add(expression.NameNoDotSplit(k.EpochAttribute()), expression.Value(1)).
+		Set(expression.NameNoDotSplit(k.DueAttribute()), expression.Value(Due(due)))
 }
 
 // armed reports whether tm also arms k, which then wins: one update can't

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 
@@ -43,6 +44,12 @@ func (s Jobs) Job(ctx context.Context, id string) (job.Job, error) {
 	out := job.Job{
 		ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, PipelineID: j.PipelineID, QueueID: j.QueueID, EnvID: j.EnvID,
 		Attempt: j.Attempt, Priority: j.Priority, State: j.State, Version: j.Version, StartedAt: j.StartedAt,
+		TimeoutMinutes: j.TimeoutMinutes, TimeoutCapMinutes: j.TimeoutCapMinutes,
+	}
+	if j.StartReceivedAt != "" {
+		if out.StartReceivedAt, err = parseTime(j.StartReceivedAt); err != nil {
+			return job.Job{}, fmt.Errorf("job %s: start_received_at: %w", id, err)
+		}
 	}
 	if f := j.Finish; f != nil {
 		out.Finish = &job.Finish{
@@ -77,8 +84,11 @@ func (s Jobs) Context(ctx context.Context, j job.Job, env job.Env) (job.Context,
 		return job.Context{}, err
 	}
 	c := job.Context{
-		Pipeline: job.Pipeline{ID: p.ID, Slug: p.Slug, Repository: p.Repository, Provider: p.Provider, DefaultBranch: p.DefaultBranch},
-		Build:    job.Build{ID: b.ID, Number: b.Number, Commit: b.Commit, Branch: b.Branch, Message: b.Message},
+		Pipeline: job.Pipeline{
+			ID: p.ID, Slug: p.Slug, Repository: p.Repository, Provider: p.Provider, DefaultBranch: p.DefaultBranch,
+			Timeouts: job.Timeouts{DefaultMinutes: p.DefaultTimeout, MaximumMinutes: p.MaximumTimeout},
+		},
+		Build: job.Build{ID: b.ID, Number: b.Number, Commit: b.Commit, Branch: b.Branch, Message: b.Message},
 	}
 	if err := json.Unmarshal([]byte(st.Definition), &c.Step); err != nil {
 		return job.Context{}, fmt.Errorf("step %s of build %s: %w", j.StepID, j.BuildID, err)
@@ -108,11 +118,17 @@ func (s Jobs) Context(ctx context.Context, j job.Job, env job.Env) (job.Context,
 func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 	version := expression.Name(store.VersionAttribute)
 	timers := state.Job.Timers(j.State, state.JobAcquired)
+	u := expression.Set(expression.Name("state"), expression.Value(state.JobAcquired)).
+		Set(expression.Name("acquired_at"), expression.Value(Time(f.AcquiredAt))).
+		Set(version, expression.Value(j.Version.Next()))
+	if f.TimeoutMinutes > 0 {
+		u = u.Set(expression.Name("timeout_minutes"), expression.Value(f.TimeoutMinutes))
+	}
+	if f.TimeoutCapMinutes > 0 {
+		u = u.Set(expression.Name("timeout_cap_minutes"), expression.Value(f.TimeoutCapMinutes))
+	}
 	tx := new(store.Tx).
-		Update(JobKey(j.ID),
-			s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(state.JobAcquired)).
-				Set(expression.Name("acquired_at"), expression.Value(Time(f.AcquiredAt))).
-				Set(version, expression.Value(j.Version.Next())), state.EntityJob, timers),
+		Update(JobKey(j.ID), s.Table.Deadlines(u, state.EntityJob, timers),
 			version.Equal(expression.Value(j.Version)).And(expression.Name("env_id").Equal(expression.Value(j.EnvID))))
 	tx.Update(EnvironmentKey(j.EnvID), s.Table.Deadlines(expression.UpdateBuilder{}, state.EntityEnvironment, timers),
 		expression.Name("state").Equal(expression.Value(state.EnvBound)))
@@ -133,8 +149,12 @@ func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f job.Fields) error {
 	version := expression.Name(store.VersionAttribute)
 	timers := state.Job.Timers(j.State, to)
-	u := s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(to)).
-		Set(version, expression.Value(j.Version.Next())), state.EntityJob, timers)
+	var at map[state.TimerKind]time.Time
+	if !f.TimeoutDue.IsZero() {
+		at = map[state.TimerKind]time.Time{state.JobTimeoutTimer: f.TimeoutDue}
+	}
+	u := s.Table.DeadlinesAt(expression.Set(expression.Name("state"), expression.Value(to)).
+		Set(version, expression.Value(j.Version.Next())), state.EntityJob, timers, at)
 	if f.StartedAt != "" {
 		u = u.Set(expression.Name("started_at"), expression.Value(f.StartedAt)).
 			Set(expression.Name("start_received_at"), expression.Value(Time(f.StartReceivedAt)))
@@ -162,6 +182,26 @@ func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f jo
 		return fmt.Errorf("job %s: %w", j.ID, job.ErrNotFound)
 	case errors.As(err, &txErr) && (txErr.Index == 0 && txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()):
 		return fmt.Errorf("job %s: %w", j.ID, job.ErrStale)
+	}
+	return err
+}
+
+// Retime implements job.Store: the job's timeout_minutes, and, with a due
+// time, its job_timeout deadline armed again at it, conditioned on the
+// job's version.
+func (s Jobs) Retime(ctx context.Context, j job.Job, minutes int, due time.Time) error {
+	_, err := s.Table.Transition(ctx, JobKey(j.ID), j.Version, func(m *store.Mutation) {
+		m.Update = expression.Set(expression.Name("timeout_minutes"), expression.Value(minutes))
+		if !due.IsZero() {
+			m.Update = store.Arm(m.Update, state.JobTimeoutTimer, due)
+		}
+	})
+	var stale store.ErrStale
+	switch {
+	case errors.As(err, &stale):
+		return fmt.Errorf("job %s: %w", j.ID, job.ErrStale)
+	case errors.Is(err, store.ErrNotFound):
+		return fmt.Errorf("job %s: %w", j.ID, job.ErrNotFound)
 	}
 	return err
 }

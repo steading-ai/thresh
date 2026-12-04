@@ -16,7 +16,7 @@ import (
 	"github.com/steading-ai/thresh/internal/timers"
 )
 
-// oneJob is a canceling job in memory, recording its transitions.
+// oneJob is a job in memory, recording its transitions.
 type oneJob struct {
 	job.Store
 	j     job.Job
@@ -26,7 +26,11 @@ type oneJob struct {
 func (o *oneJob) Job(context.Context, string) (job.Job, error) { return o.j, nil }
 
 func (o *oneJob) Transition(_ context.Context, j job.Job, to state.JobState, f job.Fields) error {
-	o.moves = append(o.moves, fmt.Sprintf("%s -> %s exit %s", j.State, to, f.Finish.ExitStatus))
+	exit := ""
+	if f.Finish != nil {
+		exit = " exit " + f.Finish.ExitStatus
+	}
+	o.moves = append(o.moves, fmt.Sprintf("%s -> %s%s", j.State, to, exit))
 	return nil
 }
 
@@ -58,5 +62,12 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 		fire := consequences[state.TerminationGraceTimer](services{Jobs: &job.Service{Store: st}})
 		Expect(fire(ctx, timers.Fired{Kind: timers.Kind(state.TerminationGraceTimer), Entity: "j", Epoch: 1})).To(Succeed())
 		Expect(st.moves).To(Equal([]string{"canceling -> canceled exit -1"}))
+	})
+
+	It("moves a running job its timeout fires for to timing_out", Label(testsupport.Req(2)), func(ctx SpecContext) {
+		st := &oneJob{j: job.Job{ID: "j", State: state.JobRunning, Version: 3}}
+		fire := consequences[state.JobTimeoutTimer](services{Jobs: &job.Service{Store: st}})
+		Expect(fire(ctx, timers.Fired{Kind: timers.Kind(state.JobTimeoutTimer), Entity: "j", Epoch: 1})).To(Succeed())
+		Expect(st.moves).To(Equal([]string{"running -> timing_out"}))
 	})
 })

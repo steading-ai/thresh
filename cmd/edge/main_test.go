@@ -53,4 +53,14 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 		Entry("chunk interval", "THRESH_CHUNKS_INTERVAL_SECONDS", "chunks_interval_seconds must be positive"),
 		Entry("log size", "THRESH_LOG_MAX_SIZE_BYTES", "log_max_size_bytes must be positive"),
 	)
+
+	It("sets no job timeout by default, as Buildkite doesn't, and refuses a maximum an environment's lifetime leaves no room for (R1, R13)", Label(testsupport.Req(1), testsupport.Req(13)), func() {
+		testsupport.ForbidNetwork()
+		s := load(nil)
+		Expect(s.TimeoutMaximum).To(BeZero())
+		Expect(s.TimeoutDefault).To(BeZero())
+		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_MAXIMUM_MINUTES": "225"}))).To(Succeed())
+		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_MAXIMUM_MINUTES": "226"}))).To(MatchError(ContainSubstring("from 0 to 225, got 226")))
+		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_DEFAULT_MINUTES": "-1"}))).To(MatchError(ContainSubstring("job_timeout_default_minutes")))
+	})
 })

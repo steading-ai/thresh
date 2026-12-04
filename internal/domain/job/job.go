@@ -30,8 +30,14 @@ type Job struct {
 	State    state.JobState
 	Version  state.Version
 	// StartedAt is the started_at the agent reported on its accepted
-	// start.
-	StartedAt string
+	// start, and StartReceivedAt when the server received it.
+	StartedAt       string
+	StartReceivedAt time.Time
+	// TimeoutMinutes is its effective timeout, set when it is acquired;
+	// 0 for none. TimeoutCapMinutes is the lower of its pipeline's and the
+	// organization's maximums then, which caps a Rearm; 0 for none.
+	TimeoutMinutes    int
+	TimeoutCapMinutes int
 	// Finish is its accepted finish.
 	Finish *Finish
 }
@@ -57,6 +63,7 @@ type Env struct {
 // Pipeline is what the payload needs of a pipeline.
 type Pipeline struct {
 	ID            string
+	Timeouts      Timeouts
 	Slug          string
 	Repository    string
 	Provider      string
@@ -86,10 +93,17 @@ type Context struct {
 // server's receive times; StartedAt and Finish are as the agent reported
 // them (Q-007-09).
 type Fields struct {
-	AcquiredAt time.Time
+	// AcquiredAt, TimeoutMinutes and TimeoutCapMinutes are set by an
+	// accepted acquire.
+	AcquiredAt        time.Time
+	TimeoutMinutes    int
+	TimeoutCapMinutes int
 	// StartedAt and StartReceivedAt are set by an accepted start.
 	StartedAt       string
 	StartReceivedAt time.Time
+	// TimeoutDue is when a job that starts with a timeout times out: the
+	// due time of the job_timeout deadline the start arms.
+	TimeoutDue time.Time
 	// Finish and FinishReceivedAt are set by an accepted finish.
 	Finish           *Finish
 	FinishReceivedAt time.Time
@@ -108,6 +122,9 @@ type Store interface {
 	Acquire(ctx context.Context, j Job, f Fields) error
 	// Transition moves j to state to and records f.
 	Transition(ctx context.Context, j Job, to state.JobState, f Fields) error
+	// Retime sets j's timeout to minutes and, when due isn't zero, arms
+	// its job_timeout deadline again at due, leaving its state as it is.
+	Retime(ctx context.Context, j Job, minutes int, due time.Time) error
 }
 
 // Tokens issues job tokens and spends acquisition tokens: creds.Service.

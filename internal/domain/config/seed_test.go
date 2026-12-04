@@ -37,6 +37,16 @@ var _ = Describe("seeding the configuration from a file", Label(testsupport.Unit
 		Expect(svc.GlobalLimits(ctx)).To(HaveField("Environments", 10))
 	})
 
+	It("reads a pipeline's command step timeouts", Label(testsupport.Req(13)), func() {
+		f, err := config.Parse([]byte("global: {environments: 1}\nclusters: [{name: c, queues: [{key: q, default: true, image: i, milli_cpu: 1000, memory_mib: 512, arch: amd64}]}]\n" +
+			"pipelines: [{slug: app, cluster: c, repository: r, default_timeout_in_minutes: 10, maximum_timeout_in_minutes: 30}]\n"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Seed(ctx, f)).To(Succeed())
+		p, err := svc.Store.PipelineSlugged(ctx, "app")
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]int{p.DefaultTimeout, p.MaximumTimeout}).To(Equal([]int{10, 30}))
+	})
+
 	It("writes nothing when the same file is seeded again", func() {
 		f, err := config.Load(devFile)
 		Expect(err).NotTo(HaveOccurred())

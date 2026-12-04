@@ -96,6 +96,7 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 			Entry("no default branch", func(p *config.Pipeline) { p.DefaultBranch = "" }, "default branch"),
 			Entry("a negative limit", func(p *config.Pipeline) { p.Limit = -2 }, "limit"),
 			Entry("a priority past 32 bits", func(p *config.Pipeline) { p.Priority = 1 << 40 }, "priority"),
+			Entry("a negative timeout", func(p *config.Pipeline) { p.MaximumTimeout = -1 }, "timeouts"),
 		)
 	})
 

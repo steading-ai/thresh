@@ -40,6 +40,12 @@ func (k TimerKind) EpochAttribute() string { return "deadline." + string(k) + ".
 // is armed.
 func (k TimerKind) DueAttribute() string { return "deadline." + string(k) + ".due" }
 
+// OwnDuration reports whether a deadline of kind k takes its duration
+// from the item it guards rather than from configuration: a job's timeout
+// comes from its step. The writer of the transition that arms one gives
+// its due time.
+func (k TimerKind) OwnDuration() bool { return k == JobTimeoutTimer }
+
 // TimerKinds lists every deadline kind.
 func TimerKinds() []TimerKind {
 	return []TimerKind{

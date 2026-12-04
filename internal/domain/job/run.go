@@ -75,7 +75,9 @@ func (s *Service) Acquire(ctx context.Context, envID, jobID string) (Payload, er
 		if err != nil {
 			return Payload{}, err
 		}
-		err = s.Store.Acquire(ctx, j, Fields{AcquiredAt: s.now()})
+		j.TimeoutMinutes = EffectiveTimeout(c.Step.TimeoutInMinutes, c.Pipeline.Timeouts, s.Org.Timeouts)
+		j.TimeoutCapMinutes = EffectiveTimeout(0, Timeouts{MaximumMinutes: c.Pipeline.Timeouts.MaximumMinutes}, Timeouts{MaximumMinutes: s.Org.Timeouts.MaximumMinutes})
+		err = s.Store.Acquire(ctx, j, Fields{AcquiredAt: s.now(), TimeoutMinutes: j.TimeoutMinutes, TimeoutCapMinutes: j.TimeoutCapMinutes})
 		if errors.Is(err, ErrStale) {
 			continue
 		}
@@ -138,7 +140,9 @@ func (s *Service) Start(ctx context.Context, envID, jobID, startedAt string) err
 			}
 			return ErrRefused
 		case j.State == state.JobAcquired:
-			err = s.transition(ctx, j, state.JobStart, Fields{StartedAt: startedAt, StartReceivedAt: s.now()})
+			// The timeout counts from the accepted start.
+			now := s.now()
+			err = s.transition(ctx, j, state.JobStart, Fields{StartedAt: startedAt, StartReceivedAt: now, TimeoutDue: timeoutDue(now, j.TimeoutMinutes)})
 		case j.State == state.JobCanceling:
 			err = s.transition(ctx, j, state.JobStartRefused, Fields{})
 			if err == nil {

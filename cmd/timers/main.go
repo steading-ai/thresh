@@ -38,9 +38,9 @@ type services struct {
 }
 
 // consequence applies a fired deadline of one kind, which the Dispatcher
-// hands it only while the item is at the epoch it fired at. Its write
-// moves the item out of the state that armed the deadline, which disarms
-// it, so a second delivery finds the epoch moved on.
+// hands it only while the item is at the epoch it fired at. It acts only
+// on an item in a state the deadline applies to, so a second delivery,
+// after its write moved the item on, changes nothing.
 type consequence func(s services) func(ctx context.Context, f timers.Fired) error
 
 // consequences are the deadline kinds the function applies. A fired
@@ -49,6 +49,9 @@ type consequence func(s services) func(ctx context.Context, f timers.Fired) erro
 var consequences = map[state.TimerKind]consequence{
 	state.TerminationGraceTimer: func(s services) func(context.Context, timers.Fired) error {
 		return func(ctx context.Context, f timers.Fired) error { return s.Jobs.TerminationGrace(ctx, f.Entity) }
+	},
+	state.JobTimeoutTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Jobs.Timeout(ctx, f.Entity) }
 	},
 }
 

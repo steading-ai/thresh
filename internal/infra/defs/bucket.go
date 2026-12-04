@@ -30,6 +30,13 @@ func (e Expiry) Tagging() string { return e.TagKey + "=" + e.TagValue }
 // compactor's window (docs/adr/0008-log-storage.md "Write").
 const MaxJobRuntime = 4
 
+// MaxJobTimeout is the longest job timeout, in minutes, an operator may
+// set: a job's environment lives at most MaxJobRuntime from its request,
+// so the timeout leaves it a quarter of an hour for provisioning, the
+// acquire and the termination grace, and a job that runs past its timeout
+// ends timed out rather than lost with its environment.
+const MaxJobTimeout = MaxJobRuntime*60 - 15
+
 // CompactorWindow is how long past MaxJobRuntime a log's chunks are kept
 // for its compaction, in hours.
 const CompactorWindow = 48

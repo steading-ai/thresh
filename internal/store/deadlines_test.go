@@ -98,12 +98,27 @@ var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport
 			"SET state=canceled", "SET version=5",
 			"ADD deadline.termination_grace.epoch=1",
 			"REMOVE deadline.termination_grace.due",
+			// The job's timeout takes its duration from the job, so it is
+			// always configured.
+			"ADD deadline.job_timeout.epoch=1",
+			"REMOVE deadline.job_timeout.due",
 			// The job's other kinds, not configured here, only lose a due
 			// time a writer configured with them may have set.
 			"REMOVE deadline.accepted_not_started.due",
-			"REMOVE deadline.job_timeout.due",
 			"REMOVE deadline.job_expiry.due",
 		))
+	})
+
+	It("arms a kind whose duration is the item's own at the due time the writer gives, and not at all without one", func() {
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.JobTimeoutTimer: time.Hour}})
+		start := state.Job.Timers(state.JobAcquired, state.JobRunning)
+		Expect(actionsOf(t.DeadlinesAt(setState("running"), state.EntityJob, start,
+			map[state.TimerKind]time.Time{state.JobTimeoutTimer: now.Add(time.Minute)}))).To(ContainElements(
+			"ADD deadline.job_timeout.epoch=1", "SET deadline.job_timeout.due=2026-12-04T09:01:00.000Z",
+		))
+		Expect(actionsOf(t.DeadlinesAt(setState("running"), state.EntityJob, start, nil))).NotTo(ContainElement(ContainSubstring("job_timeout")),
+			"a configured duration doesn't arm it")
 	})
 
 	It("arms nothing, and only removes the due time it disarms, for a kind with no configured duration", func(ctx SpecContext) {

@@ -55,6 +55,10 @@ type FilePipeline struct {
 	DefaultBranch string `yaml:"default_branch"`
 	Limit         int    `yaml:"limit"`
 	Priority      int    `yaml:"priority"`
+	// DefaultTimeout and MaximumTimeout are its command steps' default and
+	// maximum timeouts, in minutes.
+	DefaultTimeout int `yaml:"default_timeout_in_minutes"`
+	MaximumTimeout int `yaml:"maximum_timeout_in_minutes"`
 }
 
 // Load reads and validates the file at path.
@@ -114,6 +118,7 @@ func (p FilePipeline) pipeline(clusterID string) Pipeline {
 	return Pipeline{
 		ClusterID: clusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: branch,
 		Limit: Limit(p.Limit), Priority: p.Priority,
+		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
 	}
 }
 

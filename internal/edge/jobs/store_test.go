@@ -115,5 +115,17 @@ func (m *memStore) Transition(_ context.Context, j job.Job, to state.JobState, f
 	return nil
 }
 
+func (m *memStore) Retime(_ context.Context, j job.Job, minutes int, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.jobs[j.ID]
+	if cur.Version != j.Version {
+		return job.ErrStale
+	}
+	cur.TimeoutMinutes, cur.Version = minutes, cur.Version.Next()
+	m.jobs[j.ID] = cur
+	return nil
+}
+
 // timeIn is hours from now.
 func timeIn(hours int) time.Time { return time.Now().Add(time.Duration(hours) * time.Hour) }

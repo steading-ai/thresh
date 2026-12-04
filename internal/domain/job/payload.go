@@ -19,6 +19,9 @@ type Org struct {
 	ChunksMaxSizeBytes    uint64
 	ChunksIntervalSeconds int
 	LogMaxSizeBytes       uint64
+	// Timeouts are the operator's command step timeouts, which cap every
+	// pipeline's (R13).
+	Timeouts Timeouts
 }
 
 // ChunksMaxSizeBytes is the log chunk size docs/adr/0008-log-storage.md
@@ -98,6 +101,7 @@ func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 		"BUILDKITE_ORGANIZATION_SLUG":       org.Slug,
 		"BUILDKITE_AGENT_NAME":              c.AgentName,
 		"BUILDKITE_RETRY_COUNT":             strconv.FormatUint(retries, 10),
+		"BUILDKITE_TIMEOUT":                 timeoutVar(j.TimeoutMinutes),
 	} {
 		env[k] = v
 	}
@@ -151,4 +155,13 @@ func commandStep(s pipeline.Step) map[string]any {
 		out["artifact_paths"] = s.ArtifactPaths
 	}
 	return out
+}
+
+// timeoutVar is BUILDKITE_TIMEOUT: the job's timeout in minutes, or false
+// for a job with none.
+func timeoutVar(minutes int) string {
+	if minutes <= 0 {
+		return "false"
+	}
+	return strconv.Itoa(minutes)
 }

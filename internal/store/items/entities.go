@@ -62,6 +62,10 @@ type Pipeline struct {
 	// Limit copies the limit its capacity counter holds, written in the
 	// same transaction; the counter's is the one a reservation checks.
 	Limit int `dynamodbav:"limit,omitempty"`
+	// DefaultTimeout and MaximumTimeout are its command steps' default
+	// and maximum timeouts, in minutes.
+	DefaultTimeout int `dynamodbav:"default_timeout_minutes,omitempty"`
+	MaximumTimeout int `dynamodbav:"maximum_timeout_minutes,omitempty"`
 }
 
 // PipelineKey is the key of the pipeline id.
@@ -119,6 +123,11 @@ type Job struct {
 	// RetryOf is the job this attempt retries.
 	RetryOf     string `dynamodbav:"retry_of,omitempty"`
 	ScheduledAt string `dynamodbav:"scheduled_at,omitempty"`
+	// TimeoutMinutes is its effective timeout, and TimeoutCapMinutes the
+	// lower of its pipeline's and the organization's maximums, set by the
+	// accepted acquire; absent for none.
+	TimeoutMinutes    int `dynamodbav:"timeout_minutes,omitempty"`
+	TimeoutCapMinutes int `dynamodbav:"timeout_cap_minutes,omitempty"`
 	// AcquiredAt, StartReceivedAt and FinishReceivedAt are the server's
 	// receive times of the accepted acquire, start and finish.
 	AcquiredAt       string `dynamodbav:"acquired_at,omitempty"`

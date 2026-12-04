@@ -208,7 +208,12 @@ type Pipeline struct {
 	Limit         Limit
 	// Priority is the priority its jobs take when their step sets none.
 	Priority int
-	Version  state.Version
+	// DefaultTimeout is the timeout, in minutes, of its command steps that
+	// set none, and MaximumTimeout the longest any of them may take; 0 for
+	// none. The operator's own, which the edge holds, win over both (R13).
+	DefaultTimeout int
+	MaximumTimeout int
+	Version        state.Version
 }
 
 // Validate reports the rules p breaks. That its slug is unique, and that
@@ -239,6 +244,9 @@ func (pl Pipeline) validate(p *problems) {
 	// sort key holds 2147483647 minus it.
 	if pl.Priority < math.MinInt32 || pl.Priority > math.MaxInt32 {
 		p.addf("%s priority must fit in 32 bits, not %d", what, pl.Priority)
+	}
+	if pl.DefaultTimeout < 0 || pl.MaximumTimeout < 0 {
+		p.addf("%s timeouts must be whole minutes, or 0 for none, not %d and %d", what, pl.DefaultTimeout, pl.MaximumTimeout)
 	}
 }
 

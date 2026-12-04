@@ -18,12 +18,12 @@ func DeadlineVar(k state.TimerKind) string {
 	return "THRESH_DEADLINE_" + strings.ToUpper(string(k)) + "_SECONDS"
 }
 
-// ConfigurableDeadlines are the kinds a DeadlineVar sets. The job timeout
-// isn't one: it comes from the job's step.
+// ConfigurableDeadlines are the kinds a DeadlineVar sets: every kind but
+// those whose duration is the item's own (state.TimerKind.OwnDuration).
 func ConfigurableDeadlines() []state.TimerKind {
 	var ks []state.TimerKind
 	for _, k := range state.TimerKinds() {
-		if k != state.JobTimeoutTimer {
+		if !k.OwnDuration() {
 			ks = append(ks, k)
 		}
 	}

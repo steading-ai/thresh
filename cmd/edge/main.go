@@ -48,6 +48,8 @@ type settings struct {
 	ChunksInterval   int      `config:"chunks_interval_seconds"`
 	ChunksMaxSize    int64    `config:"chunks_max_size_bytes"`
 	LogMaxSize       int64    `config:"log_max_size_bytes"`
+	TimeoutDefault   int      `config:"job_timeout_default_minutes"`
+	TimeoutMaximum   int      `config:"job_timeout_maximum_minutes"`
 	Bucket           string   `config:"bucket"`
 	S3PathStyle      bool     `config:"s3_path_style"`
 }
@@ -66,6 +68,8 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "chunks_interval_seconds", Default: "1", Usage: "seconds between an agent's log chunk uploads; positive"},
 	{Name: "chunks_max_size_bytes", Default: fmt.Sprint(job.ChunksMaxSizeBytes), Usage: "the largest log chunk an agent cuts, uncompressed, in bytes; positive and at most the edge's largest chunk"},
 	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns and the edge takes no more chunks, in bytes"},
+	{Name: "job_timeout_default_minutes", Default: "0", Usage: "the timeout, in minutes, of a command step that neither it nor its pipeline sets; 0 for none"},
+	{Name: "job_timeout_maximum_minutes", Default: "0", Usage: "the longest timeout, in minutes, any command step takes, whatever it or its pipeline sets; 0 for none, and at most the longest job timeout an environment's lifetime leaves room for"},
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 }}
@@ -112,6 +116,10 @@ func check(s settings) error {
 		return fmt.Errorf("edge: chunks_interval_seconds must be positive, got %d", s.ChunksInterval)
 	case s.LogMaxSize <= 0:
 		return fmt.Errorf("edge: log_max_size_bytes must be positive, got %d", s.LogMaxSize)
+	case s.TimeoutDefault < 0:
+		return fmt.Errorf("edge: job_timeout_default_minutes must be 0 or more, got %d", s.TimeoutDefault)
+	case s.TimeoutMaximum < 0 || s.TimeoutMaximum > defs.MaxJobTimeout:
+		return fmt.Errorf("edge: job_timeout_maximum_minutes must be from 0 to %d, got %d", defs.MaxJobTimeout, s.TimeoutMaximum)
 	case s.ChunksMaxSize <= 0:
 		return fmt.Errorf("edge: chunks_max_size_bytes must be positive, got %d", s.ChunksMaxSize)
 	case s.ChunksMaxSize > logs.DefaultMaxChunkSize:
@@ -156,6 +164,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		Org: job.Org{
 			Slug: s.Organization, ChunksMaxSizeBytes: uint64(s.ChunksMaxSize),
 			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: uint64(s.LogMaxSize),
+			Timeouts: job.Timeouts{DefaultMinutes: s.TimeoutDefault, MaximumMinutes: s.TimeoutMaximum},
 		},
 	}})
 	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, defs.LogChunks.Tagging())

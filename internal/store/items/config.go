@@ -422,6 +422,7 @@ func (p Pipeline) domain() config.Pipeline {
 	return config.Pipeline{
 		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: config.Limit(p.Limit), Priority: p.Priority, Version: p.Version,
+		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
 	}
 }
 
@@ -430,6 +431,7 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline) error {
 	it, err := Encode(Pipeline{
 		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: int(p.Limit), Priority: p.Priority, Version: p.Version, NextBuildNumber: 1,
+		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
 	})
 	if err != nil {
 		return err
@@ -456,10 +458,12 @@ func (c Config) UpdatePipeline(ctx context.Context, was, p config.Pipeline) erro
 	upd := expression.Set(expression.Name("repository"), expression.Value(p.Repository)).
 		Set(expression.Name("default_branch"), expression.Value(p.DefaultBranch)).
 		Set(versioned, expression.Value(p.Version.Next()))
-	if p.Priority != 0 {
-		upd = upd.Set(expression.Name("priority"), expression.Value(p.Priority))
-	} else {
-		upd = upd.Remove(expression.Name("priority"))
+	for name, v := range map[string]int{"priority": p.Priority, "default_timeout_minutes": p.DefaultTimeout, "maximum_timeout_minutes": p.MaximumTimeout} {
+		if v != 0 {
+			upd = upd.Set(expression.Name(name), expression.Value(v))
+		} else {
+			upd = upd.Remove(expression.Name(name))
+		}
 	}
 	tx := new(store.Tx).
 		Update(PipelineKey(p.ID), limitUpdate(upd, p.Limit), versioned.Equal(expression.Value(p.Version)))

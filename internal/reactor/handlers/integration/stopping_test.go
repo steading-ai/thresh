@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -13,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	dynamodbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -50,8 +52,8 @@ type agentTokens struct{}
 
 func (agentTokens) IssueAgent(context.Context, string) (string, error) { return "agent-token", nil }
 
-var _ = Describe("canceling builds and jobs through the table's stream", Ordered,
-	Label(testsupport.Integration, testsupport.Req(22), testsupport.Req(1), testsupport.Req(20)), func() {
+var _ = Describe("stopping jobs through the table's stream, by cancel and by timeout", Ordered,
+	Label(testsupport.Integration, testsupport.Req(22), testsupport.Req(1), testsupport.Req(20), testsupport.Req(2), testsupport.Req(23)), func() {
 		const grace = 2 * time.Second
 
 		var (
@@ -74,14 +76,18 @@ var _ = Describe("canceling builds and jobs through the table's stream", Ordered
 		// fixture is a per-spec table whose writers arm termination grace
 		// 2 s ahead, the reactor with the provisioner's, the scheduler's,
 		// the DAG's, the cancel and the deadline handlers over a fake
-		// backend, and the timers function's Dispatcher fed from a timers
-		// queue of the fixture's own.
+		// backend, and the timers function's Dispatcher, with the
+		// consequences cmd/timers registers, fed from a timers queue of the
+		// fixture's own. The job service's clock runs behind by early, so
+		// a timeout it arms falls due early by that much.
 		type fixture struct {
 			table   *store.Table
 			backend *backend
 			cancel  *cancel.Service
 			jobs    *job.Service
 			agents  *agent.Service
+			queue   string
+			early   atomic.Int64
 		}
 
 		newFixture := func(ctx context.Context, limit int, redeliver bool) *fixture {
@@ -133,7 +139,8 @@ var _ = Describe("canceling builds and jobs through the table's stream", Ordered
 			passes.h.Enqueuer = passes
 			evaluator := &build.Evaluator{Store: items.Builds{Table: f.table}}
 			f.cancel = &cancel.Service{Store: items.Builds{Table: f.table}}
-			f.jobs = &job.Service{Store: items.Jobs{Table: f.table}}
+			f.jobs = &job.Service{Store: items.Jobs{Table: f.table}, Now: func() time.Time { return time.Now().Add(-time.Duration(f.early.Load())) }}
+			f.queue = aws.ToString(q.QueueUrl)
 			f.agents = &agent.Service{Store: items.Agents{Table: f.table}, Tokens: agentTokens{}}
 
 			reg := &reactor.Registry{}
@@ -150,11 +157,16 @@ var _ = Describe("canceling builds and jobs through the table's stream", Ordered
 			done := make(chan struct{})
 			go func() { defer close(done); _ = shim.Run(runCtx) }()
 
-			// The timers function, with the consequence cmd/timers registers.
+			// The timers function, with the consequences cmd/timers
+			// registers.
 			d := &timers.Dispatcher{Log: log}
 			d.Register(timers.Kind(state.TerminationGraceTimer), timers.Handler{
 				Epoch: items.Deadlines{Table: f.table}.Epoch(state.TerminationGraceTimer),
 				Fire:  func(ctx context.Context, fired timers.Fired) error { return f.jobs.TerminationGrace(ctx, fired.Entity) },
+			})
+			d.Register(timers.Kind(state.JobTimeoutTimer), timers.Handler{
+				Epoch: items.Deadlines{Table: f.table}.Epoch(state.JobTimeoutTimer),
+				Fire:  func(ctx context.Context, fired timers.Fired) error { return f.jobs.Timeout(ctx, fired.Entity) },
 			})
 			fired := make(chan struct{})
 			go func() {
@@ -285,6 +297,93 @@ var _ = Describe("canceling builds and jobs through the table's stream", Ordered
 		}
 
 		by := build.Cancel{Reason: "superseded", Actor: "spec"}
+
+		// timed creates a build of one step whose job has a timeout of a minute,
+		// named uniquely, since a job's timeout is a schedule named after
+		// it in the stack's one Scheduler, and runs its job with the job
+		// service's clock a minute less left behind, so the timeout falls
+		// due left after the start. It returns the job and its environment.
+		timed := func(ctx context.Context, f *fixture, left time.Duration) (string, string) {
+			GinkgoHelper()
+			id := testkit.RunName("timeout")
+			create(ctx, f, "steps:\n  - key: "+id+"\n    command: x\n", map[string]state.JobState{id: state.JobRunnable})
+			envID := reserved(ctx, f, id)
+			_, err := f.agents.Register(ctx, envID, id, agent.Agent{Name: "agent"})
+			Expect(err).NotTo(HaveOccurred())
+			j, err := items.Jobs{Table: f.table}.Job(ctx, id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(items.Jobs{Table: f.table}.Acquire(ctx, j, job.Fields{AcquiredAt: time.Now(), TimeoutMinutes: 1, TimeoutCapMinutes: 60})).To(Succeed())
+			stored, err := items.Jobs{Table: f.table}.Job(ctx, id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect([]int{stored.TimeoutMinutes, stored.TimeoutCapMinutes}).To(Equal([]int{1, 60}))
+			f.early.Store(int64(time.Minute - left))
+			Expect(f.jobs.Start(ctx, envID, id, time.Now().UTC().Format(time.RFC3339))).To(Succeed())
+			f.early.Store(0)
+			Expect(jobState(ctx, f, id)()).To(Equal(state.JobRunning))
+			return id, envID
+		}
+
+		// stale sends the timers queue job id's job_timeout at epoch, as
+		// a timer of a deadline since armed again would arrive.
+		stale := func(ctx context.Context, f *fixture, id string, epoch int64) {
+			GinkgoHelper()
+			body, err := json.Marshal(timers.Fired{Kind: timers.Kind(state.JobTimeoutTimer), Entity: id, Epoch: epoch})
+			Expect(err).NotTo(HaveOccurred())
+			_, err = queues.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: &f.queue, MessageBody: aws.String(string(body))})
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		It("times a running job out: job.state reports timing_out once its timeout passes, and the agent's finish ends it timed out with its exit status", Label(testsupport.Op("job.state"), testsupport.Op("job.finish")), func(ctx SpecContext) {
+			f := newFixture(ctx, 5, false)
+			id, envID := timed(ctx, f, 3*time.Second)
+			Expect(f.jobs.State(ctx, envID, id)).To(Equal(state.JobRunning))
+
+			Eventually(func() (state.JobState, error) { return f.jobs.State(ctx, envID, id) }).WithTimeout(30 * time.Second).Should(Equal(state.JobTimingOut))
+			Expect(f.jobs.Finish(ctx, envID, id, job.Finish{ExitStatus: "-1", Signal: "SIGTERM", SignalReason: "cancel", FinishedAt: time.Now().UTC().Format(time.RFC3339)})).To(Succeed())
+			Expect(jobState(ctx, f, id)()).To(Equal(state.JobTimedOut))
+			Expect(jobOf(ctx, f, id).Finish.SignalReason).To(Equal("cancel"), "the agent's finish, not the grace's")
+			Eventually(envState(ctx, f, envID)).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
+		}, SpecTimeout(2*time.Minute))
+
+		It("ends a timing-out job whose agent never finishes timed out with exit -1 after its grace, and terminates its environment", Label(testsupport.Op("job.state")), func(ctx SpecContext) {
+			f := newFixture(ctx, 5, false)
+			id, envID := timed(ctx, f, 0)
+			Eventually(jobState(ctx, f, id)).WithTimeout(30 * time.Second).Should(Equal(state.JobTimedOut))
+			Expect(jobOf(ctx, f, id).Finish.ExitStatus).To(Equal("-1"))
+			Eventually(envState(ctx, f, envID)).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
+		}, SpecTimeout(2*time.Minute))
+
+		It("arms a re-armed timeout at its new time, from the start, and drops the first deadline's timer", func(ctx SpecContext) {
+			f := newFixture(ctx, 5, false)
+			id, envID := timed(ctx, f, 3*time.Second)
+			Expect(f.jobs.Rearm(ctx, envID, id, 30)).To(Succeed())
+			j := jobOf(ctx, f, id)
+			Expect(j.TimeoutMinutes).To(Equal(30))
+
+			stale(ctx, f, id, 1)
+			Consistently(jobState(ctx, f, id)).WithTimeout(10*time.Second).Should(Equal(state.JobRunning), "past the first due time, with its timer delivered")
+			out, err := schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("job_timeout-" + id)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(aws.ToString(out.Target.Input)).To(ContainSubstring(`"epoch":2`))
+		}, SpecTimeout(2*time.Minute))
+
+		It("disarms the timeout of a job that finishes first: its due time goes, its epoch moves on and its schedule is deleted", Label(testsupport.Op("job.finish")), func(ctx SpecContext) {
+			f := newFixture(ctx, 5, false)
+			id, envID := timed(ctx, f, 6*time.Second)
+			Expect(f.jobs.Finish(ctx, envID, id, job.Finish{ExitStatus: "0", FinishedAt: time.Now().UTC().Format(time.RFC3339)})).To(Succeed())
+			it, err := f.table.Get(ctx, items.JobKey(id), true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(it).NotTo(HaveKey(state.JobTimeoutTimer.DueAttribute()))
+			Expect(it).To(HaveKeyWithValue(state.JobTimeoutTimer.EpochAttribute(), &dynamodbtypes.AttributeValueMemberN{Value: "2"}))
+			Eventually(func() error {
+				_, err := schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("job_timeout-" + id)})
+				return err
+			}).WithTimeout(30*time.Second).Should(HaveOccurred(), "the reactor deletes the schedule")
+
+			stale(ctx, f, id, 1)
+			Consistently(jobState(ctx, f, id)).WithTimeout(10 * time.Second).Should(Equal(state.JobFinished))
+			Expect(jobOf(ctx, f, id).Finish.ExitStatus).To(Equal("0"))
+		}, SpecTimeout(2*time.Minute))
 
 		It("stops a running job through job.state, ends it canceled on the agent's finish and terminates its environment", Label(testsupport.Op("job.state"), testsupport.Op("job.finish")), func(ctx SpecContext) {
 			f := newFixture(ctx, 5, false)

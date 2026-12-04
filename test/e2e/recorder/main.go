@@ -5,9 +5,10 @@
 // sends the same request again before answering the agent, while the
 // tokens it carries are still live, and records both answers with the
 // job's version, read through the development route, before and after
-// the repeat. It writes one JSON line per repeat to RECORDINGS.
+// the repeat. It writes one JSON line per repeat to RECORDINGS, and one
+// per log chunk an agent uploads, for any job, to CHUNKS.
 //
-//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/recordings/replays.jsonl recorder
+//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl recorder
 package main
 
 import (
@@ -20,6 +21,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 )
@@ -37,6 +39,16 @@ type Replay struct {
 	VersionReadFail string          `json:"version_read_error,omitempty"`
 }
 
+// Chunk is one log chunk an agent uploaded: its place in the job's log.
+type Chunk struct {
+	JobID  string `json:"job_id"`
+	Offset uint64 `json:"offset"`
+	Size   uint64 `json:"size"`
+}
+
+// chunkUpload is the path of an agent's log chunk upload.
+var chunkUpload = regexp.MustCompile(`^/v3/jobs/([^/]+)/chunks$`)
+
 // repeated are the agent's requests the recorder repeats.
 var repeated = regexp.MustCompile(`^/v3/jobs/([^/]+)/(acquire|start|finish)$`)
 
@@ -47,19 +59,19 @@ const Marker = "thresh-e2e-replay"
 const devToken = "thresh-dev"
 
 func main() {
-	upstream, out := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS")
-	if upstream == "" || out == "" {
-		log.Fatal("recorder: UPSTREAM and RECORDINGS are required")
+	upstream, out, chunks := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS"), os.Getenv("CHUNKS")
+	if upstream == "" || out == "" || chunks == "" {
+		log.Fatal("recorder: UPSTREAM, RECORDINGS and CHUNKS are required")
 	}
-	r := &recorder{upstream: upstream, out: out, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
+	r := &recorder{upstream: upstream, out: out, chunks: chunks, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
 	log.Fatal((&http.Server{Addr: ":8080", Handler: r, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 type recorder struct {
-	upstream, out string
-	client        *http.Client
-	mu            sync.Mutex
-	marked        map[string]bool
+	upstream, out, chunks string
+	client                *http.Client
+	mu                    sync.Mutex
+	marked                map[string]bool
 }
 
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -72,6 +84,14 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
+	}
+	if m := chunkUpload.FindStringSubmatch(req.URL.Path); m != nil && req.Method == http.MethodPost && status/100 == 2 {
+		q := req.URL.Query()
+		offset, err1 := strconv.ParseUint(q.Get("offset"), 10, 64)
+		size, err2 := strconv.ParseUint(q.Get("size"), 10, 64)
+		if err1 == nil && err2 == nil {
+			r.append(r.chunks, Chunk{JobID: m[1], Offset: offset, Size: size})
+		}
 	}
 	if m := repeated.FindStringSubmatch(req.URL.Path); m != nil && status/100 == 2 && r.repeats(m[1], m[2], respBody) {
 		r.repeat(req, body, Replay{Op: "job." + m[2], JobID: m[1], Status: status, Body: jsonOrNil(respBody)})
@@ -113,10 +133,19 @@ func (r *recorder) repeat(req *http.Request, body []byte, rec Replay) {
 	if rec.VersionAfter, err = r.version(ctx, rec.JobID); err != nil {
 		rec.VersionReadFail = err.Error()
 	}
-	line, _ := json.Marshal(rec)
+	r.append(r.out, rec)
+}
+
+// append writes v to the file at path as one JSON line.
+func (r *recorder) append(path string, v any) {
+	line, err := json.Marshal(v)
+	if err != nil {
+		log.Printf("recorder: %v", err)
+		return
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	f, err := os.OpenFile(r.out, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
 	if err != nil {
 		log.Printf("recorder: %v", err)
 		return
@@ -167,7 +196,10 @@ func (r *recorder) version(ctx context.Context, jobID string) (uint64, error) {
 	var j struct {
 		Version uint64 `json:"version"`
 	}
-	return j.Version, json.NewDecoder(resp.Body).Decode(&j)
+	if err := json.NewDecoder(resp.Body).Decode(&j); err != nil {
+		return 0, err
+	}
+	return j.Version, nil
 }
 
 func jsonOrNil(b []byte) json.RawMessage {

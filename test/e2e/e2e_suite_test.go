@@ -38,6 +38,9 @@ type suite struct {
 	Bin string
 	// Recorder is the recording proxy's container.
 	Recorder string
+	// Events is the file the runtime's container create events for the
+	// stack's environments stream to, one job ID per line.
+	Events string
 }
 
 var s suite
@@ -55,27 +58,44 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	project := testkit.RunName("thresh-e2e")
 	bin, err := os.MkdirTemp("", "thresh-e2e-")
 	Expect(err).NotTo(HaveOccurred())
+	// Cleanups run last first, each whether or not another failed.
+	DeferCleanup(os.RemoveAll, bin)
+	DeferCleanup(expectNoResidue, project)
+	DeferCleanup(devstack.Down, root, project)
+	recorder := project + "-recorder"
 	DeferCleanup(func(ctx context.Context) {
-		Expect(devstack.Down(ctx, root, project)).To(Succeed())
-		Expect(os.RemoveAll(bin)).To(Succeed())
-		expectNoResidue(ctx, project)
+		out, err := exec.CommandContext(ctx, "docker", "rm", "--force", recorder).CombinedOutput()
+		if err != nil && !strings.Contains(string(out), "No such container") {
+			Fail(fmt.Sprintf("docker rm %s: %v\n%s", recorder, err, out))
+		}
 	})
+	events := filepath.Join(bin, "events")
+	followEnvironments(project, events)
 
 	goBuild(ctx, root, bin, nil, "./cmd/thresh-dev", "./cmd/threshctl")
 	goBuild(ctx, root, bin, []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + runtime.GOARCH}, "./test/e2e/recorder")
 
+	image, err := os.ReadFile(filepath.Join(root, "images", "agent", "TAG"))
+	Expect(err).NotTo(HaveOccurred(), "no agent image: run mise run image:agent")
+	// The queue's environments run on the host's architecture, which the
+	// agent image is built for.
+	config, err := os.ReadFile(filepath.Join(root, "test", "e2e", "testdata", "config.yaml"))
+	Expect(err).NotTo(HaveOccurred())
+	seeded := filepath.Join(bin, "config.yaml")
+	Expect(os.WriteFile(seeded, bytes.ReplaceAll(config, []byte("arch: arm64"), []byte("arch: "+runtime.GOARCH)), 0o644)).To(Succeed())
+
 	// The reactor gives every environment the recorder as its edge, which
-	// forwards to the gateway shim (compose.containers.yaml).
+	// forwards to the gateway shim (compose.containers.yaml). Compose
+	// reads the variable when it creates the reactor's container.
 	Expect(os.Setenv("THRESH_ENV_EDGE_ENDPOINT", "http://recorder:8080/v3")).To(Succeed())
 	e, err := devstack.Up(ctx, root, project, devstack.Mode{Offline: true, Containers: true}, "edge", "api", "reactor")
+	Expect(os.Unsetenv("THRESH_ENV_EDGE_ENDPOINT")).To(Succeed())
 	Expect(err).NotTo(HaveOccurred())
-	recorder := startRecorder(ctx, project, filepath.Join(bin, "recorder"))
+	startRecorder(ctx, project, recorder, filepath.Join(bin, "recorder"))
 
-	image, err := os.ReadFile(filepath.Join(root, "images", "agent", "TAG"))
-	Expect(err).NotTo(HaveOccurred())
-	run(ctx, root, e, filepath.Join(bin, "threshctl"), "seed", "-image", strings.TrimSpace(string(image)), "test/e2e/testdata/config.yaml")
+	run(ctx, root, e, filepath.Join(bin, "threshctl"), "seed", "-image", strings.TrimSpace(string(image)), seeded)
 
-	data, err := json.Marshal(suite{Root: root, Endpoints: e, Bin: bin, Recorder: recorder})
+	data, err := json.Marshal(suite{Root: root, Endpoints: e, Bin: bin, Recorder: recorder, Events: events})
 	Expect(err).NotTo(HaveOccurred())
 	return data
 }, func(data []byte) {
@@ -94,22 +114,43 @@ func goBuild(ctx context.Context, root, dir string, env []string, pkgs ...string
 	Expect(err).NotTo(HaveOccurred(), "go build %v:\n%s", pkgs, out)
 }
 
-// startRecorder runs the recorder on project's network as "recorder",
-// in the image the gateway shim runs, labelled as the project's
-// environment so devstack's Down removes it. It returns the container's
-// name.
-func startRecorder(ctx context.Context, project, binary string) string {
+// Where the recorder writes, in its container.
+const (
+	replaysFile = "/tmp/replays.jsonl"
+	chunksFile  = "/tmp/chunks.jsonl"
+)
+
+// startRecorder runs the recorder as the container name, on project's
+// network as "recorder", in the image the gateway shim runs.
+func startRecorder(ctx context.Context, project, name, binary string) {
 	GinkgoHelper()
 	image := docker(ctx, "inspect", "--format", "{{.Config.Image}}", project+"-shim-gateway-1")
-	name := project + "-recorder"
 	docker(ctx, "create", "--name", name,
 		"--network", project+"_default", "--network-alias", "recorder",
-		"--label", devstack.RunLabel+"="+project,
-		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS=/tmp/replays.jsonl",
+		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile,
 		"--entrypoint", "/opt/recorder", image)
 	docker(ctx, "cp", binary, name+":/opt/recorder")
 	docker(ctx, "start", name)
-	return name
+}
+
+// followEnvironments streams the job ID of every environment container
+// the runtime creates for project to the file at path, until the suite
+// ends. It follows the runtime's events as they happen, since the
+// runtime keeps only its latest few hundred for a later reader.
+func followEnvironments(project, path string) {
+	GinkgoHelper()
+	f, err := os.Create(path)
+	Expect(err).NotTo(HaveOccurred())
+	cmd := exec.Command("docker", "events", "--since", time.Now().Format(time.RFC3339Nano),
+		"--filter", "type=container", "--filter", "event=create", "--filter", "label="+devstack.RunLabel+"="+project,
+		"--format", `{{index .Actor.Attributes "thresh.job_id"}}`)
+	cmd.Stdout = f
+	Expect(cmd.Start()).To(Succeed())
+	DeferCleanup(func() {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		_ = f.Close()
+	})
 }
 
 // docker runs the docker CLI and returns its trimmed output.
@@ -172,22 +213,44 @@ func environments(ctx context.Context, label, value string) []string {
 	return strings.Fields(docker(ctx, "ps", "--all", "--quiet", "--filter", "label="+label+"="+value))
 }
 
-// created counts the containers the runtime created for job since start.
-func created(ctx context.Context, job string, since time.Time) int {
+// created counts the environment containers the runtime created for job.
+func created(job string) int {
 	GinkgoHelper()
-	out := docker(ctx, "events", "--since", since.Format(time.RFC3339Nano), "--until", time.Now().Format(time.RFC3339Nano),
-		"--filter", "type=container", "--filter", "event=create", "--filter", "label=thresh.job_id="+job, "--format", "{{.Actor.ID}}")
-	return len(strings.Fields(out))
+	data, err := os.ReadFile(s.Events)
+	Expect(err).NotTo(HaveOccurred())
+	n := 0
+	for _, id := range strings.Fields(string(data)) {
+		if id == job {
+			n++
+		}
+	}
+	return n
+}
+
+// recorded reads a file the recorder writes, one JSON value per line,
+// into a slice of T.
+func recorded[T any](ctx context.Context, file string) []T {
+	GinkgoHelper()
+	out, err := exec.CommandContext(ctx, "docker", "exec", s.Recorder, "cat", file).CombinedOutput()
+	Expect(err).NotTo(HaveOccurred(), "the recorder wrote no %s: %s", file, out)
+	var vs []T
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		var v T
+		Expect(json.Unmarshal([]byte(line), &v)).To(Succeed(), line)
+		vs = append(vs, v)
+	}
+	return vs
 }
 
 // expectNoResidue asserts nothing of project is left in the runtime:
-// containers (environments included), volumes, which hold every
+// containers, the recorder's included, volumes, which hold every
 // emulator's tables, queues and buckets, and networks.
 func expectNoResidue(ctx context.Context, project string) {
 	GinkgoHelper()
 	compose := "label=com.docker.compose.project=" + project
 	for _, args := range [][]string{
 		{"ps", "--all", "--quiet", "--filter", compose},
+		{"ps", "--all", "--quiet", "--filter", "name=" + project},
 		{"ps", "--all", "--quiet", "--filter", "label=" + devstack.RunLabel + "=" + project},
 		{"volume", "ls", "--quiet", "--filter", compose},
 		{"network", "ls", "--quiet", "--filter", compose},

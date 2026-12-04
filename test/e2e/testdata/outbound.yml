@@ -1,9 +1,14 @@
-# Passes only when the environment has no route to a public address.
+# Passes only when the environment reaches the stack's moto over TCP but
+# can't open a TCP connection to a public address.
 steps:
   - label: outbound
     command: |
-      if wget -q -T 5 -O /dev/null http://1.1.1.1/; then
-        echo "reached 1.1.1.1"
+      if ! nc -w 3 moto 5000 </dev/null; then
+        echo "can't reach moto:5000 on the stack's network"
+        exit 2
+      fi
+      if nc -w 3 1.1.1.1 80 </dev/null; then
+        echo "reached 1.1.1.1:80"
         exit 1
       fi
       echo "no route to 1.1.1.1"

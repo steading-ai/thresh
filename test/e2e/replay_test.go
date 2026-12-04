@@ -2,7 +2,6 @@ package e2e_test
 
 import (
 	"encoding/json"
-	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -29,9 +28,7 @@ type replay struct {
 func replays(ctx SpecContext, job string) map[string]replay {
 	GinkgoHelper()
 	out := map[string]replay{}
-	for _, line := range strings.Split(docker(ctx, "exec", s.Recorder, "cat", "/tmp/replays.jsonl"), "\n") {
-		var r replay
-		Expect(json.Unmarshal([]byte(line), &r)).To(Succeed(), line)
+	for _, r := range recorded[replay](ctx, replaysFile) {
 		if r.JobID == job {
 			Expect(out).NotTo(HaveKey(r.Op), "the recorder repeated %s twice", r.Op)
 			out[r.Op] = r
@@ -43,7 +40,6 @@ func replays(ctx SpecContext, job string) map[string]replay {
 var _ = Describe("Replaying the agent's own requests", Label(testsupport.E2E, testsupport.Req(8), testsupport.Req(9),
 	testsupport.Op("job.acquire"), testsupport.Op("job.start"), testsupport.Op("job.finish")), func() {
 	It("answers each again without a second transition or environment", func(ctx SpecContext) {
-		start := time.Now()
 		b := submit(ctx, "replay.yml")
 		j := onlyJob(b)
 		Expect(b.State).To(Equal("passed"))
@@ -76,7 +72,7 @@ var _ = Describe("Replaying the agent's own requests", Label(testsupport.E2E, te
 			var now devroute.Job
 			get(Default, ctx, "jobs/"+j.ID, &now)
 			Expect(now.Version).To(Equal(r["job.finish"].VersionAfter), "the job moved after its finish")
-			Expect(created(ctx, j.ID, start)).To(Equal(1))
+			Expect(created(j.ID)).To(Equal(1))
 		})
 	}, SpecTimeout(10*time.Minute))
 })

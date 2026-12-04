@@ -1,9 +1,13 @@
-# 5,000 numbered lines, each with multi-byte UTF-8 and ANSI colour
-# sequences, so the agent's log chunks split some of them. slice_test.go
-# builds the same lines to compare the job's log with.
+# 5,000 numbered lines, each with multi-byte UTF-8 and ANSI sequences, one
+# of them 700 bytes of SGR parameters, so the output passes the agent's
+# 1 MiB chunk size several times and its chunk boundaries split
+# sequences. slice_test.go builds the same lines to compare the job's log
+# with.
 steps:
   - label: lines
     command: |
+      pad=''
+      for j in $(seq 1 350); do pad="${pad}1;"; done
       for i in $(seq 1 5000); do
-        printf 'line %05d \342\234\223 caf\303\251 \033[32mgreen\033[0m 日本語\n' "$i"
+        printf 'line %05d \342\234\223 caf\303\251 \033[32mgreen\033[0m 日本語 \033[%s0m\n' "$i" "$pad"
       done

@@ -18,6 +18,18 @@ type Pipeline struct {
 	Raw map[string]any `json:"raw,omitempty"`
 }
 
+// Agents is the pipeline's top-level agents, the rules its steps default
+// to, in the form a step's Agents takes; nil when it sets none. Parse
+// refuses a top-level agents of the wrong shape.
+func (p *Pipeline) Agents() map[string]string {
+	v, ok := p.Raw["agents"]
+	if !ok || v == nil {
+		return nil
+	}
+	var errs Errors
+	return agents(&errs, "agents", v)
+}
+
 // Kind is a step's type.
 type Kind string
 

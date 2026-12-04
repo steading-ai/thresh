@@ -160,6 +160,32 @@ steps:
 		Expect(st.SoftFail).To(Equal(&pipeline.SoftFail{ExitStatuses: []pipeline.ExitStatus{{Codes: []int{1}}, {Any: true}}}))
 	})
 
+	It("reads agent_query_rules as agents, and the top-level agents as the steps' default", func() {
+		p := parse(`
+agents: {queue: build, docker: ~}
+steps:
+  - command: a
+    agent_query_rules: ["os=linux"]
+  - command: b
+`)
+		Expect(p.Steps[0].Agents).To(Equal(map[string]string{"os": "linux"}))
+		Expect(p.Steps[1].Agents).To(BeNil())
+		Expect(p.Agents()).To(Equal(map[string]string{"queue": "build", "docker": ""}))
+		Expect(parse("steps: [{command: a}]").Agents()).To(BeNil())
+	})
+
+	It("refuses a step that sets agents and agent_query_rules, and a top-level agents of the wrong shape", func() {
+		errs := parseErrors(`
+agents: linux
+steps:
+  - command: a
+    agents: {os: linux}
+    agent_query_rules: {os: mac}
+`)
+		Expect(errs).To(ContainElement(HaveField("Path", "agents")))
+		Expect(errs).To(ContainElement(HaveField("Path", "steps[0].agent_query_rules")))
+	})
+
 	It("keeps the attributes it doesn't model, and the signature, for the agent", func() {
 		p := parse(`
 steps:

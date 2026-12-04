@@ -51,6 +51,9 @@ func Parse(r io.Reader) (*Pipeline, error) {
 			p.Raw[name] = viaJSON(v)
 		}
 	}
+	if v, ok := p.Raw["agents"]; ok && v != nil {
+		agents(&errs, "agents", v)
+	}
 	for i, s := range bp.Steps {
 		if st := convert(&errs, index("steps", i), s, false); st != nil {
 			p.Steps = append(p.Steps, st)
@@ -343,7 +346,15 @@ func common(errs *Errors, path string, st *Step, m map[string]any) {
 			st.Branches = strs(errs, field(path, "branches"), v)
 		}
 	}
-	if v, ok := take(m, "agents"); ok && v != nil {
+	v, hasAgents := take(m, "agents")
+	alias, hasAlias := take(m, "agent_query_rules")
+	switch {
+	case hasAgents && hasAlias:
+		errs.add(field(path, "agent_query_rules"), "repeats agents; set one of them")
+	case hasAlias:
+		v = alias
+	}
+	if v != nil {
 		st.Agents = agents(errs, field(path, "agents"), v)
 	}
 	if v, ok := take(m, "env"); ok && v != nil {

@@ -146,11 +146,40 @@ func (b *backend) counts() (provisions, terminates map[string]int) {
 	return provisions, terminates
 }
 
-// params publishes nothing: the fake backend reads no credential.
-type params struct{}
+// params publishes nothing, since the fake backend reads no credential,
+// and counts each environment's withdrawals and revocations.
+type params struct{ calls *calls }
+
+type calls struct {
+	mu        sync.Mutex
+	withdrawn map[string]int
+	revoked   map[string]int
+}
+
+func (c *calls) add(m map[string]int, id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m[id]++
+}
+
+func (c *calls) count(m map[string]int, id string) int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return m[id]
+}
 
 func (params) Bootstrap(_ context.Context, envID, _ string) (string, error) {
 	return "/thresh/env/" + envID + "/acquisition-token", nil
+}
+
+func (p params) Withdraw(_ context.Context, envID string) error {
+	p.calls.add(p.calls.withdrawn, envID)
+	return nil
+}
+
+func (p params) RevokeAgentToken(_ context.Context, envID string) error {
+	p.calls.add(p.calls.revoked, envID)
+	return nil
 }
 
 func newID() string {
@@ -182,6 +211,7 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			table   *store.Table
 			backend *backend
 			invoker *invoker
+			calls   *calls
 		}
 
 		// newFixture makes the table and starts the shim, redelivering
@@ -198,12 +228,12 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			out, err := db.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: &def.Name})
 			Expect(err).NotTo(HaveOccurred())
 
-			f := &fixture{table: store.New(db, def.Name)}
+			f := &fixture{table: store.New(db, def.Name), calls: &calls{withdrawn: map[string]int{}, revoked: map[string]int{}}}
 			Expect(items.EnsureGlobalCapacity(ctx, f.table, limit)).To(Succeed())
 
 			log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 			p := &provision.Provisioner{
-				Store: items.Provisioning{Table: f.table}, Credentials: params{},
+				Store: items.Provisioning{Table: f.table}, Credentials: params{calls: f.calls}, Tokens: params{calls: f.calls},
 				NewID: newID, Endpoint: "http://edge/v3", Lifetime: time.Hour,
 			}
 			f.backend = &backend{provisions: map[string]int{}, failOnce: map[string]bool{}, failLaunch: map[string]bool{}, terminated: map[string]int{}}
@@ -411,5 +441,33 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			close(held)
 			Eventually(func() int { return inUse(ctx, f) }).WithTimeout(30 * time.Second).Should(BeZero())
 			Expect(env(ctx, f, envID).State).To(Equal(state.EnvTerminated))
+		})
+
+		It("withdraws an environment's acquisition token once its agent registers, and revokes its tokens once it is gone", func(ctx SpecContext) {
+			f := newFixture(ctx, 1, false)
+			submit(ctx, f, 1)
+			Eventually(func() string { return job(ctx, f, "j01").EnvID }).WithTimeout(30 * time.Second).ShouldNot(BeEmpty())
+			envID := job(ctx, f, "j01").EnvID
+
+			// The edge moves a registering environment to bound; the
+			// backend's events may move it first, so read again until it
+			// lands.
+			Eventually(func() error {
+				e := env(ctx, f, envID)
+				if e.State != state.EnvProvisioning && e.State != state.EnvBooting {
+					return fmt.Errorf("environment is %s", e.State)
+				}
+				_, err := f.table.Transition(ctx, items.EnvironmentKey(envID), e.Version, func(m *store.Mutation) {
+					m.Update = expression.Set(expression.Name("state"), expression.Value(state.EnvBound))
+				})
+				return err
+			}).WithTimeout(30 * time.Second).Should(Succeed())
+			Eventually(func() int { return f.calls.count(f.calls.withdrawn, envID) }).WithTimeout(30 * time.Second).Should(Equal(1))
+			Expect(f.calls.count(f.calls.revoked, envID)).To(BeZero())
+
+			finish(ctx, f, "j01")
+			Eventually(func() state.EnvState { return env(ctx, f, envID).State }).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
+			Eventually(func() int { return f.calls.count(f.calls.revoked, envID) }).WithTimeout(30 * time.Second).Should(Equal(1))
+			Expect(f.calls.count(f.calls.withdrawn, envID)).To(Equal(2), "once at registration, once when gone")
 		})
 	})

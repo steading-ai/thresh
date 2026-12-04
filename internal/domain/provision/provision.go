@@ -81,9 +81,17 @@ type Store interface {
 
 // Credentials publishes an environment's acquisition token where only the
 // environment can read it, and returns the reference the backend passes
-// on (docs/security.md, "Acquisition token").
+// on (docs/security.md, "Acquisition token"). Withdraw deletes what
+// Bootstrap published; withdrawing a token already gone succeeds.
 type Credentials interface {
 	Bootstrap(ctx context.Context, envID, jobID string) (ref string, err error)
+	Withdraw(ctx context.Context, envID string) error
+}
+
+// Tokens revokes the tokens an environment holds once it is gone:
+// creds.Service.
+type Tokens interface {
+	RevokeAgentToken(ctx context.Context, envID string) error
 }
 
 // The use cases' errors.
@@ -98,6 +106,7 @@ type Provisioner struct {
 	Store       Store
 	Backend     exec.Backend
 	Credentials Credentials
+	Tokens      Tokens
 	// NewID returns a new environment ID.
 	NewID func() string
 	// Endpoint is the edge's /v3 URL, as an environment reaches it.
@@ -232,6 +241,22 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 		return p.Backend.Terminate(ctx, env.ID)
 	}
 	return nil
+}
+
+// Registered withdraws the acquisition token of environment id, whose
+// agent has registered with it, so nothing can read it again.
+func (p *Provisioner) Registered(ctx context.Context, id string) error {
+	return p.Credentials.Withdraw(ctx, id)
+}
+
+// Gone withdraws the acquisition token of environment id, which has
+// terminated or failed, and revokes every token it holds (the
+// environment's RevokeAgentToken effect).
+func (p *Provisioner) Gone(ctx context.Context, id string) error {
+	if err := p.Credentials.Withdraw(ctx, id); err != nil {
+		return err
+	}
+	return p.Tokens.RevokeAgentToken(ctx, id)
 }
 
 // Reclaim terminates environment id, which failed after the backend

@@ -37,7 +37,11 @@ func envs(c reactor.Change) (old provision.Env, hadOld bool, cur provision.Env, 
 //   - an environment that failed after the backend accepted it is
 //     terminated;
 //   - an environment ending lets the next runnable job take the slot it
-//     released.
+//     released;
+//   - an environment whose agent registered withdraws its acquisition
+//     token;
+//   - an environment ending withdraws its acquisition token and revokes
+//     every token it holds.
 func Provision(reg *reactor.Registry, p *provision.Provisioner) {
 	reg.Register(reactor.EntityJob, func(c reactor.Change) bool {
 		old, hadOld, cur, ok := jobs(c)
@@ -75,4 +79,16 @@ func Provision(reg *reactor.Registry, p *provision.Provisioner) {
 	}, reactor.Conditional(stale, func(ctx context.Context, c reactor.Change) error {
 		return p.Fill(ctx, c.New.(provision.Env).QueueID)
 	}))
+	reg.Register(reactor.EntityEnvironment, func(c reactor.Change) bool {
+		old, hadOld, cur, ok := envs(c)
+		return ok && cur.State == state.EnvBound && (!hadOld || old.State != state.EnvBound)
+	}, func(ctx context.Context, c reactor.Change) error {
+		return p.Registered(ctx, c.New.(provision.Env).ID)
+	})
+	reg.Register(reactor.EntityEnvironment, func(c reactor.Change) bool {
+		old, hadOld, cur, ok := envs(c)
+		return ok && state.Env.Terminal(cur.State) && (!hadOld || !state.Env.Terminal(old.State))
+	}, func(ctx context.Context, c reactor.Change) error {
+		return p.Gone(ctx, c.New.(provision.Env).ID)
+	})
 }

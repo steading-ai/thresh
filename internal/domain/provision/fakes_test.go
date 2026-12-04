@@ -232,9 +232,38 @@ func (b *backend) count(m map[string]int, id string) int {
 	return m[id]
 }
 
-// credentials hands out a reference per environment.
-type credentials struct{}
+// credentials hands out a reference per environment, and counts the
+// withdrawals and revocations of each when calls isn't nil.
+type credentials struct{ calls *calls }
+
+type calls struct {
+	mu        sync.Mutex
+	withdrawn map[string]int
+	revoked   map[string]int
+}
+
+func newCalls() *calls { return &calls{withdrawn: map[string]int{}, revoked: map[string]int{}} }
+
+func (c *calls) add(m map[string]int, id string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	m[id]++
+}
 
 func (credentials) Bootstrap(_ context.Context, envID, _ string) (string, error) {
 	return "/thresh/env/" + envID + "/acquisition-token", nil
+}
+
+func (c credentials) Withdraw(_ context.Context, envID string) error {
+	if c.calls != nil {
+		c.calls.add(c.calls.withdrawn, envID)
+	}
+	return nil
+}
+
+func (c credentials) RevokeAgentToken(_ context.Context, envID string) error {
+	if c.calls != nil {
+		c.calls.add(c.calls.revoked, envID)
+	}
+	return nil
 }

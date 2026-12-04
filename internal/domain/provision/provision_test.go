@@ -293,3 +293,27 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 		})
 	})
 })
+
+var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsupport.Req(1), testsupport.Req(27)), func() {
+	var (
+		c *calls
+		p *provision.Provisioner
+	)
+	BeforeEach(func() {
+		c = newCalls()
+		creds := credentials{calls: c}
+		p = &provision.Provisioner{Store: newStore(1), Backend: newBackend(), Credentials: creds, Tokens: creds}
+	})
+
+	It("withdraws the acquisition token once the agent registers, and revokes nothing", func(ctx SpecContext) {
+		Expect(p.Registered(ctx, "e1")).To(Succeed())
+		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}))
+		Expect(c.revoked).To(BeEmpty())
+	})
+
+	It("withdraws the acquisition token and revokes every token once the environment is gone", func(ctx SpecContext) {
+		Expect(p.Gone(ctx, "e1")).To(Succeed())
+		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}))
+		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
+	})
+})

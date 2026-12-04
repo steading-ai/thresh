@@ -258,11 +258,12 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 
 // End implements provision.Store with the release transaction's
 // environment, the capacity counters it holds, and its job's item
-// (docs/data-model.md, "Release transaction"). It reads the job first: a job that moves before the write
-// cancels it with an error that isn't ErrStale, so the record is retried
-// against the job's new state. A failed in_use > 0 guard means a counter
-// that was corrupted, and is returned as it is, so the record fails
-// loudly rather than driving the counter negative.
+// (docs/data-model.md, "Release transaction"). It reads the job first: a
+// job that moves before the write cancels it with an error that isn't
+// ErrStale, so the record is retried against the job's new state. A failed
+// in_use > 0 guard means a counter that was corrupted, and is returned as
+// it is, so the record fails loudly rather than driving the counter
+// negative.
 func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState) error {
 	if len(env.Holds) == 0 {
 		return fmt.Errorf("provision: environment %s holds no counters to release", env.ID)

@@ -1,0 +1,21 @@
+# One job sets meta-data that another job of the build reads, as
+# metadata_test.go asserts. A submission's steps all run at once, so the
+# reading job waits until the key exists. Each job's checkout writes
+# buildkite:git:commit, which the reading job prints beside the commit it
+# checked out.
+steps:
+  - key: set
+    command: buildkite-agent meta-data set release 1.2.3
+  - key: get
+    command: |
+      set -eu
+      for i in $(seq 1 60); do
+        if buildkite-agent meta-data exists release; then break; fi
+        sleep 2
+      done
+      echo "release=$(buildkite-agent meta-data get release)"
+      echo "missing=$(buildkite-agent meta-data get missing --default x)"
+      echo "head=$(git rev-parse HEAD)"
+      echo "commit-begin"
+      buildkite-agent meta-data get buildkite:git:commit
+      echo "commit-end"

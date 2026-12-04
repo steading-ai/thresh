@@ -26,12 +26,14 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/domain/metadata"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/edge"
 	edgeartifacts "github.com/steading-ai/thresh/internal/edge/artifacts"
 	"github.com/steading-ai/thresh/internal/edge/jobs"
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
 	edgelogs "github.com/steading-ai/thresh/internal/edge/logs"
+	edgemetadata "github.com/steading-ai/thresh/internal/edge/metadata"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -224,5 +226,6 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		Threshold: s.ArtifactThreshold,
 		PartSize:  s.ArtifactPartSize,
 	}})
+	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})
 	return rt, nil
 }

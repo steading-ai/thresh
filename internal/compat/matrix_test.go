@@ -49,7 +49,7 @@ var _ = Describe("The compatibility matrix", Label(testsupport.Unit, testsupport
 				Expect(entry(m, id).Disposition).To(Equal("supported"), id)
 			}
 		}
-		Expect(entry(m, "metadata.exists").Note).To(ContainSubstring("45 s"))
+		Expect(entry(m, "metadata.exists").Note).To(ContainSubstring("buildkite:git:commit"))
 	})
 
 	It("leaves every tests list for its owner to fill", func() {

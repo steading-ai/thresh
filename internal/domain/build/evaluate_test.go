@@ -202,13 +202,14 @@ steps:
 		Expect(p.Empty()).To(BeTrue())
 	})
 
-	It("refuses a failing build whose jobs show no failure, for the retry rules to settle", func() {
+	It("passes a failing build whose jobs show no failure once they have all ended, as when a retry replaced its failure", func() {
 		s := snapshot(chain, state.BuildFailing, map[string]build.Job{
 			"a": {State: state.JobFinished, ExitStatus: "0"},
 			"b": {State: state.JobFinished, ExitStatus: "0"},
 		})
-		_, err := build.Decide(s)
-		Expect(err).To(HaveOccurred())
+		p, err := build.Decide(s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.State).To(Equal(state.BuildPassed))
 	})
 })
 

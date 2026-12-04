@@ -34,10 +34,8 @@ type BuildState struct {
 //     failed, even one a dependent allowed (depends_on.md, "Allowing
 //     dependency failures").
 //
-// A failing build stays failing until its jobs end: the job that failed
-// it is expected to stay failed, and Build returns an error for a failing
-// build whose jobs show no failure, such as one whose failed job a retry
-// replaced, which the retry rules settle.
+// A failing build stays failing until its jobs end, unless its jobs no
+// longer show a failure: it recovers to running and moves on from there.
 //
 // A build being created schedules, or doesn't run if it has no jobs. A
 // canceling build settles once no job is unfinished or blocked. A build
@@ -88,7 +86,14 @@ func (e *Evaluation) Build(cur state.BuildState) (BuildState, error) {
 			add(state.BuildUnblock)
 			events = append(events, progress(state.BuildRunning, active, blocked, fails)...)
 		}
-	case state.BuildScheduled, state.BuildRunning, state.BuildFailing:
+	case state.BuildFailing:
+		if fails {
+			events = append(events, progress(cur, active, blocked, fails)...)
+			break
+		}
+		add(state.BuildRecovered)
+		events = append(events, progress(state.BuildRunning, active, blocked, fails)...)
+	case state.BuildScheduled, state.BuildRunning:
 		events = append(events, progress(cur, active, blocked, fails)...)
 	}
 	next := cur

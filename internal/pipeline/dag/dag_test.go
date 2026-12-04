@@ -225,6 +225,19 @@ var _ = Describe("Block and input steps", labels, func() {
 		Expect(bs.State).To(Equal(state.BuildRunning))
 	})
 
+	It("recovers a failing build whose failure a retry replaced, and blocks it at its next block step", Label(testsupport.Req(21)), func() {
+		g := graphOf(`
+steps:
+  - {command: a, key: a}
+  - {block: unblock me, key: gate}
+`)
+		e := evaluate(g, map[string]dag.Status{"a": dag.Passed})
+		bs, err := e.Build(state.BuildFailing)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bs.Events).To(Equal([]state.BuildEvent{state.BuildRecovered, state.BuildBlock}))
+		Expect(bs.State).To(Equal(state.BuildBlocked))
+	})
+
 	It("never blocks a block step after a failure, even past a continue_on_failure wait (_block_wait.md L11)", func() {
 		g := graphOf(`
 steps:

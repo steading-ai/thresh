@@ -31,6 +31,7 @@ stateDiagram-v2
     scheduled --> running: start
     scheduled --> failing: job_failed
     running --> failing: job_failed
+    failing --> running: recovered
     scheduled --> blocked: block
     running --> blocked: block
     blocked --> running: unblock
@@ -64,6 +65,7 @@ Created in `creating`, with effects: `ArmTimer(build_lifetime)`.
 | `scheduled` | `start` | `running` | none |
 | `scheduled` | `job_failed` | `failing` | none |
 | `running` | `job_failed` | `failing` | none |
+| `failing` | `recovered` | `running` | none |
 | `scheduled` | `block` | `blocked` | none |
 | `running` | `block` | `blocked` | none |
 | `blocked` | `unblock` | `running` | none |

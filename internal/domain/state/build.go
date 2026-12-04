@@ -36,6 +36,9 @@ const (
 	BuildStart BuildEvent = "start"
 	// A job failed while others are still unfinished.
 	BuildJobFailed BuildEvent = "job_failed"
+	// A failing build's jobs no longer show a failure: a retry replaced
+	// each job that failed.
+	BuildRecovered BuildEvent = "recovered"
 	// Every runnable job is done and a block step waits.
 	BuildBlock   BuildEvent = "block"
 	BuildUnblock BuildEvent = "unblock"
@@ -61,7 +64,7 @@ var Build = newMachine("build",
 		BuildBlocked, BuildCanceling, BuildCanceled, BuildSkipped, BuildNotRun,
 	},
 	[]BuildEvent{
-		BuildSchedule, BuildPipelineFailed, BuildNotRunEvent, BuildSkip, BuildStart, BuildJobFailed,
+		BuildSchedule, BuildPipelineFailed, BuildNotRunEvent, BuildSkip, BuildStart, BuildJobFailed, BuildRecovered,
 		BuildBlock, BuildUnblock, BuildAllPassed, BuildAllDone, BuildCancel, BuildJobsSettled, BuildLifetime,
 	},
 	BuildCreating, []Effect{ArmTimer{Kind: BuildLifetimeTimer}},
@@ -75,6 +78,7 @@ var Build = newMachine("build",
 		// A job can fail or end without ever starting (broken, expired,
 		// canceled), so failure is accepted before the build runs too.
 		{From: []BuildState{BuildScheduled, BuildRunning}, On: BuildJobFailed, To: BuildFailing},
+		{From: []BuildState{BuildFailing}, On: BuildRecovered, To: BuildRunning},
 		{From: []BuildState{BuildScheduled, BuildRunning}, On: BuildBlock, To: BuildBlocked},
 		{From: []BuildState{BuildBlocked}, On: BuildUnblock, To: BuildRunning},
 		{From: []BuildState{BuildScheduled, BuildRunning}, On: BuildAllPassed, To: BuildPassed, Effects: buildEnded},

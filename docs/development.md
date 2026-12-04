@@ -62,7 +62,7 @@ The reactor sends each ended job's log compaction to `thresh-log-compaction`, de
 
 `mise run dev:up -- -profile compactor` adds the log compactor, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, and `shim-sqs`, the stand-in for its event-source mapping from `thresh-log-compaction` (`docs/adr/0007-local-emulation.md`). The shim long-polls the queue, invokes a replica with each batch as Lambda's SQS event, deletes the messages the function handled and leaves those its response names in `batchItemFailures`, or the whole batch when the function errs, for the queue to deliver again once their visibility timeout passes. Its settings are `defs.LogCompactionQueue`. The compactor reads and writes the same table and bucket as the edge. Run it with the reactor profile, which queues the compactions: a job's log is compacted `defs.EdgeTimeout` after the job ends.
 
-An integration suite that needs a profile's services names the profile to `stack.Use`, which starts any of them the stack it reuses isn't running, building only their commands.
+An integration suite that needs a profile's services names the profile to `stack.Use`, which starts any of them the stack it reuses isn't running, building only their commands, and leaves them running. The reactor and compactor profiles act on the stack's `thresh` table, so a spec that writes jobs there and must not see them provisioned or compacted makes a table of its own, as most suites do.
 
 ### Offline
 

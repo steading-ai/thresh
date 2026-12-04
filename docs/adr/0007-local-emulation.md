@@ -4,7 +4,7 @@ Status: accepted
 
 ## Context
 
-Thresh's first milestone is the whole system running under Docker Compose with no AWS credentials and no connection to AWS. It runs the same handlers and the same AWS SDK clients against emulators, and is not a second, local-only implementation (R34). What emulation can't validate is listed in `docs/local-limitations.md` (R35). `docs/architecture.md` decision 10 outlines the stack; this ADR fixes the emulators, the three shims Thresh owns, how every artifact is pinned, and the offline rule.
+Thresh's first milestone is the whole system running under Docker Compose with no AWS credentials and no connection to AWS. It runs the same handlers and the same AWS SDK clients against emulators, and is not a second, local-only implementation (R34). What emulation can't validate is listed in `docs/local-limitations.md` (R35). `docs/architecture.md` decision 10 outlines the stack; this ADR fixes the emulators, the four shims Thresh owns, how every artifact is pinned, and the offline rule.
 
 The facts it rests on, checked on 2026-12-03:
 
@@ -103,5 +103,5 @@ Four AWS behaviours have no trustworthy emulator, so Thresh owns a shim for each
 ## Consequences
 
 - Local runs exercise every Thresh code path except what `docs/local-limitations.md` lists, and the deployment epic must validate each of those before a deployment relies on it.
-- The three shims are Thresh code that models AWS. When AWS behaviour changes, a shim can drift from it unnoticed, so each shim cites the AWS documentation it follows.
+- The four shims are Thresh code that models AWS. When AWS behaviour changes, a shim can drift from it unnoticed, so each shim cites the AWS documentation it follows.
 - The S3 stand-in is versitygw, chosen by measurement; a later release that changes its answers shows up in the spike's integration spec.

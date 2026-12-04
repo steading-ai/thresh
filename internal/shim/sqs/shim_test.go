@@ -20,7 +20,7 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsupport.Req(20)), func() {
+var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsupport.Req(20), testsupport.Req(34)), func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
 
 	newShim := func(q *queue, f *function, reportFailures bool) *shim.Shim {
@@ -74,7 +74,38 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 		Entry("when a failure names no message in the batch", func(events.SQSEvent) ([]byte, error) {
 			return []byte(`{"batchItemFailures":[{"itemIdentifier":"nope"}]}`), nil
 		}),
+		Entry("when a failure's identifier is empty", func(events.SQSEvent) ([]byte, error) {
+			return []byte(`{"batchItemFailures":[{"itemIdentifier":""}]}`), nil
+		}),
+		Entry("when a failure's identifier is null", func(events.SQSEvent) ([]byte, error) {
+			return []byte(`{"batchItemFailures":[{"itemIdentifier":null}]}`), nil
+		}),
+		Entry("when the response isn't JSON", func(events.SQSEvent) ([]byte, error) {
+			return []byte(`not json`), nil
+		}),
 	)
+
+	DescribeTable("deletes the whole batch for a response naming no failures",
+		func(ctx SpecContext, response string) {
+			q := newQueue("a", "b")
+			_, err := newShim(q, &function{respond: func(events.SQSEvent) ([]byte, error) { return []byte(response), nil }}, true).Once(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(q.remaining()).To(BeEmpty())
+		},
+		Entry("null", `null`),
+		Entry("an empty body", ``),
+		Entry("an empty object", `{}`),
+		Entry("an empty list", `{"batchItemFailures":[]}`),
+		Entry("a null list", `{"batchItemFailures":null}`),
+	)
+
+	It("returns a failed delete, and the messages stay for the queue to deliver again", func(ctx SpecContext) {
+		q := newQueue("a")
+		q.deleteErr = errors.New("throttled")
+		_, err := newShim(q, &function{respond: failing()}, true).Once(ctx)
+		Expect(err).To(MatchError("throttled"))
+		Expect(q.remaining()).To(ConsistOf("m1"))
+	})
 
 	It("sends the event Lambda sends, and doesn't invoke the function for an empty receive", func(ctx SpecContext) {
 		q := newQueue(`{"job_id":"j"}`)
@@ -101,11 +132,12 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 		q.name = "created-later"
 		stop, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
 		defer cancel()
-		Expect(s.Run(stop)).To(MatchError(context.DeadlineExceeded))
+		Expect(s.Run(stop)).To(Succeed())
+		Expect(stop.Err()).To(MatchError(context.DeadlineExceeded))
 	})
 
 	Describe("settings", func() {
-		It("reads the environment, and refuses what it can't honour", func() {
+		It("reads the environment", func() {
 			env := map[string]string{
 				"EVENT_SOURCE_QUEUE": "q", "FUNCTION_NAME": "fn", "FUNCTION_URL": "http://p-fn-{n}:8080/x", "FUNCTION_REPLICAS": "2",
 				"BATCH_SIZE": "3", "FUNCTION_RESPONSE_TYPES": "ReportBatchItemFailures", "SHIM_WAIT_TIME_SECONDS": "1", "AWS_REGION": "eu-west-1",
@@ -116,10 +148,22 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 				Queue: "q", FunctionName: "fn", FunctionURLs: []string{"http://p-fn-1:8080/x", "http://p-fn-2:8080/x"},
 				BatchSize: 3, ReportBatchItemFailures: true, Region: "eu-west-1", WaitTime: time.Second,
 			}))
-			env["BATCH_SIZE"] = "11"
-			_, err = shim.FromEnv(func(k string) string { return env[k] })
-			Expect(err).To(MatchError(ContainSubstring("batch size 11")))
 		})
+
+		DescribeTable("refuses what it can't honour",
+			func(key, value, want string) {
+				env := map[string]string{"EVENT_SOURCE_QUEUE": "q", "FUNCTION_URL": "http://fn"}
+				env[key] = value
+				_, err := shim.FromEnv(func(k string) string { return env[k] })
+				Expect(err).To(MatchError(ContainSubstring(want)))
+			},
+			Entry("a batch over 10", "BATCH_SIZE", "11", "batch size 11"),
+			Entry("a batch that isn't a number", "BATCH_SIZE", "ten", `BATCH_SIZE="ten": not an integer`),
+			Entry("an unknown response type", "FUNCTION_RESPONSE_TYPES", "Everything", `unknown response type "Everything"`),
+			Entry("a long poll over 20 seconds", "SHIM_WAIT_TIME_SECONDS", "21", "wait time 21s"),
+			Entry("no queue", "EVENT_SOURCE_QUEUE", "", "no queue"),
+			Entry("no function", "FUNCTION_URL", "", "no function"),
+		)
 
 		It("gives compose.yaml's shim-sqs defs.LogCompactionQueue's settings, one URL per compactor replica, on the emulator image", func() {
 			data, err := os.ReadFile("../../../compose.yaml")

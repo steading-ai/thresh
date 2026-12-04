@@ -25,6 +25,8 @@ type queue struct {
 	receipts int
 	// received counts each message's deliveries by ID.
 	received map[string]int
+	// deleteErr, when set, is DeleteMessageBatch's answer.
+	deleteErr error
 }
 
 // newQueue returns a queue named "work" holding bodies.
@@ -64,6 +66,9 @@ func (q *queue) ReceiveMessage(_ context.Context, in *sqs.ReceiveMessageInput, _
 func (q *queue) DeleteMessageBatch(_ context.Context, in *sqs.DeleteMessageBatchInput, _ ...func(*sqs.Options)) (*sqs.DeleteMessageBatchOutput, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	if q.deleteErr != nil {
+		return nil, q.deleteErr
+	}
 	var out sqs.DeleteMessageBatchOutput
 	for _, e := range in.Entries {
 		i := slices.IndexFunc(q.inFlight, func(m types.Message) bool {

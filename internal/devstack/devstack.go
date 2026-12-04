@@ -21,6 +21,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 )
@@ -399,15 +400,31 @@ func compose(ctx context.Context, root, project string, offline bool, args ...st
 	if offline {
 		full = append(full, "--file", filepath.Join(root, "compose.offline.yaml"))
 	}
-	cmd := exec.CommandContext(ctx, "docker-compose", append(full, args...)...)
-	cmd.Dir = root
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
+	for attempt := 0; ; attempt++ {
+		cmd := exec.CommandContext(ctx, "docker-compose", append(full, args...)...)
+		cmd.Dir = root
+		var stdout, stderr bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &stdout, &stderr
+		err := cmd.Run()
+		if err == nil {
+			return stdout.String(), nil
+		}
+		// Parallel test processes starting at once can find the daemon's
+		// socket refusing connections for a moment.
+		if attempt < daemonRetries && strings.Contains(stderr.String(), "Cannot connect to the Docker daemon") {
+			select {
+			case <-ctx.Done():
+			case <-time.After(time.Duration(attempt+1) * 200 * time.Millisecond):
+				continue
+			}
+		}
 		return "", fmt.Errorf("docker-compose %s: %w\n%s", strings.Join(args, " "), err, strings.TrimSpace(stderr.String()))
 	}
-	return stdout.String(), nil
 }
+
+// daemonRetries is how many times compose retries a command the Docker
+// daemon refused to connect, over about three seconds in all.
+const daemonRetries = 5
 
 // BinDir is where Up builds the commands the stack runs.
 func BinDir(root string) string { return filepath.Join(root, ".thresh", "bin") }

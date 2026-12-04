@@ -48,9 +48,13 @@ func (s *Shim) Invocations() int64 { return s.invocations.Load() }
 
 // Run polls the queue with one poller for each of the function's
 // replicas until ctx ends, waiting first for the queue to exist: the
-// stack creates its queues after its containers start.
+// stack creates its queues after its containers start. It returns nil
+// once ctx ends, and an error only when it can't look the queue up.
 func (s *Shim) Run(ctx context.Context) error {
 	if err := s.resolve(ctx, true); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
 		return err
 	}
 	var wg sync.WaitGroup
@@ -109,7 +113,9 @@ func (s *Shim) Once(ctx context.Context) (int, error) {
 		s.log.Warn("invalid batch item failures; the batch returns to the queue", "queue", s.cfg.Queue, "response", string(response))
 		return len(out.Messages), nil
 	}
-	return len(out.Messages), s.delete(ctx, done)
+	// The function ran: delete what it handled even when the shim is
+	// stopping, or the queue delivers it again.
+	return len(out.Messages), s.delete(context.WithoutCancel(ctx), done)
 }
 
 // handled returns the messages the function handled: every one, unless

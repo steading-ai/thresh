@@ -30,7 +30,9 @@ type Backend interface {
 	// environment already terminating, terminated or unknown.
 	Terminate(ctx context.Context, envID string) error
 	// Describe returns the environment's handle, or ErrUnknown when the
-	// backend doesn't know it.
+	// backend doesn't know it, as it doesn't once it has reported the
+	// environment terminated. The control plane ends an environment whose
+	// terminated report it never received by that answer.
 	Describe(ctx context.Context, envID string) (Handle, error)
 	// Limits is the backend's rate-limit hint, the rate Provision accepts
 	// requests at before it returns a *CapacityError.

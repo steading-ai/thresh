@@ -461,9 +461,16 @@ func isRemovalInProgress(err error) bool {
 	return cerrdefs.IsConflict(err) && strings.Contains(err.Error(), "already in progress")
 }
 
-// Describe returns the environment's handle.
+// Describe returns the environment's handle. One this backend is
+// terminating is described by whether its container still exists, so once
+// it is removed Describe returns exec.ErrUnknown; one whose launch is in
+// flight is still known, since the launch removes its container itself.
 func (b *Backend) Describe(ctx context.Context, id string) (exec.Handle, error) {
-	if b.known(id) {
+	b.mu.Lock()
+	s := b.envs[id]
+	settled := s != nil && (!s.terminating || s.launching)
+	b.mu.Unlock()
+	if settled {
 		return handle(id), nil
 	}
 	found, err := b.find(ctx, id)

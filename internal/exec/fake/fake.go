@@ -21,6 +21,9 @@ type Script struct {
 	FailReason string
 	// StayBooting keeps the environment launched and never running.
 	StayBooting bool
+	// DropTerminated terminates the environment without reporting it, as
+	// when the backend's report is lost.
+	DropTerminated bool
 }
 
 // Options configure a Backend.
@@ -183,16 +186,19 @@ func (b *Backend) Terminate(_ context.Context, envID string) error {
 		return nil
 	}
 	e.state = terminated
-	b.emit(exec.Event{EnvID: envID, Kind: exec.Terminated})
+	if !b.scripts[envID].DropTerminated {
+		b.emit(exec.Event{EnvID: envID, Kind: exec.Terminated})
+	}
 	return nil
 }
 
-// Describe implements exec.Backend.
+// Describe implements exec.Backend. A terminated environment is gone, and
+// so unknown.
 func (b *Backend) Describe(_ context.Context, envID string) (exec.Handle, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	e, ok := b.envs[envID]
-	if !ok {
+	if !ok || e.state == terminated {
 		return exec.Handle{}, exec.ErrUnknown
 	}
 	return e.handle, nil

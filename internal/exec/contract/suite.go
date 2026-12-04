@@ -234,6 +234,17 @@ func Describe(name string, newBackend func(exec.Sink) exec.Backend, opts Options
 			legal(spec.ID)
 		})
 
+		ginkgo.It("answers Describe for a terminated environment with ErrUnknown", func() {
+			spec, _ := provision(Boots)
+			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Running))
+			gomega.Expect(b.Terminate(ctx, spec.ID)).To(gomega.Succeed())
+			gomega.Eventually(kinds(spec.ID)).WithTimeout(within).Should(gomega.ContainElement(exec.Terminated))
+			gomega.Eventually(func() error {
+				_, err := b.Describe(ctx, spec.ID)
+				return err
+			}).WithTimeout(within).Should(gomega.MatchError(exec.ErrUnknown))
+		})
+
 		ginkgo.It("answers Describe for an unknown environment with ErrUnknown", func() {
 			_, err := b.Describe(ctx, newID())
 			gomega.Expect(err).To(gomega.MatchError(exec.ErrUnknown))

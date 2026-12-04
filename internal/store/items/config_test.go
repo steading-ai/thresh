@@ -230,6 +230,25 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 		Expect(cl.DefaultQueue).To(Equal(b.ID))
 	})
 
+	It("keeps a queue's template tags, changes them, and removes them", func(ctx SpecContext) {
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		Expect(err).NotTo(HaveOccurred())
+		t := config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"}, Tags: map[string]string{"os": "linux"}}
+		q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Template: t})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Queue(ctx, q.ID)).To(HaveField("Template.Tags", Equal(map[string]string{"os": "linux"})))
+
+		q.Template.Tags = map[string]string{"os": "linux", "gpu": "a10"}
+		q, err = svc.UpdateQueue(ctx, q)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Queue(ctx, q.ID)).To(HaveField("Template.Tags", Equal(map[string]string{"os": "linux", "gpu": "a10"})))
+
+		q.Template.Tags = nil
+		_, err = svc.UpdateQueue(ctx, q)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Queue(ctx, q.ID)).To(HaveField("Template.Tags", BeEmpty()))
+	})
+
 	It("writes a capacity counter only when its limit changes", func(ctx SpecContext) {
 		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
 		Expect(err).NotTo(HaveOccurred())

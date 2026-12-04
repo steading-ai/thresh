@@ -25,6 +25,8 @@ clusters:
         memory_mib: 8192
         disk_mib: 20480
         arch: arm64
+        tags:
+          size: large
         limit: 4
 
 pipelines:

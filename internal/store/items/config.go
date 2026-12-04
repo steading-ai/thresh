@@ -36,16 +36,18 @@ func (c Cluster) Parent() store.Key { return store.Key{PK: orgClusters, SK: c.Na
 // Queue is a queue: `QUEUE#<queueID>` / `QUEUE`, listed under its cluster
 // by key.
 type Queue struct {
-	ID        string        `dynamodbav:"id"`
-	ClusterID string        `dynamodbav:"cluster_id"`
-	QueueKey  string        `dynamodbav:"key"`
-	Default   bool          `dynamodbav:"default"`
-	Image     string        `dynamodbav:"image"`
-	MilliCPU  int           `dynamodbav:"milli_cpu"`
-	MemoryMiB int           `dynamodbav:"memory_mib"`
-	DiskMiB   int           `dynamodbav:"disk_mib"`
-	Arch      string        `dynamodbav:"arch"`
-	Version   state.Version `dynamodbav:"version"`
+	ID        string `dynamodbav:"id"`
+	ClusterID string `dynamodbav:"cluster_id"`
+	QueueKey  string `dynamodbav:"key"`
+	Default   bool   `dynamodbav:"default"`
+	Image     string `dynamodbav:"image"`
+	MilliCPU  int    `dynamodbav:"milli_cpu"`
+	MemoryMiB int    `dynamodbav:"memory_mib"`
+	DiskMiB   int    `dynamodbav:"disk_mib"`
+	Arch      string `dynamodbav:"arch"`
+	// Tags are its template's agent tags.
+	Tags    map[string]string `dynamodbav:"tags,omitempty"`
+	Version state.Version     `dynamodbav:"version"`
 	// Limit copies the limit its capacity counter holds, written in the
 	// same transaction; the counter's is the one a reservation checks.
 	Limit int `dynamodbav:"limit,omitempty"`
@@ -298,7 +300,7 @@ func queueItem(q config.Queue) Queue {
 	r := q.Template.Resources
 	return Queue{
 		ID: q.ID, ClusterID: q.ClusterID, QueueKey: q.Key, Default: q.Default, Image: q.Template.Image,
-		MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch,
+		MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch, Tags: q.Template.Tags,
 		Limit: int(q.Limit), Version: q.Version,
 	}
 }
@@ -308,7 +310,7 @@ func (q Queue) domain() config.Queue {
 		ID: q.ID, ClusterID: q.ClusterID, Key: q.QueueKey, Default: q.Default, Limit: config.Limit(q.Limit),
 		Template: config.Template{Image: q.Image, Resources: config.Resources{
 			MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch,
-		}},
+		}, Tags: q.Tags},
 		Version: q.Version,
 	}
 }
@@ -359,6 +361,11 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 		Set(expression.Name("disk_mib"), expression.Value(r.DiskMiB)).
 		Set(expression.Name("arch"), expression.Value(r.Arch)).
 		Set(versioned, expression.Value(q.Version.Next()))
+	if len(q.Template.Tags) > 0 {
+		upd = upd.Set(expression.Name("tags"), expression.Value(q.Template.Tags))
+	} else {
+		upd = upd.Remove(expression.Name("tags"))
+	}
 	tx := new(store.Tx).
 		Update(QueueKey(q.ID), limitUpdate(upd, q.Limit), versioned.Equal(expression.Value(q.Version)))
 	if q.Limit != was.Limit {

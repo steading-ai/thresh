@@ -54,7 +54,18 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 			Entry("no memory", func(q *config.Queue) { q.Template.Resources.MemoryMiB = 0 }, "memory"),
 			Entry("an unknown architecture", func(q *config.Queue) { q.Template.Resources.Arch = "sparc" }, "architecture"),
 			Entry("a negative limit", func(q *config.Queue) { q.Limit = -1 }, "limit"),
+			Entry("a queue tag", func(q *config.Queue) { q.Template.Tags = map[string]string{"queue": "other"} }, "can't set the tag queue"),
+			Entry("a tag name with a space", func(q *config.Queue) { q.Template.Tags = map[string]string{"big box": "1"} }, "tag name"),
+			Entry("an empty tag value", func(q *config.Queue) { q.Template.Tags = map[string]string{"os": ""} }, "tag os"),
+			Entry("a wildcard tag value", func(q *config.Queue) { q.Template.Tags = map[string]string{"os": "*"} }, "tag os"),
+			Entry("a tag value with =", func(q *config.Queue) { q.Template.Tags = map[string]string{"os": "a=b"} }, "tag os"),
 		)
+
+		It("accepts tags", func() {
+			q := valid
+			q.Template.Tags = map[string]string{"os": "linux", "gpu": "a10"}
+			Expect(q.Validate()).To(Succeed())
+		})
 
 		It("names every rule it breaks at once", func() {
 			var verr *config.ValidationError

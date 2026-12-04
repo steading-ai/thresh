@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 
 	"go.yaml.in/yaml/v3"
@@ -41,7 +42,9 @@ type FileQueue struct {
 	MemoryMiB int    `yaml:"memory_mib"`
 	DiskMiB   int    `yaml:"disk_mib"`
 	Arch      string `yaml:"arch"`
-	Limit     int    `yaml:"limit"`
+	// Tags are the template's agent tags, besides queue.
+	Tags  map[string]string `yaml:"tags"`
+	Limit int               `yaml:"limit"`
 }
 
 // FilePipeline is a file's pipeline, naming its cluster.
@@ -99,7 +102,7 @@ func (g FileGlobal) limits() GlobalLimits {
 func (q FileQueue) queue(clusterID string) Queue {
 	return Queue{
 		ClusterID: clusterID, Key: q.Key, Default: q.Default, Limit: Limit(q.Limit),
-		Template: Template{Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}},
+		Template: Template{Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}, Tags: q.Tags},
 	}
 }
 
@@ -224,7 +227,7 @@ func (s *Service) seedQueue(ctx context.Context, want Queue) error {
 		return err
 	}
 	want.ID, want.Version = have.ID, have.Version
-	if have == want {
+	if sameQueue(have, want) {
 		return nil
 	}
 	_, err = s.UpdateQueue(ctx, want)
@@ -246,4 +249,11 @@ func (s *Service) seedPipeline(ctx context.Context, want Pipeline) error {
 	}
 	_, err = s.UpdatePipeline(ctx, want)
 	return err
+}
+
+// sameQueue reports whether a and b are equal, tags compared by content.
+func sameQueue(a, b Queue) bool {
+	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Key == b.Key && a.Default == b.Default &&
+		a.Limit == b.Limit && a.Version == b.Version && a.Template.Image == b.Template.Image &&
+		a.Template.Resources == b.Template.Resources && maps.Equal(a.Template.Tags, b.Template.Tags)
 }

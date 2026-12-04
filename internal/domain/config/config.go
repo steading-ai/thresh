@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -101,11 +102,17 @@ type Resources struct {
 
 // Template is what an environment for a queue's jobs is made from
 // (docs/adr/0002-execution-model.md): a container image digest locally,
-// or an AMI ID on EC2, and its resources.
+// or an AMI ID on EC2, and its resources. Tags are the agent tags its
+// environments have besides `queue=<key>`, which a step's agents rules
+// match (internal/domain/targeting).
 type Template struct {
 	Image     string
 	Resources Resources
+	Tags      map[string]string
 }
+
+// maxTag is the longest tag value.
+const maxTag = 100
 
 func (t Template) validate(p *problems, what string) {
 	if t.Image == "" {
@@ -124,6 +131,25 @@ func (t Template) validate(p *problems, what string) {
 	if r.Arch != "amd64" && r.Arch != "arm64" {
 		p.addf("%s architecture must be amd64 or arm64, not %q", what, r.Arch)
 	}
+	for _, k := range sortedKeys(t.Tags) {
+		switch v := t.Tags[k]; {
+		case k == "queue":
+			p.addf("%s can't set the tag queue, which is its key", what)
+		case !key.MatchString(k):
+			p.addf("%s tag name must be 1 to 100 letters, digits, '_', '.' or '-', starting with a letter or digit, not %q", what, k)
+		case v == "" || len(v) > maxTag || v == "*" || strings.ContainsAny(v, "=\n"):
+			p.addf("%s tag %s must be 1 to %d characters other than '=' and newlines, and not *, not %q", what, k, maxTag, v)
+		}
+	}
+}
+
+func sortedKeys(m map[string]string) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	return keys
 }
 
 // Queue is a queue of a cluster. A job targets it with

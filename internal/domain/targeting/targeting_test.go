@@ -102,14 +102,20 @@ var _ = Describe("what a job on a queue sees and runs in", Label(testsupport.Uni
 		}))
 	})
 
-	It("specifies the environment from the queue's template, with its tags as the agent's", func() {
+	It("specifies the environment from the queue's template, with its tags but queue as the agent's", func() {
 		deadline := time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 		spec := targeting.EnvSpecFor(gpu, targeting.Job{ID: "j1", EnvID: "e1", Deadline: deadline})
 		Expect(spec).To(Equal(exec.EnvSpec{
 			ID: "e1", JobID: "j1", Queue: "gpu",
 			Template: exec.Template{Image: "agent@sha256:abc", Resources: exec.Resources{MilliCPU: 2000, MemoryMiB: 4096, DiskMiB: 8192, Arch: "arm64"}},
-			Env:      map[string]string{"BUILDKITE_AGENT_TAGS": "gpu=a10,os=linux,queue=gpu"},
+			Env:      map[string]string{"BUILDKITE_AGENT_TAGS": "gpu=a10,os=linux"},
 			Deadline: deadline,
 		}))
+	})
+
+	It("gives no agent tags for a queue with none but its key", func() {
+		spec := targeting.EnvSpecFor(queue("plain", false, nil), targeting.Job{ID: "j1", EnvID: "e1"})
+		Expect(spec.Queue).To(Equal("plain"))
+		Expect(spec.Env).NotTo(HaveKey("BUILDKITE_AGENT_TAGS"))
 	})
 })

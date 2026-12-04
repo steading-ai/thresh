@@ -48,7 +48,8 @@ type EnvSpec struct {
 	ID string
 	// JobID is the job attempt the environment exists for.
 	JobID string
-	// Queue names the queue whose template the environment came from.
+	// Queue is the key of the queue whose template the environment came
+	// from, which the environment gives its agent as --queue.
 	Queue string
 	// Template is the queue's environment template.
 	Template Template

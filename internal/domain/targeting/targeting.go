@@ -193,13 +193,21 @@ type Job struct {
 }
 
 // EnvSpecFor is the environment spec for j on q: q's template, and q's
-// tags as the agent's, given in its BUILDKITE_AGENT_TAGS. The caller adds
-// the endpoint and the bootstrap credential. It names no backend (R4).
+// tags other than queue as the agent's, given in its BUILDKITE_AGENT_TAGS.
+// The queue's key is the spec's Queue, which the environment passes as
+// the agent's --queue: the agent exits when its tags carry queue= too
+// (docs/adr/0002-execution-model.md). The caller adds the endpoint and
+// the bootstrap credential. It names no backend (R4).
 func EnvSpecFor(q config.Queue, j Job) exec.EnvSpec {
 	tags := Tags(q)
-	pairs := make([]string, 0, len(tags))
-	for _, k := range slices.Sorted(maps.Keys(tags)) {
-		pairs = append(pairs, k+"="+tags[k])
+	delete(tags, queueTag)
+	var env map[string]string
+	if len(tags) > 0 {
+		pairs := make([]string, 0, len(tags))
+		for _, k := range slices.Sorted(maps.Keys(tags)) {
+			pairs = append(pairs, k+"="+tags[k])
+		}
+		env = map[string]string{tagsVar: strings.Join(pairs, ",")}
 	}
 	r := q.Template.Resources
 	return exec.EnvSpec{
@@ -207,7 +215,7 @@ func EnvSpecFor(q config.Queue, j Job) exec.EnvSpec {
 		Template: exec.Template{Image: q.Template.Image, Resources: exec.Resources{
 			MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch,
 		}},
-		Env:      map[string]string{tagsVar: strings.Join(pairs, ",")},
+		Env:      env,
 		Deadline: j.Deadline,
 	}
 }

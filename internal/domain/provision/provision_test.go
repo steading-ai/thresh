@@ -129,7 +129,7 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			env := launched("j1")
 			spec := b.specs[env.ID]
 			Expect(spec.Template).To(Equal(exec.Template{Image: "image-q1", Resources: exec.Resources{MilliCPU: 1000, MemoryMiB: 1024, DiskMiB: 2048, Arch: "arm64"}}))
-			Expect(spec.Env).To(HaveKeyWithValue("BUILDKITE_AGENT_TAGS", "os=linux,queue=builders"))
+			Expect(spec.Env).To(HaveKeyWithValue("BUILDKITE_AGENT_TAGS", "os=linux"))
 			Expect(spec.Queue).To(Equal("builders"))
 			Expect(spec).To(gstruct.MatchFields(gstruct.IgnoreExtras, gstruct.Fields{
 				"ID": Equal(env.ID), "JobID": Equal("j1"), "Endpoint": Equal("http://edge/v3"),

@@ -37,7 +37,7 @@ type store struct {
 	queues map[string]config.Queue
 }
 
-// queue is a queue with ID and key id, as addRunnableIn names one.
+// queueNamed is a queue with ID and key id, as addRunnableIn names one.
 func queueNamed(id string) config.Queue {
 	return config.Queue{ID: id, Key: id, Template: config.Template{Image: "image-" + id, Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, DiskMiB: 2048, Arch: "arm64"}}}
 }

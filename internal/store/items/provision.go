@@ -15,6 +15,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
@@ -156,6 +157,15 @@ func ProvisionEnv(e Environment) provision.Env {
 func (s Provisioning) Job(ctx context.Context, id string) (provision.Job, error) {
 	j, err := provisionGet[Job](ctx, s.Table, JobKey(id))
 	return ProvisionJob(j), err
+}
+
+// Queue implements provision.Store.
+func (p Provisioning) Queue(ctx context.Context, id string) (config.Queue, error) {
+	q, err := Config{Table: p.Table}.Queue(ctx, id)
+	if errors.Is(err, config.ErrNotFound) {
+		return config.Queue{}, fmt.Errorf("queue %s: %w", id, provision.ErrNotFound)
+	}
+	return q, err
 }
 
 // Env implements provision.Store.

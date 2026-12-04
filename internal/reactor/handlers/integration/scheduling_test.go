@@ -74,6 +74,7 @@ var _ = Describe("scheduling passes driven by events in the stack", Ordered,
 		// the DAG does, and returns its ID.
 		submit := func(ctx context.Context, queue, pipeline string) string {
 			GinkgoHelper()
+			createQueue(ctx, table, queue)
 			id := testkit.RunName("job")
 			j := items.Job{
 				ID: id, StepID: "s", Attempt: 1, PipelineID: pipeline, QueueID: queue,

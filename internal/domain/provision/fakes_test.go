@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec"
@@ -31,10 +32,28 @@ type store struct {
 	reserves int
 	// full holds the queue and pipeline counters whose limit is reached.
 	full map[capacity.Key]bool
+	// queues holds the queues jobs name, by ID; a queue not in it is
+	// missing.
+	queues map[string]config.Queue
+}
+
+// queue is a queue with ID and key id, as addRunnableIn names one.
+func queueNamed(id string) config.Queue {
+	return config.Queue{ID: id, Key: id, Template: config.Template{Image: "image-" + id, Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, DiskMiB: 2048, Arch: "arm64"}}}
+}
+
+func (s *store) Queue(_ context.Context, id string) (config.Queue, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	q, ok := s.queues[id]
+	if !ok {
+		return config.Queue{}, fmt.Errorf("queue %s: %w", id, provision.ErrNotFound)
+	}
+	return q, nil
 }
 
 func newStore(limit int) *store {
-	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}}
+	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}, queues: map[string]config.Queue{}}
 }
 
 func (s *store) addRunnable(id string) { s.addRunnableIn(id, "q") }
@@ -45,6 +64,9 @@ func (s *store) addRunnableOf(id, queue, pipeline string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.jobs[id] = provision.Job{ID: id, QueueID: queue, PipelineID: pipeline, State: state.JobRunnable, Version: state.First}
+	if _, ok := s.queues[queue]; !ok {
+		s.queues[queue] = queueNamed(queue)
+	}
 	s.order = append(s.order, id)
 }
 
@@ -207,16 +229,19 @@ type backend struct {
 	// during, when set, runs inside Provision, as another writer acting
 	// while the backend creates the environment.
 	during func()
+	// specs holds the last spec each environment was provisioned with.
+	specs map[string]exec.EnvSpec
 }
 
 func newBackend() *backend {
-	return &backend{provisions: map[string]int{}, terminates: map[string]int{}, describes: map[string]int{}}
+	return &backend{provisions: map[string]int{}, terminates: map[string]int{}, describes: map[string]int{}, specs: map[string]exec.EnvSpec{}}
 }
 
 func (b *backend) Provision(_ context.Context, spec exec.EnvSpec) (exec.Handle, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.provisions[spec.ID]++
+	b.specs[spec.ID] = spec
 	err, during := b.err, b.during
 	b.during = nil
 	b.mu.Unlock()

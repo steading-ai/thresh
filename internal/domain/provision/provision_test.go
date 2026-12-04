@@ -8,6 +8,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gstruct"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/provision"
@@ -116,6 +117,37 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(p.Launch(ctx, env.ID)).To(Succeed())
 			Expect(b.count(b.provisions, env.ID)).To(Equal(1))
 			Expect(s.env(env.ID).State).To(Equal(state.EnvProvisioning))
+		})
+
+		It("provisions from the queue's template, with its tags as the agent's", Label(testsupport.Req(4)), func() {
+			setup(1)
+			s.addRunnableIn("j1", "q1")
+			q := s.queues["q1"]
+			q.Key = "builders"
+			q.Template.Tags = map[string]string{"os": "linux"}
+			s.queues["q1"] = q
+			env := launched("j1")
+			spec := b.specs[env.ID]
+			Expect(spec.Template).To(Equal(exec.Template{Image: "image-q1", Resources: exec.Resources{MilliCPU: 1000, MemoryMiB: 1024, DiskMiB: 2048, Arch: "arm64"}}))
+			Expect(spec.Env).To(HaveKeyWithValue("BUILDKITE_AGENT_TAGS", "os=linux,queue=builders"))
+			Expect(spec.Queue).To(Equal("builders"))
+			Expect(spec).To(gstruct.MatchFields(gstruct.IgnoreExtras, gstruct.Fields{
+				"ID": Equal(env.ID), "JobID": Equal("j1"), "Endpoint": Equal("http://edge/v3"),
+				"BootstrapCredential": Equal("/thresh/env/" + env.ID + "/acquisition-token"), "Deadline": Not(BeZero()),
+			}))
+		})
+
+		It("fails an environment whose queue no longer exists, releases its slot and returns its job to runnable", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnableIn("j1", "gone")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			delete(s.queues, "gone")
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.provisions, envID)).To(BeZero())
+			Expect(s.env(envID).State).To(Equal(state.EnvFailed))
+			Expect(s.used()).To(BeZero())
+			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
 		})
 
 		It("fails a call the backend refuses for now, leaving the environment requested", Label(testsupport.Req(19)), func() {

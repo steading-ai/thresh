@@ -28,7 +28,9 @@ import (
 	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/exec"
 )
 
@@ -67,6 +69,10 @@ type Store interface {
 	// Job and Env return an error wrapping ErrNotFound when there is none.
 	Job(ctx context.Context, id string) (Job, error)
 	Env(ctx context.Context, id string) (Env, error)
+	// Queue returns queue id, whose template an environment on it is
+	// provisioned from, or an error wrapping ErrNotFound when there is
+	// none.
+	Queue(ctx context.Context, id string) (config.Queue, error)
 	// Reserve takes a slot under every limit that applies to j, its
 	// queue's, its pipeline's and the global one, moves j from runnable
 	// to provisioning with env's ID, and creates env requested holding
@@ -166,7 +172,9 @@ func (p *Provisioner) reserve(ctx context.Context, j Job, round uint64) error {
 	return err
 }
 
-// Launch provisions environment id if it is still requested. A backend
+// Launch provisions environment id if it is still requested, from its
+// queue's template (targeting.EnvSpecFor). An environment whose queue no
+// longer exists fails as one the backend refused does. A backend
 // that refuses outright, with a CapacityError that isn't retryable, fails
 // the environment, which releases its slot and returns its job to
 // runnable. Any other error fails the call, so the record is retried:
@@ -186,6 +194,15 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if env.State != state.EnvRequested {
 		return nil
 	}
+	q, err := p.Store.Queue(ctx, env.QueueID)
+	if errors.Is(err, ErrNotFound) {
+		// No queue to provision from: fail the environment, as a
+		// backend refusing it would, rather than retry forever.
+		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
+	}
+	if err != nil {
+		return err
+	}
 	ref, err := p.Credentials.Bootstrap(ctx, env.ID, env.JobID)
 	if err != nil {
 		return err
@@ -200,10 +217,9 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 		// Drained before the backend was asked: Teardown ends it.
 		return nil
 	}
-	h, err := p.Backend.Provision(ctx, exec.EnvSpec{
-		ID: env.ID, JobID: env.JobID, Queue: env.QueueID, Endpoint: p.Endpoint,
-		BootstrapCredential: ref, Deadline: p.now().Add(p.Lifetime),
-	})
+	spec := targeting.EnvSpecFor(q, targeting.Job{ID: env.JobID, EnvID: env.ID, Deadline: p.now().Add(p.Lifetime)})
+	spec.Endpoint, spec.BootstrapCredential = p.Endpoint, ref
+	h, err := p.Backend.Provision(ctx, spec)
 	var capacityErr *exec.CapacityError
 	if errors.As(err, &capacityErr) && !capacityErr.Retryable {
 		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))

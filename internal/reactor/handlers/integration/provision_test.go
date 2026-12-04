@@ -289,6 +289,7 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 		// order, after offset others, each counted in its pipeline's share
 		// of the queue as a job's transition into runnable counts it.
 		submitIn := func(ctx context.Context, f *fixture, queue string, offset, n int) {
+			createQueue(ctx, f.table, queue)
 			for i := offset + 1; i <= offset+n; i++ {
 				j := items.Job{
 					ID: fmt.Sprintf("j%02d", i), BuildID: "b", StepID: "s", Attempt: 1, PipelineID: "p", QueueID: queue,

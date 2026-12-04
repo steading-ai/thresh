@@ -11,6 +11,7 @@ import (
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/api/builds"
 	"github.com/steading-ai/thresh/internal/api/observe"
+	"github.com/steading-ai/thresh/internal/api/operator"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	domainobserve "github.com/steading-ai/thresh/internal/domain/observe"
 )
@@ -28,6 +29,10 @@ type Options struct {
 	// Builds serves BuildService and JobService; they answer
 	// unimplemented when it is nil.
 	Builds *builds.Handlers
+	// Operator serves OperatorService and CapacityService. When it is
+	// nil, OperatorService serves only the token procedures and
+	// CapacityService answers unimplemented.
+	Operator *operator.Handlers
 }
 
 // Viewer is what the token of ctx's call may read: the pipelines it is
@@ -83,7 +88,18 @@ func NewServer(o Options) *connect.Server {
 		threshv1connect.RegisterArtifactServiceHandler(srv, threshv1connect.UnimplementedArtifactServiceHandler{})
 	}
 	threshv1connect.RegisterReportServiceHandler(srv, threshv1connect.UnimplementedReportServiceHandler{})
-	threshv1connect.RegisterCapacityServiceHandler(srv, threshv1connect.UnimplementedCapacityServiceHandler{})
-	threshv1connect.RegisterOperatorServiceHandler(srv, &Operator{Tokens: o.Tokens})
+	if h := o.Operator; h != nil {
+		if h.Viewer == nil {
+			h.Viewer = Viewer
+		}
+		if h.Tokens == nil {
+			h.Tokens = &Operator{Tokens: o.Tokens}
+		}
+		threshv1connect.RegisterCapacityServiceHandler(srv, h)
+		threshv1connect.RegisterOperatorServiceHandler(srv, h)
+	} else {
+		threshv1connect.RegisterCapacityServiceHandler(srv, threshv1connect.UnimplementedCapacityServiceHandler{})
+		threshv1connect.RegisterOperatorServiceHandler(srv, &Operator{Tokens: o.Tokens})
+	}
 	return srv
 }

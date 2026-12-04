@@ -63,7 +63,7 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 
 	It("admits the bootstrap operator token to operate procedures, such as creating a queue", func(ctx SpecContext) {
 		_, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{})
-		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnimplemented), "admitted, to a procedure without a handler yet: %v", err)
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "admitted, and refused only for the empty queue: %v", err)
 		_, err = operator.ListTokens(as(ctx, operate), &threshv1.ListTokensRequest{})
 		Expect(err).NotTo(HaveOccurred())
 	})

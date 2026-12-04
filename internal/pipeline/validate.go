@@ -184,7 +184,9 @@ func (v *validator) concurrency(path string, c *Concurrency) {
 		v.errs.add(p, "is %d, want 0 or more", *c.Limit)
 	}
 	if positive && c.Group == "" {
-		v.errs.add(p, "is %d without a concurrency group", *c.Limit)
+		// Buildkite's upload names the missing group concurrency_group_id
+		// (pipelines/configure/workflows/controlling_concurrency.md).
+		v.errs.add(p, "is %d with no concurrency_group_id. A positive concurrency limit requires a group name: set group in the concurrency map, or concurrency_group with the integer syntax", *c.Limit)
 	}
 	if n := utf8.RuneCountInString(c.Group); n > MaxConcurrencyGroupName {
 		v.errs.add(field(path, "concurrency_group"), "is %d characters, over Buildkite's limit of %d", n, MaxConcurrencyGroupName)

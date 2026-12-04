@@ -388,6 +388,17 @@ steps:
 		Expect(paths(validate(`steps: [{command: a, concurrency: 1, concurrency_group: "`+strings.Repeat("é", 200)+`"}]`, pipeline.Build{}))).To(BeEmpty())
 		Expect(paths(validate(`steps: [{command: a, matrix: {setup: []}}]`, pipeline.Build{}))).To(Equal([]string{"steps[0].matrix.setup"}))
 	})
+
+	It("refuses a positive concurrency limit without a group in Buildkite's words, in either syntax", Label(testsupport.Req(15)), func() {
+		for _, src := range []string{`steps: [{command: a, concurrency: 2}]`, `steps: [{command: a, concurrency: {limit: 2}}]`} {
+			errs := validate(src, pipeline.Build{})
+			Expect(paths(errs)).To(Equal([]string{"steps[0].concurrency"}))
+			Expect(errs.Error()).To(ContainSubstring("concurrency_group_id"))
+			Expect(errs.Error()).To(ContainSubstring("A positive concurrency limit requires a group name"))
+		}
+		Expect(validate(`steps: [{command: a, concurrency: 0}]`, pipeline.Build{})).To(BeEmpty())
+		Expect(validate(`steps: [{command: a, concurrency: {limit: 1, group: g, cancel_in_progress: true}}]`, pipeline.Build{})).To(BeEmpty())
+	})
 })
 
 var _ = Describe("the fixtures from Buildkite's documentation", labels, func() {

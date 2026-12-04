@@ -45,6 +45,10 @@ type FileQueue struct {
 	// Tags are the template's agent tags, besides queue.
 	Tags  map[string]string `yaml:"tags"`
 	Limit int               `yaml:"limit"`
+	// HourlyPriceMicros and ExpectedMinutes price the template for the
+	// spending estimate.
+	HourlyPriceMicros int64 `yaml:"hourly_price_micros"`
+	ExpectedMinutes   int   `yaml:"expected_minutes"`
 }
 
 // FilePipeline is a file's pipeline, naming its cluster.
@@ -106,7 +110,10 @@ func (g FileGlobal) limits() GlobalLimits {
 func (q FileQueue) queue(clusterID string) Queue {
 	return Queue{
 		ClusterID: clusterID, Key: q.Key, Default: q.Default, Limit: Limit(q.Limit),
-		Template: Template{Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}, Tags: q.Tags},
+		Template: Template{
+			Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}, Tags: q.Tags,
+			HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes,
+		},
 	}
 }
 
@@ -260,5 +267,6 @@ func (s *Service) seedPipeline(ctx context.Context, want Pipeline) error {
 func sameQueue(a, b Queue) bool {
 	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Key == b.Key && a.Default == b.Default &&
 		a.Limit == b.Limit && a.Version == b.Version && a.Template.Image == b.Template.Image &&
-		a.Template.Resources == b.Template.Resources && maps.Equal(a.Template.Tags, b.Template.Tags)
+		a.Template.Resources == b.Template.Resources && maps.Equal(a.Template.Tags, b.Template.Tags) &&
+		a.Template.HourlyPriceMicros == b.Template.HourlyPriceMicros && a.Template.ExpectedMinutes == b.Template.ExpectedMinutes
 }

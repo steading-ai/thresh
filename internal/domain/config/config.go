@@ -111,7 +111,23 @@ type Template struct {
 	Image     string
 	Resources Resources
 	Tags      map[string]string
+	// HourlyPriceMicros is what an environment from it costs an hour, in
+	// micro-dollars, as the operator prices it for the spending estimate
+	// (internal/domain/spending); zero prices it at nothing.
+	HourlyPriceMicros int64
+	// ExpectedMinutes is how long the queue's environments are expected
+	// to run while its step keys have too few recent durations; zero
+	// expects nothing.
+	ExpectedMinutes int
 }
+
+// The largest hourly price and expected duration a template may have:
+// $1,000 an hour and a week, far past any environment, and small enough
+// that their product is far inside an int64 of micro-dollars.
+const (
+	MaxHourlyPriceMicros = 1_000_000_000
+	MaxExpectedMinutes   = 7 * 24 * 60
+)
 
 // maxTag is the longest tag value.
 const maxTag = 100
@@ -132,6 +148,12 @@ func (t Template) validate(p *problems, what string) {
 	}
 	if r.Arch != "amd64" && r.Arch != "arm64" {
 		p.addf("%s architecture must be amd64 or arm64, not %q", what, r.Arch)
+	}
+	if t.HourlyPriceMicros < 0 || t.HourlyPriceMicros > MaxHourlyPriceMicros {
+		p.addf("%s hourly price must be from 0 to %d micro-dollars, not %d", what, int64(MaxHourlyPriceMicros), t.HourlyPriceMicros)
+	}
+	if t.ExpectedMinutes < 0 || t.ExpectedMinutes > MaxExpectedMinutes {
+		p.addf("%s expected duration must be from 0 to %d minutes, not %d", what, MaxExpectedMinutes, t.ExpectedMinutes)
 	}
 	vars := map[string]string{TagVariable("queue"): "queue"}
 	for _, k := range slices.Sorted(maps.Keys(t.Tags)) {

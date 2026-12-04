@@ -19,6 +19,9 @@ clusters:
         disk_mib: 10240
         arch: arm64
         limit: 10
+        # Simulated prices for the spending estimate (docs/capacity.md).
+        hourly_price_micros: 50000
+        expected_minutes: 15
       - key: large
         image: thresh-agent:local
         milli_cpu: 4000
@@ -28,6 +31,8 @@ clusters:
         tags:
           size: large
         limit: 4
+        hourly_price_micros: 200000
+        expected_minutes: 15
 
 pipelines:
   - slug: hello

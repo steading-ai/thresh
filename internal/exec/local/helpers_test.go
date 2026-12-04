@@ -72,7 +72,7 @@ func standInSpec(id string, scenario contract.Scenario) exec.EnvSpec {
 		JobID:               "job-" + id,
 		Queue:               "default",
 		Template:            exec.Template{Image: devstack.StandInImage, Resources: exec.Resources{MilliCPU: 250, MemoryMiB: 64}},
-		Endpoint:            "http://edge.invalid",
+		Endpoint:            "http://edge.invalid/v3",
 		BootstrapCredential: "/thresh/env/" + id + "/acquisition-token",
 		Env:                 map[string]string{"STANDIN": "boots"},
 	}

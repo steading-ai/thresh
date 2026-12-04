@@ -180,12 +180,20 @@ func ContainerName(envID string) string { return "thresh-env-" + envID }
 // validID is what a container name may hold after its prefix.
 var validID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
+// edgePath ends the edge's URL an EnvSpec names. The agent image takes
+// the URL before it as THRESH_ENDPOINT, and adds it back as the agent's
+// --endpoint (images/agent/entrypoint.sh).
+const edgePath = "/v3"
+
 func validate(spec exec.EnvSpec) error {
 	if !validID.MatchString(spec.ID) {
 		return fmt.Errorf("local: environment ID %q can't name a container", spec.ID)
 	}
 	if spec.Template.Image == "" {
 		return fmt.Errorf("local: environment %s has no image", spec.ID)
+	}
+	if !strings.HasSuffix(spec.Endpoint, edgePath) {
+		return fmt.Errorf("local: environment %s's endpoint %q isn't the edge's %s URL", spec.ID, spec.Endpoint, edgePath)
 	}
 	for k := range spec.Env {
 		if strings.HasPrefix(k, "THRESH_") {
@@ -318,7 +326,7 @@ func (b *Backend) createOptions(spec exec.EnvSpec) client.ContainerCreateOptions
 		"THRESH_ENV_ID=" + spec.ID,
 		"THRESH_JOB_ID=" + spec.JobID,
 		"THRESH_QUEUE=" + spec.Queue,
-		"THRESH_ENDPOINT=" + spec.Endpoint,
+		"THRESH_ENDPOINT=" + strings.TrimSuffix(spec.Endpoint, edgePath),
 		"THRESH_BOOTSTRAP_CREDENTIAL=" + spec.BootstrapCredential,
 		"THRESH_SSM_ENDPOINT=" + b.cfg.SSMEndpoint,
 		"THRESH_SSM_REGION=" + b.cfg.SSMRegion,

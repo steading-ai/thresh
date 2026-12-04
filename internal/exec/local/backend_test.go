@@ -263,7 +263,7 @@ var _ = Describe("The container backend's acquisition token", Label(testsupport.
 			JobID:               "0190d1a0-0000-7000-8000-000000000049",
 			Queue:               "default",
 			Template:            exec.Template{Image: agentImage()},
-			Endpoint:            "http://host.docker.internal:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port),
+			Endpoint:            "http://host.docker.internal:" + strconv.Itoa(listener.Addr().(*net.TCPAddr).Port) + "/v3",
 			BootstrapCredential: parameter,
 		})
 		Expect(err).NotTo(HaveOccurred())

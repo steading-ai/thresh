@@ -55,8 +55,9 @@ type Service struct {
 	// MaxChunkSize caps a chunk's uncompressed size; DefaultMaxChunkSize
 	// when 0.
 	MaxChunkSize uint64
-	// MaxChunks caps a chunk's sequence, and so the number of a log's
-	// chunks; DefaultMaxChunks when 0.
+	// MaxChunks is the highest sequence a chunk may have, so a log holds
+	// at most MaxChunks+1 chunks, from sequence 0; DefaultMaxChunks when
+	// 0.
 	MaxChunks uint64
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
@@ -184,8 +185,8 @@ func (s *Service) order(ctx context.Context, jobID string, c Chunk, expires time
 }
 
 // bounds refuses a chunk whose sequence can't be keyed in order or is
-// past the log's last, or whose bytes would pass the largest chunk, the log's maximum, or the largest
-// offset there is.
+// past the log's last, or whose bytes would pass the largest chunk, the
+// log's maximum, or the largest offset there is.
 func (s *Service) bounds(sequence, offset, size uint64) error {
 	maxChunk := s.MaxChunkSize
 	if maxChunk == 0 {

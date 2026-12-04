@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/buildkite/interpolate"
@@ -265,26 +266,32 @@ var _ = Describe("bounds", labels, func() {
 		}
 	})
 
-	// Timed by growth rather than by a wall-clock bound, which a loaded
-	// machine breaks: linear growth makes four times the input about four
-	// times slower, and quadratic sixteen. The sizes are timed in turn,
+	// Timed by growth in CPU time rather than by a wall-clock bound, which
+	// a loaded machine breaks: linear growth makes four times the input
+	// about four times slower, and quadratic sixteen. CPU time leaves out
+	// time spent waiting for a core, and the sizes are timed in turn,
 	// keeping the fastest of each, so a change in load reaches both.
 	It("keeps a long match on the largest pattern it accepts linear in the input", func() {
 		e, err := cond.Parse("build.message =~ /"+strings.Repeat(`\pL{100}`, 4)+"x/", cond.Options{})
 		Expect(err).NotTo(HaveOccurred())
+		cpu := func() time.Duration {
+			var u syscall.Rusage
+			Expect(syscall.Getrusage(syscall.RUSAGE_SELF, &u)).To(Succeed())
+			return time.Duration(u.Utime.Nano() + u.Stime.Nano())
+		}
 		time1 := func(n int) time.Duration {
 			ctx := cond.MapContext{Vars: map[string]any{"build.message": strings.Repeat("é", n)}}
-			start := time.Now()
+			start := cpu()
 			_, err := e.Eval(ctx)
 			Expect(err).NotTo(HaveOccurred())
-			return time.Since(start)
+			return cpu() - start
 		}
 		small, large := time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
 		for range 5 {
 			small = min(small, time1(10000))
 			large = min(large, time1(40000))
 		}
-		Expect(float64(large)/float64(small)).To(BeNumerically("<", 8), "%v for 10000 characters, %v for 40000", small, large)
+		Expect(float64(large)/float64(small)).To(BeNumerically("<", 8), "%v of CPU for 10000 characters, %v for 40000", small, large)
 	})
 
 	It("refuses a pattern over 4096 bytes", func() {

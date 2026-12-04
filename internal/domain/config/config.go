@@ -61,9 +61,11 @@ func (p problems) err() error {
 // Limit is an operator limit on environments. Zero is no limit.
 type Limit int
 
+// The native API carries limits, resources and timeouts as 32-bit
+// integers, so none may pass math.MaxInt32.
 func (l Limit) check(p *problems, what string) {
-	if l < 0 {
-		p.addf("%s must be at least 1, or 0 for none, not %d", what, l)
+	if l < 0 || l > math.MaxInt32 {
+		p.addf("%s must be from 1 to %d, or 0 for none, not %d", what, math.MaxInt32, l)
 	}
 }
 
@@ -165,13 +167,13 @@ func (t Template) validate(p *problems, what string) {
 		p.addf("%s needs an image", what)
 	}
 	r := t.Resources
-	if r.MilliCPU < 1 {
-		p.addf("%s needs at least 1 milli-CPU, not %d", what, r.MilliCPU)
+	if r.MilliCPU < 1 || r.MilliCPU > math.MaxInt32 {
+		p.addf("%s needs from 1 to %d milli-CPUs, not %d", what, math.MaxInt32, r.MilliCPU)
 	}
-	if r.MemoryMiB < 1 {
-		p.addf("%s needs at least 1 MiB of memory, not %d", what, r.MemoryMiB)
+	if r.MemoryMiB < 1 || r.MemoryMiB > math.MaxInt32 {
+		p.addf("%s needs from 1 to %d MiB of memory, not %d", what, math.MaxInt32, r.MemoryMiB)
 	}
-	if r.DiskMiB < 0 {
+	if r.DiskMiB < 0 || r.DiskMiB > math.MaxInt32 {
 		p.addf("%s can't have %d MiB of disk", what, r.DiskMiB)
 	}
 	if r.Arch != "amd64" && r.Arch != "arm64" {
@@ -319,7 +321,7 @@ func (pl Pipeline) validate(p *problems) {
 	if pl.Priority < math.MinInt32 || pl.Priority > math.MaxInt32 {
 		p.addf("%s priority must fit in 32 bits, not %d", what, pl.Priority)
 	}
-	if pl.DefaultTimeout < 0 || pl.MaximumTimeout < 0 {
+	if pl.DefaultTimeout < 0 || pl.MaximumTimeout < 0 || pl.DefaultTimeout > math.MaxInt32 || pl.MaximumTimeout > math.MaxInt32 {
 		p.addf("%s timeouts must be whole minutes, or 0 for none, not %d and %d", what, pl.DefaultTimeout, pl.MaximumTimeout)
 	}
 	if len(pl.OIDCAudiences) > MaxOIDCAudiences {

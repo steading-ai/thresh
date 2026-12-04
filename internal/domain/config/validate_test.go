@@ -49,6 +49,8 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 				Expect(q.Validate()).To(SatisfyAll(MatchError(config.ErrInvalid), MatchError(ContainSubstring(says))))
 			},
 			Entry("no cluster", func(q *config.Queue) { q.ClusterID = "" }, "needs a cluster"),
+			Entry("disk past 32 bits", func(q *config.Queue) { q.Template.Resources.DiskMiB = 3_000_000_000 }, "MiB of disk"),
+			Entry("a limit past 32 bits", func(q *config.Queue) { q.Limit = 1 << 31 }, "limit must be from 1"),
 			Entry("a description past 1000 bytes", func(q *config.Queue) { q.Description = strings.Repeat("d", 1001) }, "description must be at most 1000 bytes"),
 			Entry("an empty key", func(q *config.Queue) { q.Key = "" }, "queue key"),
 			Entry("a key with a space", func(q *config.Queue) { q.Key = "big box" }, "queue key"),

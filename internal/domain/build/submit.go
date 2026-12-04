@@ -152,9 +152,9 @@ type Submitter struct {
 
 // Submit creates the build s describes, scheduled, with each step's job
 // waiting for the DAG to release it. A submission without YAML runs its
-// pipeline's steps, or without those the default upload step. A pipeline that doesn't parse, isn't
-// valid, or uses what Submit doesn't accept is refused with an error that
-// matches pipeline.Errors or ErrUnsupported.
+// pipeline's steps, or without those the default upload step. A pipeline
+// that doesn't parse, isn't valid, or uses what Submit doesn't accept is
+// refused with an error that matches pipeline.Errors or ErrUnsupported.
 func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error) {
 	pl, err := u.Store.PipelineSlugged(ctx, s.PipelineSlug)
 	if err != nil {

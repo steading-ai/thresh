@@ -93,7 +93,8 @@ func (s *Service) CreateCluster(ctx context.Context, c Cluster, rcpt receipt.Fun
 	return c, nil
 }
 
-// UpdateCluster renames the cluster c.ID, at c.Version.
+// UpdateCluster changes the cluster c.ID's name and description, at
+// c.Version.
 func (s *Service) UpdateCluster(ctx context.Context, c Cluster, rcpt receipt.Func[Cluster]) (Cluster, error) {
 	if err := c.Validate(); err != nil {
 		return Cluster{}, err
@@ -135,8 +136,8 @@ func (s *Service) CreateQueue(ctx context.Context, q Queue, rcpt receipt.Func[Qu
 	return q, nil
 }
 
-// UpdateQueue changes the queue q.ID's template, limit and default flag,
-// at q.Version. Its cluster and key don't change.
+// UpdateQueue changes every field of the queue q.ID but its cluster and
+// key, which don't change, at q.Version.
 func (s *Service) UpdateQueue(ctx context.Context, q Queue, rcpt receipt.Func[Queue]) (Queue, error) {
 	if err := q.Validate(); err != nil {
 		return Queue{}, err
@@ -188,8 +189,8 @@ func (s *Service) CreatePipeline(ctx context.Context, p Pipeline, rcpt receipt.F
 	return p, nil
 }
 
-// UpdatePipeline changes the pipeline p.ID's repository, default branch,
-// limit and priority, at p.Version. Its cluster and slug don't change.
+// UpdatePipeline changes every field of the pipeline p.ID but its
+// cluster and slug, which don't change, at p.Version.
 func (s *Service) UpdatePipeline(ctx context.Context, p Pipeline, rcpt receipt.Func[Pipeline]) (Pipeline, error) {
 	if err := p.Validate(); err != nil {
 		return Pipeline{}, err

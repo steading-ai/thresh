@@ -115,11 +115,11 @@ message WatchLogResponse {
   bytes content = 3;
 }
 
-// WatchEventsRequest selects the changes to follow and where to resume.
+// WatchEventsRequest selects the changes to follow and where to resume. It names a build, a pipeline, or both.
 message WatchEventsRequest {
   // build_id, when set, follows only that build and its jobs.
   string build_id = 1;
-  // pipeline_slug, when set, follows only that pipeline's builds and their jobs.
+  // pipeline_slug, when set, follows only that pipeline's builds and their jobs; with build_id, it must be the build's pipeline.
   string pipeline_slug = 2;
   // after resumes just after this cursor; empty starts from the oldest event kept.
   string after = 3;
@@ -156,6 +156,8 @@ message ListArtifactsResponse {
 message GetArtifactDownloadUrlRequest {
   // artifact_id identifies the artifact.
   string artifact_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // build_id identifies the build of the job that uploaded it, as Artifact's build_id gives it.
+  string build_id = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
 // GetArtifactDownloadUrlResponse holds the download URL.

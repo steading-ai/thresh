@@ -125,7 +125,7 @@ var EventServiceSurface = surface.Table{
 					Name:  "pipeline-slug",
 					Field: "pipeline_slug",
 					Type:  surface.FlagString,
-					Help:  "pipeline_slug, when set, follows only that pipeline's builds and their jobs.",
+					Help:  "pipeline_slug, when set, follows only that pipeline's builds and their jobs; with build_id, it must be the build's pipeline.",
 				},
 				{
 					Name:  "after",
@@ -227,6 +227,13 @@ var ArtifactServiceSurface = surface.Table{
 					Type:     surface.FlagString,
 					Required: true,
 					Help:     "artifact_id identifies the artifact.",
+				},
+				{
+					Name:     "build-id",
+					Field:    "build_id",
+					Type:     surface.FlagString,
+					Required: true,
+					Help:     "build_id identifies the build of the job that uploaded it, as Artifact's build_id gives it.",
 				},
 			},
 			ReadOnly:      true,

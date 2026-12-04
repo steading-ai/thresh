@@ -2,14 +2,14 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "thresh.v1.WatchEventsRequest",
   "type": "object",
-  "description": "WatchEventsRequest selects the changes to follow and where to resume.",
+  "description": "WatchEventsRequest selects the changes to follow and where to resume. It names a build, a pipeline, or both.",
   "properties": {
     "build_id": {
       "description": "build_id, when set, follows only that build and its jobs.",
       "type": "string"
     },
     "pipeline_slug": {
-      "description": "pipeline_slug, when set, follows only that pipeline's builds and their jobs.",
+      "description": "pipeline_slug, when set, follows only that pipeline's builds and their jobs; with build_id, it must be the build's pipeline.",
       "type": "string"
     },
     "after": {

@@ -289,12 +289,12 @@ func (x *WatchLogResponse) GetContent() []byte {
 	return nil
 }
 
-// WatchEventsRequest selects the changes to follow and where to resume.
+// WatchEventsRequest selects the changes to follow and where to resume. It names a build, a pipeline, or both.
 type WatchEventsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// build_id, when set, follows only that build and its jobs.
 	BuildId string `protobuf:"bytes,1,opt,name=build_id,json=buildId,proto3" json:"build_id,omitempty"`
-	// pipeline_slug, when set, follows only that pipeline's builds and their jobs.
+	// pipeline_slug, when set, follows only that pipeline's builds and their jobs; with build_id, it must be the build's pipeline.
 	PipelineSlug string `protobuf:"bytes,2,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
 	// after resumes just after this cursor; empty starts from the oldest event kept.
 	After         string `protobuf:"bytes,3,opt,name=after,proto3" json:"after,omitempty"`
@@ -546,7 +546,9 @@ func (x *ListArtifactsResponse) GetNextPageToken() string {
 type GetArtifactDownloadUrlRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// artifact_id identifies the artifact.
-	ArtifactId    string `protobuf:"bytes,1,opt,name=artifact_id,json=artifactId,proto3" json:"artifact_id,omitempty"`
+	ArtifactId string `protobuf:"bytes,1,opt,name=artifact_id,json=artifactId,proto3" json:"artifact_id,omitempty"`
+	// build_id identifies the build of the job that uploaded it, as Artifact's build_id gives it.
+	BuildId       string `protobuf:"bytes,2,opt,name=build_id,json=buildId,proto3" json:"build_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -584,6 +586,13 @@ func (*GetArtifactDownloadUrlRequest) Descriptor() ([]byte, []int) {
 func (x *GetArtifactDownloadUrlRequest) GetArtifactId() string {
 	if x != nil {
 		return x.ArtifactId
+	}
+	return ""
+}
+
+func (x *GetArtifactDownloadUrlRequest) GetBuildId() string {
+	if x != nil {
+		return x.BuildId
 	}
 	return ""
 }
@@ -932,10 +941,11 @@ const file_thresh_v1_observe_service_proto_rawDesc = "" +
 	"page_token\x18\x05 \x01(\tR\tpageToken\"r\n" +
 	"\x15ListArtifactsResponse\x121\n" +
 	"\tartifacts\x18\x01 \x03(\v2\x13.thresh.v1.ArtifactR\tartifacts\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"F\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"g\n" +
 	"\x1dGetArtifactDownloadUrlRequest\x12%\n" +
 	"\vartifact_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\n" +
-	"artifactId\"m\n" +
+	"artifactId\x12\x1f\n" +
+	"\bbuild_id\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\abuildId\"m\n" +
 	"\x1eGetArtifactDownloadUrlResponse\x12\x10\n" +
 	"\x03url\x18\x01 \x01(\tR\x03url\x129\n" +
 	"\n" +

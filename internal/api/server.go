@@ -1,13 +1,17 @@
 package api
 
 import (
+	"context"
+
 	"connectrpc.com/connect/v2"
 	"github.com/steading-ai/workshop/idempotency"
 	"github.com/steading-ai/workshop/log"
 	"github.com/steading-ai/workshop/log/rpclog"
 
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api/observe"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
+	domainobserve "github.com/steading-ai/thresh/internal/domain/observe"
 )
 
 // Options are what the native API's server is built from.
@@ -17,6 +21,16 @@ type Options struct {
 	Receipts idempotency.Store
 	// Logger receives the access log; Workshop's default when nil.
 	Logger *log.Logger
+	// Observe serves LogService, EventService and ArtifactService;
+	// they answer unimplemented when it is nil.
+	Observe *observe.Handlers
+}
+
+// Viewer is what the token of ctx's call may read: the pipelines it is
+// restricted to, or all of them.
+func Viewer(ctx context.Context) domainobserve.Viewer {
+	t, _ := PrincipalOf(ctx)
+	return domainobserve.Viewer{Pipelines: t.Pipelines}
 }
 
 // NewServer returns the native API's server: every service of
@@ -38,9 +52,18 @@ func NewServer(o Options) *connect.Server {
 	)
 	threshv1connect.RegisterBuildServiceHandler(srv, threshv1connect.UnimplementedBuildServiceHandler{})
 	threshv1connect.RegisterJobServiceHandler(srv, threshv1connect.UnimplementedJobServiceHandler{})
-	threshv1connect.RegisterLogServiceHandler(srv, threshv1connect.UnimplementedLogServiceHandler{})
-	threshv1connect.RegisterEventServiceHandler(srv, threshv1connect.UnimplementedEventServiceHandler{})
-	threshv1connect.RegisterArtifactServiceHandler(srv, threshv1connect.UnimplementedArtifactServiceHandler{})
+	if h := o.Observe; h != nil {
+		if h.Viewer == nil {
+			h.Viewer = Viewer
+		}
+		threshv1connect.RegisterLogServiceHandler(srv, h)
+		threshv1connect.RegisterEventServiceHandler(srv, h)
+		threshv1connect.RegisterArtifactServiceHandler(srv, h)
+	} else {
+		threshv1connect.RegisterLogServiceHandler(srv, threshv1connect.UnimplementedLogServiceHandler{})
+		threshv1connect.RegisterEventServiceHandler(srv, threshv1connect.UnimplementedEventServiceHandler{})
+		threshv1connect.RegisterArtifactServiceHandler(srv, threshv1connect.UnimplementedArtifactServiceHandler{})
+	}
 	threshv1connect.RegisterReportServiceHandler(srv, threshv1connect.UnimplementedReportServiceHandler{})
 	threshv1connect.RegisterCapacityServiceHandler(srv, threshv1connect.UnimplementedCapacityServiceHandler{})
 	threshv1connect.RegisterOperatorServiceHandler(srv, &Operator{Tokens: o.Tokens})

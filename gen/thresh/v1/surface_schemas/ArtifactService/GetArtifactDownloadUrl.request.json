@@ -7,10 +7,15 @@
     "artifact_id": {
       "description": "artifact_id identifies the artifact.",
       "type": "string"
+    },
+    "build_id": {
+      "description": "build_id identifies the build of the job that uploaded it, as Artifact's build_id gives it.",
+      "type": "string"
     }
   },
   "required": [
-    "artifact_id"
+    "artifact_id",
+    "build_id"
   ],
   "additionalProperties": false
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
@@ -78,11 +79,14 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 		Expect(svc.Seed(ctx, f)).To(Succeed())
 		Expect(scan(ctx)).To(Equal(first), "the same items at the same versions, and no more")
 
-		Expect(svc.Clusters(ctx)).To(HaveLen(1))
 		c, err := items.Config{Table: table}.ClusterNamed(ctx, "default")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(svc.Queues(ctx, c.ID)).To(HaveLen(2))
-		Expect(svc.Pipelines(ctx)).To(HaveLen(3))
+		// The listings read an index, which lags the seed's writes.
+		Eventually(func(g Gomega) {
+			g.Expect(svc.Clusters(ctx)).To(HaveLen(1))
+			g.Expect(svc.Queues(ctx, c.ID)).To(HaveLen(2))
+			g.Expect(svc.Pipelines(ctx)).To(HaveLen(3))
+		}).WithTimeout(10 * time.Second).Should(Succeed())
 		g, err := svc.GlobalLimits(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(g.Environments).To(Equal(10))

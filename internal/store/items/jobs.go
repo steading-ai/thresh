@@ -101,18 +101,21 @@ func (s Jobs) Context(ctx context.Context, j job.Job, env job.Env) (job.Context,
 }
 
 // Acquire implements job.Store in one transaction: the job's move,
-// conditioned on its version and environment, a check that the
-// environment is bound, and the increment of its queue's and pipeline's
+// conditioned on its version and environment, the environment's update
+// that ends its acquire window, conditioned on its being bound, and the
+// increment of its queue's and pipeline's
 // executing counters, which the first one creates.
 func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 	version := expression.Name(store.VersionAttribute)
+	timers := state.Job.Timers(j.State, state.JobAcquired)
 	tx := new(store.Tx).
 		Update(JobKey(j.ID),
-			expression.Set(expression.Name("state"), expression.Value(state.JobAcquired)).
+			s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(state.JobAcquired)).
 				Set(expression.Name("acquired_at"), expression.Value(Time(f.AcquiredAt))).
-				Set(version, expression.Value(j.Version.Next())),
-			version.Equal(expression.Value(j.Version)).And(expression.Name("env_id").Equal(expression.Value(j.EnvID)))).
-		ConditionCheck(EnvironmentKey(j.EnvID), expression.Name("state").Equal(expression.Value(state.EnvBound)))
+				Set(version, expression.Value(j.Version.Next())), state.EntityJob, timers),
+			version.Equal(expression.Value(j.Version)).And(expression.Name("env_id").Equal(expression.Value(j.EnvID))))
+	tx.Update(EnvironmentKey(j.EnvID), s.Table.Deadlines(expression.UpdateBuilder{}, state.EntityEnvironment, timers),
+		expression.Name("state").Equal(expression.Value(state.EnvBound)))
 	for _, k := range executingScopes(j.QueueID, j.PipelineID) {
 		tx.Update(ExecutingKey(k), expression.Add(expression.Name(inUse), expression.Value(1)), expression.ConditionBuilder{})
 	}
@@ -129,8 +132,9 @@ func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 // queue's and pipeline's executing counters in the same transaction.
 func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f job.Fields) error {
 	version := expression.Name(store.VersionAttribute)
-	u := expression.Set(expression.Name("state"), expression.Value(to)).
-		Set(version, expression.Value(j.Version.Next()))
+	timers := state.Job.Timers(j.State, to)
+	u := s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(to)).
+		Set(version, expression.Value(j.Version.Next())), state.EntityJob, timers)
 	if f.StartedAt != "" {
 		u = u.Set(expression.Name("started_at"), expression.Value(f.StartedAt)).
 			Set(expression.Name("start_received_at"), expression.Value(Time(f.StartReceivedAt)))

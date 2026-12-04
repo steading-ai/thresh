@@ -21,6 +21,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/agent"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/edge"
@@ -124,7 +125,11 @@ func check(s settings) error {
 // build wires the credential, job and log services to the store, the
 // bucket and the key port.
 func build(ctx context.Context, s settings) (*edge.Router, error) {
-	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint})
+	after, err := config.Deadlines(nil)
+	if err != nil {
+		return nil, err
+	}
+	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})
 	if err != nil {
 		return nil, err
 	}

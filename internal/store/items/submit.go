@@ -10,6 +10,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -57,6 +58,8 @@ func (s Submissions) Create(ctx context.Context, b build.NewBuild) (uint64, erro
 		if err != nil {
 			return 0, err
 		}
+		// Its first item is the build's.
+		s.Table.CreateDeadlines(its[0], state.EntityBuild, state.Build.CreateTimers())
 		for _, it := range its {
 			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
 		}

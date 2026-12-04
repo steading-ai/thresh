@@ -65,8 +65,9 @@ var (
 
 // Table is the system-of-record table (docs/adr/0001-dynamodb-system-of-record.md).
 type Table struct {
-	api  API
-	name string
+	api       API
+	name      string
+	deadlines Deadlines
 }
 
 // New returns the table named name, reached through api.
@@ -82,6 +83,8 @@ type Options struct {
 	// When empty, the SDK's configuration decides it, which includes
 	// AWS_ENDPOINT_URL_DYNAMODB.
 	Endpoint string
+	// Deadlines are the deadlines its writers arm; none when zero.
+	Deadlines Deadlines
 }
 
 // Open loads the AWS SDK's default configuration and returns the table it
@@ -100,7 +103,9 @@ func Open(ctx context.Context, o Options, load ...func(*config.LoadOptions) erro
 	if name == "" {
 		name = defs.Thresh.Name
 	}
-	return New(client, name), nil
+	t := New(client, name)
+	t.SetDeadlines(o.Deadlines)
+	return t, nil
 }
 
 // Name is the table's name.

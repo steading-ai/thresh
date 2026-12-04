@@ -59,8 +59,8 @@ func (a Agents) Register(ctx context.Context, env agent.Env, to state.EnvState, 
 	version := expression.Name(store.VersionAttribute)
 	envUpdate := expression.Set(expression.Name("agent_id"), expression.Value(ag.ID))
 	if to != env.State {
-		envUpdate = envUpdate.Set(expression.Name("state"), expression.Value(to)).
-			Set(version, expression.Value(env.Version.Next()))
+		envUpdate = a.Table.Deadlines(envUpdate.Set(expression.Name("state"), expression.Value(to)).
+			Set(version, expression.Value(env.Version.Next())), state.EntityEnvironment, state.Env.Timers(env.State, to))
 	}
 	agentUpdate := expression.Set(expression.Name("id"), expression.Value(ag.ID)).
 		Set(expression.Name("env_id"), expression.Value(ag.EnvID)).
@@ -87,7 +87,8 @@ func (a Agents) Register(ctx context.Context, env agent.Env, to state.EnvState, 
 // Transition implements agent.Store.
 func (a Agents) Transition(ctx context.Context, env agent.Env, to state.EnvState) error {
 	_, err := a.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) {
-		m.Update = expression.Set(expression.Name("state"), expression.Value(to))
+		m.Update = a.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(to)),
+			state.EntityEnvironment, state.Env.Timers(env.State, to))
 	})
 	var stale store.ErrStale
 	if errors.As(err, &stale) {

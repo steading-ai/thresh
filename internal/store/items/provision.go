@@ -195,9 +195,10 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 	if err != nil {
 		return err
 	}
+	s.Table.CreateDeadlines(e, state.EntityEnvironment, state.Env.CreateTimers())
 	conflicts, created := 0, map[capacity.Key]bool{}
 	for {
-		err := s.Table.Write(ctx, reservation(j, env, e, holds, round))
+		err := s.Table.Write(ctx, s.reservation(j, env, e, holds, round))
 		var txErr *store.TxError
 		switch {
 		case err == nil:
@@ -254,7 +255,7 @@ func backoff(ctx context.Context, attempt int) error {
 // each of holds and in j's share item, and counting round when it isn't
 // zero. Its actions are holds in order, the job, the environment, then
 // the share item.
-func reservation(j provision.Job, env provision.Env, e store.Item, holds []capacity.Key, round uint64) *store.Tx {
+func (s Provisioning) reservation(j provision.Job, env provision.Env, e store.Item, holds []capacity.Key, round uint64) *store.Tx {
 	tx := new(store.Tx)
 	under := expression.Name(inUse).LessThan(expression.Name("limit"))
 	for _, k := range holds {
@@ -269,10 +270,11 @@ func reservation(j provision.Job, env provision.Env, e store.Item, holds []capac
 		tx.Update(CapacityKey(k), upd, cond)
 	}
 	tx.Update(JobKey(j.ID),
-		runnableRemove(expression.
+		s.Table.Deadlines(runnableRemove(expression.
 			Set(expression.Name("state"), expression.Value(state.JobProvisioning)).
 			Set(expression.Name("env_id"), expression.Value(env.ID)).
 			Set(expression.Name("version"), expression.Value(j.Version.Next()))),
+			state.EntityJob, state.Job.Timers(state.JobRunnable, state.JobProvisioning)),
 		expression.Name("state").Equal(expression.Value(state.JobRunnable)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 	tx.Put(e, expression.AttributeNotExists(expression.Name("pk")))
 	if j.PipelineID == "" {
@@ -292,7 +294,8 @@ func reservation(j provision.Job, env provision.Env, e store.Item, holds []capac
 // Transition implements provision.Store.
 func (s Provisioning) Transition(ctx context.Context, env provision.Env, to state.EnvState, ref string) error {
 	_, err := s.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) {
-		m.Update = expression.Set(expression.Name("state"), expression.Value(to))
+		m.Update = s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(to)),
+			state.EntityEnvironment, state.Env.Timers(env.State, to))
 		if ref != "" {
 			m.Update = m.Update.Set(expression.Name("ref"), expression.Value(ref))
 		}
@@ -318,9 +321,10 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	}
 	var tx store.Tx
 	tx.Update(EnvironmentKey(env.ID),
-		expression.
+		s.Table.Deadlines(expression.
 			Set(expression.Name("state"), expression.Value(to)).
 			Set(expression.Name("version"), expression.Value(env.Version.Next())),
+			state.EntityEnvironment, state.Env.Timers(env.State, to)),
 		expression.Name("state").Equal(expression.Value(env.State)).And(expression.Name("version").Equal(expression.Value(env.Version))))
 	for _, k := range env.Holds {
 		tx.Update(CapacityKey(k),
@@ -350,10 +354,11 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		}
 		j.SetRunnable(s.now())
 		tx.Update(JobKey(j.ID),
-			runnableSet(expression.
+			s.Table.Deadlines(runnableSet(expression.
 				Set(expression.Name("state"), expression.Value(state.JobRunnable)).
 				Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
 				Remove(expression.Name("env_id")),
+				state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable)),
 			expression.Name("state").Equal(expression.Value(state.JobProvisioning)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 	}
 	if shared {

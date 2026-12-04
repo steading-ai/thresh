@@ -24,6 +24,7 @@ import (
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -110,7 +111,11 @@ func check(s settings) error {
 // wire builds the function's handler: the native API, the development
 // route when enabled, and 404 for every other request.
 func wire(ctx context.Context, s settings) (http.Handler, error) {
-	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint})
+	after, err := config.Deadlines(nil)
+	if err != nil {
+		return nil, err
+	}
+	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})
 	if err != nil {
 		return nil, err
 	}

@@ -41,14 +41,16 @@ type Machine[S, E ~string] struct {
 	terminal       []S
 	rules          []rule[S, E]
 	index          map[[2]string]rule[S, E]
+	timers         map[[2]string]Timers
 }
 
 func newMachine[S, E ~string](name string, states []S, events []E, initial S, initialEffects []Effect, terminal []S, rules []rule[S, E]) *Machine[S, E] {
 	m := &Machine[S, E]{
 		name: name, states: states, events: events,
 		initial: initial, initialEffects: initialEffects, terminal: terminal,
-		rules: rules, index: map[[2]string]rule[S, E]{},
+		rules: rules, index: map[[2]string]rule[S, E]{}, timers: map[[2]string]Timers{},
 	}
+	seen := map[[2]string]string{}
 	for _, r := range rules {
 		if !slices.Contains(events, r.On) || (r.To != "" && !slices.Contains(states, r.To)) {
 			panic(fmt.Sprintf("%s: rule %s uses an undeclared state or event", name, r.On))
@@ -65,6 +67,16 @@ func newMachine[S, E ~string](name string, states []S, events []E, initial S, in
 				panic(fmt.Sprintf("%s: two rules for %s in %s", name, r.On, from))
 			}
 			m.index[k] = r
+			if r.To == "" || r.To == from {
+				continue
+			}
+			move := [2]string{string(from), string(r.To)}
+			t := timersOf(r.Effects)
+			if prev, ok := seen[move]; ok && prev != fmt.Sprint(t) {
+				panic(fmt.Sprintf("%s: events from %s to %s arm or disarm different deadlines", name, from, r.To))
+			}
+			seen[move] = fmt.Sprint(t)
+			m.timers[move] = t
 		}
 	}
 	return m

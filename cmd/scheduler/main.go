@@ -18,6 +18,7 @@ import (
 	wsconfig "github.com/steading-ai/workshop/config"
 
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/scheduler"
@@ -79,7 +80,11 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 	if err != nil {
 		return nil, err
 	}
-	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint})
+	after, err := config.Deadlines(nil)
+	if err != nil {
+		return nil, err
+	}
+	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})
 	if err != nil {
 		return nil, err
 	}

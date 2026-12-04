@@ -1,0 +1,139 @@
+package store_test
+
+import (
+	"strings"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// actions renders an update expression as "ACTION name[=value]" lines,
+// with its placeholders replaced, so a spec can read what it writes.
+func actions(in *dynamodb.UpdateItemInput) []string {
+	var out []string
+	for _, section := range strings.Split(*in.UpdateExpression, "\n") {
+		action, rest, _ := strings.Cut(strings.TrimSpace(section), " ")
+		for _, clause := range strings.Split(rest, ",") {
+			clause = strings.TrimSpace(clause)
+			if clause == "" {
+				continue
+			}
+			var name, value string
+			switch action {
+			case "SET":
+				n, v, _ := strings.Cut(clause, " = ")
+				name, value = n, v
+			case "ADD":
+				name, value, _ = strings.Cut(clause, " ")
+			default:
+				name = clause
+			}
+			line := action + " " + in.ExpressionAttributeNames[name]
+			if value != "" {
+				switch v := in.ExpressionAttributeValues[value].(type) {
+				case *types.AttributeValueMemberN:
+					line += "=" + v.Value
+				case *types.AttributeValueMemberS:
+					line += "=" + v.Value
+				}
+			}
+			out = append(out, line)
+		}
+	}
+	return out
+}
+
+// actionsOf renders u as actions does a write's.
+func actionsOf(u expression.UpdateBuilder) []string {
+	expr, err := expression.NewBuilder().WithUpdate(u).Build()
+	Expect(err).NotTo(HaveOccurred())
+	return actions(&dynamodb.UpdateItemInput{UpdateExpression: expr.Update(), ExpressionAttributeNames: expr.Names(), ExpressionAttributeValues: expr.Values()})
+}
+
+var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport.Req(23)), func() {
+	BeforeEach(testsupport.ForbidNetwork)
+
+	now := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+
+	// written applies a job's move from one state to another through a
+	// table that arms only termination grace, after 30 s, and returns what
+	// the write sets, adds and removes.
+	written := func(ctx SpecContext, from, to state.JobState) []string {
+		GinkgoHelper()
+		var got []string
+		api := &fakeAPI{update: func(in *dynamodb.UpdateItemInput) (*dynamodb.UpdateItemOutput, error) {
+			got = actions(in)
+			return &dynamodb.UpdateItemOutput{}, nil
+		}}
+		t := store.New(api, "t")
+		t.SetDeadlines(store.Deadlines{
+			After: map[state.TimerKind]time.Duration{state.TerminationGraceTimer: 30 * time.Second},
+			Now:   func() time.Time { return now },
+		})
+		_, err := t.Transition(ctx, jobKey(1), 4, func(m *store.Mutation) {
+			m.Update = t.Deadlines(setState(string(to)), state.EntityJob, state.Job.Timers(from, to))
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return got
+	}
+
+	It("arms a configured kind: its epoch moves on and its due time is set", func(ctx SpecContext) {
+		Expect(written(ctx, state.JobRunning, state.JobCanceling)).To(ConsistOf(
+			"SET state=canceling", "SET version=5",
+			"ADD deadline.termination_grace.epoch=1",
+			"SET deadline.termination_grace.due=2026-12-04T09:00:30.000Z",
+		))
+	})
+
+	It("disarms a configured kind: its epoch moves on and its due time is removed", func(ctx SpecContext) {
+		Expect(written(ctx, state.JobCanceling, state.JobCanceled)).To(ConsistOf(
+			"SET state=canceled", "SET version=5",
+			"ADD deadline.termination_grace.epoch=1",
+			"REMOVE deadline.termination_grace.due",
+			// The job's other kinds, not configured here, only lose a due
+			// time a writer configured with them may have set.
+			"REMOVE deadline.accepted_not_started.due",
+			"REMOVE deadline.job_timeout.due",
+			"REMOVE deadline.job_expiry.due",
+		))
+	})
+
+	It("arms nothing, and only removes the due time it disarms, for a kind with no configured duration", func(ctx SpecContext) {
+		// Acquired to running arms the job timeout and disarms
+		// accepted-not-started, neither of them configured.
+		Expect(written(ctx, state.JobAcquired, state.JobRunning)).To(ConsistOf("SET state=running", "SET version=5", "REMOVE deadline.accepted_not_started.due"))
+	})
+
+	It("leaves out another entity's kinds, which that entity's write carries", func() {
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.AcquireWindowTimer: time.Minute}})
+		// A job's acquire disarms its own job expiry and its environment's
+		// acquire window; neither write carries the other's.
+		acquire := state.Job.Timers(state.JobProvisioning, state.JobAcquired)
+		Expect(actionsOf(t.Deadlines(setState("acquired"), state.EntityJob, acquire))).NotTo(ContainElement(ContainSubstring("acquire_window")))
+		Expect(actionsOf(t.Deadlines(setState("acquired"), state.EntityEnvironment, acquire))).NotTo(ContainElement(ContainSubstring("job_expiry")))
+		Expect(actionsOf(t.Deadlines(setState("acquired"), state.EntityEnvironment, acquire))).To(ContainElement("REMOVE deadline.acquire_window.due"))
+	})
+
+	It("are armed on a new item at epoch 1", func() {
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{
+			After: map[state.TimerKind]time.Duration{state.EnvLifetimeTimer: time.Hour},
+			Now:   func() time.Time { return now },
+		})
+		it := store.Item{}
+		t.CreateDeadlines(it, state.EntityEnvironment, state.Env.CreateTimers())
+		Expect(it).To(Equal(store.Item{
+			"deadline.env_lifetime.epoch": &types.AttributeValueMemberN{Value: "1"},
+			"deadline.env_lifetime.due":   &types.AttributeValueMemberS{Value: "2026-12-04T10:00:00.000Z"},
+		}))
+	})
+})

@@ -169,8 +169,9 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		n := 0
 		for ; n < len(jobs); n++ {
 			c := jobs[n]
-			upd := expression.Set(expression.Name("state"), expression.Value(c.To)).
-				Set(expression.Name("version"), expression.Value(c.From.Version.Next()))
+			upd := s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(c.To)).
+				Set(expression.Name("version"), expression.Value(c.From.Version.Next())),
+				state.EntityJob, state.Job.Timers(c.From.State, c.To))
 			// A job entering or leaving runnable enters or leaves the
 			// runnable indexes and its pipeline's runnable count in its
 			// queue.
@@ -213,7 +214,8 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		shares.updates(tx)
 		bupd := expression.Set(expression.Name("version"), expression.Value(version.Next()))
 		if last {
-			bupd = bupd.Set(expression.Name("state"), expression.Value(p.State))
+			bupd = s.Table.Deadlines(bupd.Set(expression.Name("state"), expression.Value(p.State)),
+				state.EntityBuild, state.Build.Timers(p.Build.State, p.State))
 			if p.BlockedState != "" {
 				bupd = bupd.Set(expression.Name("blocked_state"), expression.Value(p.BlockedState))
 			} else {

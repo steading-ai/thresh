@@ -68,7 +68,8 @@ type Service struct {
 // QueueChanged resolves again every unplaced job of the cluster of the
 // queue changed, against the cluster as it is now, and places each one a
 // queue now matches. Placing a job is a write to it, whose own change
-// re-evaluates its build. A failure is returned, for the record to be
+// re-evaluates its build. A job that fails is passed over for the rest,
+// and its failure returned once they are placed, for the record to be
 // redelivered.
 func (s *Service) QueueChanged(ctx context.Context, changed config.Queue) error {
 	c, err := s.Store.Cluster(ctx, changed.ClusterID)
@@ -79,12 +80,13 @@ func (s *Service) QueueChanged(ctx context.Context, changed config.Queue) error 
 	if err != nil {
 		return err
 	}
+	var errs []error
 	for _, u := range waiting {
 		if err := s.place(ctx, c, u); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 // JobCreated resolves a job created unplaced in clusterID again, against

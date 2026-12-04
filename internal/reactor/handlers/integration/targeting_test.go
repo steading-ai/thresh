@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -49,7 +50,10 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			st = dynamodbstreams.NewFromConfig(cfg, func(o *dynamodbstreams.Options) { o.BaseEndpoint = aws.String(endpoints.DynamoDB) })
 		})
 
-		var uploadAs func(context.Context, string, targeting.Cluster)
+		var (
+			uploadAs func(context.Context, string, targeting.Cluster)
+			listings *listingCount
+		)
 
 		var (
 			table    *store.Table
@@ -84,7 +88,8 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 			reg := &reactor.Registry{}
 			handlers.DAG(reg, eval)
-			handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: table}})
+			listings = &listingCount{Store: items.Targeting{Table: table}}
+			handlers.Targeting(reg, &targeting.Service{Store: listings})
 			inv := &invoker{r: &reactor.Reactor{Codec: codec{}, Registry: reg, Log: log}}
 			cfg := streams.FromMapping(defs.ReactorStream)
 			cfg.OnFailureQueueURL = ""
@@ -199,11 +204,10 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 		It("places a job written unplaced after a queue that matches it was created and handled, with no other queue change", func(ctx SpecContext) {
 			before, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
 			Expect(err).NotTo(HaveOccurred())
+			Eventually(listings.n.Load).WithTimeout(30*time.Second).Should(BeNumerically("==", 1), "the default queue's change listed the unplaced jobs")
 			q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, nil))
 			Expect(err).NotTo(HaveOccurred())
-			// The queue's change finds no unplaced job: the job isn't
-			// written yet.
-			time.Sleep(2 * time.Second)
+			Eventually(listings.n.Load).WithTimeout(30*time.Second).Should(BeNumerically("==", 2), "the new queue's change listed the unplaced jobs, before the job is written")
 
 			uploadAs(ctx, "agents: {queue: mac}\nsteps: [{key: a, command: \"true\"}]", before)
 			Expect(jobA(ctx).WaitReason).To(ContainSubstring(`has no queue "mac"`), "its creator read the cluster before the queue was written")
@@ -228,6 +232,18 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			Expect(marked(ctx)).To(BeTrue())
 		})
 	})
+
+// listingCount is a targeting.Store that counts the listings of unplaced
+// jobs, which only a queue's change makes.
+type listingCount struct {
+	targeting.Store
+	n atomic.Int64
+}
+
+func (l *listingCount) Unplaced(ctx context.Context, clusterID string) ([]targeting.Unplaced, error) {
+	defer l.n.Add(1)
+	return l.Store.Unplaced(ctx, clusterID)
+}
 
 // queueOf is a queue of cluster with tags.
 func queueOf(cluster, key string, isDefault bool, tags map[string]string) config.Queue {

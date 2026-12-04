@@ -83,11 +83,15 @@ var _ = Describe("placing waiting jobs when a queue changes", Label(testsupport.
 		Expect(f.placed).To(Equal(map[string]string{"made-waiting": defaultQ.ID, "kept": defaultQ.ID}))
 	})
 
-	It("fails with the job stale, for the record to be redelivered, when it keeps moving", func(ctx SpecContext) {
+	It("fails with the job stale, for the record to be redelivered, when it keeps moving, having placed the rest", func(ctx SpecContext) {
 		f.listed = []config.Queue{defaultQ}
 		f.waiting = map[string]targeting.Unplaced{"busy": {JobID: "busy", Rules: targeting.Rules{}}}
 		f.stale["busy"] = true
-		Expect((&targeting.Service{Store: f}).JobCreated(ctx, "main", "busy")).To(MatchError(targeting.ErrStale))
+		s := &targeting.Service{Store: f}
+		Expect(s.JobCreated(ctx, "main", "busy")).To(MatchError(targeting.ErrStale))
+		f.unplaced = []targeting.Unplaced{{JobID: "busy", Rules: targeting.Rules{}}, {JobID: "kept", Rules: targeting.Rules{}}}
+		Expect(s.QueueChanged(ctx, defaultQ)).To(MatchError(targeting.ErrStale))
+		Expect(f.placed).To(Equal(map[string]string{"kept": defaultQ.ID}))
 	})
 
 	It("places a job created unplaced that a queue written meanwhile matches, and only a job still waiting", func(ctx SpecContext) {

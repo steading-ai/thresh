@@ -155,6 +155,23 @@ var _ = Describe("acquisition tokens published through SSM", Ordered, Label(test
 		Expect(f.log.String()).NotTo(ContainSubstring(aws.ToString(p.Value)), "the token appears in the log (R27)")
 	})
 
+	It("reads back the token it published, as the synthetic load driver does, and fails for one gone", Label(testsupport.Req(36)), func(ctx SpecContext) {
+		f := newFixture(ctx)
+		env, job := newID(), newID()
+		name, err := f.pub.Bootstrap(ctx, env, job)
+		Expect(err).NotTo(HaveOccurred())
+		r := &acquisition.Reader{SSM: client}
+		token, err := r.Resolve(ctx, name)
+		Expect(err).NotTo(HaveOccurred())
+		claims, err := f.svc.VerifyAcquisition(ctx, token)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claims.Env).To(Equal(env))
+		Expect(f.pub.Withdraw(ctx, env)).To(Succeed())
+		_, err = r.Resolve(ctx, name)
+		Expect(err).To(MatchError(ContainSubstring(name)))
+		Expect(err.Error()).NotTo(ContainSubstring(token))
+	})
+
 	It("replaces the token a retried launch published before", func(ctx SpecContext) {
 		f := newFixture(ctx)
 		env, job := newID(), newID()

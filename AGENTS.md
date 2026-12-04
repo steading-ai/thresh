@@ -45,6 +45,7 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 | `cmd/shim-sqs` | the local SQS event-source mapping |
 | `cmd/threshctl` | operator and development command line |
 | `cmd/thresh-dev` | submits builds to the development route and follows them |
+| `cmd/thresh-load` | the load driver, which hosts synthetic agents for the synthetic backend |
 | `cmd/thresh` | the native CLI and MCP server |
 
 ## Tests

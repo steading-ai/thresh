@@ -128,3 +128,37 @@ func (p *Publisher) Withdraw(ctx context.Context, envID string) error {
 	p.log().Info(ctx, "withdrew an acquisition token", "env_id", envID, "parameter", name)
 	return nil
 }
+
+// GetAPI is the part of the SSM client a Reader calls.
+type GetAPI interface {
+	GetParameter(ctx context.Context, in *ssm.GetParameterInput, opts ...func(*ssm.Options)) (*ssm.GetParameterOutput, error)
+}
+
+// Reader reads acquisition tokens by parameter name, as an environment
+// does with its own role; the synthetic backend's load driver reads them
+// so.
+type Reader struct {
+	SSM GetAPI
+}
+
+// OpenReader returns a reader using the AWS SDK's default configuration,
+// which honours AWS_ENDPOINT_URL_SSM.
+func OpenReader(ctx context.Context) (*Reader, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquisition: AWS configuration: %w", err)
+	}
+	return &Reader{SSM: ssm.NewFromConfig(cfg)}, nil
+}
+
+// Resolve returns the token the parameter named name holds, decrypted.
+func (r *Reader) Resolve(ctx context.Context, name string) (string, error) {
+	out, err := r.SSM.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(name), WithDecryption: aws.Bool(true)})
+	if err != nil {
+		return "", fmt.Errorf("acquisition: reading %s: %w", name, err)
+	}
+	if out.Parameter == nil || aws.ToString(out.Parameter.Value) == "" {
+		return "", fmt.Errorf("acquisition: %s holds no token", name)
+	}
+	return aws.ToString(out.Parameter.Value), nil
+}

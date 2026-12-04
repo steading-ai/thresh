@@ -61,11 +61,15 @@ A backend emits one environment's events in a legal order: `launched` at most on
 | `ID` | the environment ID, a ULID; also the backend's idempotency key |
 | `JobID` | the job attempt the environment exists for |
 | `Queue` | the queue whose template the environment came from |
-| `Template` | the queue's environment template: an `Image` (a container image digest or an AMI ID) and `Resources` (CPU, memory, ephemeral disk and architecture) |
+| `Template` | the queue's environment template: the `Backend` it names, an `Image` (a container image digest or an AMI ID) and `Resources` (CPU, memory, ephemeral disk and architecture) |
 | `BootstrapCredential` | a reference to the acquisition token (a secret ARN or parameter name), never the token itself, so it never appears in logs or backend APIs |
 | `Endpoint` | the edge's `/v3` URL |
 | `Env` | extra environment variables for the agent |
 | `Deadline` | when the environment must be gone whatever happens: the job's timeout plus grace, or the queue's maximum job duration (default 24 hours) for a step with no timeout |
+
+### Backends per queue
+
+A deployment runs one default backend, and may run others by name. A queue's template names the backend its environments run on, or none for the default, and [`exec.Router`](../../internal/exec/router.go) provisions each environment on the one its spec's template names, refusing a name the deployment doesn't run. `Terminate` and `Describe` carry only an environment's ID, so the router looks up the backend that runs it in the control plane's own records, the one its queue's template names, rather than asking the backends, so a backend that can't be reached holds up only its own environments' teardown. It reads the queue's current template: an environment whose queue was deleted, or moved to another backend, while it ran is terminated on the default, and its own backend's agent runs until its heartbeat-loss or lifetime deadline drains it. Recording the backend on the environment would close that. A template naming a backend the deployment doesn't run is refused for good, as a non-retryable `CapacityError`, which fails the environment. The name is configuration; the domain passes it through and depends on no backend (R4). The local stack routes its `synthetic` queue to the synthetic backend ([`internal/exec/synthetic`](../../internal/exec/synthetic/doc.go)), whose agents run in the load driver, `cmd/thresh-load`, and every other queue to its default.
 
 ## Environment states
 
@@ -75,8 +79,10 @@ stateDiagram-v2
     requested --> provisioning: Provision accepted
     requested --> failed: capacity retries exhausted
     requested --> draining: job canceled, acquire window, lifetime
+    requested --> bound: agent registers before Provision's acceptance is recorded
     provisioning --> booting: launched
     provisioning --> failed: failed{reason}
+    provisioning --> bound: agent registers before launched arrives
     provisioning --> draining: exited, lost, job canceled, acquire window, lifetime
     booting --> bound: agent registers with the acquisition token
     booting --> failed: failed{reason}
@@ -87,7 +93,7 @@ stateDiagram-v2
     terminated --> [*]
 ```
 
-- `requested`: the scheduler reserved capacity for one job attempt, and `Provision` hasn't been accepted yet.
+- `requested`: the scheduler reserved capacity for one job attempt, and `Provision` hasn't been accepted yet. A fast backend's agent can register before the provisioner records the acceptance, since the provisioner publishes the acquisition token before calling `Provision`; the environment is then `bound`, and the late acceptance only records the backend's ref.
 - `booting`: the backend launched the environment, and its agent hasn't registered yet.
 - `bound`: an agent registered with this environment's acquisition token, so the edge knows which agent belongs to the job. The job may or may not have been acquired yet.
 - `draining`: teardown is decided and the teardown-grace deadline is armed (ADR 0003); `Terminate` is called when it fires. The grace is zero when the job never started, and a few seconds after a job outcome, so the agent can disconnect on its own.

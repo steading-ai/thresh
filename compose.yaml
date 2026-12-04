@@ -148,6 +148,9 @@ services:
       THRESH_TIMERS_QUEUE_URL: http://sqs:9324/000000000000/thresh-timers
       THRESH_TIMERS_QUEUE_ARN: arn:aws:sqs:us-east-1:000000000000:thresh-timers
       THRESH_TIMERS_ROLE_ARN: arn:aws:iam::000000000000:role/thresh-timers
+      # The load driver, for queues whose template names the synthetic
+      # backend; the synthetic profile runs it.
+      THRESH_SYNTHETIC_ENDPOINT: http://thresh-load:8090
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
@@ -410,6 +413,30 @@ services:
     depends_on:
       dynamodb: {condition: service_healthy}
       s3: {condition: service_healthy}
+
+  # The synthetic profile (`mise run dev:up -- -profile synthetic`): the
+  # load driver, whose synthetic agents reach the edge through the gateway
+  # shim as real agents do (internal/exec/synthetic). The reactor's
+  # synthetic backend provisions them through its control API.
+  thresh-load:
+    # The same al2023 image as the shims, for its base system.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [synthetic]
+    entrypoint: ["/opt/thresh/bin/thresh-load"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin:/opt/thresh/bin:ro
+    environment:
+      <<: *aws
+      THRESH_LOAD_LISTEN: ":8090"
+    ports: ["127.0.0.1::8090"]
+    healthcheck:
+      test: ["CMD", "/opt/thresh/bin/thresh-load", "--healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      moto: {condition: service_healthy}
 
   shim-gateway:
     # The stand-in for API Gateway (docs/adr/0007-local-emulation.md, shim

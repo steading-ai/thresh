@@ -154,6 +154,7 @@ var (
 		"api":       {"api"},
 		"compactor": {"compactor", "shim-sqs"},
 		"timers":    {"timers", "shim-sqs"},
+		"synthetic": {"thresh-load"},
 	}
 )
 
@@ -288,6 +289,14 @@ func Ensure(ctx context.Context, root, project string, m Mode, profiles ...strin
 		}
 	}
 	if len(stale) > 0 {
+		// Stopping first stops a shim before the function it invokes,
+		// Compose stopping dependents first, so the shim finishes the
+		// invocations it has in flight rather than leaving their messages
+		// to the visibility timeout.
+		stop := append([]string{"--profile", "*", "stop"}, stale...)
+		if _, err := compose(ctx, root, project, m, stop...); err != nil {
+			return fmt.Errorf("devstack: stack %s: stopping %s: %w", project, strings.Join(stale, ", "), err)
+		}
 		// The functions mount their binaries as single files, so only a
 		// new container runs a rebuilt one.
 		args := append([]string{"--profile", "*", "up", "--detach", "--wait", "--no-deps", "--force-recreate"}, stale...)

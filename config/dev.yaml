@@ -33,6 +33,17 @@ clusters:
         limit: 4
         hourly_price_micros: 200000
         expected_minutes: 15
+      - key: synthetic
+        # Synthetic agents in the load driver, for load tests
+        # (internal/exec/synthetic); the synthetic profile runs it. A job's
+        # command picks what its agent does, such as
+        # synthetic:normal:30s:2kbps. Nothing pulls the image.
+        backend: synthetic
+        image: synthetic
+        milli_cpu: 100
+        memory_mib: 64
+        arch: arm64
+        limit: 100
 
 pipelines:
   - slug: hello

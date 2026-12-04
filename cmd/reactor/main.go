@@ -36,6 +36,7 @@ import (
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/exec/local"
+	"github.com/steading-ai/thresh/internal/exec/synthetic"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/reactor/handlers"
@@ -64,6 +65,7 @@ type settings struct {
 	TimersQueueARN   string   `config:"timers_queue_arn"`
 	TimersRole       string   `config:"timers_role_arn"`
 	ReconcileEvery   int      `config:"reconcile_interval_seconds"`
+	SyntheticURL     string   `config:"synthetic_endpoint"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -85,6 +87,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which deadline schedules target; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
 	{Name: "reconcile_interval_seconds", Default: "300", Usage: "how often the reconciler runs while any environment is live; at least 60, in whole minutes"},
+	{Name: "synthetic_endpoint", Usage: "the load driver's control API (cmd/thresh-load), for queues whose template names the synthetic backend; none when empty"},
 }}
 
 func main() {
@@ -203,6 +206,16 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		f := fake.New(sink, fake.Options{})
 		p.Backend = stackBackend{Backend: f, observe: p.Observe}
 		fn.flush = f.Flush
+	}
+	if s.SyntheticURL != "" {
+		// Load tests only, in the local stack: the synthetic backend takes
+		// the load driver's events between invocations. The router
+		// terminates an environment the driver runs there alone.
+		p.Backend = exec.Router{
+			Default: p.Backend,
+			Named:   map[string]exec.Backend{synthetic.Name: synthetic.NewBackend(synthetic.BackendOptions{URL: s.SyntheticURL, Log: logger}, sink)},
+			Locate:  locator(items.Provisioning{Table: t}),
+		}
 	}
 	compactions, err := compaction.Open(ctx, s.CompactionQueue, defs.EdgeTimeout*time.Second)
 	if err != nil {

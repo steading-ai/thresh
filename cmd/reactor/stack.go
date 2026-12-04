@@ -2,13 +2,16 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 
+	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/reactor"
+	"github.com/steading-ai/thresh/internal/store/items"
 )
 
 // stackBackend is the fake backend as the reactor's replicas run it: each
@@ -33,6 +36,29 @@ func (b stackBackend) Terminate(ctx context.Context, envID string) error {
 		return err
 	}
 	return b.observe(ctx, exec.Event{EnvID: envID, Kind: exec.Terminated, At: time.Now()})
+}
+
+// locator names the backend that runs an environment: the one its
+// queue's template names, or the default for an environment or queue
+// that no longer exists, which no named backend runs either.
+func locator(store items.Provisioning) func(context.Context, string) (string, error) {
+	return func(ctx context.Context, envID string) (string, error) {
+		env, err := store.Env(ctx, envID)
+		if errors.Is(err, provision.ErrNotFound) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		q, err := store.Queue(ctx, env.QueueID)
+		if errors.Is(err, provision.ErrNotFound) {
+			return "", nil
+		}
+		if err != nil {
+			return "", err
+		}
+		return q.Template.Backend, nil
+	}
 }
 
 // function is the reactor's Lambda handler.

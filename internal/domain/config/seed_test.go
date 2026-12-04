@@ -27,12 +27,13 @@ var _ = Describe("seeding the configuration from a file", Label(testsupport.Unit
 		svc = &config.Service{Store: mem}
 	})
 
-	It("loads the local stack's file: one cluster, two queues and three pipelines", func() {
+	It("loads the local stack's file: one cluster, three queues, one of them synthetic, and three pipelines", func() {
 		f, err := config.Load(devFile)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(svc.Seed(ctx, f)).To(Succeed())
 		Expect(mem.clusters).To(HaveLen(1))
-		Expect(mem.queues).To(HaveLen(2))
+		Expect(mem.queues).To(HaveLen(3))
+		Expect(mem.queues).To(ContainElement(And(HaveField("Key", "synthetic"), HaveField("Template.Backend", "synthetic"))))
 		Expect(mem.pipelines).To(HaveLen(3))
 		Expect(svc.GlobalLimits(ctx)).To(HaveField("Environments", 10))
 	})
@@ -81,12 +82,16 @@ var _ = Describe("seeding the configuration from a file", Label(testsupport.Unit
 		Expect(large.Default).To(BeTrue())
 	})
 
-	It("replaces every queue's image", func() {
+	It("replaces the image of every queue on the default backend", func() {
 		f, err := config.Load(devFile)
 		Expect(err).NotTo(HaveOccurred())
 		g := f.WithImage("thresh-agent:built")
 		for _, q := range g.Clusters[0].Queues {
-			Expect(q.Image).To(Equal("thresh-agent:built"))
+			if q.Backend == "" {
+				Expect(q.Image).To(Equal("thresh-agent:built"), q.Key)
+			} else {
+				Expect(q.Image).To(Equal("synthetic"), q.Key)
+			}
 		}
 		Expect(f.Clusters[0].Queues[0].Image).To(Equal("thresh-agent:local"), "the original is unchanged")
 	})

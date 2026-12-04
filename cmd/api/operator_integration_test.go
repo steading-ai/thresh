@@ -12,6 +12,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/rpcerror"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/fieldmaskpb"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
@@ -182,6 +184,101 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 			_, err = capacity.GetLimits(as(ctx, bearer), &threshv1.GetLimitsRequest{})
 			Expect(err).NotTo(HaveOccurred())
 		}
+	})
+
+	It("answers a repeated mutation from its receipt, refuses a request_id reused for another request, and pages through a list", func(ctx SpecContext) {
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+		cl, err := operator.CreateCluster(as(ctx, operate), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: "replay-" + suffix}})
+		Expect(err).NotTo(HaveOccurred())
+		cluster := cl.GetCluster().GetClusterId()
+
+		create := &threshv1.CreateQueueRequest{RequestId: ids.ULID(time.Now()), Queue: &threshv1.Queue{
+			ClusterId: cluster, Key: "linux",
+			Template: &threshv1.EnvironmentTemplate{Image: "agent", VcpuMillis: 1000, MemoryMib: 1024, Arch: "arm64", Tags: map[string]string{"os": "linux"}},
+		}}
+		first, err := operator.CreateQueue(as(ctx, operate), create)
+		Expect(err).NotTo(HaveOccurred())
+		again, err := operator.CreateQueue(as(ctx, operate), create)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again).To(BeComparableTo(first, protocmp.Transform()), "one queue, answered alike")
+		queue := first.GetQueue().GetQueueId()
+		reused := proto.Clone(create).(*threshv1.CreateQueueRequest)
+		reused.Queue.Key = "other"
+		_, err = operator.CreateQueue(as(ctx, operate), reused)
+		r, _ := rpcerror.Reason(err)
+		Expect(r).To(Equal("key_reused"), "%v", err)
+
+		By("replacing the template whole when the mask names it, and answering a repeat as the first update was answered")
+		update := &threshv1.UpdateQueueRequest{
+			RequestId:  ids.ULID(time.Now()),
+			Queue:      &threshv1.Queue{QueueId: queue, Template: &threshv1.EnvironmentTemplate{Image: "agent:2", VcpuMillis: 2000, MemoryMib: 2048, Arch: "arm64"}},
+			UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"template"}},
+		}
+		u1, err := operator.UpdateQueue(as(ctx, operate), update)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(u1.GetQueue().GetTemplate().GetImage()).To(Equal("agent:2"))
+		Expect(u1.GetQueue().GetTemplate().GetTags()).To(BeEmpty(), "the template is replaced whole")
+		_, err = operator.UpdateQueue(as(ctx, operate), &threshv1.UpdateQueueRequest{
+			Queue: &threshv1.Queue{QueueId: queue, Description: "changed since"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"description"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		u2, err := operator.UpdateQueue(as(ctx, operate), update)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(u2).To(BeComparableTo(u1, protocmp.Transform()), "the receipt's answer, not a second update over the description")
+		got, err := operator.GetQueue(as(ctx, operate), &threshv1.GetQueueRequest{QueueId: queue})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.GetQueue().GetDescription()).To(Equal("changed since"))
+
+		By("committing SetLimits' receipt with its last write")
+		set := &threshv1.SetLimitsRequest{RequestId: ids.ULID(time.Now()), Limits: []*threshv1.Limit{
+			{Scope: threshv1.LimitScope_LIMIT_SCOPE_QUEUE, QueueId: queue, MaxEnvironments: new(int32(3))},
+		}}
+		s1, err := operator.SetLimits(as(ctx, operate), set)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = operator.SetLimits(as(ctx, operate), &threshv1.SetLimitsRequest{Limits: []*threshv1.Limit{
+			{Scope: threshv1.LimitScope_LIMIT_SCOPE_QUEUE, QueueId: queue, MaxEnvironments: new(int32(5))},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		s2, err := operator.SetLimits(as(ctx, operate), set)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s2).To(BeComparableTo(s1, protocmp.Transform()))
+		limits, err := capacity.GetLimits(as(ctx, read), &threshv1.GetLimitsRequest{QueueId: queue})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits.GetLimits()[1].GetMaxEnvironments()).To(Equal(int32(5)), "the repeat wrote nothing")
+
+		By("setting the limits before a missing queue, and refusing the rest")
+		_, err = operator.SetLimits(as(ctx, operate), &threshv1.SetLimitsRequest{Limits: []*threshv1.Limit{
+			{Scope: threshv1.LimitScope_LIMIT_SCOPE_QUEUE, QueueId: queue, MaxEnvironments: new(int32(4))},
+			{Scope: threshv1.LimitScope_LIMIT_SCOPE_QUEUE, QueueId: "missing", MaxEnvironments: new(int32(4))},
+		}})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+		limits, err = capacity.GetLimits(as(ctx, read), &threshv1.GetLimitsRequest{QueueId: queue})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limits.GetLimits()[1].GetMaxEnvironments()).To(Equal(int32(4)))
+
+		By("paging one queue at a time through the cluster's three")
+		for _, key := range []string{"a", "b"} {
+			_, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{
+				ClusterId: cluster, Key: key, Template: &threshv1.EnvironmentTemplate{Image: "agent", VcpuMillis: 1000, MemoryMib: 1024, Arch: "arm64"},
+			}})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Eventually(ctx, func(g Gomega) {
+			var keys []string
+			token := ""
+			for range 4 {
+				page, err := operator.ListQueues(as(ctx, operate), &threshv1.ListQueuesRequest{ClusterId: cluster, PageSize: 1, PageToken: token})
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(len(page.GetQueues())).To(BeNumerically("<=", 1))
+				for _, q := range page.GetQueues() {
+					keys = append(keys, q.GetKey())
+				}
+				if token = page.GetNextPageToken(); token == "" {
+					break
+				}
+			}
+			g.Expect(keys).To(Equal([]string{"linux", "a", "b"}), "in order of creation")
+		}).WithTimeout(30 * time.Second).WithPolling(500 * time.Millisecond).Should(Succeed())
 	})
 
 	It("refuses a configuration that breaks a rule, listing each problem", func(ctx SpecContext) {

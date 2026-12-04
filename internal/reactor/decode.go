@@ -46,6 +46,8 @@ type Change struct {
 	// Sequence is the record's sequence number, which orders the records
 	// of one item.
 	Sequence string
+	// At is when the write was made, to the second.
+	At time.Time
 	// OldVersion and NewVersion are the entity's version before and after
 	// the write; zero for an absent image or an unknown entity.
 	OldVersion, NewVersion state.Version
@@ -70,7 +72,7 @@ type Codec interface {
 // Decode turns a NEW_AND_OLD_IMAGES stream record into a Change.
 func Decode(r events.DynamoDBEventRecord, codec Codec) (Change, error) {
 	sr := r.Change
-	c := Change{Sequence: sr.SequenceNumber}
+	c := Change{Sequence: sr.SequenceNumber, At: sr.ApproximateCreationDateTime.Time}
 	pk, err := stringAttr(sr.Keys, "pk")
 	if err != nil {
 		return c, err

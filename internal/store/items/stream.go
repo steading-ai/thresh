@@ -137,7 +137,7 @@ func View(v any) any {
 	case Queue:
 		return v.domain()
 	case Build:
-		return build.View{ID: v.ID, State: v.State, Cancel: build.Cancel{Reason: v.CancelReason, Actor: v.CanceledBy}}
+		return build.View{ID: v.ID, PipelineID: v.PipelineID, State: v.State, Version: v.Version, Cancel: build.Cancel{Reason: v.CancelReason, Actor: v.CanceledBy}}
 	default:
 		return v
 	}

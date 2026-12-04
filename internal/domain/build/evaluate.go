@@ -52,8 +52,10 @@ type Job struct {
 
 // View is what the reactor's handlers read of a build's change.
 type View struct {
-	ID    string
-	State state.BuildState
+	ID         string
+	PipelineID string
+	State      state.BuildState
+	Version    state.Version
 	// Cancel is the cancellation recorded on the build, if any.
 	Cancel Cancel
 }

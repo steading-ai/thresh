@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -211,10 +212,11 @@ func up(ctx context.Context, root, project string, m Mode, profiles []string) (E
 }
 
 // Ensure starts each of profiles' services that project isn't running,
-// building only their commands, and leaves the rest of the stack as it
-// is. It holds the stack's lock throughout, so of concurrent callers,
-// even in other processes, one starts a profile and the rest find it
-// running.
+// and rebuilds the commands of the profiles it is running, recreating a
+// profile's services when one of its commands changed, so a reused stack
+// runs this checkout's code. It leaves the rest of the stack as it is. It
+// holds the stack's lock throughout, so of concurrent callers, even in
+// other processes, one starts a profile and the rest find it running.
 func Ensure(ctx context.Context, root, project string, m Mode, profiles ...string) error {
 	if err := validate(project); err != nil || len(profiles) == 0 {
 		return err
@@ -232,23 +234,65 @@ func Ensure(ctx context.Context, root, project string, m Mode, profiles ...strin
 		return err
 	}
 	running := strings.Fields(out)
-	var missing, cmds []string
+	base, err := compose(ctx, root, project, m, "config", "--services")
+	if err != nil {
+		return err
+	}
+	var missing, cmds, runningProfiles []string
+	svcsOf := map[string][]string{}
 	for _, p := range profiles {
 		pc, ok := Profiles[p]
 		if !ok {
 			return fmt.Errorf("devstack: unknown profile %q", p)
 		}
-		// The services the profile enables, with every stack's.
+		// The services the profile adds to every stack's.
 		out, err := compose(ctx, root, project, m, "--profile", p, "config", "--services")
 		if err != nil {
 			return err
 		}
 		for _, svc := range strings.Fields(out) {
-			if !slices.Contains(running, svc) {
-				missing = append(missing, p)
-				cmds = append(cmds, pc...)
-				break
+			if !slices.Contains(strings.Fields(base), svc) {
+				svcsOf[p] = append(svcsOf[p], svc)
 			}
+		}
+		if slices.ContainsFunc(svcsOf[p], func(svc string) bool { return !slices.Contains(running, svc) }) {
+			missing = append(missing, p)
+			cmds = append(cmds, pc...)
+		} else {
+			runningProfiles = append(runningProfiles, p)
+		}
+	}
+	// The running profiles' commands are built together, once, so a
+	// command two profiles share is compared with what the stack runs
+	// for both.
+	var built []string
+	for _, p := range runningProfiles {
+		for _, c := range Profiles[p] {
+			if !slices.Contains(built, c) {
+				built = append(built, c)
+			}
+		}
+	}
+	changed, err := rebuild(ctx, root, built)
+	if err != nil {
+		return err
+	}
+	var stale []string
+	for _, p := range runningProfiles {
+		if slices.ContainsFunc(Profiles[p], func(c string) bool { return changed[c] }) {
+			for _, svc := range svcsOf[p] {
+				if !slices.Contains(stale, svc) {
+					stale = append(stale, svc)
+				}
+			}
+		}
+	}
+	if len(stale) > 0 {
+		// The functions mount their binaries as single files, so only a
+		// new container runs a rebuilt one.
+		args := append([]string{"--profile", "*", "up", "--detach", "--wait", "--no-deps", "--force-recreate"}, stale...)
+		if _, err := compose(ctx, root, project, m, args...); err != nil {
+			return fmt.Errorf("devstack: stack %s: recreating %s: %w", project, strings.Join(stale, ", "), err)
 		}
 	}
 	if len(missing) == 0 {
@@ -265,6 +309,46 @@ func Ensure(ctx context.Context, root, project string, m Mode, profiles ...strin
 		return fmt.Errorf("devstack: stack %s: %w", project, err)
 	}
 	return nil
+}
+
+// rebuild builds cmds and returns those whose binary changed.
+func rebuild(ctx context.Context, root string, cmds []string) (map[string]bool, error) {
+	if len(cmds) == 0 {
+		return nil, nil
+	}
+	sums := func() (map[string]string, error) {
+		out := map[string]string{}
+		for _, c := range cmds {
+			b, err := os.ReadFile(filepath.Join(BinDir(root), c))
+			if errors.Is(err, fs.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				return nil, err
+			}
+			sum := sha256.Sum256(b)
+			out[c] = hex.EncodeToString(sum[:])
+		}
+		return out, nil
+	}
+	before, err := sums()
+	if err != nil {
+		return nil, err
+	}
+	if err := build(ctx, root, cmds); err != nil {
+		return nil, err
+	}
+	after, err := sums()
+	if err != nil {
+		return nil, err
+	}
+	changed := map[string]bool{}
+	for _, c := range cmds {
+		if before[c] != after[c] {
+			changed[c] = true
+		}
+	}
+	return changed, nil
 }
 
 // Exec runs args in the first container of project's service and returns
@@ -638,7 +722,9 @@ func BinDir(root string) string { return filepath.Join(root, ".thresh", "bin") }
 // build compiles each of cmds for Linux on the host's architecture, which
 // is the architecture Docker runs containers on by default.
 func build(ctx context.Context, root string, cmds []string) error {
-	args := []string{"build", "-trimpath", "-o", BinDir(root) + string(filepath.Separator)}
+	// Without the checkout's revision, a binary changes only with its
+	// code, so a commit alone doesn't make Ensure recreate a service.
+	args := []string{"build", "-trimpath", "-buildvcs=false", "-o", BinDir(root) + string(filepath.Separator)}
 	for _, c := range cmds {
 		args = append(args, "./cmd/"+c)
 	}

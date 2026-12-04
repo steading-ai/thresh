@@ -123,7 +123,7 @@ var _ = Describe("The token procedures over the table", Ordered, Label(testsuppo
 		ownerID = owner.ID
 		mux := http.NewServeMux()
 		connecthttp.Mount(mux, api.NewServer(api.Options{
-			Tokens: tokens, Receipts: items.Receipts{Table: table}, Logger: log.Open(log.Options{Writer: io.Discard}),
+			Tokens: tokens, Receipts: store.Receipts{Table: table}, Logger: log.Open(log.Options{Writer: io.Discard}),
 		}))
 		srv := httptest.NewServer(mux)
 		DeferCleanup(srv.Close)
@@ -153,7 +153,7 @@ var _ = Describe("The token procedures over the table", Ordered, Label(testsuppo
 		again := create(ctx, rid)
 		Expect(again.GetToken().GetTokenId()).To(Equal(first.GetToken().GetTokenId()))
 		Expect(again.GetBearer()).To(BeEmpty())
-		it, err := table.Get(ctx, items.ReceiptKey(idempotency.Key{
+		it, err := table.Get(ctx, store.ReceiptKey(idempotency.Key{
 			Principal: "token:" + ownerID, Procedure: threshv1connect.OperatorServiceCreateTokenProcedure, RequestID: rid,
 		}), true)
 		Expect(err).NotTo(HaveOccurred())

@@ -69,9 +69,7 @@ func (a APITokens) Create(ctx context.Context, t apitoken.Token, hash string, re
 	}
 	absent := expression.AttributeNotExists(expression.Name("pk"))
 	tx := new(store.Tx).Put(desc, absent).Put(cred, absent)
-	if err := withReceipt(tx, receipt); err != nil {
-		return err
-	}
+	tx.Receipt(receipt)
 	return write(ctx, a.Table, tx)
 }
 
@@ -181,9 +179,7 @@ func (a APITokens) Revoke(ctx context.Context, id string, at time.Time, receipt 
 		Update(CredentialKey(t.Hash),
 			expression.Set(expression.Name("revocation"), expression.Value(revokedAPIToken)).Set(revokedAt, expression.Value(Time(at))),
 			expression.AttributeNotExists(expression.Name("revocation")))
-	if err := withReceipt(tx, receipt); err != nil {
-		return err
-	}
+	tx.Receipt(receipt)
 	err = write(ctx, a.Table, tx)
 	var txErr *store.TxError
 	if errors.As(err, &txErr) && txErr.Index < 2 && txErr.Code == store.CodeConditionalCheckFailed {
@@ -195,9 +191,7 @@ func (a APITokens) Revoke(ctx context.Context, id string, at time.Time, receipt 
 // Commit implements apitoken.Store.
 func (a APITokens) Commit(ctx context.Context, receipt idempotency.Write) error {
 	tx := new(store.Tx)
-	if err := withReceipt(tx, receipt); err != nil {
-		return err
-	}
+	tx.Receipt(receipt)
 	if tx.Len() == 0 {
 		return nil
 	}
@@ -281,18 +275,4 @@ func withoutKey(err error) error {
 		err = inner
 	}
 	return fmt.Errorf("items: reading a credential: %w", err)
-}
-
-// withReceipt adds receipt, a write Receipts made, to tx, when it isn't
-// nil.
-func withReceipt(tx *store.Tx, receipt idempotency.Write) error {
-	if receipt == nil {
-		return nil
-	}
-	it, ok := receipt.(store.Item)
-	if !ok {
-		return fmt.Errorf("items: %T is not a receipt Receipts made", receipt)
-	}
-	tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
-	return nil
 }

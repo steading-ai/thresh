@@ -184,27 +184,22 @@ var _ = Describe("Native API tokens in the table", Ordered, Label(testsupport.In
 })
 
 // receiptSubject runs Workshop's idempotency store conformance suite on
-// items.Receipts, in the stack's table, with each effect a counter item.
+// store.Receipts, in the stack's table, with each effect a counter item.
 func receiptSubject(ctx context.Context) storetest.Subject {
 	table := store.New(stackDB(ctx), defs.Thresh.Name)
 	run := testkit.RunName("receipts")
 	counter := func(effect string) store.Key { return store.Key{PK: "SPEC#" + run + "#" + effect, SK: "COUNTER"} }
-	add := func(tx *store.Tx, receipt idempotency.Write) {
-		if receipt != nil {
-			tx.Put(receipt.(store.Item), expression.AttributeNotExists(expression.Name("pk")))
-		}
-	}
 	return storetest.Subject{
-		Store: items.Receipts{Table: table},
+		Store: store.Receipts{Table: table},
 		Commit: func(ctx context.Context, receipt idempotency.Write, effect string) error {
 			tx := new(store.Tx)
-			add(tx, receipt)
+			tx.Receipt(receipt)
 			tx.Update(counter(effect), expression.Add(expression.Name("n"), expression.Value(1)), expression.ConditionBuilder{})
 			return table.Write(ctx, tx)
 		},
 		CommitFailing: func(ctx context.Context, receipt idempotency.Write) error {
 			tx := new(store.Tx)
-			add(tx, receipt)
+			tx.Receipt(receipt)
 			tx.ConditionCheck(counter("never-written"), expression.AttributeExists(expression.Name("pk")))
 			return table.Write(ctx, tx)
 		},
@@ -227,4 +222,4 @@ func receiptSubject(ctx context.Context) storetest.Subject {
 	}
 }
 
-var _ = storetest.Describe("items.Receipts", Label(testsupport.Integration, testsupport.Req(8)), receiptSubject)
+var _ = storetest.Describe("store.Receipts", Label(testsupport.Integration, testsupport.Req(8)), receiptSubject)

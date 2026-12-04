@@ -125,7 +125,7 @@ func wire(ctx context.Context, s settings) (http.Handler, error) {
 	mux.Handle("/", http.NotFoundHandler())
 	connecthttp.Mount(mux, api.NewServer(api.Options{
 		Tokens:   &apitoken.Service{Store: items.APITokens{Table: t}, NewID: newID},
-		Receipts: items.Receipts{Table: t},
+		Receipts: store.Receipts{Table: t},
 		Logger:   log.New("api"),
 	}))
 	if !s.DevRoutes {

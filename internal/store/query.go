@@ -105,3 +105,35 @@ func (t *Table) Index(ctx context.Context, index, attr, pk string, limit int32) 
 	}
 	return page.Items, nil
 }
+
+// Pages reads the items of partition pk whose sort keys are in [from,
+// to], in sort-key order, calling fn with each page of at most limit
+// items, or DynamoDB's own page size when limit is 0, until the range ends or fn returns false or an error.
+func (t *Table) Pages(ctx context.Context, pk, from, to string, consistent bool, limit int32, fn func([]Item) (bool, error)) error {
+	key := expression.Key("pk").Equal(expression.Value(pk)).And(expression.Key("sk").Between(expression.Value(from), expression.Value(to)))
+	expr, err := expression.NewBuilder().WithKeyCondition(key).Build()
+	if err != nil {
+		return fmt.Errorf("store: pages of %s: %w", pk, err)
+	}
+	in := &dynamodb.QueryInput{
+		TableName:                 &t.name,
+		ConsistentRead:            aws.Bool(consistent),
+		KeyConditionExpression:    expr.KeyCondition(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+	}
+	if limit > 0 {
+		in.Limit = aws.Int32(limit)
+	}
+	for {
+		page, err := t.api.Query(ctx, in)
+		if err != nil {
+			return fmt.Errorf("store: pages of %s: %w", pk, err)
+		}
+		more, err := fn(page.Items)
+		if err != nil || !more || len(page.LastEvaluatedKey) == 0 {
+			return err
+		}
+		in.ExclusiveStartKey = page.LastEvaluatedKey
+	}
+}

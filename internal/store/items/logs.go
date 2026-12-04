@@ -47,8 +47,12 @@ func (c LogChunk) Key() store.Key { return LogChunkKey(c.JobID, c.Sequence) }
 // LogState is a log item's state.
 type LogState string
 
-// LogCompacted is the state of a log written to one object.
-const LogCompacted LogState = "compacted"
+// The log item's states: a compaction has claimed the log, or has
+// written it to one object.
+const (
+	LogCompacting LogState = "compacting"
+	LogCompacted  LogState = "compacted"
+)
 
 // JobLog is a job's log record: `LOG#<jobID>` / `LOG`.
 type JobLog struct {
@@ -58,6 +62,10 @@ type JobLog struct {
 	Index  string     `dynamodbav:"index"`
 	Length uint64     `dynamodbav:"length"`
 	Gaps   []logs.Gap `dynamodbav:"gaps"`
+	// Claim names the compaction that wrote the item, and ClaimUntil,
+	// while the log is compacting, when its claim lapses.
+	Claim      string `dynamodbav:"claim"`
+	ClaimUntil string `dynamodbav:"claim_until,omitempty"`
 }
 
 // JobLogKey is the key of jobID's log record.
@@ -142,6 +150,44 @@ func chunkOf(it store.Item) (logs.Chunk, error) {
 	return logs.Chunk{Sequence: c.Sequence, Offset: c.Offset, Size: c.Size, Sum: c.Sum, Body: c.Data, Key: c.Object}, nil
 }
 
+// chunkPage is how many chunk items a page of ChunkPages holds: at most
+// about 700 KiB of inline bodies.
+const chunkPage = 100
+
+// ChunkPages implements logs.Store.
+func (s Logs) ChunkPages(ctx context.Context, jobID string, first uint64, fn func([]logs.Chunk) (bool, error)) error {
+	return s.Table.Pages(ctx, logPartition+jobID, chunkPrefix+N10(first), chunkPrefix+N10(logs.MaxSequence), false, chunkPage, func(its []store.Item) (bool, error) {
+		page := make([]logs.Chunk, 0, len(its))
+		for _, it := range its {
+			c, err := chunkOf(it)
+			if err != nil {
+				return false, err
+			}
+			page = append(page, c)
+		}
+		return fn(page)
+	})
+}
+
+// Claim implements logs.Store: it writes the log item as compacting under
+// token, unless the log is compacted or another claim hasn't lapsed.
+func (s Logs) Claim(ctx context.Context, jobID, token string, until, now time.Time) error {
+	it, err := Encode(JobLog{JobID: jobID, State: LogCompacting, Claim: token, ClaimUntil: Time(until)})
+	if err != nil {
+		return err
+	}
+	free := expression.AttributeNotExists(expression.Name("pk")).Or(
+		expression.Name("state").Equal(expression.Value(LogCompacting)).And(expression.Name("claim_until").LessThan(expression.Value(Time(now)))))
+	err = s.Table.Write(ctx, new(store.Tx).Put(it, free))
+	if !store.Refused(err) {
+		return err
+	}
+	if _, err := s.Log(ctx, jobID); err == nil {
+		return fmt.Errorf("log of %s: %w", jobID, logs.ErrExists)
+	}
+	return fmt.Errorf("log of %s is claimed: %w", jobID, logs.ErrBusy)
+}
+
 // Log implements logs.Store: a log is live until its item says it is
 // compacted.
 func (s Logs) Log(ctx context.Context, jobID string) (logs.Log, error) {
@@ -162,12 +208,17 @@ func (s Logs) Log(ctx context.Context, jobID string) (logs.Log, error) {
 	return logs.Log{Object: l.Object, Index: l.Index, Length: l.Length, Gaps: l.Gaps}, nil
 }
 
-// PutLog implements logs.Store. The record replaces any earlier one, as
-// the object and offset table it describes replace theirs.
-func (s Logs) PutLog(ctx context.Context, jobID string, l logs.Log) error {
-	it, err := Encode(JobLog{JobID: jobID, State: LogCompacted, Object: l.Object, Index: l.Index, Length: l.Length, Gaps: l.Gaps})
+// PutLog implements logs.Store: it records the log as compacted while
+// token's claim holds.
+func (s Logs) PutLog(ctx context.Context, jobID, token string, l logs.Log) error {
+	it, err := Encode(JobLog{JobID: jobID, State: LogCompacted, Object: l.Object, Index: l.Index, Length: l.Length, Gaps: l.Gaps, Claim: token})
 	if err != nil {
 		return err
 	}
-	return s.Table.Write(ctx, new(store.Tx).Put(it, expression.ConditionBuilder{}))
+	held := expression.Name("state").Equal(expression.Value(LogCompacting)).And(expression.Name("claim").Equal(expression.Value(token)))
+	err = s.Table.Write(ctx, new(store.Tx).Put(it, held))
+	if store.Refused(err) {
+		return fmt.Errorf("log of %s: claim %s lapsed: %w", jobID, token, logs.ErrBusy)
+	}
+	return err
 }

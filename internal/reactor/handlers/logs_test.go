@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -96,11 +97,22 @@ func (s *logStore) Chunks(_ context.Context, jobID string) ([]logs.Chunk, error)
 	return []logs.Chunk{{Sequence: 1, Size: 1, Body: buf.Bytes()}}, nil
 }
 
+func (s *logStore) ChunkPages(ctx context.Context, jobID string, _ uint64, fn func([]logs.Chunk) (bool, error)) error {
+	cs, err := s.Chunks(ctx, jobID)
+	if err != nil {
+		return err
+	}
+	_, err = fn(cs)
+	return err
+}
+
+func (s *logStore) Claim(context.Context, string, string, time.Time, time.Time) error { return nil }
+
 func (s *logStore) Log(context.Context, string) (logs.Log, error) {
 	return logs.Log{}, logs.ErrNotFound
 }
 
-func (s *logStore) PutLog(_ context.Context, jobID string, _ logs.Log) error {
+func (s *logStore) PutLog(_ context.Context, jobID, _ string, _ logs.Log) error {
 	s.compacted = append(s.compacted, jobID)
 	return nil
 }
@@ -109,4 +121,8 @@ func (s *logStore) Put(context.Context, string, []byte) error    { return nil }
 func (s *logStore) Get(context.Context, string) ([]byte, error)  { return nil, nil }
 func (s *logStore) GetRange(context.Context, string, uint64, uint64) ([]byte, error) {
 	return nil, nil
+}
+
+func (s *logStore) Upload(_ context.Context, _ string, write func(io.Writer) error) error {
+	return write(io.Discard)
 }

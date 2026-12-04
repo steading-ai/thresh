@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -241,7 +242,18 @@ func (m *memStore) Chunks(_ context.Context, jobID string) ([]logs.Chunk, error)
 func (m *memStore) Log(context.Context, string) (logs.Log, error) {
 	return logs.Log{}, logs.ErrNotFound
 }
-func (m *memStore) PutLog(context.Context, string, logs.Log) error { return nil }
+
+func (m *memStore) ChunkPages(ctx context.Context, jobID string, _ uint64, fn func([]logs.Chunk) (bool, error)) error {
+	cs, _ := m.Chunks(ctx, jobID)
+	_, err := fn(cs)
+	return err
+}
+
+func (m *memStore) Claim(context.Context, string, string, time.Time, time.Time) error { return nil }
+
+func (m *memStore) PutLog(context.Context, string, string, logs.Log) error { return nil }
+
+func (m *memStore) Upload(context.Context, string, func(io.Writer) error) error { return nil }
 
 func (m *memStore) Create(_ context.Context, key string, body []byte) error {
 	m.mu.Lock()

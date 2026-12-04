@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"fmt"
+	"io"
 	"maps"
 	"slices"
 	"sync"
@@ -25,12 +26,24 @@ type memory struct {
 	logs    map[string]logs.Log
 	objects map[string][]byte
 	ranges  int
+	// claims holds each log's claim, and pages the chunk pages read.
+	claims map[string]claim
+	pages  int
 }
+
+type claim struct {
+	token string
+	until time.Time
+}
+
+// pageSize is how many chunks one of memory's pages holds.
+const pageSize = 3
 
 func newMemory() *memory {
 	return &memory{
 		jobs: map[string]logs.Job{}, chunks: map[string]map[uint64]logs.Chunk{},
 		expires: map[string]time.Time{}, logs: map[string]logs.Log{}, objects: map[string][]byte{},
+		claims: map[string]claim{},
 	}
 }
 
@@ -92,10 +105,58 @@ func (m *memory) Log(_ context.Context, jobID string) (logs.Log, error) {
 	return l, nil
 }
 
-func (m *memory) PutLog(_ context.Context, jobID string, l logs.Log) error {
+func (m *memory) ChunkPages(_ context.Context, jobID string, first uint64, fn func([]logs.Chunk) (bool, error)) error {
+	m.mu.Lock()
+	var all []logs.Chunk
+	for _, seq := range slices.Sorted(maps.Keys(m.chunks[jobID])) {
+		if seq >= first {
+			all = append(all, m.chunks[jobID][seq])
+		}
+	}
+	m.mu.Unlock()
+	for page := range slices.Chunk(all, pageSize) {
+		m.mu.Lock()
+		m.pages++
+		m.mu.Unlock()
+		more, err := fn(page)
+		if err != nil || !more {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *memory) Claim(_ context.Context, jobID, token string, until, now time.Time) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if _, ok := m.logs[jobID]; ok {
+		return logs.ErrExists
+	}
+	if c, ok := m.claims[jobID]; ok && c.until.After(now) {
+		return logs.ErrBusy
+	}
+	m.claims[jobID] = claim{token: token, until: until}
+	return nil
+}
+
+func (m *memory) PutLog(_ context.Context, jobID, token string, l logs.Log) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.claims[jobID].token != token {
+		return logs.ErrBusy
+	}
 	m.logs[jobID] = l
+	return nil
+}
+
+func (m *memory) Upload(_ context.Context, key string, write func(io.Writer) error) error {
+	var buf bytes.Buffer
+	if err := write(&buf); err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.objects[key] = buf.Bytes()
 	return nil
 }
 

@@ -8,6 +8,7 @@ package logs
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -60,11 +61,21 @@ type Store interface {
 	// Chunks returns every chunk of a job in sequence order, read
 	// consistently.
 	Chunks(ctx context.Context, jobID string) ([]Chunk, error)
+	// ChunkPages calls fn with a job's chunks from sequence first on, in
+	// sequence order and a page at a time, read eventually consistently,
+	// until they end or fn returns false or an error. A page holds a
+	// bounded number of chunks.
+	ChunkPages(ctx context.Context, jobID string, first uint64, fn func([]Chunk) (bool, error)) error
 	// Log returns a compacted log's record, or an error wrapping
 	// ErrNotFound while the log is live.
 	Log(ctx context.Context, jobID string) (Log, error)
-	// PutLog records a compacted log.
-	PutLog(ctx context.Context, jobID string, l Log) error
+	// Claim takes the right to compact a job's log until until, under
+	// token. It fails with an error wrapping ErrExists when the log is
+	// compacted, and ErrBusy while another token's claim lasts.
+	Claim(ctx context.Context, jobID, token string, until, now time.Time) error
+	// PutLog records a compacted log, while token's claim holds; it
+	// fails with an error wrapping ErrBusy otherwise.
+	PutLog(ctx context.Context, jobID, token string, l Log) error
 }
 
 // Blobs keeps objects.
@@ -78,6 +89,10 @@ type Blobs interface {
 	Get(ctx context.Context, key string) ([]byte, error)
 	// GetRange reads bytes [first, last] of an object.
 	GetRange(ctx context.Context, key string, first, last uint64) ([]byte, error)
+	// Upload writes an object, replacing any at key, from what write
+	// writes to w, holding a bounded part of it at a time. The object
+	// appears whole when write returns nil, and not at all otherwise.
+	Upload(ctx context.Context, key string, write func(w io.Writer) error) error
 }
 
 // The use cases' errors.

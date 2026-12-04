@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -31,9 +32,9 @@ const DefaultMaxChunkSize = 8 << 20
 // keyed in ten digits, which sort in order only below 10^10.
 const MaxSequence = 9_999_999_999
 
-// expiryMargin is the compactor's window past the longest a job may run
+// ExpiryMargin is the compactor's window past the longest a job may run
 // (docs/adr/0008-log-storage.md "Write").
-const expiryMargin = 48 * time.Hour
+const ExpiryMargin = 48 * time.Hour
 
 // Service holds the log use cases.
 type Service struct {
@@ -49,6 +50,25 @@ type Service struct {
 	MaxChunkSize uint64
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+	// ClaimFor is how long a compaction's claim on a log lasts; it must
+	// be at least the longest a compaction can run, so a claim outlives
+	// the compaction holding it. DefaultClaimFor when 0.
+	ClaimFor time.Duration
+	// NewToken names a compaction's claim; 128 random bits in hex when
+	// nil.
+	NewToken func() string
+}
+
+// DefaultClaimFor is a compaction's claim when Service sets none.
+const DefaultClaimFor = 15 * time.Minute
+
+func (s *Service) token() string {
+	if s.NewToken != nil {
+		return s.NewToken()
+	}
+	b := make([]byte, 16)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }
 
 func (s *Service) now() time.Time {
@@ -108,7 +128,7 @@ func (s *Service) Append(ctx context.Context, envID, jobID string, sequence, off
 			return err
 		}
 	}
-	err = s.Store.PutChunk(ctx, jobID, c, s.now().Add(s.MaxJobRuntime+expiryMargin))
+	err = s.Store.PutChunk(ctx, jobID, c, s.now().Add(s.MaxJobRuntime+ExpiryMargin))
 	if !errors.Is(err, ErrExists) {
 		return err
 	}
@@ -222,7 +242,7 @@ func (s *Service) Read(ctx context.Context, jobID string, from, limit uint64) (P
 		if sg.end() <= from || sg.offset >= end {
 			continue
 		}
-		plain, err := s.plain(ctx, sg)
+		plain, err := s.plain(ctx, sg.chunk, sg.chunk.Body)
 		if err != nil {
 			return Page{}, err
 		}
@@ -322,18 +342,18 @@ func clip(gs []Gap, from, to uint64) []Gap {
 	return out
 }
 
-// plain returns a segment's chunk's uncompressed bytes.
-func (s *Service) plain(ctx context.Context, sg segment) ([]byte, error) {
-	body := sg.chunk.Body
-	if sg.chunk.Key != "" {
+// plain returns a chunk's uncompressed bytes: those of its object, or of
+// body when it is stored inline.
+func (s *Service) plain(ctx context.Context, c Chunk, body []byte) ([]byte, error) {
+	if c.Key != "" {
 		var err error
-		if body, err = s.Blobs.Get(ctx, sg.chunk.Key); err != nil {
+		if body, err = s.Blobs.Get(ctx, c.Key); err != nil {
 			return nil, err
 		}
 	}
-	plain, err := gunzip(body, sg.chunk.Size)
+	plain, err := gunzip(body, c.Size)
 	if err != nil {
-		return nil, fmt.Errorf("logs: stored chunk %d: %w", sg.chunk.Sequence, err)
+		return nil, fmt.Errorf("logs: stored chunk %d: %w", c.Sequence, err)
 	}
 	return plain, nil
 }
@@ -352,30 +372,63 @@ type member struct {
 // order, with its offset table beside it, and records the log as
 // compacted, with its length and gaps. A log already compacted is left
 // as it is. Chunks aren't removed: they expire.
+//
+// It holds the log's layout and offset table, which grow with its number
+// of chunks, but never the log itself: it reads the chunks a page at a
+// time, once for the layout and again for their bodies, and streams the
+// object. A claim on the log keeps a second compaction from writing the
+// objects or the record while one runs.
 func (s *Service) Compact(ctx context.Context, jobID string) error {
 	if _, err := s.Store.Log(ctx, jobID); !errors.Is(err, ErrNotFound) {
 		return err
 	}
-	chunks, err := s.Store.Chunks(ctx, jobID)
+	var heads []Chunk
+	err := s.Store.ChunkPages(ctx, jobID, 0, func(page []Chunk) (bool, error) {
+		for _, c := range page {
+			c.Body, c.Sum = nil, ""
+			heads = append(heads, c)
+		}
+		return true, nil
+	})
 	if err != nil {
 		return err
 	}
-	if len(chunks) == 0 {
+	if len(heads) == 0 {
 		// A job that wrote nothing, or never ran, has an empty log, which
 		// reads the same live.
 		return nil
 	}
-	segs := layout(chunks)
-	var object bytes.Buffer
+	token, now := s.token(), s.now()
+	claimFor := s.ClaimFor
+	if claimFor == 0 {
+		claimFor = DefaultClaimFor
+	}
+	switch err := s.Store.Claim(ctx, jobID, token, now.Add(claimFor), now); {
+	case errors.Is(err, ErrExists):
+		return nil
+	case err != nil:
+		return err
+	}
+	segs := layout(heads)
 	index := make([]member, 0, len(segs))
-	for _, sg := range segs {
-		gz, err := s.member(ctx, sg)
-		if err != nil {
-			return err
+	bodies := &inline{store: s.Store, jobID: jobID}
+	err = s.Blobs.Upload(ctx, LogKey(jobID), func(w io.Writer) error {
+		var at uint64
+		for _, sg := range segs {
+			gz, err := s.member(ctx, sg, bodies)
+			if err != nil {
+				return err
+			}
+			if _, err := w.Write(gz); err != nil {
+				return err
+			}
+			index = append(index, member{Offset: sg.offset, Size: sg.size, Start: at, End: at + uint64(len(gz))})
+			at += uint64(len(gz))
 		}
-		start := uint64(object.Len())
-		object.Write(gz)
-		index = append(index, member{Offset: sg.offset, Size: sg.size, Start: start, End: uint64(object.Len())})
+		return nil
+	})
+	if err != nil {
+		return err
 	}
 	table, err := json.Marshal(index)
 	if err != nil {
@@ -385,26 +438,66 @@ func (s *Service) Compact(ctx context.Context, jobID string) error {
 	if n := len(segs); n > 0 {
 		l.Length = segs[n-1].end()
 	}
-	if err := s.Blobs.Put(ctx, l.Object, object.Bytes()); err != nil {
-		return err
-	}
 	if err := s.Blobs.Put(ctx, l.Index, table); err != nil {
 		return err
 	}
-	return s.Store.PutLog(ctx, jobID, l)
+	return s.Store.PutLog(ctx, jobID, token, l)
+}
+
+// inline reads the bodies of a log's inline chunks a page at a time,
+// keeping only the last page read. Segments come in offset order, which
+// for the agent's chunks is sequence order, so each page serves the
+// segments that follow.
+type inline struct {
+	store Store
+	jobID string
+	page  map[uint64][]byte
+}
+
+// body returns the body of the inline chunk at sequence.
+func (b *inline) body(ctx context.Context, sequence uint64) ([]byte, error) {
+	if body, ok := b.page[sequence]; ok {
+		return body, nil
+	}
+	b.page = map[uint64][]byte{}
+	err := b.store.ChunkPages(ctx, b.jobID, sequence, func(page []Chunk) (bool, error) {
+		for _, c := range page {
+			if c.Key == "" {
+				b.page[c.Sequence] = c.Body
+			}
+		}
+		return false, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	body, ok := b.page[sequence]
+	if !ok {
+		// The first pass read the chunk; an eventually consistent read
+		// can still miss it, and the compaction is tried again.
+		return nil, fmt.Errorf("logs: chunk %d of %s not read back: %w", sequence, b.jobID, ErrBusy)
+	}
+	return body, nil
 }
 
 // member returns a segment as one gzip member: its chunk's body as
 // received when the segment is the whole chunk, or its bytes compressed
 // afresh when an earlier sequence claimed part of it.
-func (s *Service) member(ctx context.Context, sg segment) ([]byte, error) {
+func (s *Service) member(ctx context.Context, sg segment, bodies *inline) ([]byte, error) {
+	var body []byte
+	if sg.chunk.Key == "" {
+		var err error
+		if body, err = bodies.body(ctx, sg.chunk.Sequence); err != nil {
+			return nil, err
+		}
+	}
 	if sg.whole() {
 		if sg.chunk.Key == "" {
-			return sg.chunk.Body, nil
+			return body, nil
 		}
 		return s.Blobs.Get(ctx, sg.chunk.Key)
 	}
-	plain, err := s.plain(ctx, sg)
+	plain, err := s.plain(ctx, sg.chunk, body)
 	if err != nil {
 		return nil, err
 	}

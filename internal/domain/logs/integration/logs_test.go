@@ -6,7 +6,10 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
+	"io"
 	mrand "math/rand/v2"
+	"slices"
 	"strings"
 	"time"
 
@@ -102,6 +105,68 @@ var _ = Describe("Job logs against the stack", Ordered, Label(testsupport.Integr
 		}
 		other := bytes.ToUpper(ups[0].data)
 		Expect(svc.Append(ctx, envID, jobID, ups[0].seq, 0, uint64(len(other)), gz(other))).To(MatchError(logs.ErrConflict))
+	})
+
+	It("uploads an object of several parts whole, and leaves none when the writer fails", func(ctx SpecContext) {
+		key := "logs/" + unique("job") + ".log.gz"
+		body := make([]byte, 2*blobs.PartSize+12345)
+		_, _ = rand.Read(body)
+		Expect(bucket.Upload(ctx, key, func(w io.Writer) error {
+			for part := range slices.Chunk(body, 3<<20) {
+				if _, err := w.Write(part); err != nil {
+					return err
+				}
+			}
+			return nil
+		})).To(Succeed())
+		got, err := bucket.Get(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bytes.Equal(got, body)).To(BeTrue(), "the object is the bytes written, in order")
+
+		failed := "logs/" + unique("job") + ".log.gz"
+		Expect(bucket.Upload(ctx, failed, func(w io.Writer) error {
+			_, _ = w.Write(body)
+			return errors.New("member unreadable")
+		})).To(MatchError(ContainSubstring("member unreadable")))
+		_, err = bucket.Get(ctx, failed)
+		Expect(err).To(MatchError(logs.ErrNotFound))
+	})
+
+	It("compacts a log larger than an upload part through a multipart upload, and reads it back", func(ctx SpecContext) {
+		envID, jobID := running(ctx)
+		var original []byte
+		for i := range 20 {
+			data := make([]byte, 1<<20)
+			_, _ = rand.Read(data)
+			Expect(svc.Append(ctx, envID, jobID, uint64(i+1), uint64(len(original)), uint64(len(data)), gz(data))).To(Succeed())
+			original = append(original, data...)
+		}
+		Expect(svc.Compact(ctx, jobID)).To(Succeed())
+		p, err := svc.Read(ctx, jobID, 0, 1<<30)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bytes.Equal(p.Data, original)).To(BeTrue())
+		p, err = svc.Read(ctx, jobID, 17<<20+5, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Data).To(Equal(original[17<<20+5 : 17<<20+15]))
+	})
+
+	It("claims a log for one compaction at a time, records it only under the claim, and refuses a claim once it is compacted", func(ctx SpecContext) {
+		_, jobID := running(ctx)
+		st := items.Logs{Table: table}
+		now := time.Now()
+		Expect(st.Claim(ctx, jobID, "a", now.Add(time.Minute), now)).To(Succeed())
+		Expect(st.Claim(ctx, jobID, "b", now.Add(time.Minute), now)).To(MatchError(logs.ErrBusy))
+		_, err := st.Log(ctx, jobID)
+		Expect(err).To(MatchError(logs.ErrNotFound), "a claimed log is still live")
+
+		later := now.Add(2 * time.Minute)
+		Expect(st.Claim(ctx, jobID, "b", later.Add(time.Minute), later)).To(Succeed(), "a lapsed claim is taken over")
+		Expect(st.PutLog(ctx, jobID, "a", logs.Log{Object: "x", Index: "y"})).To(MatchError(logs.ErrBusy))
+		Expect(st.PutLog(ctx, jobID, "b", logs.Log{Object: "x", Index: "y", Length: 3})).To(Succeed())
+		l, err := st.Log(ctx, jobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(l.Length).To(Equal(uint64(3)))
+		Expect(st.Claim(ctx, jobID, "c", later.Add(time.Hour), later.Add(time.Hour))).To(MatchError(logs.ErrExists))
 	})
 
 	It("refuses to create an object that exists, so a large chunk's first body is kept", func(ctx SpecContext) {

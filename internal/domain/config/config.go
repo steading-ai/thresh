@@ -15,9 +15,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/steading-ai/thresh/internal/pipeline"
-
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/pipeline"
 )
 
 // The errors a use case returns, wrapped with what they concern.

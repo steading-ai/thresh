@@ -27,12 +27,6 @@ import (
 	"github.com/steading-ai/thresh/internal/pipeline"
 )
 
-// Page sizes of ListBuilds and ListJobs.
-const (
-	DefaultPageSize = request.DefaultPageSize
-	MaxPageSize     = request.MaxPageSize
-)
-
 // Submitter creates builds: *build.Submitter.
 type Submitter interface {
 	Submit(ctx context.Context, s build.Submission) (build.Submitted, error)

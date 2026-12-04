@@ -21,6 +21,7 @@ import (
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/api"
 	"github.com/steading-ai/thresh/internal/api/builds"
+	"github.com/steading-ai/thresh/internal/api/request"
 	"github.com/steading-ai/thresh/internal/api/resource"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/creds/apitoken/apitokentest"
@@ -320,7 +321,7 @@ var _ = Describe("BuildService and JobService", func() {
 
 		got, err := w.h.ListBuilds(as(ctx), &threshv1.ListBuildsRequest{PipelineSlug: "web", PageSize: 1000})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(got.GetBuilds()).To(HaveLen(builds.MaxPageSize))
+		Expect(got.GetBuilds()).To(HaveLen(request.MaxPageSize))
 		Expect(got.GetNextPageToken()).NotTo(BeEmpty())
 
 		_, err = w.h.ListBuilds(as(ctx), &threshv1.ListBuildsRequest{PipelineSlug: "web", PageToken: "!!"})

@@ -68,22 +68,27 @@ func run(ctx context.Context, cfg shim.Config, log *slog.Logger) error {
 	}
 	s := shim.New(cfg, sqs.NewFromConfig(awsCfg), streams.NewPool(cfg.FunctionURLs), log)
 	srv := &http.Server{Addr: cfg.Listen, Handler: s.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	errs := make(chan error, 2)
-	go func() { errs <- s.Run(ctx) }()
+	polled := make(chan error, 1)
+	go func() { polled <- s.Run(ctx) }()
+	served := make(chan error, 1)
 	go func() {
 		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			errs <- err
+			served <- err
 		}
 	}()
 	log.Info("reading queue", "queue", cfg.Queue, "function", cfg.FunctionName, "replicas", len(cfg.FunctionURLs), "listen", cfg.Listen)
 	select {
-	case <-ctx.Done():
-	case err := <-errs:
+	case err = <-polled:
+	case err = <-served:
 		return err
+	case <-ctx.Done():
+		// The pollers finish what they received before Run returns
+		// (shim.Shim.Once), so the process waits for them.
+		err = <-polled
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	return errors.Join(err, srv.Shutdown(shutdown))
 }
 
 // get fetches path from the shim listening on listen, on this host.

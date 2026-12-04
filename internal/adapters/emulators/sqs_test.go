@@ -157,6 +157,24 @@ var _ = Describe("ElasticMQ", Label(testsupport.Integration, testsupport.Req(34)
 		Expect(gone.Messages).To(BeEmpty())
 	})
 
+	It("redelivers at once the messages a batch visibility change sets to zero", func(ctx SpecContext) {
+		url := newQueue(ctx, false, map[string]string{string(sqstypes.QueueAttributeNameVisibilityTimeout): "60"})
+		_, err := q.SendMessage(ctx, &sqs.SendMessageInput{QueueUrl: &url, MessageBody: aws.String("pass")})
+		Expect(err).NotTo(HaveOccurred())
+		first, err := q.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: &url, WaitTimeSeconds: 1})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(first.Messages).To(HaveLen(1))
+
+		out, err := q.ChangeMessageVisibilityBatch(ctx, &sqs.ChangeMessageVisibilityBatchInput{QueueUrl: &url, Entries: []sqstypes.ChangeMessageVisibilityBatchRequestEntry{
+			{Id: aws.String("a"), ReceiptHandle: first.Messages[0].ReceiptHandle, VisibilityTimeout: 0},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.Failed).To(BeEmpty())
+		again, err := q.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: &url, WaitTimeSeconds: 1})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.Messages).To(HaveLen(1))
+	})
+
 	It("moves a FIFO message to its dead-letter queue after the maximum receives", func(ctx SpecContext) {
 		dlq := newQueue(ctx, true, nil)
 		arn, err := q.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: &dlq, AttributeNames: []sqstypes.QueueAttributeName{sqstypes.QueueAttributeNameQueueArn}})

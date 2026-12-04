@@ -26,6 +26,7 @@ type API interface {
 	GetQueueUrl(ctx context.Context, in *sqs.GetQueueUrlInput, opts ...func(*sqs.Options)) (*sqs.GetQueueUrlOutput, error)
 	ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, opts ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error)
 	DeleteMessageBatch(ctx context.Context, in *sqs.DeleteMessageBatchInput, opts ...func(*sqs.Options)) (*sqs.DeleteMessageBatchOutput, error)
+	ChangeMessageVisibilityBatch(ctx context.Context, in *sqs.ChangeMessageVisibilityBatchInput, opts ...func(*sqs.Options)) (*sqs.ChangeMessageVisibilityBatchOutput, error)
 }
 
 // Shim reads one queue for one function.
@@ -89,11 +90,20 @@ func (s *Shim) Run(ctx context.Context) error {
 // Once receives one batch, invokes the function with it unless it is
 // empty, and deletes the messages the function handled. It returns how
 // many messages it received.
+//
+// A receive in flight when ctx ends runs to its wait time and answers
+// what it received, and a shim stopping makes the messages of a batch it
+// hasn't invoked the function with visible again at once
+// (docs/adr/0007-local-emulation.md). A batch it invoked the function
+// with waits for its visibility timeout whatever happened, as the
+// function may still be running it.
 func (s *Shim) Once(ctx context.Context) (int, error) {
 	if err := s.resolve(ctx, false); err != nil {
 		return 0, err
 	}
-	out, err := s.api.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
+	receive, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.cfg.WaitTime+receiveGrace)
+	defer cancel()
+	out, err := s.api.ReceiveMessage(receive, &sqs.ReceiveMessageInput{
 		QueueUrl:                    &s.url,
 		MaxNumberOfMessages:         int32(s.cfg.BatchSize),
 		WaitTimeSeconds:             int32(s.cfg.WaitTime / time.Second),
@@ -105,6 +115,9 @@ func (s *Shim) Once(ctx context.Context) (int, error) {
 	}
 	if len(out.Messages) == 0 {
 		return 0, nil
+	}
+	if ctx.Err() != nil {
+		return len(out.Messages), s.release(out.Messages)
 	}
 	payload, err := json.Marshal(s.event(out.Messages))
 	if err != nil {
@@ -164,6 +177,31 @@ func (s *Shim) handled(msgs []types.Message, response []byte) ([]types.Message, 
 		}
 	}
 	return done, true
+}
+
+// receiveGrace is how long past its wait time a receive may take to
+// answer, and releaseTimeout how long a release may take.
+const (
+	receiveGrace   = 5 * time.Second
+	releaseTimeout = 5 * time.Second
+)
+
+// release makes msgs visible again at once, for a shim that is stopping.
+func (s *Shim) release(msgs []types.Message) error {
+	entries := make([]types.ChangeMessageVisibilityBatchRequestEntry, len(msgs))
+	for i, m := range msgs {
+		entries[i] = types.ChangeMessageVisibilityBatchRequestEntry{Id: m.MessageId, ReceiptHandle: m.ReceiptHandle, VisibilityTimeout: 0}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), releaseTimeout)
+	defer cancel()
+	out, err := s.api.ChangeMessageVisibilityBatch(ctx, &sqs.ChangeMessageVisibilityBatchInput{QueueUrl: &s.url, Entries: entries})
+	if err != nil {
+		return err
+	}
+	if len(out.Failed) > 0 {
+		s.log.Warn("some messages weren't released; they return once their visibility timeout passes", "queue", s.cfg.Queue, "failed", len(out.Failed))
+	}
+	return nil
 }
 
 func (s *Shim) delete(ctx context.Context, msgs []types.Message) error {

@@ -27,6 +27,8 @@ type queue struct {
 	received map[string]int
 	// deleteErr, when set, is DeleteMessageBatch's answer.
 	deleteErr error
+	// onReceive, when set, runs during each receive.
+	onReceive func()
 }
 
 // newQueue returns a queue named "work" holding bodies.
@@ -48,7 +50,13 @@ func (q *queue) GetQueueUrl(_ context.Context, in *sqs.GetQueueUrlInput, _ ...fu
 	return &sqs.GetQueueUrlOutput{QueueUrl: aws.String("http://sqs:9324/000000000000/" + q.name)}, nil
 }
 
-func (q *queue) ReceiveMessage(_ context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
+func (q *queue) ReceiveMessage(ctx context.Context, in *sqs.ReceiveMessageInput, _ ...func(*sqs.Options)) (*sqs.ReceiveMessageOutput, error) {
+	if q.onReceive != nil {
+		q.onReceive()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	n := min(int(in.MaxNumberOfMessages), len(q.visible))
@@ -82,6 +90,36 @@ func (q *queue) DeleteMessageBatch(_ context.Context, in *sqs.DeleteMessageBatch
 		out.Successful = append(out.Successful, types.DeleteMessageBatchResultEntry{Id: e.Id})
 	}
 	return &out, nil
+}
+
+func (q *queue) ChangeMessageVisibilityBatch(_ context.Context, in *sqs.ChangeMessageVisibilityBatchInput, _ ...func(*sqs.Options)) (*sqs.ChangeMessageVisibilityBatchOutput, error) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var out sqs.ChangeMessageVisibilityBatchOutput
+	for _, e := range in.Entries {
+		i := slices.IndexFunc(q.inFlight, func(m types.Message) bool {
+			return aws.ToString(m.ReceiptHandle) == aws.ToString(e.ReceiptHandle)
+		})
+		if i < 0 || e.VisibilityTimeout != 0 {
+			out.Failed = append(out.Failed, types.BatchResultErrorEntry{Id: e.Id})
+			continue
+		}
+		q.visible = append(q.visible, q.inFlight[i])
+		q.inFlight = slices.Delete(q.inFlight, i, i+1)
+		out.Successful = append(out.Successful, types.ChangeMessageVisibilityBatchResultEntry{Id: e.Id})
+	}
+	return &out, nil
+}
+
+// visibleIDs lists the IDs of the messages the queue would deliver now.
+func (q *queue) visibleIDs() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	var out []string
+	for _, m := range q.visible {
+		out = append(out, aws.ToString(m.MessageId))
+	}
+	return out
 }
 
 // expire returns the in-flight messages to the queue.

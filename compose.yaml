@@ -218,6 +218,9 @@ services:
     environment:
       <<: *aws
       EVENT_SOURCE_QUEUE: thresh-scheduling.fifo
+      # Short enough for a receive in flight to finish within the stop
+      # grace, so a stopped shim releases what it was handed.
+      SHIM_WAIT_TIME_SECONDS: "5"
       FUNCTION_NAME: scheduler
       FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-scheduler-{n}:8080/2015-03-31/functions/function/invocations
       FUNCTION_REPLICAS: "4"
@@ -266,6 +269,9 @@ services:
     environment:
       <<: *aws
       EVENT_SOURCE_QUEUE: thresh-log-compaction
+      # Short enough for a receive in flight to finish within the stop
+      # grace, so a stopped shim releases what it was handed.
+      SHIM_WAIT_TIME_SECONDS: "5"
       FUNCTION_NAME: compactor
       # Each replica by its container name, as shim-streams does.
       FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-compactor-{n}:8080/2015-03-31/functions/function/invocations
@@ -339,6 +345,9 @@ services:
     environment:
       <<: *aws
       EVENT_SOURCE_QUEUE: thresh-timers
+      # Short enough for a receive in flight to finish within the stop
+      # grace, so a stopped shim releases what it was handed.
+      SHIM_WAIT_TIME_SECONDS: "5"
       FUNCTION_NAME: timers
       FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-timers-{n}:8080/2015-03-31/functions/function/invocations
       FUNCTION_REPLICAS: "2"

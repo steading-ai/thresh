@@ -101,6 +101,29 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 		Entry("a null list", `{"batchItemFailures":null}`),
 	)
 
+	It("finishes a receive in flight when stopped, and releases what it received without invoking the function", func(ctx SpecContext) {
+		q := newQueue("a", "b")
+		f := &function{respond: failing()}
+		s := newShim(q, f, true)
+		stopping, stop := context.WithCancel(ctx)
+		q.onReceive = stop
+		n, err := s.Once(stopping)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(Equal(2))
+		Expect(f.events).To(BeEmpty())
+		Expect(q.visibleIDs()).To(ConsistOf("m1", "m2"), "visible at once, not after their visibility timeout")
+	})
+
+	It("leaves a batch it invoked the function with to its visibility timeout, even when stopping, as the function may still run it", func(ctx SpecContext) {
+		q := newQueue("a")
+		stopping, stop := context.WithCancel(ctx)
+		f := &function{respond: func(events.SQSEvent) ([]byte, error) { stop(); return nil, errors.New("connection reset") }}
+		_, err := newShim(q, f, true).Once(stopping)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.visibleIDs()).To(BeEmpty())
+		Expect(q.remaining()).To(ConsistOf("m1"))
+	})
+
 	It("returns a failed delete, and the messages stay for the queue to deliver again", func(ctx SpecContext) {
 		q := newQueue("a")
 		q.deleteErr = errors.New("throttled")
@@ -219,6 +242,8 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 				Expect(got.FunctionURLs).To(HaveLen(replicas))
 				Expect(got.FunctionURLs[0]).To(HavePrefix("http://p-" + function + "-1:8080/"))
 				want := shim.FromMapping(m)
+				Expect(got.WaitTime).To(Equal(5*time.Second), "a long poll that finishes within Compose's stop grace")
+				want.WaitTime = got.WaitTime
 				got.FunctionURLs = nil
 				Expect(got).To(Equal(want))
 			},

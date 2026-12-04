@@ -309,6 +309,21 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		Expect(shareOf(ctx, pipeA)).To(And(shareWith(pipeA, 1, 0), HaveField("Since", uint64(10))))
 	})
 
+	It("reads a queue's backoff_until, and refuses one that isn't a time", Label(testsupport.Req(19)), func(ctx SpecContext) {
+		setup(ctx, 0)
+		until := time.Date(2026, 3, 4, 5, 6, 7, 8e6, time.UTC)
+		_, err := table.Update(ctx, items.QueueCapacityKey(queue), expression.Set(expression.Name("backoff_until"), expression.Value(items.Time(until))), expression.ConditionBuilder{})
+		Expect(err).NotTo(HaveOccurred())
+		q, err := shares.Queue(ctx, queue)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.BackoffUntil).To(BeTemporally("==", until))
+
+		_, err = table.Update(ctx, items.QueueCapacityKey(queue), expression.Set(expression.Name("backoff_until"), expression.Value("soon")), expression.ConditionBuilder{})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = shares.Queue(ctx, queue)
+		Expect(err).To(MatchError(ContainSubstring("backoff_until")))
+	})
+
 	It("marks eligibility only on a share item that exists, and never moves since back", func(ctx SpecContext) {
 		setup(ctx, 0)
 		runnable(ctx, pipeA, 1)

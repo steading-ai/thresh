@@ -156,6 +156,7 @@ func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 	p := pass{s: s, queue: queue, refused: map[string]bool{}, stale: map[string]map[version]bool{}, full: map[string]bool{}}
 	var res Result
 	for misses, waited := 0, 0; ; {
+		res.Lagging = nil
 		q, err := s.Store.Queue(ctx, queue)
 		if err != nil {
 			return res, err

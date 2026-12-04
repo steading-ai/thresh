@@ -57,6 +57,15 @@ pipelines:
 `))
 		Expect(err).NotTo(HaveOccurred())
 		Expect((&config.Service{Store: items.Config{Table: table}}).Seed(ctx, f)).To(Succeed())
+		// Placement reads a cluster's queues from the by_parent index,
+		// which is eventually consistent: wait until it shows the queue.
+		Eventually(func(g Gomega) {
+			p, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+			g.Expect(err).NotTo(HaveOccurred())
+			qs, err := items.Config{Table: table}.Queues(ctx, p.ClusterID)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(qs).NotTo(BeEmpty())
+		}).WithContext(ctx).WithTimeout(10 * time.Second).Should(Succeed())
 		u = &build.Submitter{Store: items.Submissions{Table: table}, NewID: func() string { return ids.ULID(time.Now()) }}
 	})
 

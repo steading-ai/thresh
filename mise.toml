@@ -3,6 +3,11 @@
 # doesn't install; the Compose plugin is pinned here.
 min_version = "2026.11.14"
 
+# Tasks run offline once `mise install` has run (docs/development.md), so a
+# task never installs a missing tool, this repository's or the user's own.
+[settings.task]
+run_auto_install = false
+
 [tools]
 go = "1.27.4"
 buf = "1.75.0"

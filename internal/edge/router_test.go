@@ -23,6 +23,7 @@ import (
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/creds/apitoken/apitokentest"
+	"github.com/steading-ai/thresh/internal/creds/credstest"
 	"github.com/steading-ai/thresh/internal/creds/keys"
 	"github.com/steading-ai/thresh/internal/edge"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -52,7 +53,7 @@ func newHarness(maxBody int64) *harness {
 	local, err := keys.OpenLocal(filepath.Join(GinkgoT().TempDir(), "signing.pem"))
 	Expect(err).NotTo(HaveOccurred())
 	h := &harness{
-		svc:  &creds.Service{Records: newRecords(), Keys: local, SigningKey: local.ID()},
+		svc:  &creds.Service{Records: credstest.NewRecords(), Keys: local, SigningKey: local.ID()},
 		logs: &bytes.Buffer{},
 	}
 	h.router = edge.New(edge.Options{

@@ -1,4 +1,5 @@
-package logs_test
+// Package credstest provides an in-memory creds.Records for specs.
+package credstest
 
 import (
 	"context"
@@ -9,18 +10,22 @@ import (
 	"github.com/steading-ai/thresh/internal/creds"
 )
 
-// records is creds.Records in memory.
-type records struct {
+// Records is creds.Records in memory.
+type Records struct {
 	mu   sync.Mutex
 	m    map[string]creds.Record
 	live map[string]string
 }
 
-func newRecords() *records {
-	return &records{m: map[string]creds.Record{}, live: map[string]string{}}
+var _ creds.Records = (*Records)(nil)
+
+// NewRecords returns an empty store.
+func NewRecords() *Records {
+	return &Records{m: map[string]creds.Record{}, live: map[string]string{}}
 }
 
-func (r *records) Create(_ context.Context, rec creds.Record) error {
+// Create implements creds.Records.
+func (r *Records) Create(_ context.Context, rec creds.Record) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if _, ok := r.m[rec.Hash]; ok {
@@ -30,7 +35,8 @@ func (r *records) Create(_ context.Context, rec creds.Record) error {
 	return nil
 }
 
-func (r *records) Get(_ context.Context, hash string) (creds.Record, error) {
+// Get implements creds.Records.
+func (r *Records) Get(_ context.Context, hash string) (creds.Record, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.m[hash]
@@ -40,7 +46,8 @@ func (r *records) Get(_ context.Context, hash string) (creds.Record, error) {
 	return rec, nil
 }
 
-func (r *records) Revoke(_ context.Context, hash string, why creds.Revocation, at time.Time) error {
+// Revoke implements creds.Records.
+func (r *Records) Revoke(_ context.Context, hash string, why creds.Revocation, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rec, ok := r.m[hash]
@@ -55,7 +62,8 @@ func (r *records) Revoke(_ context.Context, hash string, why creds.Revocation, a
 	return nil
 }
 
-func (r *records) ByEnvironment(_ context.Context, envID string, kind creds.Kind) ([]creds.Record, error) {
+// ByEnvironment implements creds.Records.
+func (r *Records) ByEnvironment(_ context.Context, envID string, kind creds.Kind) ([]creds.Record, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []creds.Record
@@ -67,13 +75,15 @@ func (r *records) ByEnvironment(_ context.Context, envID string, kind creds.Kind
 	return out, nil
 }
 
-func (r *records) LiveAgent(_ context.Context, envID string) (string, error) {
+// LiveAgent implements creds.Records.
+func (r *Records) LiveAgent(_ context.Context, envID string) (string, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.live[envID], nil
 }
 
-func (r *records) ReplaceAgent(_ context.Context, rec creds.Record, previous string, at time.Time) error {
+// ReplaceAgent implements creds.Records.
+func (r *Records) ReplaceAgent(_ context.Context, rec creds.Record, previous string, at time.Time) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.live[rec.EnvID] != previous {

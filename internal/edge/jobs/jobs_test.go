@@ -16,6 +16,7 @@ import (
 	"github.com/steading-ai/workshop/log"
 
 	"github.com/steading-ai/thresh/internal/creds"
+	"github.com/steading-ai/thresh/internal/creds/credstest"
 	"github.com/steading-ai/thresh/internal/creds/keys"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -74,7 +75,7 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 		ctx = context.Background()
 		local, err := keys.OpenLocal(filepath.Join(GinkgoT().TempDir(), "signing.pem"))
 		Expect(err).NotTo(HaveOccurred())
-		svc = &creds.Service{Records: newRecords(), Keys: local, SigningKey: local.ID()}
+		svc = &creds.Service{Records: credstest.NewRecords(), Keys: local, SigningKey: local.ID()}
 		store = newMemStore()
 		store.seed("env-1", state.EnvBound, "job-1", state.JobProvisioning)
 		store.seed("env-2", state.EnvBound, "job-2", state.JobProvisioning)

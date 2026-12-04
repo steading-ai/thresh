@@ -1,16 +1,34 @@
 package main
 
 import (
+	"context"
+	"fmt"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/timers"
 )
+
+// oneJob is a canceling job in memory, recording its transitions.
+type oneJob struct {
+	job.Store
+	j     job.Job
+	moves []string
+}
+
+func (o *oneJob) Job(context.Context, string) (job.Job, error) { return o.j, nil }
+
+func (o *oneJob) Transition(_ context.Context, j job.Job, to state.JobState, f job.Fields) error {
+	o.moves = append(o.moves, fmt.Sprintf("%s -> %s exit %s", j.State, to, f.Finish.ExitStatus))
+	return nil
+}
 
 var _ = Describe("the timers function's configuration", Label(testsupport.Unit, testsupport.Req(23)), func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
@@ -33,5 +51,12 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 	It("refuses a deadline it can't read, before reaching anything", func() {
 		_, _, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "soon"))
 		Expect(err).To(MatchError(ContainSubstring("THRESH_DEADLINE_TERMINATION_GRACE_SECONDS")))
+	})
+
+	It("ends a canceling job its termination grace fires for, with exit -1", Label(testsupport.Req(1), testsupport.Req(22)), func(ctx SpecContext) {
+		st := &oneJob{j: job.Job{ID: "j", State: state.JobCanceling, Version: 3}}
+		fire := consequences[state.TerminationGraceTimer](services{Jobs: &job.Service{Store: st}})
+		Expect(fire(ctx, timers.Fired{Kind: timers.Kind(state.TerminationGraceTimer), Entity: "j", Epoch: 1})).To(Succeed())
+		Expect(st.moves).To(Equal([]string{"canceling -> canceled exit -1"}))
 	})
 })

@@ -7,6 +7,7 @@ import (
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
@@ -110,7 +111,8 @@ func fromStream(v events.DynamoDBAttributeValue) (types.AttributeValue, error) {
 
 // View converts a value DecodeStream returned into the view the reactor's
 // handlers take: a Job or an Environment becomes the provisioner's view,
-// a Queue the configuration's, and anything else is returned as it is.
+// a Queue the configuration's, a Build the build's, and anything else is
+// returned as it is.
 func View(v any) any {
 	switch v := v.(type) {
 	case Job:
@@ -119,6 +121,8 @@ func View(v any) any {
 		return ProvisionEnv(v)
 	case Queue:
 		return v.domain()
+	case Build:
+		return build.View{ID: v.ID, State: v.State, Cancel: build.Cancel{Reason: v.CancelReason, Actor: v.CanceledBy}}
 	default:
 		return v
 	}

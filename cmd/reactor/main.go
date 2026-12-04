@@ -24,6 +24,7 @@ import (
 	timeradapters "github.com/steading-ai/thresh/internal/adapters/timers"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
@@ -210,7 +211,9 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.Deadlines(reg, deadlines)
 	handlers.Provision(reg, p)
 	handlers.Scheduling(reg, passes, items.Provisioning{Table: t})
-	handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: t}})
+	evaluator := &build.Evaluator{Store: items.Builds{Table: t}}
+	handlers.DAG(reg, evaluator)
+	handlers.Cancel(reg, &cancel.Service{Store: items.Builds{Table: t}}, evaluator)
 	handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: t}})
 	handlers.Logs(reg, compactions)
 	fn.reactor = &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}

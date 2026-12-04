@@ -63,15 +63,47 @@ func (r *running) Read(_ context.Context, _ string, from, _ uint64) (logs.Page, 
 	return logs.Page{Data: data, Next: from + uint64(len(data)), Length: uint64(len(log))}, nil
 }
 
+// acted records what the route was asked to cancel and unblock; b1 is
+// the only build.
+type acted struct {
+	mu    sync.Mutex
+	calls []string
+}
+
+func (a *acted) record(s string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calls = append(a.calls, s)
+}
+
+func (a *acted) CancelBuild(_ context.Context, id string, by build.Cancel) error {
+	if id != "b1" {
+		return build.ErrNotFound
+	}
+	a.record("build " + id + ": " + by.Reason)
+	return nil
+}
+
+func (a *acted) CancelJob(_ context.Context, id string, by build.Cancel) error {
+	a.record("job " + id + ": " + by.Reason)
+	return nil
+}
+
+func (a *acted) Unblock(_ context.Context, id string, values map[string]string) error {
+	a.record("unblock " + id + " " + values["release"] + " " + values["notes"])
+	return nil
+}
+
 var _ = Describe("thresh-dev", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
 	var (
 		env map[string]string
 		r   *running
+		a   *acted
 	)
 
 	BeforeEach(func() {
-		r = &running{}
-		h := &devroute.Handler{Token: DefaultToken, Submitter: submitted{}, Builds: r, Logs: r}
+		r, a = &running{}, &acted{}
+		h := &devroute.Handler{Token: DefaultToken, Submitter: submitted{}, Builds: r, Logs: r, Canceler: a, Unblocker: a}
 		srv := httptest.NewServer(h.Routes())
 		DeferCleanup(srv.Close)
 		env = map[string]string{"THRESH_GATEWAY_URL": srv.URL}
@@ -137,5 +169,25 @@ var _ = Describe("thresh-dev", Label(testsupport.Unit, testsupport.Req(30), test
 			_, err := localEndpoint(bad)
 			Expect(err).To(HaveOccurred(), "%q", bad)
 		}
+	})
+
+	It("cancels a build, or the job an ID names when no build has it", Label(testsupport.Req(22)), func(ctx SpecContext) {
+		code, out, errOut := cli(ctx, "cancel", "-reason", "superseded", "b1")
+		Expect(code).To(BeZero(), errOut)
+		Expect(out).To(Equal("canceled b1\n"))
+		code, _, errOut = cli(ctx, "cancel", "j1")
+		Expect(code).To(BeZero(), errOut)
+		Expect(a.calls).To(Equal([]string{"build b1: superseded", "job j1: "}))
+	})
+
+	It("unblocks a job with fields given before or after it", func(ctx SpecContext) {
+		code, out, errOut := cli(ctx, "unblock", "j1", "-field", "release=v1", "--field", "notes=a=b")
+		Expect(code).To(BeZero(), errOut)
+		Expect(out).To(Equal("unblocked j1\n"))
+		code, _, errOut = cli(ctx, "unblock", "-field", "release=v2", "j1")
+		Expect(code).To(BeZero(), errOut)
+		Expect(a.calls).To(Equal([]string{"unblock j1 v1 a=b", "unblock j1 v2 "}))
+		code, _, _ = cli(ctx, "unblock", "j1", "-field", "novalue")
+		Expect(code).To(Equal(2))
 	})
 })

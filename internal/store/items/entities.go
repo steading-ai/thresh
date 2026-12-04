@@ -19,7 +19,31 @@ type Build struct {
 	Branch       string `dynamodbav:"branch,omitempty"`
 	Message      string `dynamodbav:"message,omitempty"`
 	CreatedAt    string `dynamodbav:"created_at,omitempty"`
+	Canceled
 }
+
+// Canceled is who canceled a build or job and why, as the first
+// cancellation that reached it recorded them.
+type Canceled struct {
+	CancelReason string `dynamodbav:"cancel_reason,omitempty"`
+	CanceledBy   string `dynamodbav:"canceled_by,omitempty"`
+}
+
+// MetaData is one build meta-data entry: `BUILD#<buildID>` /
+// `META#<key>`.
+type MetaData struct {
+	BuildID string `dynamodbav:"build_id"`
+	Name    string `dynamodbav:"key"`
+	Value   string `dynamodbav:"value"`
+}
+
+// MetaDataKey is the item key of buildID's meta-data entry name.
+func MetaDataKey(buildID, name string) store.Key {
+	return store.Key{PK: "BUILD#" + buildID, SK: "META#" + name}
+}
+
+// Key implements Keyed.
+func (m MetaData) Key() store.Key { return MetaDataKey(m.BuildID, m.Name) }
 
 // Pipeline is a pipeline: `PIPELINE#<pipelineID>` / `PIPELINE`, listed
 // under `ORG#PIPELINES` by slug.
@@ -104,6 +128,7 @@ type Job struct {
 	StartedAt string `dynamodbav:"started_at,omitempty"`
 	// Finish is the accepted finish, as the agent reported it.
 	Finish *JobFinish `dynamodbav:"finish,omitempty"`
+	Canceled
 	// UploadOrder is the job's position in its build's upload, which
 	// breaks ties in dispatch order.
 	UploadOrder uint64 `dynamodbav:"upload_order,omitempty"`

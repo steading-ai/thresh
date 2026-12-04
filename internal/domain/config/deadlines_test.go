@@ -18,8 +18,12 @@ var _ = Describe("the configured deadlines", Label(testsupport.Unit, testsupport
 		return func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
 	}
 
-	It("names each kind whose variable is set, in seconds, and leaves the rest unarmed", func() {
-		d, err := config.Deadlines(env(map[string]string{
+	It("names each kind whose variable is set, in seconds, and leaves the rest unarmed but the termination grace", func() {
+		d, err := config.Deadlines(env(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d).To(Equal(map[state.TimerKind]time.Duration{state.TerminationGraceTimer: time.Minute}), "R1 holds without configuration")
+
+		d, err = config.Deadlines(env(map[string]string{
 			"THRESH_DEADLINE_TERMINATION_GRACE_SECONDS": "30",
 			"THRESH_DEADLINE_ACQUIRE_WINDOW_SECONDS":    "",
 		}))
@@ -41,6 +45,6 @@ var _ = Describe("the configured deadlines", Label(testsupport.Unit, testsupport
 		Expect(config.ConfigurableDeadlines()).NotTo(ContainElement(state.JobTimeoutTimer))
 		d, err := config.Deadlines(env(map[string]string{"THRESH_DEADLINE_JOB_TIMEOUT_SECONDS": "60"}))
 		Expect(err).NotTo(HaveOccurred())
-		Expect(d).To(BeEmpty())
+		Expect(d).NotTo(HaveKey(state.JobTimeoutTimer))
 	})
 })

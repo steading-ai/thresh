@@ -61,6 +61,33 @@ func (s snapshots) Job(_ context.Context, id string) (build.Job, error) {
 	return build.Job{}, build.ErrNotFound
 }
 
+// acts records the cancellations and unblocks the route asks for.
+type acts struct{ calls []string }
+
+func (a *acts) CancelBuild(_ context.Context, id string, by build.Cancel) error {
+	if id != "b1" {
+		return build.ErrNotFound
+	}
+	a.calls = append(a.calls, "cancel build "+id+" by "+by.Actor+": "+by.Reason)
+	return nil
+}
+
+func (a *acts) CancelJob(_ context.Context, id string, by build.Cancel) error {
+	a.calls = append(a.calls, "cancel job "+id+" by "+by.Actor+": "+by.Reason)
+	return nil
+}
+
+func (a *acts) Unblock(_ context.Context, id string, values map[string]string) error {
+	if id == "j1" {
+		return build.ErrNotBlocked
+	}
+	if values["release"] == "" {
+		return build.FieldErrors{{Key: "release", Message: "is required"}}
+	}
+	a.calls = append(a.calls, "unblock "+id+" release="+values["release"])
+	return nil
+}
+
 type logPage struct{}
 
 func (logPage) Read(_ context.Context, _ string, from, _ uint64) (logs.Page, error) {
@@ -72,10 +99,12 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 	var (
 		srv   *httptest.Server
 		store *oneCluster
+		acted *acts
 	)
 
 	BeforeEach(func() {
 		store = &oneCluster{}
+		acted = &acts{}
 		n := 0
 		h := &devroute.Handler{
 			Token:     "dev-secret",
@@ -84,7 +113,9 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 				BuildID: "b1", State: state.BuildRunning, Graph: &dag.Graph{Nodes: []dag.Node{{ID: 0}, {ID: 1}}},
 				Jobs: map[dag.ID][]build.Job{0: {{ID: "j1", State: state.JobFinished, ExitStatus: "0", Version: 7}}, 1: {{ID: "j2", State: state.JobRunnable}}},
 			}},
-			Logs: logPage{},
+			Logs:      logPage{},
+			Canceler:  acted,
+			Unblocker: acted,
 		}
 		srv = httptest.NewServer(h.Routes())
 		DeferCleanup(srv.Close)
@@ -173,5 +204,30 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 		Expect(body).To(Equal("llo\n"))
 		Expect(h.Get(devroute.HeaderNextOffset)).To(Equal("6"))
 		Expect(h.Get(devroute.HeaderLength)).To(Equal("6"))
+	})
+
+	It("cancels a build or a job, with an optional reason, as the route's actor", Label(testsupport.Req(22)), func() {
+		code, _, _ := call("POST", "/dev/v1/builds/b1/cancel", "dev-secret", `{"reason":"superseded"}`)
+		Expect(code).To(Equal(http.StatusNoContent))
+		code, _, _ = call("POST", "/dev/v1/jobs/j2/cancel", "dev-secret", "")
+		Expect(code).To(Equal(http.StatusNoContent))
+		code, body, _ := call("POST", "/dev/v1/builds/nope/cancel", "dev-secret", "")
+		Expect(code).To(Equal(http.StatusNotFound), body)
+		code, _, _ = call("POST", "/dev/v1/jobs/j2/cancel", "", "")
+		Expect(code).To(Equal(http.StatusUnauthorized))
+		Expect(acted.calls).To(Equal([]string{"cancel build b1 by dev route: superseded", "cancel job j2 by dev route: "}))
+	})
+
+	It("unblocks a job with its fields' values, and names why it can't", func() {
+		code, _, _ := call("POST", "/dev/v1/jobs/j2/unblock", "dev-secret", `{"fields":{"release":"v1"}}`)
+		Expect(code).To(Equal(http.StatusNoContent))
+		code, body, _ := call("POST", "/dev/v1/jobs/j2/unblock", "dev-secret", "")
+		Expect(code).To(Equal(http.StatusUnprocessableEntity))
+		Expect(body).To(ContainSubstring("release is required"))
+		code, _, _ = call("POST", "/dev/v1/jobs/j1/unblock", "dev-secret", `{"fields":{"release":"v1"}}`)
+		Expect(code).To(Equal(http.StatusUnprocessableEntity))
+		code, _, _ = call("POST", "/dev/v1/jobs/j2/unblock", "dev-secret", `{"field":{}}`)
+		Expect(code).To(Equal(http.StatusBadRequest))
+		Expect(acted.calls).To(Equal([]string{"unblock j2 release=v1"}))
 	})
 })

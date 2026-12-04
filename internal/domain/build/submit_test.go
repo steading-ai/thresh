@@ -80,6 +80,21 @@ steps:
 		Expect(b.Jobs[1].Priority).To(Equal(5))
 	})
 
+	It("takes block and input steps, each with one job", func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: `
+steps:
+  - block: Release?
+    fields:
+      - {text: Version, key: release}
+  - input: Notes
+    fields:
+      - {text: Notes, key: notes}
+`})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.created[0].Jobs).To(HaveLen(2))
+		Expect(store.created[0].Graph.Nodes[0].Fields).To(HaveLen(1))
+	})
+
 	DescribeTable("refuses what submission doesn't take, naming it, and creates nothing",
 		func(ctx SpecContext, yaml, names string) {
 			_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: yaml})
@@ -88,7 +103,7 @@ steps:
 			Expect(store.created).To(BeEmpty())
 		},
 		Entry("a wait step", "steps:\n  - command: a\n  - wait\n  - command: b\n", "a wait step"),
-		Entry("a block step", "steps:\n  - block: ok?\n", "a block step"),
+		Entry("a trigger step", "steps:\n  - trigger: other\n", "a trigger step"),
 		Entry("a dependent step", "steps:\n  - command: a\n    key: a\n  - command: b\n    depends_on: a\n", "dependent"),
 		Entry("a parallel step", "steps:\n  - command: a\n    parallelism: 2\n", "parallel"),
 		Entry("a concurrency group", "steps:\n  - command: a\n    concurrency: 1\n    concurrency_group: g\n", "concurrency group"),

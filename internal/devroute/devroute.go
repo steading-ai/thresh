@@ -1,7 +1,7 @@
 // Package devroute is the development submission route of
 // docs/adr/0006-ingress-and-native-api.md: a small HTTP interface under
-// /dev/v1/ that submits a build, reports its state and reads a job's log,
-// for development and tests before the native API exists. It is enabled
+// /dev/v1/ that submits a build, reports its state, reads a job's log,
+// cancels a build or job and unblocks a job, for development and tests before the native API exists. It is enabled
 // only by configuration, never in an AWS deployment, and every request
 // carries the static development token configuration names.
 package devroute
@@ -11,6 +11,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,6 +48,20 @@ type Logs interface {
 	Read(ctx context.Context, jobID string, from, limit uint64) (logs.Page, error)
 }
 
+// Canceler cancels builds and jobs: *cancel.Service.
+type Canceler interface {
+	CancelBuild(ctx context.Context, buildID string, by build.Cancel) error
+	CancelJob(ctx context.Context, jobID string, by build.Cancel) error
+}
+
+// Unblocker unblocks a block or input step's job: *build.Unblocker.
+type Unblocker interface {
+	Unblock(ctx context.Context, jobID string, values map[string]string) error
+}
+
+// Actor is who the route's cancellations are recorded as made by.
+const Actor = "dev route"
+
 // Handler serves the route. Token is the development token a request must
 // bear; a Handler with none refuses every request.
 type Handler struct {
@@ -54,6 +69,20 @@ type Handler struct {
 	Submitter Submitter
 	Builds    Builds
 	Logs      Logs
+	Canceler  Canceler
+	Unblocker Unblocker
+}
+
+// CancelRequest is the body of POST builds/{id}/cancel and
+// jobs/{id}/cancel, which may be empty.
+type CancelRequest struct {
+	Reason string `json:"reason"`
+}
+
+// UnblockRequest is the body of POST jobs/{id}/unblock, which may be
+// empty: the values of the step's fields, by key.
+type UnblockRequest struct {
+	Fields map[string]string `json:"fields"`
 }
 
 // SubmitRequest is the body of POST builds.
@@ -107,6 +136,13 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET "+Prefix+"builds/{id}", h.build)
 	mux.HandleFunc("GET "+Prefix+"jobs/{id}", h.job)
 	mux.HandleFunc("GET "+Prefix+"jobs/{id}/log", h.log)
+	mux.HandleFunc("POST "+Prefix+"builds/{id}/cancel", h.cancel(func(ctx context.Context, id string, by build.Cancel) error {
+		return h.Canceler.CancelBuild(ctx, id, by)
+	}))
+	mux.HandleFunc("POST "+Prefix+"jobs/{id}/cancel", h.cancel(func(ctx context.Context, id string, by build.Cancel) error {
+		return h.Canceler.CancelJob(ctx, id, by)
+	}))
+	mux.HandleFunc("POST "+Prefix+"jobs/{id}/unblock", h.unblock)
 	return h.authorized(mux)
 }
 
@@ -195,6 +231,57 @@ func (h *Handler) log(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set(HeaderNextOffset, strconv.FormatUint(p.Next, 10))
 	w.Header().Set(HeaderLength, strconv.FormatUint(p.Length, 10))
 	_, _ = w.Write(p.Data)
+}
+
+// cancel serves a cancellation that do carries out, answering 204 once it
+// is recorded, including for something already ended.
+func (h *Handler) cancel(do func(ctx context.Context, id string, by build.Cancel) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		var req CancelRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		err := do(r.Context(), r.PathValue("id"), build.Cancel{Reason: req.Reason, Actor: Actor})
+		switch {
+		case errors.Is(err, build.ErrNotFound):
+			refuse(w, http.StatusNotFound, err.Error())
+		case err != nil:
+			refuse(w, http.StatusInternalServerError, err.Error())
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
+}
+
+func (h *Handler) unblock(w http.ResponseWriter, r *http.Request) {
+	var req UnblockRequest
+	if !decode(w, r, &req) {
+		return
+	}
+	err := h.Unblocker.Unblock(r.Context(), r.PathValue("id"), req.Fields)
+	var ferrs build.FieldErrors
+	switch {
+	case errors.Is(err, build.ErrNotFound):
+		refuse(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, build.ErrNotBlocked), errors.Is(err, build.ErrBuildEnded), errors.As(err, &ferrs):
+		refuse(w, http.StatusUnprocessableEntity, err.Error())
+	case err != nil:
+		refuse(w, http.StatusInternalServerError, err.Error())
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
+// decode reads r's JSON body into v, which an empty body leaves as it is,
+// and refuses the request when it can't.
+func decode(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil && !errors.Is(err, io.EOF) {
+		refuse(w, http.StatusBadRequest, "the body can't be read: "+err.Error())
+		return false
+	}
+	return true
 }
 
 func reply(w http.ResponseWriter, status int, v any) {

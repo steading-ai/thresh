@@ -102,7 +102,7 @@ type SubmitStore interface {
 
 // Submitter creates builds from submitted pipelines (R30): the
 // development route uses it, as BuildService.SubmitBuild will. It accepts
-// command steps only, each with one job.
+// command, block and input steps, each with one job.
 type Submitter struct {
 	Store SubmitStore
 	NewID func() string
@@ -178,8 +178,8 @@ func (u *Submitter) now() time.Time {
 	return u.Now()
 }
 
-// supported refuses a pipeline with anything but command steps of one job
-// each, or with more steps than one transaction creates.
+// supported refuses a pipeline with anything but command, block and input
+// steps of one job each, or with more steps than one transaction creates.
 func supported(p *pipeline.Pipeline) error {
 	switch {
 	case len(p.Steps) == 0:
@@ -190,8 +190,8 @@ func supported(p *pipeline.Pipeline) error {
 	for i, st := range p.Steps {
 		path := fmt.Sprintf("steps[%d]", i)
 		switch {
-		case st.Kind != pipeline.KindCommand:
-			return &Unsupported{Path: path, Reason: fmt.Sprintf("a %s step; submission takes command steps only", st.Kind)}
+		case st.Kind != pipeline.KindCommand && st.Kind != pipeline.KindBlock && st.Kind != pipeline.KindInput:
+			return &Unsupported{Path: path, Reason: fmt.Sprintf("a %s step; submission takes command, block and input steps only", st.Kind)}
 		case st.Matrix != nil || st.Parallelism > 1:
 			return &Unsupported{Path: path, Reason: "a matrix or parallel step; submission takes one job per step"}
 		case st.Skip != nil || len(st.Branches) > 0:

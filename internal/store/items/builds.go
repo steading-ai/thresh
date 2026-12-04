@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
@@ -94,7 +96,7 @@ func (s Builds) Job(ctx context.Context, id string) (build.Job, error) {
 	if err != nil {
 		return build.Job{}, err
 	}
-	bj := build.Job{ID: j.ID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
+	bj := build.Job{ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
 	if j.Finish != nil {
 		bj.ExitStatus = j.Finish.ExitStatus
 	}
@@ -133,7 +135,7 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 			if err != nil {
 				return build.Snapshot{}, err
 			}
-			bj := build.Job{ID: j.ID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
+			bj := build.Job{ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, State: j.State, Version: j.Version, Unplaced: j.WaitReason != ""}
 			if j.Finish != nil {
 				bj.ExitStatus = j.Finish.ExitStatus
 			}
@@ -194,7 +196,8 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 					upd = runnableSet(upd, j)
 				}
 			}
-			actions := tx.Len() + 1 + len(shares.order) + 2
+			// The last transaction also holds the meta-data entries.
+			actions := tx.Len() + 1 + len(shares.order) + 2 + len(p.MetaData)
 			if share != (store.Key{}) && !shares.has(share) {
 				actions++
 			}
@@ -206,6 +209,9 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			if share != (store.Key{}) {
 				shares.add(share, delta)
 			}
+			if jobCanceling(c.To) {
+				upd = recordCancel(upd, p.Cancel)
+			}
 			tx.Update(JobKey(c.ID), upd,
 				expression.Name("version").Equal(expression.Value(c.From.Version)))
 		}
@@ -216,6 +222,16 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		if last {
 			bupd = s.Table.Deadlines(bupd.Set(expression.Name("state"), expression.Value(p.State)),
 				state.EntityBuild, state.Build.Timers(p.Build.State, p.State))
+			if buildCanceling(p.State) && p.State != p.Build.State {
+				bupd = recordCancel(bupd, p.Cancel)
+			}
+			for _, k := range slices.Sorted(maps.Keys(p.MetaData)) {
+				it, err := Encode(MetaData{BuildID: p.BuildID, Name: k, Value: p.MetaData[k]})
+				if err != nil {
+					return err
+				}
+				tx.Put(it, expression.ConditionBuilder{})
+			}
 			if p.BlockedState != "" {
 				bupd = bupd.Set(expression.Name("blocked_state"), expression.Value(p.BlockedState))
 			} else {
@@ -236,4 +252,26 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		}
 		jobs = rest
 	}
+}
+
+// jobCanceling and buildCanceling report whether a job or build entering
+// s is being canceled.
+func jobCanceling(s state.JobState) bool { return s == state.JobCanceling || s == state.JobCanceled }
+
+func buildCanceling(s state.BuildState) bool {
+	return s == state.BuildCanceling || s == state.BuildCanceled
+}
+
+// recordCancel records c on the item u updates, unless an earlier
+// cancellation did; a nil c records nothing.
+func recordCancel(u expression.UpdateBuilder, c *build.Cancel) expression.UpdateBuilder {
+	if c == nil {
+		return u
+	}
+	for name, v := range map[string]string{"cancel_reason": c.Reason, "canceled_by": c.Actor} {
+		if v != "" {
+			u = u.Set(expression.Name(name), expression.IfNotExists(expression.Name(name), expression.Value(v)))
+		}
+	}
+	return u
 }

@@ -22,7 +22,10 @@ var (
 
 // Job is what the evaluation reads of a job's latest attempt.
 type Job struct {
-	ID      string
+	ID string
+	// BuildID and StepID are the build and the step it is a job of.
+	BuildID string
+	StepID  string
 	State   state.JobState
 	Version state.Version
 	// ExitStatus is a finished job's exit status, as the agent reported
@@ -34,6 +37,14 @@ type Job struct {
 	// Unplaced is a job no queue matched yet (internal/domain/targeting):
 	// it waits when its dependencies are met, until a queue matches.
 	Unplaced bool
+}
+
+// View is what the reactor's handlers read of a build's change.
+type View struct {
+	ID    string
+	State state.BuildState
+	// Cancel is the cancellation recorded on the build, if any.
+	Cancel Cancel
 }
 
 // Snapshot is a build as the evaluation reads it, strongly consistent.
@@ -74,11 +85,24 @@ type Plan struct {
 	BlockedState    string
 	WasBlockedState string
 	Jobs            []JobChange
+	// Cancel is the cancellation the plan carries out, recorded on each
+	// job it moves to canceling or canceled and on the build when the plan
+	// moves it to canceling or canceled; nil for an evaluation.
+	Cancel *Cancel
+	// MetaData is the build meta-data the plan sets, each value under its
+	// key, such as an unblocked step's fields.
+	MetaData map[string]string
+}
+
+// Cancel is who canceled and why.
+type Cancel struct {
+	Reason string
+	Actor  string
 }
 
 // Empty reports whether the plan changes nothing.
 func (p Plan) Empty() bool {
-	return len(p.Jobs) == 0 && p.State == p.Build.State && p.BlockedState == p.WasBlockedState
+	return len(p.Jobs) == 0 && p.State == p.Build.State && p.BlockedState == p.WasBlockedState && len(p.MetaData) == 0
 }
 
 // Store reads builds and writes plans. Write fails with ErrStale when a
@@ -181,15 +205,15 @@ func Decide(s Snapshot) (Plan, error) {
 				case d == dag.Ready && s.Limited[id]:
 					event = state.JobLimit
 				}
-				if err := p.add(j, event); err != nil {
+				if err := p.Add(j, event); err != nil {
 					return Plan{}, err
 				}
 			}
 		}
 		for _, id := range ev.Cancel {
 			for _, j := range s.Jobs[id] {
-				if cancelable(j.State) {
-					if err := p.add(j, state.JobCancel); err != nil {
+				if Cancelable(j.State) {
+					if err := p.Add(j, state.JobCancel); err != nil {
 						return Plan{}, err
 					}
 				}
@@ -208,8 +232,8 @@ func Decide(s Snapshot) (Plan, error) {
 		}
 		for _, jobs := range s.Jobs {
 			for _, j := range jobs {
-				if !decided[j.ID] && cancelable(j.State) {
-					if err := p.add(j, state.JobCancel); err != nil {
+				if !decided[j.ID] && Cancelable(j.State) {
+					if err := p.Add(j, state.JobCancel); err != nil {
 						return Plan{}, err
 					}
 				}
@@ -219,13 +243,14 @@ func Decide(s Snapshot) (Plan, error) {
 	return p, nil
 }
 
-// cancelable reports whether a job in s takes a cancel: one that hasn't
+// Cancelable reports whether a job in s takes a cancel: one that hasn't
 // ended and isn't being stopped already.
-func cancelable(s state.JobState) bool {
+func Cancelable(s state.JobState) bool {
 	return !state.Job.Terminal(s) && s != state.JobCanceling && s != state.JobTimingOut
 }
 
-func (p *Plan) add(j Job, event state.JobEvent) error {
+// Add adds j's transition on event to the plan.
+func (p *Plan) Add(j Job, event state.JobEvent) error {
 	from := state.Versioned[state.JobState]{State: j.State, Version: j.Version}
 	to, _, err := state.Job.Next(j.State, event)
 	if err != nil {

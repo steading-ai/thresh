@@ -1,5 +1,6 @@
 // Command thresh-dev submits builds to the development route and follows
-// them (internal/devroute): submit, status, logs and wait. It reaches the
+// them (internal/devroute): submit, status, logs and wait, and cancels
+// builds and jobs and unblocks jobs: cancel and unblock. It reaches the
 // gateway at THRESH_GATEWAY_URL, or the checkout's current local stack's,
 // with the token in THRESH_DEV_TOKEN, or the stack's default.
 package main
@@ -34,6 +35,14 @@ import (
 // function.
 const DefaultToken = "thresh-dev"
 
+// statusError is the route's refusal of a request.
+type statusError struct {
+	status int
+	msg    string
+}
+
+func (e *statusError) Error() string { return e.msg }
+
 // poll is how often wait and logs --follow ask again.
 const poll = time.Second
 
@@ -42,6 +51,8 @@ const usage = `usage:
   thresh-dev status <build>
   thresh-dev wait <build>
   thresh-dev logs [-follow] <job>
+  thresh-dev cancel [-reason r] <build|job>
+  thresh-dev unblock <job> [-field key=value ...]
   thresh-dev bootstrap-token [-scopes operate] [-description d]`
 
 func main() {
@@ -75,12 +86,20 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		commit       = fs.String("commit", "HEAD", "the commit")
 		message      = fs.String("message", "", "the build's message")
 		follow       = fs.Bool("follow", false, "keep reading until the job ends")
+		reason       = fs.String("reason", "", "why the build or job is canceled")
+		fields       = fieldsFlag{}
 	)
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
+	fs.Var(fields, "field", "a field's value, key=value; repeatable")
+	// Flags may also follow the argument.
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() < 1 {
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
 	}
 	arg := fs.Arg(0)
+	if err := fs.Parse(fs.Args()[1:]); err != nil || fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, usage)
+		return 2
+	}
 	switch args[0] {
 	case "submit":
 		err = c.submit(ctx, stdout, devroute.SubmitRequest{Pipeline: *pipelineSlug, Branch: *branch, Commit: *commit, Message: *message}, arg)
@@ -90,6 +109,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		err = c.wait(ctx, stdout, arg)
 	case "logs":
 		err = c.logs(ctx, stdout, arg, *follow)
+	case "cancel":
+		err = c.cancel(ctx, stdout, arg, *reason)
+	case "unblock":
+		err = c.unblock(ctx, stdout, arg, fields)
 	default:
 		_, _ = fmt.Fprintln(stderr, usage)
 		return 2
@@ -242,11 +265,12 @@ func (c *client) do(ctx context.Context, method, path string, body any, want int
 		return nil, nil, err
 	}
 	if res.StatusCode != want {
+		msg := method + " " + path + ": " + res.Status
 		var e devroute.Error
 		if json.Unmarshal(b, &e) == nil && e.Error != "" {
-			return nil, nil, fmt.Errorf("%s %s: %s: %s", method, path, res.Status, e.Error)
+			msg += ": " + e.Error
 		}
-		return nil, nil, fmt.Errorf("%s %s: %s", method, path, res.Status)
+		return nil, nil, &statusError{status: res.StatusCode, msg: msg}
 	}
 	return b, res.Header, nil
 }
@@ -374,6 +398,44 @@ func (c *client) logs(ctx context.Context, w io.Writer, id string, follow bool) 
 			return err
 		}
 	}
+}
+
+// fieldsFlag collects -field key=value flags.
+type fieldsFlag map[string]string
+
+func (f fieldsFlag) String() string { return "" }
+
+func (f fieldsFlag) Set(v string) error {
+	k, val, ok := strings.Cut(v, "=")
+	if !ok || k == "" {
+		return fmt.Errorf("%q isn't key=value", v)
+	}
+	f[k] = val
+	return nil
+}
+
+// cancel cancels build or job id, whichever it names.
+func (c *client) cancel(ctx context.Context, w io.Writer, id, reason string) error {
+	req := devroute.CancelRequest{Reason: reason}
+	_, _, err := c.do(ctx, http.MethodPost, "builds/"+url.PathEscape(id)+"/cancel", req, http.StatusNoContent)
+	if se := (*statusError)(nil); errors.As(err, &se) && se.status == http.StatusNotFound {
+		_, _, err = c.do(ctx, http.MethodPost, "jobs/"+url.PathEscape(id)+"/cancel", req, http.StatusNoContent)
+	}
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, "canceled", id)
+	return err
+}
+
+// unblock unblocks job id with fields.
+func (c *client) unblock(ctx context.Context, w io.Writer, id string, fields map[string]string) error {
+	_, _, err := c.do(ctx, http.MethodPost, "jobs/"+url.PathEscape(id)+"/unblock", devroute.UnblockRequest{Fields: fields}, http.StatusNoContent)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, "unblocked", id)
+	return err
 }
 
 func sleep(ctx context.Context) error {

@@ -14,6 +14,7 @@ import (
 	wsconfig "github.com/steading-ai/workshop/config"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -31,15 +32,25 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
 }}
 
-// consequence applies a fired deadline of one kind: in a write
-// conditioned on the epoch it fired at, which also moves that epoch on
-// and clears its due time, so a second delivery finds the epoch changed.
-type consequence func(t *store.Table) func(ctx context.Context, f timers.Fired) error
+// services are the use cases the consequences apply.
+type services struct {
+	Jobs *job.Service
+}
+
+// consequence applies a fired deadline of one kind, which the Dispatcher
+// hands it only while the item is at the epoch it fired at. Its write
+// moves the item out of the state that armed the deadline, which disarms
+// it, so a second delivery finds the epoch moved on.
+type consequence func(s services) func(ctx context.Context, f timers.Fired) error
 
 // consequences are the deadline kinds the function applies. A fired
 // deadline of any other kind fails, so a deployment sets the DeadlineVar
 // only of a kind listed here.
-var consequences = map[state.TimerKind]consequence{}
+var consequences = map[state.TimerKind]consequence{
+	state.TerminationGraceTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Jobs.TerminationGrace(ctx, f.Entity) }
+	},
+}
 
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
@@ -84,9 +95,10 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	if err != nil {
 		return nil, err
 	}
+	svc := services{Jobs: &job.Service{Store: items.Jobs{Table: t}}}
 	d := &timers.Dispatcher{Log: logger}
 	for k, c := range consequences {
-		d.Register(timers.Kind(k), timers.Handler{Epoch: items.Deadlines{Table: t}.Epoch(k), Fire: c(t)})
+		d.Register(timers.Kind(k), timers.Handler{Epoch: items.Deadlines{Table: t}.Epoch(k), Fire: c(svc)})
 	}
 	return d, nil
 }

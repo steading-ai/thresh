@@ -194,6 +194,37 @@ func (s *Service) Finish(ctx context.Context, envID, jobID string, f Finish) err
 	return fmt.Errorf("job: finish %s: %w", jobID, ErrStale)
 }
 
+// TerminationGrace ends job jobID once its termination grace has passed
+// without the agent finishing it: a canceling job ends canceled and a
+// timing-out one timed out, each with exit status -1, and its end drains
+// its environment, which the control plane terminates (R1). The exit
+// status is recorded as the job's finish, with no finished_at, so a
+// finish the agent sends after it is refused. A job in any other state,
+// or gone, is left as it is.
+func (s *Service) TerminationGrace(ctx context.Context, jobID string) error {
+	for range attempts {
+		j, err := s.Store.Job(ctx, jobID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if j.State != state.JobCanceling && j.State != state.JobTimingOut {
+			return nil
+		}
+		err = s.transition(ctx, j, state.JobTerminationGrace, Fields{Finish: &Finish{ExitStatus: GraceExitStatus}, FinishReceivedAt: s.now()})
+		if !errors.Is(err, ErrStale) {
+			return err
+		}
+	}
+	return fmt.Errorf("job: termination grace %s: %w", jobID, ErrStale)
+}
+
+// GraceExitStatus is the exit status of a job its termination grace
+// ended.
+const GraceExitStatus = "-1"
+
 // transition applies e to j and records f.
 func (s *Service) transition(ctx context.Context, j Job, e state.JobEvent, f Fields) error {
 	to, _, err := state.Job.Next(j.State, e)

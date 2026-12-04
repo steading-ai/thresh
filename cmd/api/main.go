@@ -24,6 +24,7 @@ import (
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/logs"
@@ -139,6 +140,8 @@ func wire(ctx context.Context, s settings) (http.Handler, error) {
 		Submitter: &build.Submitter{Store: items.Submissions{Table: t}, NewID: newID},
 		Builds:    items.Builds{Table: t},
 		Logs:      &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour},
+		Canceler:  &cancel.Service{Store: items.Builds{Table: t}},
+		Unblocker: &build.Unblocker{Store: items.Builds{Table: t}},
 	}
 	mux.Handle(devroute.Prefix, dev.Routes())
 	return mux, nil

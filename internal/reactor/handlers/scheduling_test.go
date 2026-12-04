@@ -81,11 +81,11 @@ var _ = Describe("the scheduling triggers", Label(testsupport.Unit, testsupport.
 	})
 
 	It("offers the capacity an environment released to its queue and to every queue a limit turned away", Label(testsupport.Req(11), testsupport.Req(12)), func(ctx SpecContext) {
-		setup("q1", "q2")
+		setup("q2", "q3")
 		dispatch(ctx, env("1", state.EnvBound, state.EnvDraining))
 		Expect(p.queue).To(BeEmpty())
 		dispatch(ctx, env("2", state.EnvDraining, state.EnvTerminated))
-		Expect(p.queue).To(Equal([]string{"q1", "q2"}))
+		Expect(p.queue).To(Equal([]string{"q1", "q2", "q3"}), "the environment's own queue, whether or not it waits, and every waiting queue")
 	})
 
 	It("enqueues a pass for a queue when it is created and when its limit changes", Label(testsupport.Req(13)), func(ctx SpecContext) {

@@ -164,24 +164,6 @@ func (s Provisioning) Env(ctx context.Context, id string) (provision.Env, error)
 	return ProvisionEnv(e), err
 }
 
-// Runnable returns up to n of queue's runnable jobs, first to be served
-// first, from the runnable index.
-func (s Provisioning) Runnable(ctx context.Context, queue string, n int) ([]provision.Job, error) {
-	its, err := s.Table.Index(ctx, runnableIndex, "runnable_pk", RunnablePartition(queue), int32(min(n, math.MaxInt32)))
-	if err != nil {
-		return nil, err
-	}
-	out := make([]provision.Job, 0, len(its))
-	for _, it := range its {
-		j, err := Decode[Job](it)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, ProvisionJob(j))
-	}
-	return out, nil
-}
-
 // Reserve implements provision.Store with the reservation transaction's
 // capacity counters, job and environment items (docs/data-model.md,
 // "Reservation transaction"): one conditional increment for each counter
@@ -377,8 +359,8 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 }
 
 // waitingQueues is the global counter's attribute naming the queues the
-// limit turned away. A string set can't hold an empty string, which names
-// the default queue, so each member is prefixed.
+// limit turned away. A string set can't hold an empty string, so each
+// member is prefixed.
 const waitingQueues = "waiting"
 
 func waitingMember(queue string) string { return "Q#" + queue }
@@ -391,7 +373,7 @@ func (s Provisioning) Wait(ctx context.Context, queue string) error {
 	return err
 }
 
-// Settle implements provision.Store.
+// Settle forgets queue as waiting: scheduler.Waiting.
 func (s Provisioning) Settle(ctx context.Context, queue string) error {
 	_, err := s.Table.Update(ctx, GlobalCapacityKey,
 		expression.Delete(expression.Name(waitingQueues), expression.Value(&types.AttributeValueMemberSS{Value: []string{waitingMember(queue)}})),
@@ -399,7 +381,7 @@ func (s Provisioning) Settle(ctx context.Context, queue string) error {
 	return err
 }
 
-// Waiting implements provision.Store.
+// Waiting lists the waiting queues: handlers.WaitingQueues.
 func (s Provisioning) Waiting(ctx context.Context) ([]string, error) {
 	it, err := s.Table.Get(ctx, GlobalCapacityKey, true)
 	if err != nil {

@@ -86,6 +86,17 @@ func (e *enqueued) Enqueue(_ context.Context, q, dedup string) error {
 	return nil
 }
 
+// readHook calls read before each read of a queue's counters.
+type readHook struct {
+	queues
+	read func()
+}
+
+func (r readHook) Queue(ctx context.Context, q string) (scheduler.Queue, error) {
+	r.read()
+	return r.queues.Queue(ctx, q)
+}
+
 func message(id, queue string) events.SQSMessage {
 	return events.SQSMessage{MessageId: id, Body: scheduler.Encode(queue)}
 }
@@ -147,6 +158,20 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a"), message("m2", "b")}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(w.waiting).To(Equal(map[string]bool{"a": true}))
+	})
+
+	It("marks a queue waiting before its pass reads the counters, so an environment ending during the pass schedules it again", Label(testsupport.Req(11)), func(ctx SpecContext) {
+		qa.add("p", 1, 0)
+		var waitingAtRead bool
+		h.Scheduler.Store = readHook{queues: qs, read: func() {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			waitingAtRead = w.waiting["a"]
+		}}
+		_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a")}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(waitingAtRead).To(BeTrue())
+		Expect(w.waiting).To(BeEmpty(), "a pass that served everything settles its queue")
 	})
 
 	It("keeps a queue whose runnable jobs a pipeline's limit turned away as waiting", func(ctx SpecContext) {

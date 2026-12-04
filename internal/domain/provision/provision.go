@@ -6,13 +6,14 @@
 // A scheduling pass serves a runnable job (internal/scheduler):
 // ReserveRound takes a slot under the global limit, moves the job to
 // provisioning and creates its environment requested, in one transaction
-// (R11, R12), or leaves the job runnable when the limit is reached (R14). The environment is requested: Launch provisions it. The
-// job ends, or the backend reports the environment exited or lost: the
-// environment drains, and Teardown terminates it. The backend reports it
-// terminated or failed: Observe ends it, which releases its slot in the
-// same transaction (R1), and the end schedules passes for its queue and
-// for every queue the limit turned away. An
-// environment that failed after the backend accepted it is terminated, to
+// (R11, R12), or leaves the job runnable when the limit is reached (R14).
+// The environment is requested: Launch provisions it. The job ends, or
+// the backend reports the environment exited or lost: the environment
+// drains, and Teardown terminates it. The backend reports it terminated
+// or failed: Observe ends it, which releases its slot in the same
+// transaction (R1), and the end schedules passes for its queue and for
+// every queue the limit turned away. An environment that failed after
+// the backend accepted it is terminated, to
 // reclaim anything half-created.
 //
 // Every use case reads what it changes and conditions its write on the
@@ -90,10 +91,8 @@ type Store interface {
 	// runnable. It fails with ErrStale when env moved.
 	End(ctx context.Context, env Env, to state.EnvState) error
 	// Wait records that queue has runnable jobs the limit turned away,
-	// Waiting lists such queues, and Settle forgets queue.
+	// so the end of an environment schedules it again.
 	Wait(ctx context.Context, queue string) error
-	Waiting(ctx context.Context) ([]string, error)
-	Settle(ctx context.Context, queue string) error
 }
 
 // Credentials publishes an environment's acquisition token where only the

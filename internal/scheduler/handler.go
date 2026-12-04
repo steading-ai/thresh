@@ -70,24 +70,24 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 	return resp, nil
 }
 
-// run runs one pass for queue, as message id asked. It keeps queue in the
-// waiting set while runnable jobs remain that a limit or the backend
-// turned away, so an environment's end schedules it again, and removes it
-// otherwise.
+// run runs one pass for queue, as message id asked. It marks queue
+// waiting before the pass reads anything, so an environment ending while
+// the pass runs schedules queue again, and settles it only after a pass
+// that left nothing a limit, the backend or the index turned away.
 func (h *Handler) run(ctx context.Context, queue, id string) error {
+	if err := h.Waiting.Wait(ctx, queue); err != nil {
+		return err
+	}
 	res, err := h.Scheduler.Pass(ctx, queue)
 	if err != nil {
 		return err
 	}
 	h.log().InfoContext(ctx, "scheduling pass", "queue", queue, "reserved", res.Reserved, "limit", string(res.Limit),
 		"capped", res.Capped, "blocked", res.Blocked, "lagging", len(res.Lagging))
-	if res.Limit != "" || res.Blocked || !res.BackoffUntil.IsZero() {
-		err = h.Waiting.Wait(ctx, queue)
-	} else if !res.Capped {
-		err = h.Waiting.Settle(ctx, queue)
-	}
-	if err != nil {
-		return err
+	if res.Limit == "" && !res.Blocked && res.BackoffUntil.IsZero() && !res.Capped {
+		if err := h.Waiting.Settle(ctx, queue); err != nil {
+			return err
+		}
 	}
 	if res.Capped {
 		if err := h.Enqueuer.Enqueue(ctx, queue, Dedup(id, "capped")); err != nil {

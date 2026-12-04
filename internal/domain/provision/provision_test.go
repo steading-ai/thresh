@@ -200,20 +200,41 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.used()).To(Equal(1))
 		})
 
-		It("ends a requested environment of a job that ended, and then provisions nothing", Label(testsupport.Req(11)), func() {
+		It("drains a requested environment of a job that ended, provisions nothing, and ends it at teardown", Label(testsupport.Req(11)), func() {
 			setup(1)
 			s.addRunnable("j1")
 			Expect(p.Reserve(ctx, "j1")).To(Succeed())
 			envID := s.job("j1").EnvID
 			s.endJob("j1", state.JobCanceled)
 			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
-			Expect(s.env(envID).State).To(Equal(state.EnvTerminated))
-			Expect(s.used()).To(BeZero())
+			Expect(s.env(envID).State).To(Equal(state.EnvDraining))
+			Expect(s.used()).To(Equal(1), "Launch may be creating it")
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			Expect(b.count(b.provisions, envID)).To(BeZero())
+			Expect(p.Teardown(ctx, envID)).To(Succeed())
+			Expect(b.count(b.terminates, envID)).To(BeZero(), "the backend has nothing to terminate")
+			Expect(s.env(envID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(BeZero())
 		})
 
-		It("terminates what the backend created when the environment ended meanwhile", func() {
+		It("provisions nothing for an environment drained while its token was published, and ends it at teardown", Label(testsupport.Req(11)), func() {
+			setup(1)
+			p.Credentials = credentials{published: func(string) {
+				s.endJob("j1", state.JobCanceled)
+				Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			}}
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.provisions, envID)).To(BeZero())
+			Expect(s.used()).To(Equal(1))
+			Expect(p.Teardown(ctx, envID)).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(BeZero())
+		})
+
+		It("keeps the slot of an environment drained while the backend created it until the backend reports it terminated", Label(testsupport.Req(11)), func() {
 			setup(1)
 			s.addRunnable("j1")
 			Expect(p.Reserve(ctx, "j1")).To(Succeed())
@@ -224,6 +245,14 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			}
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			Expect(b.count(b.terminates, envID)).To(Equal(1))
+			Expect(s.env(envID).State).To(Equal(state.EnvDraining))
+			Expect(s.used()).To(Equal(1), "what the backend created still runs")
+
+			Expect(p.Teardown(ctx, envID)).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvDraining), "the backend knows it, so teardown waits for its event")
+			Expect(p.Observe(ctx, exec.Event{EnvID: envID, Kind: exec.Terminated})).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(BeZero())
 		})
 	})
 

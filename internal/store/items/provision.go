@@ -142,7 +142,7 @@ func ProvisionJob(j Job) provision.Job {
 
 // ProvisionEnv is the provisioner's view of e.
 func ProvisionEnv(e Environment) provision.Env {
-	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version, Holds: heldBy(e.Holds)}
+	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds)}
 }
 
 // Job implements provision.Store.

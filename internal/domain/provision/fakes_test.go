@@ -149,7 +149,7 @@ func (s *store) Reserve(_ context.Context, j provision.Job, env provision.Env) e
 	return nil
 }
 
-func (s *store) Transition(_ context.Context, env provision.Env, to state.EnvState, _ string) error {
+func (s *store) Transition(_ context.Context, env provision.Env, to state.EnvState, ref string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f := s.interfere; f != nil {
@@ -161,6 +161,9 @@ func (s *store) Transition(_ context.Context, env provision.Env, to state.EnvSta
 		return provision.ErrStale
 	}
 	cur.State, cur.Version = to, cur.Version.Next()
+	if ref != "" {
+		cur.Ref = ref
+	}
 	s.envs[env.ID] = cur
 	return nil
 }
@@ -230,8 +233,14 @@ func (b *backend) Terminate(_ context.Context, id string) error {
 	return nil
 }
 
-func (b *backend) Describe(context.Context, string) (exec.Handle, error) {
-	return exec.Handle{}, exec.ErrUnknown
+// Describe knows an environment Provision accepted.
+func (b *backend) Describe(_ context.Context, id string) (exec.Handle, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.provisions[id] == 0 || b.err != nil {
+		return exec.Handle{}, exec.ErrUnknown
+	}
+	return exec.Handle{EnvID: id, Ref: "ref-" + id}, nil
 }
 
 func (b *backend) Limits() exec.Limits { return exec.Limits{Rate: 1, Burst: 1} }

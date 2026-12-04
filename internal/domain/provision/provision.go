@@ -53,6 +53,9 @@ type Env struct {
 	QueueID string
 	State   state.EnvState
 	Version state.Version
+	// Ref is the backend's handle on it, recorded once the backend
+	// accepted it; empty before.
+	Ref string
 	// Holds are the counters its reservation took, which its end gives
 	// back.
 	Holds []capacity.Key
@@ -249,6 +252,10 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if state.Env.Terminal(env.State) {
 		return p.Gone(ctx, env.ID)
 	}
+	if env.State != state.EnvRequested {
+		// Drained before the backend was asked: Teardown ends it.
+		return nil
+	}
 	h, err := p.Backend.Provision(ctx, exec.EnvSpec{
 		ID: env.ID, JobID: env.JobID, Queue: env.QueueID, Endpoint: p.Endpoint,
 		BootstrapCredential: ref, Deadline: p.now().Add(p.Lifetime),
@@ -293,15 +300,32 @@ func (p *Provisioner) Reclaim(ctx context.Context, id string) error {
 	return p.Backend.Terminate(ctx, id)
 }
 
-// Teardown terminates environment id if it is draining. The backend's
-// terminated event then ends it.
+// Teardown terminates environment id if it is draining, and the
+// backend's terminated event then ends it. An environment drained before
+// the backend accepted it, which the backend doesn't know, has nothing to
+// terminate and ends here. Launch has returned by then, since both run on
+// the environment's own records, in order: whatever it created, the
+// backend knows.
 func (p *Provisioner) Teardown(ctx context.Context, id string) error {
+	return retry(func() error { return p.teardown(ctx, id) })
+}
+
+func (p *Provisioner) teardown(ctx context.Context, id string) error {
 	env, err := p.Store.Env(ctx, id)
 	if err != nil {
 		return err
 	}
 	if env.State != state.EnvDraining {
 		return nil
+	}
+	if env.Ref == "" {
+		_, err := p.Backend.Describe(ctx, env.ID)
+		if errors.Is(err, exec.ErrUnknown) {
+			return p.apply(ctx, env, state.EnvTerminateConfirmed, "")
+		}
+		if err != nil {
+			return err
+		}
 	}
 	return p.Backend.Terminate(ctx, env.ID)
 }
@@ -330,15 +354,9 @@ func (p *Provisioner) jobEnded(ctx context.Context, id string) error {
 	if _, _, err := state.Env.Next(env.State, state.EnvJobEnded); err != nil {
 		return nil
 	}
-	if env.State != state.EnvRequested {
-		return p.apply(ctx, env, state.EnvJobEnded, "")
-	}
-	// The backend hasn't been asked for it, so no terminated event will
-	// come: drain it and end it here, and Launch then provisions nothing.
-	if env, err = p.step(ctx, env, state.EnvJobEnded, ""); err != nil {
-		return err
-	}
-	return p.apply(ctx, env, state.EnvTerminateConfirmed, "")
+	// A requested environment drains too, keeping its slot: Launch may be
+	// creating it, and Teardown ends it once that is settled.
+	return p.apply(ctx, env, state.EnvJobEnded, "")
 }
 
 // events maps the backend's events to the environment's.

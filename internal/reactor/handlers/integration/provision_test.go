@@ -418,17 +418,24 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 		It("terminates a finished job's environment and releases its slot only once the backend reports it terminated", func(ctx SpecContext) {
 			f := newFixture(ctx, 1, false)
 			held := make(chan struct{})
+			release := sync.OnceFunc(func() { close(held) })
+			// Registered after the fixture's, so it runs first: a held
+			// Terminate would otherwise keep the shim from stopping.
+			DeferCleanup(release)
 			f.backend.held = held
 			submit(ctx, f, 1)
 			Eventually(func() state.JobState { return job(ctx, f, "j01").State }).WithTimeout(30 * time.Second).Should(Equal(state.JobProvisioning))
 			envID := job(ctx, f, "j01").EnvID
+			// The job's environment exists at the backend: one drained
+			// before that has nothing to terminate.
+			Eventually(func() state.EnvState { return env(ctx, f, envID).State }).WithTimeout(30 * time.Second).ShouldNot(Equal(state.EnvRequested))
 
 			finish(ctx, f, "j01")
 			Eventually(func() int { _, t := f.backend.counts(); return t[envID] }).WithTimeout(30 * time.Second).Should(Equal(1))
 			Expect(env(ctx, f, envID).State).To(Equal(state.EnvDraining))
 			Consistently(func() int { return inUse(ctx, f) }).WithTimeout(2*time.Second).Should(Equal(1), "draining holds the slot")
 
-			close(held)
+			release()
 			Eventually(func() int { return inUse(ctx, f) }).WithTimeout(30 * time.Second).Should(BeZero())
 			Expect(env(ctx, f, envID).State).To(Equal(state.EnvTerminated))
 		})

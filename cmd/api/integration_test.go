@@ -2,17 +2,24 @@ package main
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
+	"github.com/steading-ai/workshop/log"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/domain/ids"
@@ -88,5 +95,115 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 			_, err := builds.GetBuild(as(ctx, bearer), &threshv1.GetBuildRequest{BuildId: "b"})
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnauthenticated), "%q: %v", bearer, err)
 		}
+	})
+})
+
+var _ = Describe("The token procedures over the table", Ordered, Label(testsupport.Integration, testsupport.Req(31), testsupport.Req(27)), func() {
+	var (
+		table    *store.Table
+		base     string
+		operate  string
+		operator threshv1connect.OperatorServiceClient
+		ownerID  string
+	)
+
+	BeforeAll(func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		for _, kv := range e.Env() {
+			k, v, _ := strings.Cut(kv, "=")
+			GinkgoT().Setenv(k, v)
+		}
+		var err error
+		table, err = store.Open(ctx, store.Options{Table: defs.Thresh.Name})
+		Expect(err).NotTo(HaveOccurred())
+		tokens := &apitoken.Service{Store: items.APITokens{Table: table}, NewID: func() string { return ids.ULID(time.Now()) }}
+		var owner apitoken.Token
+		owner, operate, err = tokens.Issue(ctx, apitoken.Token{Description: "the operator", Scope: apitoken.Operate}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		ownerID = owner.ID
+		mux := http.NewServeMux()
+		connecthttp.Mount(mux, api.NewServer(api.Options{
+			Tokens: tokens, Receipts: items.Receipts{Table: table}, Logger: log.Open(log.Options{Writer: io.Discard}),
+		}))
+		srv := httptest.NewServer(mux)
+		DeferCleanup(srv.Close)
+		base = srv.URL
+		operator = threshv1connect.NewOperatorServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, base)))
+	})
+
+	as := func(ctx context.Context, bearer string) context.Context {
+		ctx, info := connect.NewClientContext(ctx)
+		info.RequestHeader().Set("Authorization", "Bearer "+bearer)
+		return ctx
+	}
+
+	create := func(ctx context.Context, rid string) *threshv1.CreateTokenResponse {
+		GinkgoHelper()
+		res, err := operator.CreateToken(as(ctx, operate), &threshv1.CreateTokenRequest{
+			Token: &threshv1.Token{Description: "a reader", Scope: threshv1.Scope_SCOPE_READ}, RequestId: rid,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		return res
+	}
+
+	It("commits CreateToken's receipt with the token, and the receipt never holds the bearer", func(ctx SpecContext) {
+		rid := ids.ULID(time.Now())
+		first := create(ctx, rid)
+		Expect(first.GetBearer()).NotTo(BeEmpty())
+		again := create(ctx, rid)
+		Expect(again.GetToken().GetTokenId()).To(Equal(first.GetToken().GetTokenId()))
+		Expect(again.GetBearer()).To(BeEmpty())
+		it, err := table.Get(ctx, items.ReceiptKey(idempotency.Key{
+			Principal: "token:" + ownerID, Procedure: threshv1connect.OperatorServiceCreateTokenProcedure, RequestID: rid,
+		}), true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fmt.Sprint(it)).NotTo(ContainSubstring(strings.TrimPrefix(first.GetBearer(), apitoken.Prefix)))
+		Expect(fmt.Sprint(it)).To(ContainSubstring("response"))
+	})
+
+	It("answers concurrent revocations of one token alike, with one request_id or several", func(ctx SpecContext) {
+		for _, shared := range []bool{true, false} {
+			id := create(ctx, "").GetToken().GetTokenId()
+			rid := ids.ULID(time.Now())
+			var (
+				wg  sync.WaitGroup
+				mu  sync.Mutex
+				ats []time.Time
+			)
+			for i := range 4 {
+				wg.Go(func() {
+					defer GinkgoRecover()
+					r := rid
+					if !shared {
+						r = fmt.Sprintf("%s-%d", rid, i)
+					}
+					res, err := operator.RevokeToken(as(ctx, operate), &threshv1.RevokeTokenRequest{TokenId: id, RequestId: r})
+					Expect(err).NotTo(HaveOccurred(), "shared request_id %v", shared)
+					mu.Lock()
+					defer mu.Unlock()
+					ats = append(ats, res.GetToken().GetRevokedAt().AsTime())
+				})
+			}
+			wg.Wait()
+			Expect(ats).To(HaveLen(4))
+			for _, at := range ats {
+				Expect(at).To(Equal(ats[0]), "shared request_id %v", shared)
+			}
+		}
+	})
+
+	It("serves ListTokens by Connect GET, to an operate token and not a read token", func(ctx SpecContext) {
+		read := create(ctx, "").GetBearer()
+		get := func(bearer string) int {
+			req, _ := http.NewRequestWithContext(ctx, http.MethodGet,
+				base+threshv1connect.OperatorServiceListTokensProcedure+"?connect=v1&encoding=json&message=%7B%7D", nil)
+			req.Header.Set("Authorization", "Bearer "+bearer)
+			resp, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			_ = resp.Body.Close()
+			return resp.StatusCode
+		}
+		Expect(get(operate)).To(Equal(http.StatusOK))
+		Expect(get(read)).To(Equal(http.StatusForbidden))
 	})
 })

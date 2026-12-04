@@ -62,7 +62,7 @@ func (o *Operator) ListTokens(ctx context.Context, req *threshv1.ListTokensReque
 		size = MaxPageSize
 	}
 	after, ok := strings.CutPrefix(req.GetPageToken(), pageTokenPrefix)
-	if req.GetPageToken() != "" && (!ok || after == "") {
+	if req.GetPageToken() != "" && (!ok || !ulid(after)) {
 		return nil, rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, "page_token is not one ListTokens returned",
 			rpcerror.WithMetadata("field", "page_token"))
 	}
@@ -133,4 +133,18 @@ func tokenError(err error) error {
 			rpcerror.WithMetadata("field", "token_id"))
 	}
 	return rpcerror.From(err)
+}
+
+// ulid reports whether s is a ULID as token IDs are: 26 characters of
+// Crockford's base32.
+func ulid(s string) bool {
+	if len(s) != 26 {
+		return false
+	}
+	for _, c := range s {
+		if !strings.ContainsRune("0123456789ABCDEFGHJKMNPQRSTVWXYZ", c) {
+			return false
+		}
+	}
+	return true
 }

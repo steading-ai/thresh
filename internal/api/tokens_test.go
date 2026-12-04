@@ -83,7 +83,7 @@ var _ = Describe("The token procedures", Label(testsupport.Unit, testsupport.Req
 			_, err := create(ctx, &threshv1.Token{Description: fmt.Sprint(i), Scope: threshv1.Scope_SCOPE_READ}, "")
 			Expect(err).NotTo(HaveOccurred())
 		}
-		_, err := w.call(ctx, threshv1connect.OperatorServiceRevokeTokenProcedure, "Bearer "+operate, &threshv1.RevokeTokenRequest{TokenId: "tok003"})
+		_, err := w.call(ctx, threshv1connect.OperatorServiceRevokeTokenProcedure, "Bearer "+operate, &threshv1.RevokeTokenRequest{TokenId: id(3)})
 		Expect(err).NotTo(HaveOccurred())
 		list := func(req *threshv1.ListTokensRequest) *threshv1.ListTokensResponse {
 			sent, err := w.call(ctx, threshv1connect.OperatorServiceListTokensProcedure, "Bearer "+operate, req)
@@ -98,11 +98,11 @@ var _ = Describe("The token procedures", Label(testsupport.Unit, testsupport.Req
 			return out
 		}
 		page := list(&threshv1.ListTokensRequest{PageSize: 2})
-		Expect(ids(page)).To(Equal([]string{"tok005", "tok004"}))
+		Expect(ids(page)).To(Equal([]string{id(5), id(4)}))
 		page = list(&threshv1.ListTokensRequest{PageSize: 2, PageToken: page.GetNextPageToken()})
-		Expect(ids(page)).To(Equal([]string{"tok002", "tok001"}))
+		Expect(ids(page)).To(Equal([]string{id(2), id(1)}))
 		Expect(page.GetNextPageToken()).To(BeEmpty())
-		Expect(ids(list(&threshv1.ListTokensRequest{IncludeRevoked: true}))).To(Equal([]string{"tok005", "tok004", "tok003", "tok002", "tok001"}))
+		Expect(ids(list(&threshv1.ListTokensRequest{IncludeRevoked: true}))).To(Equal([]string{id(5), id(4), id(3), id(2), id(1)}))
 		for _, t := range list(&threshv1.ListTokensRequest{IncludeRevoked: true}).GetTokens() {
 			Expect(proto.Size(t)).To(BeNumerically(">", 0))
 			Expect(t.ProtoReflect().Descriptor().Fields().ByName("bearer")).To(BeNil())

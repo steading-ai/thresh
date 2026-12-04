@@ -4,7 +4,7 @@ Thresh's native interface is a protobuf Connect API in `proto/thresh/v1`, and it
 
 ## Authentication
 
-Every call presents a native API token as `Authorization: Bearer <token>`, and every procedure declares the scope it needs with `(thresh.v1.required_scope)`, as the table below lists. A call without an accepted token fails `unauthenticated`, and one whose token's scope is narrower than the procedure's fails `permission_denied`, both before the handler runs (`docs/security.md`, "Native API token"). A procedure without a handler yet answers `unimplemented` once the call is admitted.
+Every call presents a native API token as `Authorization: Bearer <token>`, and every procedure declares the scope it needs with `(thresh.v1.required_scope)`, as the table below lists. A call without an accepted token fails `unauthenticated`, and one whose token's scope is narrower than the procedure's fails `permission_denied`, both before the handler runs (`docs/security.md`, "Native API token"). A procedure without a handler yet answers `unimplemented` once the call is admitted. `CreateToken` returns the token's bearer only in its first response: a repeat with the same `request_id` returns the token's description with an empty `bearer`. `ListTokens` reads an eventually consistent index, so a token issued or revoked a moment ago may be missing from it, or listed as it was.
 
 ## Services
 

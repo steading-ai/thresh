@@ -198,34 +198,33 @@ func (s *Service) Verify(ctx context.Context, bearer string) (Token, error) {
 }
 
 // Revoke revokes token id and returns it. Revoking a revoked token
-// changes nothing and returns it as it stands.
+// changes nothing and returns it as it stands, as does losing a race with
+// another revocation.
 func (s *Service) Revoke(ctx context.Context, id string, receipt Receipt) (Token, error) {
-	for range 2 {
-		t, err := s.Store.Get(ctx, id)
-		if err != nil {
-			return Token{}, err
-		}
-		revoked := !t.RevokedAt.IsZero()
-		if !revoked {
-			t.RevokedAt = s.now()
-		}
+	t, err := s.Store.Get(ctx, id)
+	if err != nil {
+		return Token{}, err
+	}
+	if t.RevokedAt.IsZero() {
+		t.RevokedAt = s.now()
 		w, err := write(receipt, t)
 		if err != nil {
 			return Token{}, err
-		}
-		switch {
-		case revoked && w == nil:
-			return t, nil
-		case revoked:
-			return t, s.Store.Commit(ctx, w)
 		}
 		err = s.Store.Revoke(ctx, id, t.RevokedAt, w)
 		if !errors.Is(err, ErrRevoked) {
 			return t, err
 		}
 		// Another revocation committed first: answer with it.
+		if t, err = s.Store.Get(ctx, id); err != nil {
+			return Token{}, err
+		}
 	}
-	return Token{}, fmt.Errorf("apitoken: revoking %s: %w", id, ErrRevoked)
+	w, err := write(receipt, t)
+	if err != nil || w == nil {
+		return t, err
+	}
+	return t, s.Store.Commit(ctx, w)
 }
 
 // List returns a page of tokens, as Store.List does.

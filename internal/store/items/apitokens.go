@@ -82,7 +82,7 @@ func (a APITokens) ByHash(ctx context.Context, hash string) (apitoken.Token, err
 		return apitoken.Token{}, apitoken.ErrUnknown
 	}
 	if err != nil {
-		return apitoken.Token{}, err
+		return apitoken.Token{}, withoutKey(err)
 	}
 	c, err := Decode[Credential](it)
 	if err != nil {
@@ -163,8 +163,14 @@ func (a APITokens) Commit(ctx context.Context, receipt idempotency.Write) error 
 	return a.Table.Write(ctx, tx)
 }
 
+// listPages bounds the index pages one List reads to fill a page of
+// unrevoked tokens; past it, List returns the tokens it has and a cursor
+// after the last token it read.
+const listPages = 8
+
 // List implements apitoken.Store from the by_parent index, which is
-// eventually consistent: a token issued just now may be missing from it.
+// eventually consistent: a token issued or revoked just now may be
+// missing from it, or listed as it was.
 func (a APITokens) List(ctx context.Context, includeRevoked bool, after string, limit int) ([]apitoken.Token, string, error) {
 	var start store.Item
 	if after != "" {
@@ -173,8 +179,14 @@ func (a APITokens) List(ctx context.Context, includeRevoked bool, after string, 
 			parentPK: &types.AttributeValueMemberS{Value: orgTokens}, parentSK: &types.AttributeValueMemberS{Value: after},
 		}
 	}
-	var out []apitoken.Token
-	for {
+	var (
+		out  []apitoken.Token
+		last string
+	)
+	for pages := 0; ; pages++ {
+		if pages == listPages {
+			return out, last, nil
+		}
 		page, next, err := a.Table.IndexPage(ctx, byParent, parentPK, orgTokens, int32(limit)+1, true, start)
 		if err != nil {
 			return nil, "", err
@@ -184,6 +196,7 @@ func (a APITokens) List(ctx context.Context, includeRevoked bool, after string, 
 			if err != nil {
 				return nil, "", err
 			}
+			last = d.ID
 			if d.RevokedAt != "" && !includeRevoked {
 				continue
 			}
@@ -217,6 +230,16 @@ func (d APIToken) token() (apitoken.Token, error) {
 		}
 	}
 	return t, nil
+}
+
+// withoutKey returns err without the store's wrapping, which names the
+// item's key: a credential's key holds its token's hash, which no log
+// may hold.
+func withoutKey(err error) error {
+	if inner := errors.Unwrap(err); inner != nil {
+		err = inner
+	}
+	return fmt.Errorf("items: reading a credential: %w", err)
 }
 
 // withReceipt adds receipt, a write Receipts made, to tx, when it isn't

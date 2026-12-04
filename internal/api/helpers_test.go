@@ -52,6 +52,9 @@ func (r *receipts) commit(w idempotency.Write) {
 	r.byID[p.key] = p.receipt
 }
 
+// id is the nth token ID the world issues, a valid ULID.
+func id(n int) string { return fmt.Sprintf("%026d", n) }
+
 // world is a native API server over in-memory stores.
 type world struct {
 	tokens   *apitoken.Service
@@ -86,7 +89,7 @@ func newWorld() *world {
 	n := 0
 	w.tokens = &apitoken.Service{
 		Store: w.store,
-		NewID: func() string { n++; return fmt.Sprintf("tok%03d", n) },
+		NewID: func() string { n++; return id(n) },
 		Now:   func() time.Time { return w.now },
 	}
 	w.server = api.NewServer(api.Options{

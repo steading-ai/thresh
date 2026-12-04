@@ -47,7 +47,7 @@ func (c Credentials) Get(ctx context.Context, hash string) (creds.Record, error)
 		return creds.Record{}, creds.ErrTokenUnknown
 	}
 	if err != nil {
-		return creds.Record{}, err
+		return creds.Record{}, withoutKey(err)
 	}
 	return record(it)
 }

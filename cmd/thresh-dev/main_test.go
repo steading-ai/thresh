@@ -128,4 +128,14 @@ var _ = Describe("thresh-dev", Label(testsupport.Unit, testsupport.Req(30), test
 		code, _, _ = cli(ctx, "bootstrap-token", "-scopes", "admin")
 		Expect(code).To(Equal(2))
 	})
+
+	It("bootstraps only into a stack's DynamoDB on a loopback address, never AWS", Label(testsupport.Req(31)), func() {
+		for _, ok := range []string{"http://127.0.0.1:8000", "http://localhost:49152", "http://[::1]:8000"} {
+			Expect(localEndpoint(ok)).To(Equal(ok))
+		}
+		for _, bad := range []string{"", "https://dynamodb.us-east-1.amazonaws.com", "http://10.0.0.5:8000", "not a url"} {
+			_, err := localEndpoint(bad)
+			Expect(err).To(HaveOccurred(), "%q", bad)
+		}
+	})
 })

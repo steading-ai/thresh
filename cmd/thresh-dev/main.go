@@ -12,7 +12,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
@@ -180,6 +182,10 @@ func stackTokens(ctx context.Context, getenv func(string) string) (*apitoken.Ser
 	if err != nil {
 		return nil, err
 	}
+	endpoint, err := localEndpoint(e.DynamoDB)
+	if err != nil {
+		return nil, fmt.Errorf("stack %s: %w", project, err)
+	}
 	for k, v := range map[string]string{
 		"AWS_REGION": devstack.Region, "AWS_ACCESS_KEY_ID": devstack.AccessKeyID, "AWS_SECRET_ACCESS_KEY": devstack.SecretAccessKey,
 	} {
@@ -187,11 +193,27 @@ func stackTokens(ctx context.Context, getenv func(string) string) (*apitoken.Ser
 			return nil, err
 		}
 	}
-	t, err := store.Open(ctx, store.Options{Table: defs.Thresh.Name, Endpoint: e.DynamoDB})
+	t, err := store.Open(ctx, store.Options{Table: defs.Thresh.Name, Endpoint: endpoint})
 	if err != nil {
 		return nil, err
 	}
 	return &apitoken.Service{Store: items.APITokens{Table: t}, NewID: func() string { return ids.ULID(time.Now()) }}, nil
+}
+
+// localEndpoint returns endpoint when it is a loopback URL, as a local
+// stack's are, and refuses anything else, an empty one included, which
+// would send the SDK to AWS.
+func localEndpoint(endpoint string) (string, error) {
+	u, err := url.Parse(endpoint)
+	if err != nil || u.Host == "" {
+		return "", fmt.Errorf("no DynamoDB endpoint recorded: %q", endpoint)
+	}
+	if u.Hostname() != "localhost" {
+		if ip := net.ParseIP(u.Hostname()); ip == nil || !ip.IsLoopback() {
+			return "", fmt.Errorf("DynamoDB endpoint %s isn't a local stack's", endpoint)
+		}
+	}
+	return endpoint, nil
 }
 
 // do sends a request to the route and returns its body and headers,

@@ -87,7 +87,7 @@ func (a *acted) record(s string) {
 	a.calls = append(a.calls, s)
 }
 
-func (a *acted) CancelBuild(_ context.Context, id string, by build.Cancel) error {
+func (a *acted) CancelBuild(_ context.Context, id string, by build.Cancel, _ build.Receipt[state.BuildState]) error {
 	if id != "b1" {
 		return build.ErrNotFound
 	}
@@ -100,7 +100,7 @@ func (a *acted) CancelJob(_ context.Context, id string, by build.Cancel) error {
 	return nil
 }
 
-func (a *acted) Unblock(_ context.Context, id string, values map[string]string) error {
+func (a *acted) Unblock(_ context.Context, id string, values map[string]string, _ build.Receipt[string]) error {
 	a.record("unblock " + id + " " + values["release"] + " " + values["notes"])
 	return nil
 }

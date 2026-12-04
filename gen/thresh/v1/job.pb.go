@@ -236,7 +236,11 @@ type Job struct {
 	// started_at is when the agent started the job; unset before then.
 	StartedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=started_at,json=startedAt,proto3" json:"started_at,omitempty"`
 	// finished_at is when the job reached a terminal state; unset before then.
-	FinishedAt    *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	FinishedAt *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=finished_at,json=finishedAt,proto3" json:"finished_at,omitempty"`
+	// wait_reason says why a job that hasn't started waits, such as a
+	// dependency, its concurrency group, capacity or no matching queue;
+	// empty for a job that doesn't wait.
+	WaitReason    string `protobuf:"bytes,15,opt,name=wait_reason,json=waitReason,proto3" json:"wait_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -369,6 +373,13 @@ func (x *Job) GetFinishedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Job) GetWaitReason() string {
+	if x != nil {
+		return x.WaitReason
+	}
+	return ""
+}
+
 // JobEdge says one job waits for another.
 type JobEdge struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -428,7 +439,7 @@ var File_thresh_v1_job_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_job_proto_rawDesc = "" +
 	"\n" +
-	"\x13thresh/v1/job.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xef\x04\n" +
+	"\x13thresh/v1/job.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x96\x05\n" +
 	"\x03Job\x12\x1b\n" +
 	"\x06job_id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x05jobId\x12\x1f\n" +
 	"\bbuild_id\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\abuildId\x12\x1f\n" +
@@ -448,7 +459,9 @@ const file_thresh_v1_job_proto_rawDesc = "" +
 	"\n" +
 	"started_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tstartedAt\x12A\n" +
 	"\vfinished_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\n" +
-	"finishedAtB\x0e\n" +
+	"finishedAt\x12%\n" +
+	"\vwait_reason\x18\x0f \x01(\tB\x04\xe2A\x01\x03R\n" +
+	"waitReasonB\x0e\n" +
 	"\f_exit_status\"Q\n" +
 	"\aJobEdge\x12$\n" +
 	"\vfrom_job_id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\tfromJobId\x12 \n" +

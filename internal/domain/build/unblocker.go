@@ -24,9 +24,9 @@ type Unblocker struct {
 
 // Unblock unblocks job jobID with values for its step's fields, as
 // Unblock decides, and sets the build meta-data they make in the same
-// write. The job's end re-evaluates its build, which releases the steps
-// that waited for it.
-func (u *Unblocker) Unblock(ctx context.Context, jobID string, values map[string]string) error {
+// write, with rcpt's receipt for the job's ID. The job's end
+// re-evaluates its build, which releases the steps that waited for it.
+func (u *Unblocker) Unblock(ctx context.Context, jobID string, values map[string]string, rcpt Receipt[string]) error {
 	j, err := u.Store.Job(ctx, jobID)
 	if err != nil {
 		return err
@@ -42,6 +42,9 @@ func (u *Unblocker) Unblock(ctx context.Context, jobID string, values map[string
 		}
 		p, err := unblockPlan(s, jobID, values)
 		if err != nil {
+			return err
+		}
+		if p.Receipt, err = receipt(rcpt, jobID); err != nil {
 			return err
 		}
 		err = u.Store.Write(ctx, p)

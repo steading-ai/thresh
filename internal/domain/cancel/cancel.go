@@ -69,27 +69,42 @@ func (s *Service) CancelStep(ctx context.Context, buildID, stepID string, by bui
 // CancelBuild moves build buildID to canceling, whose CancelJobs effect
 // cancels its jobs, or, while it is still being created, straight to
 // canceled with its jobs. A build that has ended, or is already canceling, is
-// left as it is, and the call succeeds.
-func (s *Service) CancelBuild(ctx context.Context, buildID string, by build.Cancel) error {
+// left as it is, and the call succeeds. rcpt's receipt for the build's
+// state after the call is committed with it.
+func (s *Service) CancelBuild(ctx context.Context, buildID string, by build.Cancel, rcpt build.Receipt[state.BuildState]) error {
 	return s.write(ctx, buildID, func(snap build.Snapshot) (build.Plan, error) {
-		if state.Build.Terminal(snap.State) || snap.State == state.BuildCanceling {
-			return base(snap, by), nil
-		}
-		to, _, err := state.Build.Next(snap.State, state.BuildCancel)
+		p, err := cancelBuild(snap, by)
 		if err != nil {
-			return build.Plan{}, fmt.Errorf("cancel build %s: %w", buildID, err)
+			return build.Plan{}, err
 		}
-		// A build canceled outright has no CancelJobs effect, so the plan
-		// cancels its jobs itself.
-		p := base(snap, by)
-		if state.Build.Terminal(to) {
-			if p, err = plan(snap, by, func(build.Job) bool { return true }); err != nil {
+		if rcpt != nil {
+			if p.Receipt, err = rcpt(p.State); err != nil {
 				return build.Plan{}, err
 			}
 		}
-		p.State = to
 		return p, nil
 	})
+}
+
+// cancelBuild is the plan that cancels the build of snap.
+func cancelBuild(snap build.Snapshot, by build.Cancel) (build.Plan, error) {
+	if state.Build.Terminal(snap.State) || snap.State == state.BuildCanceling {
+		return base(snap, by), nil
+	}
+	to, _, err := state.Build.Next(snap.State, state.BuildCancel)
+	if err != nil {
+		return build.Plan{}, fmt.Errorf("cancel build %s: %w", snap.BuildID, err)
+	}
+	// A build canceled outright has no CancelJobs effect, so the plan
+	// cancels its jobs itself.
+	p := base(snap, by)
+	if state.Build.Terminal(to) {
+		if p, err = plan(snap, by, func(build.Job) bool { return true }); err != nil {
+			return build.Plan{}, err
+		}
+	}
+	p.State = to
+	return p, nil
 }
 
 // CancelJobs is a canceling build's CancelJobs effect: it cancels every
@@ -121,7 +136,7 @@ func (s *Service) write(ctx context.Context, buildID string, decide func(build.S
 		if err != nil {
 			return err
 		}
-		if p.Empty() {
+		if p.Empty() && p.Receipt == nil {
 			return nil
 		}
 		err = s.Store.Write(ctx, p)

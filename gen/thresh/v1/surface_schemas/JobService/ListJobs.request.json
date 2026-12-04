@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "thresh.v1.ListJobsRequest",
   "type": "object",
-  "description": "ListJobsRequest selects a page of jobs.",
+  "description": "ListJobsRequest selects a page of one build's jobs.",
   "properties": {
     "build_id": {
-      "description": "build_id, when set, keeps only that build's jobs.",
+      "description": "build_id names the build whose jobs to list.",
       "type": "string"
     },
     "queue_id": {
@@ -44,5 +44,8 @@
       "type": "string"
     }
   },
+  "required": [
+    "build_id"
+  ],
   "additionalProperties": false
 }

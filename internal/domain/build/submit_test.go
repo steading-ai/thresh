@@ -7,6 +7,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -19,7 +20,8 @@ import (
 // submissions is a build.SubmitStore holding one pipeline, on a cluster
 // with one default queue, that records what it creates.
 type submissions struct {
-	created []build.NewBuild
+	created  []build.NewBuild
+	receipts []idempotency.Write
 }
 
 func (s *submissions) PipelineSlugged(_ context.Context, slug string) (config.Pipeline, error) {
@@ -33,9 +35,15 @@ func (s *submissions) Cluster(_ context.Context, id string) (targeting.Cluster, 
 	return targeting.Cluster{ID: id, Queues: []config.Queue{{ID: "q1", ClusterID: id, Key: "default", Default: true}}}, nil
 }
 
-func (s *submissions) Create(_ context.Context, b build.NewBuild) (uint64, error) {
+func (s *submissions) Create(_ context.Context, b build.NewBuild, receipt func(uint64) (idempotency.Write, error)) (uint64, error) {
+	n := uint64(len(s.created)) + 1
+	w, err := receipt(n)
+	if err != nil {
+		return 0, err
+	}
+	s.receipts = append(s.receipts, w)
 	s.created = append(s.created, b)
-	return uint64(len(s.created)), nil
+	return n, nil
 }
 
 var _ = Describe("submitting a build", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
@@ -95,6 +103,58 @@ steps:
 		Expect(store.created[0].Graph.Nodes[0].Fields).To(HaveLen(1))
 	})
 
+	It("takes wait steps, which have a graph node and no job", func(ctx SpecContext) {
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n  - wait\n  - block: go?\n  - command: b\n"})
+		Expect(err).NotTo(HaveOccurred())
+		b := store.created[0]
+		Expect(b.Graph.Nodes).To(HaveLen(4))
+		Expect(b.Jobs).To(HaveLen(3))
+		Expect(b.Steps).To(HaveLen(3))
+		Expect(out.JobIDs).To(HaveLen(3))
+		var nodes []int
+		var orders []uint64
+		for _, j := range b.Jobs {
+			nodes, orders = append(nodes, int(j.Node)), append(orders, j.UploadOrder)
+		}
+		Expect(nodes).To(Equal([]int{0, 2, 3}), "each job names its own step's node, past the wait")
+		Expect(orders).To(Equal([]uint64{1, 2, 3}))
+	})
+
+	It("runs the upload step when no YAML is given", func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello"})
+		Expect(err).NotTo(HaveOccurred())
+		b := store.created[0]
+		Expect(b.Steps).To(HaveLen(1))
+		Expect(b.Steps[0].Step.Command.Command).To(Equal("buildkite-agent pipeline upload"))
+	})
+
+	It("gives each step the pipeline's env under the build's, under the step's own, and keeps the build's env and meta-data", func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{
+			PipelineSlug: "hello",
+			Env:          map[string]string{"FROM_BUILD": "build", "BOTH": "build", "ALL": "build"},
+			MetaData:     map[string]string{"release": "v1"},
+			YAML:         "env:\n  FROM_PIPELINE: pipeline\n  BOTH: pipeline\n  ALL: pipeline\nsteps:\n  - command: a\n    env: {ALL: step}\n  - wait\n  - command: b\n",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		b := store.created[0]
+		Expect(b.Steps[0].Step.Env).To(Equal(map[string]string{"FROM_BUILD": "build", "FROM_PIPELINE": "pipeline", "BOTH": "build", "ALL": "step"}))
+		Expect(b.Steps[1].Step.Env).To(Equal(map[string]string{"FROM_BUILD": "build", "FROM_PIPELINE": "pipeline", "BOTH": "build", "ALL": "build"}))
+		Expect(b.Env).To(Equal(map[string]string{"FROM_BUILD": "build", "BOTH": "build", "ALL": "build"}))
+		Expect(b.MetaData).To(Equal(map[string]string{"release": "v1"}))
+	})
+
+	It("refuses more meta-data than the build's transaction has room for", func(ctx SpecContext) {
+		meta := map[string]string{}
+		for i := range 95 {
+			meta[fmt.Sprint("k", i)] = "v"
+		}
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: "steps:\n  - command: a\n"})
+		Expect(err).To(MatchError(build.ErrUnsupported))
+		Expect(err.Error()).To(ContainSubstring("meta_data: 95 entries; a build of 1 steps with a job takes at most 94"))
+		delete(meta, "k0")
+		Expect(u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: "steps:\n  - command: a\n"})).Error().NotTo(HaveOccurred())
+	})
+
 	DescribeTable("refuses what submission doesn't take, naming it, and creates nothing",
 		func(ctx SpecContext, yaml, names string) {
 			_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: yaml})
@@ -102,13 +162,13 @@ steps:
 			Expect(err.Error()).To(ContainSubstring(names))
 			Expect(store.created).To(BeEmpty())
 		},
-		Entry("a wait step", "steps:\n  - command: a\n  - wait\n  - command: b\n", "a wait step"),
 		Entry("a trigger step", "steps:\n  - trigger: other\n", "a trigger step"),
 		Entry("a dependent step", "steps:\n  - command: a\n    key: a\n  - command: b\n    depends_on: a\n", "dependent"),
 		Entry("a parallel step", "steps:\n  - command: a\n    parallelism: 2\n", "parallel"),
 		Entry("a skipped step", "steps:\n  - command: a\n    skip: true\n  - command: b\n", "skipped"),
 		Entry("a branch-filtered step", "steps:\n  - command: a\n    branches: main\n", "branch-filtered"),
 		Entry("no steps", "steps: []\n", "at least one step"),
+		Entry("only a wait step", "steps:\n  - wait\n", "at least one step with a job"),
 	)
 
 	It("takes a step in a concurrency group, keeping its limit, group and method on the step", Label(testsupport.Req(15)), func(ctx SpecContext) {

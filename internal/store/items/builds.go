@@ -174,9 +174,21 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 // A plan with more job transitions than a transaction holds goes in
 // several, the build's state in the last: each is a consistent step, and
 // an evaluation interrupted between them is finished by the next one.
+// The plan's receipt goes in the last; a plan that changes nothing else
+// commits its receipt alone, while the build is at the plan's version.
 func (s Builds) Write(ctx context.Context, p build.Plan) error {
 	now := s.now()
 	version := p.Build.Version
+	if p.Empty() {
+		tx := new(store.Tx).
+			ConditionCheck(BuildKey(p.BuildID), expression.Name("version").Equal(expression.Value(version))).
+			Receipt(p.Receipt)
+		err := s.Table.Write(ctx, tx)
+		if store.Refused(err) {
+			return fmt.Errorf("build %s at version %s: %w", p.BuildID, strconv.FormatUint(uint64(version), 10), errors.Join(build.ErrStale, err))
+		}
+		return err
+	}
 	jobs := p.Jobs
 	for {
 		// A transaction holds the chunk's jobs, one update for each share
@@ -269,6 +281,9 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			tx.ConditionCheck(BuildGraphKey(p.BuildID), graphAt)
 		}
 		tx.Update(BuildKey(p.BuildID), bupd, expression.Name("version").Equal(expression.Value(version)))
+		if last {
+			tx.Receipt(p.Receipt)
+		}
 		if err := s.Table.Write(ctx, tx); err != nil {
 			if store.Refused(err) {
 				return fmt.Errorf("build %s at version %s: %w", p.BuildID, strconv.FormatUint(uint64(version), 10), errors.Join(build.ErrStale, err))

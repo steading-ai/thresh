@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/build"
@@ -168,7 +169,7 @@ var _ = Describe("Each transition's write", Label(testsupport.Unit, testsupport.
 			ID: "B", PipelineID: "P", CreatedAt: time.Now(),
 			State: state.Versioned[state.BuildState]{State: state.BuildScheduled, Version: state.First},
 			Graph: &dag.Graph{},
-		})
+		}, func(uint64) (idempotency.Write, error) { return nil, nil })
 		Expect(err).NotTo(HaveOccurred())
 		Expect(w.touched["BUILD#B"]).To(Equal(of(state.BuildLifetimeTimer, due, epoch)))
 	})

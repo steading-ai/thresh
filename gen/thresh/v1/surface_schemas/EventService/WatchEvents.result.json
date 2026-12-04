@@ -226,6 +226,10 @@
           "description": "finished_at is when the job reached a terminal state; unset before then.",
           "type": "string",
           "format": "date-time"
+        },
+        "wait_reason": {
+          "description": "wait_reason says why a job that hasn't started waits, such as a dependency, its concurrency group, capacity or no matching queue; empty for a job that doesn't wait.",
+          "type": "string"
         }
       }
     },

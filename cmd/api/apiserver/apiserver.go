@@ -21,6 +21,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/artifacts"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/api"
+	"github.com/steading-ai/thresh/internal/api/builds"
 	apiobserve "github.com/steading-ai/thresh/internal/api/observe"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
@@ -124,21 +125,29 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		return nil, err
 	}
 	logService := &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour}
+	reads := &observe.Service{
+		Store:          items.Observe{Table: t},
+		Logs:           logService,
+		Events:         &event.Log{Store: items.Events{Table: t}},
+		Artifacts:      items.Artifacts{Table: t},
+		Downloads:      storage,
+		DownloadExpiry: time.Duration(s.ArtifactExpiry) * time.Second,
+		Settle:         defs.EdgeTimeout * time.Second,
+	}
+	submitter := &build.Submitter{Store: items.Submissions{Table: t}, NewID: newID}
+	canceler := &cancel.Service{Store: items.Builds{Table: t}}
+	unblocker := &build.Unblocker{Store: items.Builds{Table: t}}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.NotFoundHandler())
 	connecthttp.Mount(mux, api.NewServer(api.Options{
 		Tokens:   &apitoken.Service{Store: items.APITokens{Table: t}, NewID: newID},
 		Receipts: store.Receipts{Table: t},
 		Logger:   log.New("api"),
-		Observe: &apiobserve.Handlers{MaxStream: time.Duration(s.StreamMax) * time.Second, Service: &observe.Service{
-			Store:          items.Observe{Table: t},
-			Logs:           logService,
-			Events:         &event.Log{Store: items.Events{Table: t}},
-			Artifacts:      items.Artifacts{Table: t},
-			Downloads:      storage,
-			DownloadExpiry: time.Duration(s.ArtifactExpiry) * time.Second,
-			Settle:         defs.EdgeTimeout * time.Second,
-		}},
+		Observe:  &apiobserve.Handlers{MaxStream: time.Duration(s.StreamMax) * time.Second, Service: reads},
+		Builds: &builds.Handlers{
+			Observe: reads, Lister: items.Observe{Table: t}, Submitter: submitter, Canceler: canceler,
+			Retrier: &build.Retrier{Store: items.Builds{Table: t}, NewID: newID}, Unblocker: unblocker,
+		},
 	}))
 	var h http.Handler = mux
 	if s.Entry == "http" && s.Addr == "" {
@@ -149,11 +158,11 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	}
 	dev := &devroute.Handler{
 		Token:     s.DevToken,
-		Submitter: &build.Submitter{Store: items.Submissions{Table: t}, NewID: newID},
+		Submitter: submitter,
 		Builds:    items.Builds{Table: t},
 		Logs:      logService,
-		Canceler:  &cancel.Service{Store: items.Builds{Table: t}},
-		Unblocker: &build.Unblocker{Store: items.Builds{Table: t}},
+		Canceler:  canceler,
+		Unblocker: unblocker,
 	}
 	mux.Handle(devroute.Prefix, dev.Routes())
 	return h, nil

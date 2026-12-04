@@ -20,6 +20,7 @@ import (
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api/resource"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/event"
 	"github.com/steading-ai/thresh/internal/domain/observe"
@@ -309,55 +310,21 @@ func invalidMessage(msg string) string {
 	return msg
 }
 
-func ts(t time.Time) *timestamppb.Timestamp {
-	if t.IsZero() {
-		return nil
-	}
-	return timestamppb.New(t)
-}
+func ts(t time.Time) *timestamppb.Timestamp { return resource.Time(t) }
 
 func eventOf(c observe.Change, slug string) *threshv1.Event {
 	e := &threshv1.Event{OccurredAt: ts(c.Event.OccurredAt)}
 	switch {
 	case c.Build != nil:
-		b := c.Build
-		pb := &threshv1.Build{
-			BuildId: b.ID, PipelineSlug: slug, Number: int64(b.Number), Commit: b.Commit, Branch: b.Branch, Message: b.Message,
-			State:     threshv1.BuildState(threshv1.BuildState_value["BUILD_STATE_"+strings.ToUpper(string(b.State))]),
-			CreatedAt: ts(b.CreatedAt),
-		}
-		if c.Event.Kind == event.KindBuild && state.Build.Terminal(b.State) {
+		pb := resource.Build(*c.Build, slug)
+		if c.Event.Kind == event.KindBuild && state.Build.Terminal(c.Build.State) {
 			pb.FinishedAt = ts(c.Event.OccurredAt)
 		}
 		e.Subject = &threshv1.Event_Build{Build: pb}
 	case c.Job != nil:
-		j := c.Job
-		pj := &threshv1.Job{
-			JobId: j.ID, BuildId: j.BuildID, StepKey: j.StepKey, Label: j.Label, Type: jobType(j.Type), Attempt: int32(j.Attempt), RetryOf: j.RetryOf, QueueId: j.QueueID, EnvironmentId: j.EnvID,
-			State:     threshv1.JobState(threshv1.JobState_value["JOB_STATE_"+strings.ToUpper(string(j.State))]),
-			StartedAt: ts(j.StartedAt), FinishedAt: ts(j.FinishedAt),
-		}
-		if j.ExitStatus != nil {
-			n := int32(*j.ExitStatus)
-			pj.ExitStatus = &n
-		}
-		e.Subject = &threshv1.Event_Job{Job: pj}
+		e.Subject = &threshv1.Event_Job{Job: resource.Job(*c.Job)}
 	}
 	return e
-}
-
-func jobType(kind string) threshv1.JobType {
-	switch kind {
-	case "command":
-		return threshv1.JobType_JOB_TYPE_COMMAND
-	case "wait":
-		return threshv1.JobType_JOB_TYPE_WAIT
-	case "block", "input":
-		return threshv1.JobType_JOB_TYPE_BLOCK
-	case "trigger":
-		return threshv1.JobType_JOB_TYPE_TRIGGER
-	}
-	return threshv1.JobType_JOB_TYPE_UNSPECIFIED
 }
 
 func artifactOf(a artifact.Artifact) *threshv1.Artifact {

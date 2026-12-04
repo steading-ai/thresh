@@ -336,7 +336,7 @@ steps:
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildFailing))
 
 			r := &build.Retrier{Store: items.Builds{Table: f.table}}
-			id, err := r.Retry(ctx, "a", "flaky network", "ivy")
+			id, err := r.Retry(ctx, "a", "flaky network", "ivy", nil)
 			Expect(err).NotTo(HaveOccurred())
 			Eventually(stateOf(ctx, f.table, id)).WithTimeout(30*time.Second).Should(Equal(state.JobRunnable), "the retry's insert releases it")
 			j := job(ctx, f.table, id)
@@ -344,7 +344,7 @@ steps:
 			Expect(j.AutoRetries).To(BeEmpty(), "a retry by hand counts against no rule")
 			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning), "the retry replaced the build's only failure")
 
-			_, err = r.Retry(ctx, "a", "", "ivy")
+			_, err = r.Retry(ctx, "a", "", "ivy", nil)
 			Expect(err).To(MatchError(build.ErrSuperseded))
 
 			By("passing once the retry and the other job pass")

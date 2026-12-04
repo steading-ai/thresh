@@ -3,8 +3,10 @@
 package observetest
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"sync"
 	"time"
@@ -21,11 +23,95 @@ type Store struct {
 	Jobs      map[string]observe.Job
 	Builds    map[string]observe.Build
 	Pipelines map[string]observe.Pipeline
+	Graphs    map[string]observe.Graph
+}
+
+// Lister is an observe.Lister over a Store. It lists a pipeline's builds
+// by number, newest first, and a build's jobs by ID, a page of at most
+// PageLimit when it is set.
+type Lister struct {
+	*Store
+	PageLimit int
+	// Pages counts the pages listed.
+	Pages int
 }
 
 // NewStore returns an empty Store.
 func NewStore() *Store {
-	return &Store{Jobs: map[string]observe.Job{}, Builds: map[string]observe.Build{}, Pipelines: map[string]observe.Pipeline{}}
+	return &Store{Jobs: map[string]observe.Job{}, Builds: map[string]observe.Build{}, Pipelines: map[string]observe.Pipeline{}, Graphs: map[string]observe.Graph{}}
+}
+
+var _ observe.Lister = (*Lister)(nil)
+
+// Builds implements observe.Lister. Its cursor is a build's ID.
+func (l *Lister) Builds(_ context.Context, pipelineID, cursor string, limit int) ([]observe.BuildEntry, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var all []observe.Build
+	for _, b := range l.Store.Builds {
+		if b.PipelineID == pipelineID {
+			all = append(all, b)
+		}
+	}
+	slices.SortFunc(all, func(a, b observe.Build) int { return cmp.Compare(b.Number, a.Number) })
+	i := 0
+	if cursor != "" {
+		i = slices.IndexFunc(all, func(b observe.Build) bool { return b.ID == cursor }) + 1
+		if i == 0 {
+			return nil, false, fmt.Errorf("%w: a build cursor", observe.ErrInvalid)
+		}
+	}
+	n := l.limit(limit)
+	var out []observe.BuildEntry
+	for _, b := range all[i:min(i+n, len(all))] {
+		out = append(out, observe.BuildEntry{Build: b, Cursor: b.ID})
+	}
+	return out, i+n < len(all), nil
+}
+
+// Jobs implements observe.Lister. Its cursor is a job's ID.
+func (l *Lister) Jobs(_ context.Context, buildID, cursor string, limit int) ([]observe.JobEntry, bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var all []observe.Job
+	for _, j := range l.Store.Jobs {
+		if j.BuildID == buildID {
+			all = append(all, j)
+		}
+	}
+	slices.SortFunc(all, func(a, b observe.Job) int { return cmp.Compare(a.ID, b.ID) })
+	i := 0
+	if cursor != "" {
+		i = slices.IndexFunc(all, func(j observe.Job) bool { return j.ID == cursor }) + 1
+		if i == 0 {
+			return nil, false, fmt.Errorf("%w: a job cursor", observe.ErrInvalid)
+		}
+	}
+	n := l.limit(limit)
+	var out []observe.JobEntry
+	for _, j := range all[i:min(i+n, len(all))] {
+		out = append(out, observe.JobEntry{Job: j, Cursor: j.ID})
+	}
+	return out, i+n < len(all), nil
+}
+
+func (l *Lister) limit(limit int) int {
+	l.Pages++
+	if l.PageLimit > 0 && l.PageLimit < limit {
+		return l.PageLimit
+	}
+	return limit
+}
+
+// Graph implements observe.Lister.
+func (l *Lister) Graph(_ context.Context, buildID string) (observe.Graph, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	g, ok := l.Graphs[buildID]
+	if !ok {
+		return observe.Graph{}, fmt.Errorf("graph of build %s: %w", buildID, observe.ErrNotFound)
+	}
+	return g, nil
 }
 
 // SetJob stores j.

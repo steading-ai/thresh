@@ -57,10 +57,11 @@ var BuildServiceSurface = surface.Table{
 			Commands:    []string{"builds list"},
 			Flags: []surface.Flag{
 				{
-					Name:  "pipeline-slug",
-					Field: "pipeline_slug",
-					Type:  surface.FlagString,
-					Help:  "pipeline_slug, when set, keeps only that pipeline's builds.",
+					Name:     "pipeline-slug",
+					Field:    "pipeline_slug",
+					Type:     surface.FlagString,
+					Required: true,
+					Help:     "pipeline_slug names the pipeline whose builds to list.",
 				},
 				{
 					Name:  "branch",
@@ -182,12 +183,24 @@ var BuildServiceSurface = surface.Table{
 					Name:  "env",
 					Field: "env",
 					Type:  surface.FlagJSON,
-					Help:  "env holds environment variables every job of the build receives.",
+					Help:  "env holds environment variables every job of the build receives, under those its pipeline and steps set.",
 				},
 				{
 					Name:  "request-id",
 					Field: "request_id",
 					Type:  surface.FlagString,
+				},
+				{
+					Name:  "pipeline-yaml",
+					Field: "pipeline_yaml",
+					Type:  surface.FlagString,
+					Help:  "pipeline_yaml is the pipeline to run; empty runs the pipeline's upload step, `buildkite-agent pipeline upload`.",
+				},
+				{
+					Name:  "meta-data",
+					Field: "meta_data",
+					Type:  surface.FlagJSON,
+					Help:  "meta_data is the build's meta-data, by key, which its jobs read with `buildkite-agent meta-data get`.",
 				},
 			},
 			RequestIDField: "request_id",
@@ -365,10 +378,11 @@ var JobServiceSurface = surface.Table{
 			Commands:    []string{"jobs list"},
 			Flags: []surface.Flag{
 				{
-					Name:  "build-id",
-					Field: "build_id",
-					Type:  surface.FlagString,
-					Help:  "build_id, when set, keeps only that build's jobs.",
+					Name:     "build-id",
+					Field:    "build_id",
+					Type:     surface.FlagString,
+					Required: true,
+					Help:     "build_id names the build whose jobs to list.",
 				},
 				{
 					Name:  "queue-id",

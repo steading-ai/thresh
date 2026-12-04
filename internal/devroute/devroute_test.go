@@ -11,6 +11,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/domain/build"
@@ -35,7 +36,7 @@ func (o *oneCluster) Cluster(_ context.Context, id string) (targeting.Cluster, e
 	return targeting.Cluster{ID: id, Queues: []config.Queue{{ID: "q1", ClusterID: id, Key: "default", Default: true}}}, nil
 }
 
-func (o *oneCluster) Create(context.Context, build.NewBuild) (uint64, error) {
+func (o *oneCluster) Create(context.Context, build.NewBuild, func(uint64) (idempotency.Write, error)) (uint64, error) {
 	o.created++
 	return uint64(o.created), nil
 }
@@ -65,7 +66,7 @@ func (s snapshots) Job(_ context.Context, id string) (build.Job, error) {
 // acts records the cancellations and unblocks the route asks for.
 type acts struct{ calls []string }
 
-func (a *acts) CancelBuild(_ context.Context, id string, by build.Cancel) error {
+func (a *acts) CancelBuild(_ context.Context, id string, by build.Cancel, _ build.Receipt[state.BuildState]) error {
 	if id != "b1" {
 		return build.ErrNotFound
 	}
@@ -78,7 +79,7 @@ func (a *acts) CancelJob(_ context.Context, id string, by build.Cancel) error {
 	return nil
 }
 
-func (a *acts) Unblock(_ context.Context, id string, values map[string]string) error {
+func (a *acts) Unblock(_ context.Context, id string, values map[string]string, _ build.Receipt[string]) error {
 	if id == "j1" {
 		return build.ErrNotBlocked
 	}
@@ -162,10 +163,10 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 		Expect(store.created).To(Equal(1))
 	})
 
-	It("refuses a wait step with 422, naming the step type", func() {
-		status, body, _ := call("POST", "/dev/v1/builds", "dev-secret", submit("steps:\n  - command: a\n  - wait\n"))
+	It("refuses a trigger step with 422, naming the step type", func() {
+		status, body, _ := call("POST", "/dev/v1/builds", "dev-secret", submit("steps:\n  - command: a\n  - trigger: other\n"))
 		Expect(status).To(Equal(http.StatusUnprocessableEntity))
-		Expect(body).To(ContainSubstring("a wait step"))
+		Expect(body).To(ContainSubstring("a trigger step"))
 		Expect(store.created).To(BeZero())
 	})
 

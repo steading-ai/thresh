@@ -132,7 +132,7 @@ var _ = Describe("Canceling", Label(testsupport.Unit, testsupport.Req(22)), func
 	})
 
 	It("moves a live build to canceling and leaves its jobs to its CancelJobs effect", func(ctx SpecContext) {
-		Expect(s.CancelBuild(ctx, "B", by)).To(Succeed())
+		Expect(s.CancelBuild(ctx, "B", by, nil)).To(Succeed())
 		Expect(b.plans).To(HaveLen(1))
 		Expect(b.plans[0].State).To(Equal(state.BuildCanceling))
 		Expect(b.plans[0].Jobs).To(BeEmpty())
@@ -149,13 +149,13 @@ var _ = Describe("Canceling", Label(testsupport.Unit, testsupport.Req(22)), func
 
 		By("changing nothing when the effect runs again, or the build is canceled again")
 		Expect(s.CancelJobs(ctx, "B", by)).To(Succeed())
-		Expect(s.CancelBuild(ctx, "B", by)).To(Succeed())
+		Expect(s.CancelBuild(ctx, "B", by, nil)).To(Succeed())
 		Expect(b.plans).To(HaveLen(2))
 	})
 
 	It("cancels a build still being created outright, with its jobs", func(ctx SpecContext) {
 		b.snap.State = state.BuildCreating
-		Expect(s.CancelBuild(ctx, "B", by)).To(Succeed())
+		Expect(s.CancelBuild(ctx, "B", by, nil)).To(Succeed())
 		Expect(b.plans[0].State).To(Equal(state.BuildCanceled))
 		Expect(b.plans[0].Jobs).To(HaveLen(5))
 	})
@@ -163,7 +163,7 @@ var _ = Describe("Canceling", Label(testsupport.Unit, testsupport.Req(22)), func
 	It("leaves an ended build, and the jobs of a build that isn't canceling, as they are", func(ctx SpecContext) {
 		Expect(s.CancelJobs(ctx, "B", by)).To(Succeed())
 		b.snap.State = state.BuildPassed
-		Expect(s.CancelBuild(ctx, "B", by)).To(Succeed())
+		Expect(s.CancelBuild(ctx, "B", by, nil)).To(Succeed())
 		Expect(b.plans).To(BeEmpty())
 	})
 

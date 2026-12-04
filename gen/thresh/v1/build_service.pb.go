@@ -24,6 +24,80 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// BuildErrorReason is the reasons BuildService and JobService give beyond
+// steading.surface.v1.CommonReason.
+type BuildErrorReason int32
+
+const (
+	// No reason.
+	BuildErrorReason_BUILD_ERROR_REASON_UNSPECIFIED BuildErrorReason = 0
+	// The pipeline named doesn't exist, or the token can't read it.
+	BuildErrorReason_BUILD_ERROR_REASON_PIPELINE_NOT_FOUND BuildErrorReason = 1
+	// The pipeline YAML doesn't parse or isn't valid; metadata names the path.
+	BuildErrorReason_BUILD_ERROR_REASON_PIPELINE_INVALID BuildErrorReason = 2
+	// The pipeline uses what submission doesn't accept yet; metadata names the path.
+	BuildErrorReason_BUILD_ERROR_REASON_PIPELINE_UNSUPPORTED BuildErrorReason = 3
+	// The build has ended or is being canceled, so its jobs can't change.
+	BuildErrorReason_BUILD_ERROR_REASON_BUILD_ENDED BuildErrorReason = 4
+	// The job can't be retried: it hasn't ended, it was retried already, or its step forbids it.
+	BuildErrorReason_BUILD_ERROR_REASON_JOB_NOT_RETRIABLE BuildErrorReason = 5
+	// The job isn't a blocked block or input step.
+	BuildErrorReason_BUILD_ERROR_REASON_JOB_NOT_BLOCKED BuildErrorReason = 6
+	// An unblock's fields don't satisfy the step's; metadata names them.
+	BuildErrorReason_BUILD_ERROR_REASON_FIELDS_INVALID BuildErrorReason = 7
+)
+
+// Enum value maps for BuildErrorReason.
+var (
+	BuildErrorReason_name = map[int32]string{
+		0: "BUILD_ERROR_REASON_UNSPECIFIED",
+		1: "BUILD_ERROR_REASON_PIPELINE_NOT_FOUND",
+		2: "BUILD_ERROR_REASON_PIPELINE_INVALID",
+		3: "BUILD_ERROR_REASON_PIPELINE_UNSUPPORTED",
+		4: "BUILD_ERROR_REASON_BUILD_ENDED",
+		5: "BUILD_ERROR_REASON_JOB_NOT_RETRIABLE",
+		6: "BUILD_ERROR_REASON_JOB_NOT_BLOCKED",
+		7: "BUILD_ERROR_REASON_FIELDS_INVALID",
+	}
+	BuildErrorReason_value = map[string]int32{
+		"BUILD_ERROR_REASON_UNSPECIFIED":          0,
+		"BUILD_ERROR_REASON_PIPELINE_NOT_FOUND":   1,
+		"BUILD_ERROR_REASON_PIPELINE_INVALID":     2,
+		"BUILD_ERROR_REASON_PIPELINE_UNSUPPORTED": 3,
+		"BUILD_ERROR_REASON_BUILD_ENDED":          4,
+		"BUILD_ERROR_REASON_JOB_NOT_RETRIABLE":    5,
+		"BUILD_ERROR_REASON_JOB_NOT_BLOCKED":      6,
+		"BUILD_ERROR_REASON_FIELDS_INVALID":       7,
+	}
+)
+
+func (x BuildErrorReason) Enum() *BuildErrorReason {
+	p := new(BuildErrorReason)
+	*p = x
+	return p
+}
+
+func (x BuildErrorReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BuildErrorReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_thresh_v1_build_service_proto_enumTypes[0].Descriptor()
+}
+
+func (BuildErrorReason) Type() protoreflect.EnumType {
+	return &file_thresh_v1_build_service_proto_enumTypes[0]
+}
+
+func (x BuildErrorReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BuildErrorReason.Descriptor instead.
+func (BuildErrorReason) EnumDescriptor() ([]byte, []int) {
+	return file_thresh_v1_build_service_proto_rawDescGZIP(), []int{0}
+}
+
 // GetBuildRequest names the build to return.
 type GetBuildRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -116,10 +190,10 @@ func (x *GetBuildResponse) GetBuild() *Build {
 	return nil
 }
 
-// ListBuildsRequest selects a page of builds.
+// ListBuildsRequest selects a page of one pipeline's builds.
 type ListBuildsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// pipeline_slug, when set, keeps only that pipeline's builds.
+	// pipeline_slug names the pipeline whose builds to list.
 	PipelineSlug string `protobuf:"bytes,1,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
 	// branch, when set, keeps only builds of that branch.
 	Branch string `protobuf:"bytes,2,opt,name=branch,proto3" json:"branch,omitempty"`
@@ -382,9 +456,16 @@ type SubmitBuildRequest struct {
 	Branch string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
 	// message describes the build.
 	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
-	// env holds environment variables every job of the build receives.
-	Env           map[string]string `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	RequestId     string            `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// env holds environment variables every job of the build receives,
+	// under those its pipeline and steps set.
+	Env       map[string]string `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	RequestId string            `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	// pipeline_yaml is the pipeline to run; empty runs the pipeline's
+	// upload step, `buildkite-agent pipeline upload`.
+	PipelineYaml string `protobuf:"bytes,7,opt,name=pipeline_yaml,json=pipelineYaml,proto3" json:"pipeline_yaml,omitempty"`
+	// meta_data is the build's meta-data, by key, which its jobs read with
+	// `buildkite-agent meta-data get`.
+	MetaData      map[string]string `protobuf:"bytes,8,rep,name=meta_data,json=metaData,proto3" json:"meta_data,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -459,6 +540,20 @@ func (x *SubmitBuildRequest) GetRequestId() string {
 		return x.RequestId
 	}
 	return ""
+}
+
+func (x *SubmitBuildRequest) GetPipelineYaml() string {
+	if x != nil {
+		return x.PipelineYaml
+	}
+	return ""
+}
+
+func (x *SubmitBuildRequest) GetMetaData() map[string]string {
+	if x != nil {
+		return x.MetaData
+	}
+	return nil
 }
 
 // SubmitBuildResponse holds the new build.
@@ -908,10 +1003,10 @@ func (x *GetJobResponse) GetJob() *Job {
 	return nil
 }
 
-// ListJobsRequest selects a page of jobs.
+// ListJobsRequest selects a page of one build's jobs.
 type ListJobsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// build_id, when set, keeps only that build's jobs.
+	// build_id names the build whose jobs to list.
 	BuildId string `protobuf:"bytes,1,opt,name=build_id,json=buildId,proto3" json:"build_id,omitempty"`
 	// queue_id, when set, keeps only jobs of that queue.
 	QueueId string `protobuf:"bytes,2,opt,name=queue_id,json=queueId,proto3" json:"queue_id,omitempty"`
@@ -1050,9 +1145,9 @@ const file_thresh_v1_build_service_proto_rawDesc = "" +
 	"\x0fGetBuildRequest\x12\x1f\n" +
 	"\bbuild_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\abuildId\":\n" +
 	"\x10GetBuildResponse\x12&\n" +
-	"\x05build\x18\x01 \x01(\v2\x10.thresh.v1.BuildR\x05build\"\xc5\x02\n" +
-	"\x11ListBuildsRequest\x12#\n" +
-	"\rpipeline_slug\x18\x01 \x01(\tR\fpipelineSlug\x12\x16\n" +
+	"\x05build\x18\x01 \x01(\v2\x10.thresh.v1.BuildR\x05build\"\xcb\x02\n" +
+	"\x11ListBuildsRequest\x12)\n" +
+	"\rpipeline_slug\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\fpipelineSlug\x12\x16\n" +
 	"\x06branch\x18\x02 \x01(\tR\x06branch\x12+\n" +
 	"\x05state\x18\x03 \x01(\x0e2\x15.thresh.v1.BuildStateR\x05state\x12?\n" +
 	"\rcreated_after\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\fcreatedAfter\x12A\n" +
@@ -1067,7 +1162,7 @@ const file_thresh_v1_build_service_proto_rawDesc = "" +
 	"\bbuild_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\abuildId\"e\n" +
 	"\x15GetBuildGraphResponse\x12\"\n" +
 	"\x04jobs\x18\x01 \x03(\v2\x0e.thresh.v1.JobR\x04jobs\x12(\n" +
-	"\x05edges\x18\x02 \x03(\v2\x12.thresh.v1.JobEdgeR\x05edges\"\x9a\x02\n" +
+	"\x05edges\x18\x02 \x03(\v2\x12.thresh.v1.JobEdgeR\x05edges\"\xc6\x03\n" +
 	"\x12SubmitBuildRequest\x12)\n" +
 	"\rpipeline_slug\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\fpipelineSlug\x12\x16\n" +
 	"\x06commit\x18\x02 \x01(\tR\x06commit\x12\x16\n" +
@@ -1075,8 +1170,13 @@ const file_thresh_v1_build_service_proto_rawDesc = "" +
 	"\amessage\x18\x04 \x01(\tR\amessage\x128\n" +
 	"\x03env\x18\x05 \x03(\v2&.thresh.v1.SubmitBuildRequest.EnvEntryR\x03env\x12\x1d\n" +
 	"\n" +
-	"request_id\x18\x06 \x01(\tR\trequestId\x1a6\n" +
+	"request_id\x18\x06 \x01(\tR\trequestId\x12#\n" +
+	"\rpipeline_yaml\x18\a \x01(\tR\fpipelineYaml\x12H\n" +
+	"\tmeta_data\x18\b \x03(\v2+.thresh.v1.SubmitBuildRequest.MetaDataEntryR\bmetaData\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a;\n" +
+	"\rMetaDataEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"=\n" +
 	"\x13SubmitBuildResponse\x12&\n" +
@@ -1106,9 +1206,9 @@ const file_thresh_v1_build_service_proto_rawDesc = "" +
 	"\rGetJobRequest\x12\x1b\n" +
 	"\x06job_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x05jobId\"2\n" +
 	"\x0eGetJobResponse\x12 \n" +
-	"\x03job\x18\x01 \x01(\v2\x0e.thresh.v1.JobR\x03job\"\xb6\x01\n" +
-	"\x0fListJobsRequest\x12\x19\n" +
-	"\bbuild_id\x18\x01 \x01(\tR\abuildId\x12\x19\n" +
+	"\x03job\x18\x01 \x01(\v2\x0e.thresh.v1.JobR\x03job\"\xbc\x01\n" +
+	"\x0fListJobsRequest\x12\x1f\n" +
+	"\bbuild_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\abuildId\x12\x19\n" +
 	"\bqueue_id\x18\x02 \x01(\tR\aqueueId\x12)\n" +
 	"\x05state\x18\x03 \x01(\x0e2\x13.thresh.v1.JobStateR\x05state\x12#\n" +
 	"\tpage_size\x18\x04 \x01(\x05B\x06\x92\xe7\x18\x02\bdR\bpageSize\x12\x1d\n" +
@@ -1116,7 +1216,23 @@ const file_thresh_v1_build_service_proto_rawDesc = "" +
 	"page_token\x18\x05 \x01(\tR\tpageToken\"^\n" +
 	"\x10ListJobsResponse\x12\"\n" +
 	"\x04jobs\x18\x01 \x03(\v2\x0e.thresh.v1.JobR\x04jobs\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken2\xd7\x04\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\xc6\x06\n" +
+	"\x10BuildErrorReason\x12\"\n" +
+	"\x1eBUILD_ERROR_REASON_UNSPECIFIED\x10\x00\x12u\n" +
+	"%BUILD_ERROR_REASON_PIPELINE_NOT_FOUND\x10\x01\x1aJ\xa2\xe7\x18F\n" +
+	"Blist pipelines with ListPipelines and submit to one of their slugs\x10\x05\x12n\n" +
+	"#BUILD_ERROR_REASON_PIPELINE_INVALID\x10\x02\x1aE\xa2\xe7\x18A\n" +
+	"=correct the pipeline at the path in metadata and submit again\x10\x03\x12\x9c\x01\n" +
+	"'BUILD_ERROR_REASON_PIPELINE_UNSUPPORTED\x10\x03\x1ao\xa2\xe7\x18k\n" +
+	"gsubmit the steps submission accepts, or upload the rest from a job with buildkite-agent pipeline upload\x10\x03\x12>\n" +
+	"\x1eBUILD_ERROR_REASON_BUILD_ENDED\x10\x04\x1a\x1a\xa2\xe7\x18\x16\n" +
+	"\x12submit a new build\x10\t\x12~\n" +
+	"$BUILD_ERROR_REASON_JOB_NOT_RETRIABLE\x10\x05\x1aT\xa2\xe7\x18P\n" +
+	"Lretry the step's latest attempt once it has ended, as GetBuildGraph shows it\x10\t\x12W\n" +
+	"\"BUILD_ERROR_REASON_JOB_NOT_BLOCKED\x10\x06\x1a/\xa2\xe7\x18+\n" +
+	"'find the blocked job with GetBuildGraph\x10\t\x12o\n" +
+	"!BUILD_ERROR_REASON_FIELDS_INVALID\x10\a\x1aH\xa2\xe7\x18D\n" +
+	"@answer the step's fields as metadata describes and unblock again\x10\x032\xd7\x04\n" +
 	"\fBuildService\x12L\n" +
 	"\bGetBuild\x12\x1a.thresh.v1.GetBuildRequest\x1a\x1b.thresh.v1.GetBuildResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12R\n" +
 	"\n" +
@@ -1147,75 +1263,79 @@ func file_thresh_v1_build_service_proto_rawDescGZIP() []byte {
 	return file_thresh_v1_build_service_proto_rawDescData
 }
 
-var file_thresh_v1_build_service_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
+var file_thresh_v1_build_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_thresh_v1_build_service_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_thresh_v1_build_service_proto_goTypes = []any{
-	(*GetBuildRequest)(nil),       // 0: thresh.v1.GetBuildRequest
-	(*GetBuildResponse)(nil),      // 1: thresh.v1.GetBuildResponse
-	(*ListBuildsRequest)(nil),     // 2: thresh.v1.ListBuildsRequest
-	(*ListBuildsResponse)(nil),    // 3: thresh.v1.ListBuildsResponse
-	(*GetBuildGraphRequest)(nil),  // 4: thresh.v1.GetBuildGraphRequest
-	(*GetBuildGraphResponse)(nil), // 5: thresh.v1.GetBuildGraphResponse
-	(*SubmitBuildRequest)(nil),    // 6: thresh.v1.SubmitBuildRequest
-	(*SubmitBuildResponse)(nil),   // 7: thresh.v1.SubmitBuildResponse
-	(*CancelBuildRequest)(nil),    // 8: thresh.v1.CancelBuildRequest
-	(*CancelBuildResponse)(nil),   // 9: thresh.v1.CancelBuildResponse
-	(*RetryJobRequest)(nil),       // 10: thresh.v1.RetryJobRequest
-	(*RetryJobResponse)(nil),      // 11: thresh.v1.RetryJobResponse
-	(*UnblockJobRequest)(nil),     // 12: thresh.v1.UnblockJobRequest
-	(*UnblockJobResponse)(nil),    // 13: thresh.v1.UnblockJobResponse
-	(*GetJobRequest)(nil),         // 14: thresh.v1.GetJobRequest
-	(*GetJobResponse)(nil),        // 15: thresh.v1.GetJobResponse
-	(*ListJobsRequest)(nil),       // 16: thresh.v1.ListJobsRequest
-	(*ListJobsResponse)(nil),      // 17: thresh.v1.ListJobsResponse
-	nil,                           // 18: thresh.v1.SubmitBuildRequest.EnvEntry
-	nil,                           // 19: thresh.v1.UnblockJobRequest.FieldsEntry
-	(*Build)(nil),                 // 20: thresh.v1.Build
-	(BuildState)(0),               // 21: thresh.v1.BuildState
-	(*timestamppb.Timestamp)(nil), // 22: google.protobuf.Timestamp
-	(*Job)(nil),                   // 23: thresh.v1.Job
-	(*JobEdge)(nil),               // 24: thresh.v1.JobEdge
-	(JobState)(0),                 // 25: thresh.v1.JobState
+	(BuildErrorReason)(0),         // 0: thresh.v1.BuildErrorReason
+	(*GetBuildRequest)(nil),       // 1: thresh.v1.GetBuildRequest
+	(*GetBuildResponse)(nil),      // 2: thresh.v1.GetBuildResponse
+	(*ListBuildsRequest)(nil),     // 3: thresh.v1.ListBuildsRequest
+	(*ListBuildsResponse)(nil),    // 4: thresh.v1.ListBuildsResponse
+	(*GetBuildGraphRequest)(nil),  // 5: thresh.v1.GetBuildGraphRequest
+	(*GetBuildGraphResponse)(nil), // 6: thresh.v1.GetBuildGraphResponse
+	(*SubmitBuildRequest)(nil),    // 7: thresh.v1.SubmitBuildRequest
+	(*SubmitBuildResponse)(nil),   // 8: thresh.v1.SubmitBuildResponse
+	(*CancelBuildRequest)(nil),    // 9: thresh.v1.CancelBuildRequest
+	(*CancelBuildResponse)(nil),   // 10: thresh.v1.CancelBuildResponse
+	(*RetryJobRequest)(nil),       // 11: thresh.v1.RetryJobRequest
+	(*RetryJobResponse)(nil),      // 12: thresh.v1.RetryJobResponse
+	(*UnblockJobRequest)(nil),     // 13: thresh.v1.UnblockJobRequest
+	(*UnblockJobResponse)(nil),    // 14: thresh.v1.UnblockJobResponse
+	(*GetJobRequest)(nil),         // 15: thresh.v1.GetJobRequest
+	(*GetJobResponse)(nil),        // 16: thresh.v1.GetJobResponse
+	(*ListJobsRequest)(nil),       // 17: thresh.v1.ListJobsRequest
+	(*ListJobsResponse)(nil),      // 18: thresh.v1.ListJobsResponse
+	nil,                           // 19: thresh.v1.SubmitBuildRequest.EnvEntry
+	nil,                           // 20: thresh.v1.SubmitBuildRequest.MetaDataEntry
+	nil,                           // 21: thresh.v1.UnblockJobRequest.FieldsEntry
+	(*Build)(nil),                 // 22: thresh.v1.Build
+	(BuildState)(0),               // 23: thresh.v1.BuildState
+	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
+	(*Job)(nil),                   // 25: thresh.v1.Job
+	(*JobEdge)(nil),               // 26: thresh.v1.JobEdge
+	(JobState)(0),                 // 27: thresh.v1.JobState
 }
 var file_thresh_v1_build_service_proto_depIdxs = []int32{
-	20, // 0: thresh.v1.GetBuildResponse.build:type_name -> thresh.v1.Build
-	21, // 1: thresh.v1.ListBuildsRequest.state:type_name -> thresh.v1.BuildState
-	22, // 2: thresh.v1.ListBuildsRequest.created_after:type_name -> google.protobuf.Timestamp
-	22, // 3: thresh.v1.ListBuildsRequest.created_before:type_name -> google.protobuf.Timestamp
-	20, // 4: thresh.v1.ListBuildsResponse.builds:type_name -> thresh.v1.Build
-	23, // 5: thresh.v1.GetBuildGraphResponse.jobs:type_name -> thresh.v1.Job
-	24, // 6: thresh.v1.GetBuildGraphResponse.edges:type_name -> thresh.v1.JobEdge
-	18, // 7: thresh.v1.SubmitBuildRequest.env:type_name -> thresh.v1.SubmitBuildRequest.EnvEntry
-	20, // 8: thresh.v1.SubmitBuildResponse.build:type_name -> thresh.v1.Build
-	20, // 9: thresh.v1.CancelBuildResponse.build:type_name -> thresh.v1.Build
-	23, // 10: thresh.v1.RetryJobResponse.job:type_name -> thresh.v1.Job
-	19, // 11: thresh.v1.UnblockJobRequest.fields:type_name -> thresh.v1.UnblockJobRequest.FieldsEntry
-	23, // 12: thresh.v1.UnblockJobResponse.job:type_name -> thresh.v1.Job
-	23, // 13: thresh.v1.GetJobResponse.job:type_name -> thresh.v1.Job
-	25, // 14: thresh.v1.ListJobsRequest.state:type_name -> thresh.v1.JobState
-	23, // 15: thresh.v1.ListJobsResponse.jobs:type_name -> thresh.v1.Job
-	0,  // 16: thresh.v1.BuildService.GetBuild:input_type -> thresh.v1.GetBuildRequest
-	2,  // 17: thresh.v1.BuildService.ListBuilds:input_type -> thresh.v1.ListBuildsRequest
-	4,  // 18: thresh.v1.BuildService.GetBuildGraph:input_type -> thresh.v1.GetBuildGraphRequest
-	6,  // 19: thresh.v1.BuildService.SubmitBuild:input_type -> thresh.v1.SubmitBuildRequest
-	8,  // 20: thresh.v1.BuildService.CancelBuild:input_type -> thresh.v1.CancelBuildRequest
-	10, // 21: thresh.v1.BuildService.RetryJob:input_type -> thresh.v1.RetryJobRequest
-	12, // 22: thresh.v1.BuildService.UnblockJob:input_type -> thresh.v1.UnblockJobRequest
-	14, // 23: thresh.v1.JobService.GetJob:input_type -> thresh.v1.GetJobRequest
-	16, // 24: thresh.v1.JobService.ListJobs:input_type -> thresh.v1.ListJobsRequest
-	1,  // 25: thresh.v1.BuildService.GetBuild:output_type -> thresh.v1.GetBuildResponse
-	3,  // 26: thresh.v1.BuildService.ListBuilds:output_type -> thresh.v1.ListBuildsResponse
-	5,  // 27: thresh.v1.BuildService.GetBuildGraph:output_type -> thresh.v1.GetBuildGraphResponse
-	7,  // 28: thresh.v1.BuildService.SubmitBuild:output_type -> thresh.v1.SubmitBuildResponse
-	9,  // 29: thresh.v1.BuildService.CancelBuild:output_type -> thresh.v1.CancelBuildResponse
-	11, // 30: thresh.v1.BuildService.RetryJob:output_type -> thresh.v1.RetryJobResponse
-	13, // 31: thresh.v1.BuildService.UnblockJob:output_type -> thresh.v1.UnblockJobResponse
-	15, // 32: thresh.v1.JobService.GetJob:output_type -> thresh.v1.GetJobResponse
-	17, // 33: thresh.v1.JobService.ListJobs:output_type -> thresh.v1.ListJobsResponse
-	25, // [25:34] is the sub-list for method output_type
-	16, // [16:25] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	22, // 0: thresh.v1.GetBuildResponse.build:type_name -> thresh.v1.Build
+	23, // 1: thresh.v1.ListBuildsRequest.state:type_name -> thresh.v1.BuildState
+	24, // 2: thresh.v1.ListBuildsRequest.created_after:type_name -> google.protobuf.Timestamp
+	24, // 3: thresh.v1.ListBuildsRequest.created_before:type_name -> google.protobuf.Timestamp
+	22, // 4: thresh.v1.ListBuildsResponse.builds:type_name -> thresh.v1.Build
+	25, // 5: thresh.v1.GetBuildGraphResponse.jobs:type_name -> thresh.v1.Job
+	26, // 6: thresh.v1.GetBuildGraphResponse.edges:type_name -> thresh.v1.JobEdge
+	19, // 7: thresh.v1.SubmitBuildRequest.env:type_name -> thresh.v1.SubmitBuildRequest.EnvEntry
+	20, // 8: thresh.v1.SubmitBuildRequest.meta_data:type_name -> thresh.v1.SubmitBuildRequest.MetaDataEntry
+	22, // 9: thresh.v1.SubmitBuildResponse.build:type_name -> thresh.v1.Build
+	22, // 10: thresh.v1.CancelBuildResponse.build:type_name -> thresh.v1.Build
+	25, // 11: thresh.v1.RetryJobResponse.job:type_name -> thresh.v1.Job
+	21, // 12: thresh.v1.UnblockJobRequest.fields:type_name -> thresh.v1.UnblockJobRequest.FieldsEntry
+	25, // 13: thresh.v1.UnblockJobResponse.job:type_name -> thresh.v1.Job
+	25, // 14: thresh.v1.GetJobResponse.job:type_name -> thresh.v1.Job
+	27, // 15: thresh.v1.ListJobsRequest.state:type_name -> thresh.v1.JobState
+	25, // 16: thresh.v1.ListJobsResponse.jobs:type_name -> thresh.v1.Job
+	1,  // 17: thresh.v1.BuildService.GetBuild:input_type -> thresh.v1.GetBuildRequest
+	3,  // 18: thresh.v1.BuildService.ListBuilds:input_type -> thresh.v1.ListBuildsRequest
+	5,  // 19: thresh.v1.BuildService.GetBuildGraph:input_type -> thresh.v1.GetBuildGraphRequest
+	7,  // 20: thresh.v1.BuildService.SubmitBuild:input_type -> thresh.v1.SubmitBuildRequest
+	9,  // 21: thresh.v1.BuildService.CancelBuild:input_type -> thresh.v1.CancelBuildRequest
+	11, // 22: thresh.v1.BuildService.RetryJob:input_type -> thresh.v1.RetryJobRequest
+	13, // 23: thresh.v1.BuildService.UnblockJob:input_type -> thresh.v1.UnblockJobRequest
+	15, // 24: thresh.v1.JobService.GetJob:input_type -> thresh.v1.GetJobRequest
+	17, // 25: thresh.v1.JobService.ListJobs:input_type -> thresh.v1.ListJobsRequest
+	2,  // 26: thresh.v1.BuildService.GetBuild:output_type -> thresh.v1.GetBuildResponse
+	4,  // 27: thresh.v1.BuildService.ListBuilds:output_type -> thresh.v1.ListBuildsResponse
+	6,  // 28: thresh.v1.BuildService.GetBuildGraph:output_type -> thresh.v1.GetBuildGraphResponse
+	8,  // 29: thresh.v1.BuildService.SubmitBuild:output_type -> thresh.v1.SubmitBuildResponse
+	10, // 30: thresh.v1.BuildService.CancelBuild:output_type -> thresh.v1.CancelBuildResponse
+	12, // 31: thresh.v1.BuildService.RetryJob:output_type -> thresh.v1.RetryJobResponse
+	14, // 32: thresh.v1.BuildService.UnblockJob:output_type -> thresh.v1.UnblockJobResponse
+	16, // 33: thresh.v1.JobService.GetJob:output_type -> thresh.v1.GetJobResponse
+	18, // 34: thresh.v1.JobService.ListJobs:output_type -> thresh.v1.ListJobsResponse
+	26, // [26:35] is the sub-list for method output_type
+	17, // [17:26] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_thresh_v1_build_service_proto_init() }
@@ -1231,13 +1351,14 @@ func file_thresh_v1_build_service_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thresh_v1_build_service_proto_rawDesc), len(file_thresh_v1_build_service_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   20,
+			NumEnums:      1,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
 		GoTypes:           file_thresh_v1_build_service_proto_goTypes,
 		DependencyIndexes: file_thresh_v1_build_service_proto_depIdxs,
+		EnumInfos:         file_thresh_v1_build_service_proto_enumTypes,
 		MessageInfos:      file_thresh_v1_build_service_proto_msgTypes,
 	}.Build()
 	File_thresh_v1_build_service_proto = out.File

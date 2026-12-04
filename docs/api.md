@@ -8,9 +8,13 @@ Every call presents a native API token as `Authorization: Bearer <token>`, and e
 
 ## Services
 
-**BuildService** submits builds of a pipeline, reads them and their graph of jobs, and acts on their work: `CancelBuild` stops a build's jobs, `RetryJob` runs a finished job's step again as a new attempt, and `UnblockJob` releases a block step with its fields. `GetBuildGraph` returns the latest attempt of each step in one response, at most 4,000, the most a build's pipeline uploads may give it; `ListJobs` pages through every attempt.
+**BuildService** submits builds of a pipeline, reads them and their graph of jobs, and acts on their work: `CancelBuild` stops a build's jobs, `RetryJob` runs a finished job's step again as a new attempt, and `UnblockJob` releases a block step with its fields. `GetBuildGraph` returns the latest attempt of each step in one response, at most 4,000, the most a build's pipeline uploads may give it, with an edge from each job to each job that waits for it; a wait step has no job, so the jobs after one wait for the jobs before it. `ListBuilds` pages through one pipeline's builds, newest first, filtered by branch, state and creation time, and needs `pipeline_slug` (`docs/data-model.md`, "Access patterns left out").
 
-**JobService** reads job attempts, one at a time or as pages filtered by build, queue and state.
+`SubmitBuild` creates a build from `pipeline_yaml`, or, without it, from the default upload step that runs `buildkite-agent pipeline upload`. It takes the build's `env` and `meta_data`; each step's environment is the pipeline's top-level `env`, then the build's, then the step's, each later one winning, as in [Buildkite](https://buildkite.com/docs/pipelines/configure/environment-variables#environment-variable-precedence). It takes command, wait, block and input steps; a pipeline it can't run fails `pipeline_unsupported` and one that doesn't parse `pipeline_invalid`, each naming the step. Its response, and `CancelBuild`'s, `RetryJob`'s and `UnblockJob`'s, is what the call wrote, committed in the same transaction as the call's receipt, so a repeat with the same `request_id` answers alike. A refusal names its reason from `BuildErrorReason`: `pipeline_not_found`, `build_ended`, `job_not_retriable`, `job_not_blocked` or `fields_invalid`.
+
+A token restricted to pipelines can't tell a build, job or pipeline outside them from one that doesn't exist: each procedure answers `not_found` for it.
+
+**JobService** reads job attempts, one at a time or as one build's pages filtered by queue and state. A job that hasn't started carries a `wait_reason`: no queue matches its agent rules, its dependencies, its concurrency group, a person to unblock it, or capacity.
 
 **LogService** reads a job's log. `GetLog` is a byte-range read, not a paged list: it takes an `offset` and a `max_bytes` clamped to 1 MiB, and returns the bytes, the `next_offset`, any gaps no chunk covers, and a `cursor` that `WatchLog` accepts as `after`, so a client can read the log so far and then follow it.
 

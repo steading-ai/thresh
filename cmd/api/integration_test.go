@@ -77,7 +77,7 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 		Expect(read).To(HavePrefix(apitoken.Prefix))
 
 		_, err = builds.GetBuild(as(ctx, read), &threshv1.GetBuildRequest{BuildId: "b"})
-		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnimplemented), "%v", err)
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound), "admitted, to a build that doesn't exist: %v", err)
 		_, err = builds.SubmitBuild(as(ctx, read), &threshv1.SubmitBuildRequest{})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied), "%v", err)
 		Expect(err.Error()).To(ContainSubstring(`needs scope "submit"`))

@@ -36,6 +36,10 @@ message Job {
   google.protobuf.Timestamp started_at = 13 [(google.api.field_behavior) = OUTPUT_ONLY];
   // finished_at is when the job reached a terminal state; unset before then.
   google.protobuf.Timestamp finished_at = 14 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // wait_reason says why a job that hasn't started waits, such as a
+  // dependency, its concurrency group, capacity or no matching queue;
+  // empty for a job that doesn't wait.
+  string wait_reason = 15 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 
 // JobType is the kind of step a job runs.

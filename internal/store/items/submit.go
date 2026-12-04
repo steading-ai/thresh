@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -39,7 +42,7 @@ const submitAttempts = 10
 // Create implements build.SubmitStore. It writes the build, its graph, its
 // steps, its jobs and the unplaced marker of each job no queue matched,
 // and takes its pipeline's next build number, in one transaction.
-func (s Submissions) Create(ctx context.Context, b build.NewBuild) (uint64, error) {
+func (s Submissions) Create(ctx context.Context, b build.NewBuild, receipt func(number uint64) (idempotency.Write, error)) (uint64, error) {
 	items, err := newBuildItems(b)
 	if err != nil {
 		return 0, err
@@ -63,6 +66,11 @@ func (s Submissions) Create(ctx context.Context, b build.NewBuild) (uint64, erro
 		for _, it := range its {
 			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
 		}
+		w, err := receipt(n)
+		if err != nil {
+			return 0, err
+		}
+		tx.Receipt(w)
 		err = s.Table.Write(ctx, &tx)
 		var txErr *store.TxError
 		if errors.As(err, &txErr) && txErr.Index == 0 {
@@ -143,10 +151,17 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 		return nil, err
 	}
 	fixed = append(fixed, git)
+	for _, k := range slices.Sorted(maps.Keys(b.MetaData)) {
+		it, err := Encode(MetaData{BuildID: b.ID, Name: k, Value: b.MetaData[k]})
+		if err != nil {
+			return nil, err
+		}
+		fixed = append(fixed, it)
+	}
 	return func(n uint64) ([]store.Item, error) {
 		bi, err := Encode(Build{
 			ID: b.ID, PipelineID: b.PipelineID, Number: n, State: b.State.State, Version: b.State.Version,
-			Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: Time(b.CreatedAt),
+			Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: Time(b.CreatedAt), Env: b.Env,
 		})
 		return append([]store.Item{bi}, fixed...), err
 	}, nil

@@ -1,7 +1,7 @@
 // Package devroute is the development submission route of
 // docs/adr/0006-ingress-and-native-api.md: a small HTTP interface under
 // /dev/v1/ that submits a build, reports its state, reads a job's log,
-// cancels a build or job and unblocks a job, for development and tests before the native API exists. It is enabled
+// cancels a build or job and unblocks a job, for development and tests. It is enabled
 // only by configuration, never in an AWS deployment, and every request
 // carries the static development token configuration names.
 package devroute
@@ -19,6 +19,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
 )
@@ -51,13 +52,13 @@ type Logs interface {
 
 // Canceler cancels builds and jobs: *cancel.Service.
 type Canceler interface {
-	CancelBuild(ctx context.Context, buildID string, by build.Cancel) error
+	CancelBuild(ctx context.Context, buildID string, by build.Cancel, rcpt build.Receipt[state.BuildState]) error
 	CancelJob(ctx context.Context, jobID string, by build.Cancel) error
 }
 
 // Unblocker unblocks a block or input step's job: *build.Unblocker.
 type Unblocker interface {
-	Unblock(ctx context.Context, jobID string, values map[string]string) error
+	Unblock(ctx context.Context, jobID string, values map[string]string, rcpt build.Receipt[string]) error
 }
 
 // Actor is who the route's cancellations are recorded as made by.
@@ -141,7 +142,7 @@ func (h *Handler) Routes() http.Handler {
 	mux.HandleFunc("GET "+Prefix+"jobs/{id}", h.job)
 	mux.HandleFunc("GET "+Prefix+"jobs/{id}/log", h.log)
 	mux.HandleFunc("POST "+Prefix+"builds/{id}/cancel", h.cancel(func(ctx context.Context, id string, by build.Cancel) error {
-		return h.Canceler.CancelBuild(ctx, id, by)
+		return h.Canceler.CancelBuild(ctx, id, by, nil)
 	}))
 	mux.HandleFunc("POST "+Prefix+"jobs/{id}/cancel", h.cancel(func(ctx context.Context, id string, by build.Cancel) error {
 		return h.Canceler.CancelJob(ctx, id, by)
@@ -274,7 +275,7 @@ func (h *Handler) unblock(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &req) {
 		return
 	}
-	err := h.Unblocker.Unblock(r.Context(), r.PathValue("id"), req.Fields)
+	err := h.Unblocker.Unblock(r.Context(), r.PathValue("id"), req.Fields, nil)
 	var ferrs build.FieldErrors
 	switch {
 	case errors.Is(err, build.ErrNotFound):

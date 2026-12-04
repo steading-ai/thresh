@@ -21,7 +21,7 @@
       "type": "string"
     },
     "env": {
-      "description": "env holds environment variables every job of the build receives.",
+      "description": "env holds environment variables every job of the build receives, under those its pipeline and steps set.",
       "type": "object",
       "additionalProperties": {
         "type": "string"
@@ -29,6 +29,17 @@
     },
     "request_id": {
       "type": "string"
+    },
+    "pipeline_yaml": {
+      "description": "pipeline_yaml is the pipeline to run; empty runs the pipeline's upload step, `buildkite-agent pipeline upload`.",
+      "type": "string"
+    },
+    "meta_data": {
+      "description": "meta_data is the build's meta-data, by key, which its jobs read with `buildkite-agent meta-data get`.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "string"
+      }
     }
   },
   "required": [

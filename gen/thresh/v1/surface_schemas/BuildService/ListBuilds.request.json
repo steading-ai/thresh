@@ -2,10 +2,10 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "thresh.v1.ListBuildsRequest",
   "type": "object",
-  "description": "ListBuildsRequest selects a page of builds.",
+  "description": "ListBuildsRequest selects a page of one pipeline's builds.",
   "properties": {
     "pipeline_slug": {
-      "description": "pipeline_slug, when set, keeps only that pipeline's builds.",
+      "description": "pipeline_slug names the pipeline whose builds to list.",
       "type": "string"
     },
     "branch": {
@@ -46,5 +46,8 @@
       "type": "string"
     }
   },
+  "required": [
+    "pipeline_slug"
+  ],
   "additionalProperties": false
 }

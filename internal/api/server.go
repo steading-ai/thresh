@@ -9,6 +9,7 @@ import (
 	"github.com/steading-ai/workshop/log/rpclog"
 
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api/builds"
 	"github.com/steading-ai/thresh/internal/api/observe"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	domainobserve "github.com/steading-ai/thresh/internal/domain/observe"
@@ -24,6 +25,9 @@ type Options struct {
 	// Observe serves LogService, EventService and ArtifactService;
 	// they answer unimplemented when it is nil.
 	Observe *observe.Handlers
+	// Builds serves BuildService and JobService; they answer
+	// unimplemented when it is nil.
+	Builds *builds.Handlers
 }
 
 // Viewer is what the token of ctx's call may read: the pipelines it is
@@ -53,8 +57,19 @@ func NewServer(o Options) *connect.Server {
 		Authenticate(o.Tokens),
 		idempotency.Interceptor(o.Receipts, Principal),
 	)
-	threshv1connect.RegisterBuildServiceHandler(srv, threshv1connect.UnimplementedBuildServiceHandler{})
-	threshv1connect.RegisterJobServiceHandler(srv, threshv1connect.UnimplementedJobServiceHandler{})
+	if h := o.Builds; h != nil {
+		if h.Viewer == nil {
+			h.Viewer = Viewer
+		}
+		if h.Actor == nil {
+			h.Actor = Principal
+		}
+		threshv1connect.RegisterBuildServiceHandler(srv, h)
+		threshv1connect.RegisterJobServiceHandler(srv, h)
+	} else {
+		threshv1connect.RegisterBuildServiceHandler(srv, threshv1connect.UnimplementedBuildServiceHandler{})
+		threshv1connect.RegisterJobServiceHandler(srv, threshv1connect.UnimplementedJobServiceHandler{})
+	}
 	if h := o.Observe; h != nil {
 		if h.Viewer == nil {
 			h.Viewer = Viewer

@@ -22,6 +22,9 @@ type Build struct {
 	Branch       string `dynamodbav:"branch,omitempty"`
 	Message      string `dynamodbav:"message,omitempty"`
 	CreatedAt    string `dynamodbav:"created_at,omitempty"`
+	// Env is the environment it was submitted with, which its steps
+	// already carry.
+	Env map[string]string `dynamodbav:"env,omitempty"`
 	Canceled
 }
 

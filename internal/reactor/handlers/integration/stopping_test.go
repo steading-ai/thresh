@@ -487,7 +487,7 @@ var _ = Describe("stopping jobs through the table's stream, by cancel and by tim
 			finishes, abandons := provisioning[0], provisioning[1]
 			finishEnv, abandonEnv := run(ctx, f, finishes), run(ctx, f, abandons)
 
-			Expect(f.cancel.CancelBuild(ctx, "b", by)).To(Succeed())
+			Expect(f.cancel.CancelBuild(ctx, "b", by, nil)).To(Succeed())
 			Eventually(jobState(ctx, f, finishes)).WithTimeout(30 * time.Second).Should(Equal(state.JobCanceling))
 			Expect(f.jobs.Finish(ctx, finishEnv, finishes, job.Finish{ExitStatus: "-1", SignalReason: "cancel"})).To(Succeed())
 

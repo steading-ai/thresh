@@ -55,7 +55,7 @@ var _ = Describe("Unblocking a job on the store", Label(testsupport.Unit, testsu
 		b := newBuild(state.BuildBlocked, state.JobBlocked)
 		b.stale = true
 		u := &build.Unblocker{Store: b}
-		Expect(u.Unblock(ctx, "blk", map[string]string{"release": "v1"})).To(Succeed())
+		Expect(u.Unblock(ctx, "blk", map[string]string{"release": "v1"}, nil)).To(Succeed())
 		Expect(b.plans).To(HaveLen(1))
 		Expect(b.plans[0].Jobs).To(Equal([]build.JobChange{{ID: "blk", From: state.Versioned[state.JobState]{State: state.JobBlocked, Version: 3}, To: state.JobUnblocked}}))
 		Expect(b.plans[0].MetaData).To(Equal(map[string]string{"release": "v1"}))
@@ -65,14 +65,14 @@ var _ = Describe("Unblocking a job on the store", Label(testsupport.Unit, testsu
 	It("refuses a job that isn't blocked, missing fields and an ended build, writing nothing", func(ctx SpecContext) {
 		b := newBuild(state.BuildBlocked, state.JobBlocked)
 		u := &build.Unblocker{Store: b}
-		err := u.Unblock(ctx, "blk", nil)
+		err := u.Unblock(ctx, "blk", nil, nil)
 		Expect(err).To(BeAssignableToTypeOf(build.FieldErrors{}))
 		Expect(err).To(MatchError("release is required"))
-		Expect(u.Unblock(ctx, "nope", nil)).To(MatchError(build.ErrNotFound))
+		Expect(u.Unblock(ctx, "nope", nil, nil)).To(MatchError(build.ErrNotFound))
 		b.state.Jobs[0][0].State = state.JobFinished
-		Expect(u.Unblock(ctx, "blk", map[string]string{"release": "v1"})).To(MatchError(build.ErrNotBlocked))
+		Expect(u.Unblock(ctx, "blk", map[string]string{"release": "v1"}, nil)).To(MatchError(build.ErrNotBlocked))
 		b.state.State = state.BuildCanceled
-		Expect(u.Unblock(ctx, "blk", map[string]string{"release": "v1"})).To(MatchError(build.ErrBuildEnded))
+		Expect(u.Unblock(ctx, "blk", map[string]string{"release": "v1"}, nil)).To(MatchError(build.ErrBuildEnded))
 		Expect(b.plans).To(BeEmpty())
 	})
 })

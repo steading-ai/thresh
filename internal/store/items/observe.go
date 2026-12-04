@@ -6,10 +6,14 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/steading-ai/thresh/internal/domain/observe"
 	"github.com/steading-ai/thresh/internal/pipeline"
+	"github.com/steading-ai/thresh/internal/pipeline/dag"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
@@ -40,19 +44,29 @@ func (s Observe) Job(ctx context.Context, id string) (observe.Job, error) {
 	if err != nil {
 		return observe.Job{}, err
 	}
+	return s.job(ctx, j, map[string]pipeline.Step{})
+}
+
+// job is j as a reader sees it, with its step's key, label and kind read
+// once into steps, by step ID.
+func (s Observe) job(ctx context.Context, j Job, steps map[string]pipeline.Step) (observe.Job, error) {
 	out := observe.Job{
 		ID: j.ID, BuildID: j.BuildID, PipelineID: j.PipelineID, State: j.State, Attempt: j.Attempt,
-		RetryOf: j.RetryOf, QueueID: j.QueueID, EnvID: j.EnvID,
+		RetryOf: j.RetryOf, QueueID: j.QueueID, EnvID: j.EnvID, WaitReason: j.WaitReason, ConcurrencyGroup: j.ConcurrencyGroup,
 	}
-	st, err := observeGet[Step](ctx, s.Table, StepKey(j.BuildID, j.StepID))
-	if err != nil {
-		return observe.Job{}, err
-	}
-	var def pipeline.Step
-	if err := json.Unmarshal([]byte(st.Definition), &def); err != nil {
-		return observe.Job{}, fmt.Errorf("items: step %s: %w", st.ID, err)
+	def, ok := steps[j.StepID]
+	if !ok {
+		st, err := observeGet[Step](ctx, s.Table, StepKey(j.BuildID, j.StepID))
+		if err != nil {
+			return observe.Job{}, err
+		}
+		if err := json.Unmarshal([]byte(st.Definition), &def); err != nil {
+			return observe.Job{}, fmt.Errorf("items: step %s: %w", st.ID, err)
+		}
+		steps[j.StepID] = def
 	}
 	out.StepKey, out.Label, out.Type = def.Key, def.Label, string(def.Kind)
+	var err error
 	if out.StartedAt, err = agentTime(j.StartedAt); err != nil {
 		return observe.Job{}, err
 	}
@@ -92,13 +106,17 @@ func (s Observe) Build(ctx context.Context, id string) (observe.Build, error) {
 	if err != nil {
 		return observe.Build{}, err
 	}
+	return observeBuild(b)
+}
+
+func observeBuild(b Build) (observe.Build, error) {
 	created, err := parseTime(b.CreatedAt)
 	if err != nil {
 		return observe.Build{}, err
 	}
 	return observe.Build{
 		ID: b.ID, PipelineID: b.PipelineID, Number: b.Number, State: b.State,
-		Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: created,
+		Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: created, Env: b.Env,
 	}, nil
 }
 
@@ -117,4 +135,95 @@ func (s Observe) PipelineBySlug(ctx context.Context, slug string) (observe.Pipel
 		return observe.Pipeline{}, err
 	}
 	return s.Pipeline(ctx, g.ID)
+}
+
+var _ observe.Lister = Observe{}
+
+// Builds implements observe.Lister through the by_parent index, which
+// lists a pipeline's builds by number. Its cursor is a build's number and
+// ID.
+func (s Observe) Builds(ctx context.Context, pipelineID, cursor string, limit int) ([]observe.BuildEntry, bool, error) {
+	parent := "PIPELINE#" + pipelineID
+	var start store.Item
+	if cursor != "" {
+		n, id, ok := strings.Cut(cursor, ".")
+		if !ok || len(n) != 10 || id == "" {
+			return nil, false, fmt.Errorf("%w: a build cursor", observe.ErrInvalid)
+		}
+		start = store.Item{
+			"pk": &types.AttributeValueMemberS{Value: BuildKey(id).PK}, "sk": &types.AttributeValueMemberS{Value: BuildKey(id).SK},
+			parentPK: &types.AttributeValueMemberS{Value: parent}, parentSK: &types.AttributeValueMemberS{Value: "BUILD#" + n},
+		}
+	}
+	page, next, err := s.Table.IndexPage(ctx, byParent, parentPK, parent, int32(limit), true, start)
+	if err != nil {
+		return nil, false, err
+	}
+	out := make([]observe.BuildEntry, 0, len(page))
+	for _, it := range page {
+		b, err := Decode[Build](it)
+		if err != nil {
+			return nil, false, err
+		}
+		ob, err := observeBuild(b)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, observe.BuildEntry{Build: ob, Cursor: N10(b.Number) + "." + b.ID})
+	}
+	return out, next != nil, nil
+}
+
+// Jobs implements observe.Lister through the by_parent index, which lists
+// a build's jobs by step and attempt. Its cursor is a job's ID and its
+// sort key there.
+func (s Observe) Jobs(ctx context.Context, buildID, cursor string, limit int) ([]observe.JobEntry, bool, error) {
+	parent := "BUILD#" + buildID
+	var start store.Item
+	if cursor != "" {
+		id, sk, ok := strings.Cut(cursor, " ")
+		if !ok || id == "" || !strings.HasPrefix(sk, "JOB#") {
+			return nil, false, fmt.Errorf("%w: a job cursor", observe.ErrInvalid)
+		}
+		start = store.Item{
+			"pk": &types.AttributeValueMemberS{Value: JobKey(id).PK}, "sk": &types.AttributeValueMemberS{Value: JobKey(id).SK},
+			parentPK: &types.AttributeValueMemberS{Value: parent}, parentSK: &types.AttributeValueMemberS{Value: sk},
+		}
+	}
+	page, next, err := s.Table.IndexPage(ctx, byParent, parentPK, parent, int32(limit), false, start)
+	if err != nil {
+		return nil, false, err
+	}
+	steps := map[string]pipeline.Step{}
+	out := make([]observe.JobEntry, 0, len(page))
+	for _, it := range page {
+		j, err := Decode[Job](it)
+		if err != nil {
+			return nil, false, err
+		}
+		oj, err := s.job(ctx, j, steps)
+		if err != nil {
+			return nil, false, err
+		}
+		out = append(out, observe.JobEntry{Job: oj, Cursor: j.ID + " " + j.Parent().SK})
+	}
+	return out, next != nil, nil
+}
+
+// Graph implements observe.Lister from the build's graph item.
+func (s Observe) Graph(ctx context.Context, buildID string) (observe.Graph, error) {
+	gi, err := observeGet[BuildGraph](ctx, s.Table, BuildGraphKey(buildID))
+	if err != nil {
+		return observe.Graph{}, err
+	}
+	out := observe.Graph{Graph: &dag.Graph{}, Latest: map[dag.ID][]string{}}
+	if err := json.Unmarshal([]byte(gi.Graph), out.Graph); err != nil {
+		return observe.Graph{}, fmt.Errorf("items: graph of build %s: %w", buildID, err)
+	}
+	for i, n := range gi.Nodes {
+		for _, j := range n.Jobs {
+			out.Latest[dag.ID(i)] = append(out.Latest[dag.ID(i)], j.ID)
+		}
+	}
+	return out, nil
 }

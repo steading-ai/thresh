@@ -74,10 +74,10 @@ message GetBuildResponse {
   Build build = 1;
 }
 
-// ListBuildsRequest selects a page of builds.
+// ListBuildsRequest selects a page of one pipeline's builds.
 message ListBuildsRequest {
-  // pipeline_slug, when set, keeps only that pipeline's builds.
-  string pipeline_slug = 1;
+  // pipeline_slug names the pipeline whose builds to list.
+  string pipeline_slug = 1 [(google.api.field_behavior) = REQUIRED];
   // branch, when set, keeps only builds of that branch.
   string branch = 2;
   // state, when set, keeps only builds in that state.
@@ -123,9 +123,16 @@ message SubmitBuildRequest {
   string branch = 3;
   // message describes the build.
   string message = 4;
-  // env holds environment variables every job of the build receives.
+  // env holds environment variables every job of the build receives,
+  // under those its pipeline and steps set.
   map<string, string> env = 5;
   string request_id = 6;
+  // pipeline_yaml is the pipeline to run; empty runs the pipeline's
+  // upload step, `buildkite-agent pipeline upload`.
+  string pipeline_yaml = 7;
+  // meta_data is the build's meta-data, by key, which its jobs read with
+  // `buildkite-agent meta-data get`.
+  map<string, string> meta_data = 8;
 }
 
 // SubmitBuildResponse holds the new build.
@@ -187,10 +194,10 @@ message GetJobResponse {
   Job job = 1;
 }
 
-// ListJobsRequest selects a page of jobs.
+// ListJobsRequest selects a page of one build's jobs.
 message ListJobsRequest {
-  // build_id, when set, keeps only that build's jobs.
-  string build_id = 1;
+  // build_id names the build whose jobs to list.
+  string build_id = 1 [(google.api.field_behavior) = REQUIRED];
   // queue_id, when set, keeps only jobs of that queue.
   string queue_id = 2;
   // state, when set, keeps only jobs in that state.
@@ -204,4 +211,53 @@ message ListJobsResponse {
   // jobs is this page, oldest first.
   repeated Job jobs = 1;
   string next_page_token = 2;
+}
+
+// BuildErrorReason is the reasons BuildService and JobService give beyond
+// steading.surface.v1.CommonReason.
+enum BuildErrorReason {
+  // No reason.
+  BUILD_ERROR_REASON_UNSPECIFIED = 0;
+
+  // The pipeline named doesn't exist, or the token can't read it.
+  BUILD_ERROR_REASON_PIPELINE_NOT_FOUND = 1 [(steading.surface.v1.enum_value) = {
+    next_step: "list pipelines with ListPipelines and submit to one of their slugs"
+    default_code: CODE_NOT_FOUND
+  }];
+
+  // The pipeline YAML doesn't parse or isn't valid; metadata names the path.
+  BUILD_ERROR_REASON_PIPELINE_INVALID = 2 [(steading.surface.v1.enum_value) = {
+    next_step: "correct the pipeline at the path in metadata and submit again"
+    default_code: CODE_INVALID_ARGUMENT
+  }];
+
+  // The pipeline uses what submission doesn't accept yet; metadata names the path.
+  BUILD_ERROR_REASON_PIPELINE_UNSUPPORTED = 3 [(steading.surface.v1.enum_value) = {
+    next_step: "submit the steps submission accepts, or upload the rest from a job with buildkite-agent pipeline upload"
+    default_code: CODE_INVALID_ARGUMENT
+  }];
+
+  // The build has ended or is being canceled, so its jobs can't change.
+  BUILD_ERROR_REASON_BUILD_ENDED = 4 [(steading.surface.v1.enum_value) = {
+    next_step: "submit a new build"
+    default_code: CODE_FAILED_PRECONDITION
+  }];
+
+  // The job can't be retried: it hasn't ended, it was retried already, or its step forbids it.
+  BUILD_ERROR_REASON_JOB_NOT_RETRIABLE = 5 [(steading.surface.v1.enum_value) = {
+    next_step: "retry the step's latest attempt once it has ended, as GetBuildGraph shows it"
+    default_code: CODE_FAILED_PRECONDITION
+  }];
+
+  // The job isn't a blocked block or input step.
+  BUILD_ERROR_REASON_JOB_NOT_BLOCKED = 6 [(steading.surface.v1.enum_value) = {
+    next_step: "find the blocked job with GetBuildGraph"
+    default_code: CODE_FAILED_PRECONDITION
+  }];
+
+  // An unblock's fields don't satisfy the step's; metadata names them.
+  BUILD_ERROR_REASON_FIELDS_INVALID = 7 [(steading.surface.v1.enum_value) = {
+    next_step: "answer the step's fields as metadata describes and unblock again"
+    default_code: CODE_INVALID_ARGUMENT
+  }];
 }

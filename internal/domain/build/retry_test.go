@@ -248,14 +248,14 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 	It("makes a new attempt of a failed job, pending until the build's evaluation releases it, and only once", func(ctx SpecContext) {
 		m := retrying("steps:\n  - key: a\n    command: x\n  - key: b\n    command: y\n")
 		m.finish("a", state.JobFinished, "1")
-		id, err := retrier(m).Retry(ctx, "a", "flaky", "ivy")
+		id, err := retrier(m).Retry(ctx, "a", "flaky", "ivy", nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(id).To(Equal("a2"))
 		Expect(m.latest()).To(HaveField("State", state.JobPending))
 		Expect((&build.Evaluator{Store: m}).Evaluate(ctx, "B")).To(Succeed())
 		Expect(m.latest()).To(HaveField("State", state.JobRunnable))
 
-		_, err = retrier(m).Retry(ctx, "a", "again", "ivy")
+		_, err = retrier(m).Retry(ctx, "a", "again", "ivy", nil)
 		Expect(err).To(MatchError(build.ErrSuperseded))
 	})
 
@@ -265,7 +265,7 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 		m.finish("b", state.JobFinished, "0")
 		m.finish("a", state.JobFinished, "1")
 		m.snap.State = state.BuildFailing
-		Expect(retrier(m).Retry(ctx, "a", "", "ivy")).To(Equal("a2"))
+		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
 		Expect(e.Evaluate(ctx, "B")).To(Succeed())
 		Expect(m.snap.State).To(Equal(state.BuildRunning))
 		Expect(m.latest().State).To(Equal(state.JobRunnable))
@@ -281,7 +281,7 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 		m.finish("b", state.JobFinished, "1")
 		m.finish("a", state.JobFinished, "1")
 		m.snap.State = state.BuildFailing
-		Expect(retrier(m).Retry(ctx, "a", "", "ivy")).To(Equal("a2"))
+		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
 		Expect((&build.Evaluator{Store: m}).Evaluate(ctx, "B")).To(Succeed())
 		Expect(m.snap.State).To(Equal(state.BuildFailing))
 		Expect(m.latest().State).To(Equal(state.JobRunnable))
@@ -290,7 +290,7 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 	It("refuses a job whose step sets manual.allowed: false, with the step's reason", func(ctx SpecContext) {
 		m := retrying("steps:\n  - key: a\n    command: x\n    retry:\n      manual:\n        allowed: false\n        reason: \"Deploys shouldn't be retried\"\n  - key: b\n    command: y\n")
 		m.finish("a", state.JobFinished, "1")
-		_, err := retrier(m).Retry(ctx, "a", "", "ivy")
+		_, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
 		Expect(err).To(MatchError(build.ErrNotRetriable))
 		Expect(err).To(MatchError(ContainSubstring("Deploys shouldn't be retried")))
 	})
@@ -298,22 +298,22 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 	It("refuses a passed job unless its step permits it on passed", func(ctx SpecContext) {
 		m := retrying("steps:\n  - key: a\n    command: x\n    retry:\n      manual:\n        permit_on_passed: false\n  - key: b\n    command: y\n")
 		m.finish("a", state.JobFinished, "0")
-		_, err := retrier(m).Retry(ctx, "a", "", "ivy")
+		_, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
 		Expect(err).To(MatchError(ContainSubstring("it passed")))
 
 		m = retrying("steps:\n  - key: a\n    command: x\n    retry:\n      manual:\n        permit_on_passed: true\n  - key: b\n    command: y\n")
 		m.finish("a", state.JobFinished, "0")
-		Expect(retrier(m).Retry(ctx, "a", "", "ivy")).To(Equal("a2"))
+		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
 	})
 
 	It("refuses a job that hasn't ended, and one of a build that has ended or is being canceled", func(ctx SpecContext) {
 		m := retrying("steps:\n  - key: a\n    command: x\n")
-		_, err := retrier(m).Retry(ctx, "a", "", "ivy")
+		_, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
 		Expect(err).To(MatchError(build.ErrNotRetriable))
 
 		m.finish("a", state.JobCanceled, "-1")
 		m.snap.State = state.BuildCanceling
-		_, err = retrier(m).Retry(ctx, "a", "", "ivy")
+		_, err = retrier(m).Retry(ctx, "a", "", "ivy", nil)
 		Expect(err).To(MatchError(build.ErrBuildEnded))
 	})
 })

@@ -99,8 +99,9 @@ type Retrier struct {
 // has ended, recording reason and actor on it. It refuses a job of a build
 // that has ended or is being canceled, one whose step's retry.manual
 // doesn't allow it, with the step's reason, and a passed job unless
-// permit_on_passed allows it. It returns the new job's ID.
-func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string) (string, error) {
+// permit_on_passed allows it. It commits rcpt's receipt for the new
+// job's ID with it, and returns that ID.
+func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string, rcpt Receipt[string]) (string, error) {
 	j, err := r.Store.Job(ctx, jobID)
 	if err != nil {
 		return "", err
@@ -121,6 +122,9 @@ func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string) (strin
 		}
 		rt.ID, rt.Reason, rt.Actor = newID(r.NewID), reason, actor
 		p.Retries = []Retry{rt}
+		if p.Receipt, err = receipt(rcpt, rt.ID); err != nil {
+			return "", err
+		}
 		err = r.Store.Write(ctx, p)
 		if errors.Is(err, ErrStale) {
 			continue

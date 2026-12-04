@@ -39,7 +39,8 @@ type Viewer struct {
 	Nobody    bool
 }
 
-func (v Viewer) sees(slug string) bool {
+// Sees reports whether v may see pipeline slug and what is in it.
+func (v Viewer) Sees(slug string) bool {
 	return !v.Nobody && (len(v.Pipelines) == 0 || slices.Contains(v.Pipelines, slug))
 }
 
@@ -59,6 +60,7 @@ type Build struct {
 	Branch     string
 	Message    string
 	CreatedAt  time.Time
+	Env        map[string]string
 }
 
 // Job is a job as a reader sees it.
@@ -86,6 +88,11 @@ type Job struct {
 	FinishReceivedAt time.Time
 	// EndedAt is when the job became terminal; zero before then.
 	EndedAt time.Time
+	// WaitReason says why a job that hasn't started waits; empty for one
+	// that doesn't.
+	WaitReason string
+	// ConcurrencyGroup is its step's concurrency group, empty for none.
+	ConcurrencyGroup string
 }
 
 // Store reads builds, jobs and pipelines: items.Observe. Each returns an
@@ -149,13 +156,14 @@ func (s *Service) pipeline(ctx context.Context, v Viewer, id string) (Pipeline, 
 	if err != nil {
 		return Pipeline{}, err
 	}
-	if !v.sees(p.Slug) {
+	if !v.Sees(p.Slug) {
 		return Pipeline{}, fmt.Errorf("%w: pipeline %s", ErrNotFound, p.Slug)
 	}
 	return p, nil
 }
 
-// Job returns a job and its pipeline, once v may see them.
+// Job returns a job, with why it waits if it does, and its pipeline,
+// once v may see them.
 func (s *Service) Job(ctx context.Context, v Viewer, id string) (Job, Pipeline, error) {
 	if id == "" {
 		return Job{}, Pipeline{}, fmt.Errorf("%w: no job_id", ErrInvalid)
@@ -165,7 +173,7 @@ func (s *Service) Job(ctx context.Context, v Viewer, id string) (Job, Pipeline, 
 		return Job{}, Pipeline{}, err
 	}
 	p, err := s.pipeline(ctx, v, j.PipelineID)
-	return j, p, err
+	return WithReason(j), p, err
 }
 
 // Build returns a build and its pipeline, once v may see them.
@@ -339,7 +347,7 @@ func (s *Service) Watch(ctx context.Context, v Viewer, f EventFilter) (Stream, e
 		if err != nil {
 			return Stream{}, err
 		}
-		if !v.sees(p.Slug) {
+		if !v.Sees(p.Slug) {
 			return Stream{}, fmt.Errorf("%w: pipeline %s", ErrNotFound, p.Slug)
 		}
 		return Stream{Pipeline: p}, nil

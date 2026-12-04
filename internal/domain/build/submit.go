@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 	"time"
+
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -14,11 +17,23 @@ import (
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
 )
 
-// MaxSubmittedSteps is the most steps a submission holds: its build, its
-// graph and its pipeline's build number take three of a transaction's 100
-// actions, and each step its step item, its job and, when no queue matches
-// it, the job's unplaced marker.
+// MaxSubmittedSteps is the most steps with a job a submission holds: its
+// build, its graph and its pipeline's build number take three of a
+// transaction's 100 actions, and each such step its step item, its job
+// and, when no queue matches it, the job's unplaced marker. Its meta-data
+// entries take one action each, from what the steps leave.
 const MaxSubmittedSteps = 32
+
+// maxSubmitActions is the most actions a submission's transaction takes.
+const maxSubmitActions = 100
+
+// UploadStep is the pipeline a submission with no YAML runs: the step
+// that uploads the pipeline from the repository, as Buildkite's YAML
+// steps editor holds it (pipelines/configure/defining_steps.md).
+const UploadStep = `steps:
+  - label: ":pipeline: Pipeline upload"
+    command: buildkite-agent pipeline upload
+`
 
 // ErrUnsupported is a submitted pipeline that uses what submission doesn't
 // accept yet.
@@ -41,7 +56,22 @@ type Submission struct {
 	Commit       string
 	Branch       string
 	Message      string
-	YAML         string
+	// YAML is the pipeline to run; empty runs UploadStep.
+	YAML string
+	// Env is the build's environment, which every job receives under its
+	// pipeline's and its step's.
+	Env map[string]string
+	// MetaData is the build's meta-data.
+	MetaData map[string]string
+	// Receipt is the idempotency receipt of the call, committed with the
+	// build; nil for none.
+	Receipt Receipt[Created]
+}
+
+// Created is a build as a submission creates it, with its number.
+type Created struct {
+	Build  NewBuild
+	Number uint64
 }
 
 // Submitted is the build a submission created.
@@ -60,6 +90,8 @@ type NewBuild struct {
 	Branch     string
 	Message    string
 	CreatedAt  time.Time
+	Env        map[string]string
+	MetaData   map[string]string
 	// State is the build's state: scheduled, since its pipeline is
 	// parsed already.
 	State state.Versioned[state.BuildState]
@@ -96,13 +128,14 @@ type SubmitStore interface {
 	// Cluster returns the queues of cluster id that jobs are placed on.
 	Cluster(ctx context.Context, id string) (targeting.Cluster, error)
 	// Create writes b and takes the next build number of its pipeline, in
-	// one transaction, and returns the number.
-	Create(ctx context.Context, b NewBuild) (uint64, error)
+	// one transaction with the receipt receipt returns for the number, and
+	// returns the number.
+	Create(ctx context.Context, b NewBuild, receipt func(number uint64) (idempotency.Write, error)) (uint64, error)
 }
 
 // Submitter creates builds from submitted pipelines (R30): the
-// development route uses it, as BuildService.SubmitBuild will. It accepts
-// command, block and input steps, each with one job.
+// development route and BuildService.SubmitBuild use it. It accepts
+// command, block and input steps, each with one job, and wait steps.
 type Submitter struct {
 	Store SubmitStore
 	NewID func() string
@@ -114,17 +147,22 @@ type Submitter struct {
 // valid, or uses what Submit doesn't accept is refused with an error that
 // matches pipeline.Errors or ErrUnsupported.
 func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error) {
-	p, err := pipeline.Parse(strings.NewReader(s.YAML))
+	yaml := s.YAML
+	if strings.TrimSpace(yaml) == "" {
+		yaml = UploadStep
+	}
+	p, err := pipeline.Parse(strings.NewReader(yaml))
 	if err != nil {
 		return Submitted{}, err
 	}
-	if err := supported(p); err != nil {
+	if err := supported(p, len(s.MetaData)); err != nil {
 		return Submitted{}, err
 	}
 	if err := pipeline.Validate(p, pipeline.Build{}); err != nil {
 		return Submitted{}, err
 	}
 	pipeline.InheritSecrets(p)
+	inheritEnv(p, s.Env)
 	g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
 	if err != nil {
 		return Submitted{}, err
@@ -148,11 +186,16 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 	}
 	b := NewBuild{
 		ID: u.NewID(), PipelineID: pl.ID, Commit: s.Commit, Branch: s.Branch, Message: s.Message,
-		CreatedAt: u.now(), State: scheduled, Graph: g,
+		CreatedAt: u.now(), State: scheduled, Graph: g, Env: s.Env, MetaData: s.MetaData,
 	}
 	initial, _ := state.Job.Create()
 	out := Submitted{BuildID: b.ID}
+	order := uint64(0)
 	for i, st := range p.Steps {
+		if st.Kind == pipeline.KindWait {
+			continue
+		}
+		order++
 		step := NewStep{ID: u.NewID(), Step: st}
 		priority := st.Priority
 		if priority == 0 {
@@ -160,13 +203,15 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 		}
 		j := NewJob{
 			ID: u.NewID(), StepID: step.ID, Node: dag.ID(i), State: initial, ClusterID: pl.ClusterID,
-			Placement: targeting.Place(cluster, st.Agents, pipelineAgents), Priority: priority, UploadOrder: uint64(i) + 1,
+			Placement: targeting.Place(cluster, st.Agents, pipelineAgents), Priority: priority, UploadOrder: order,
 		}
 		b.Steps = append(b.Steps, step)
 		b.Jobs = append(b.Jobs, j)
 		out.JobIDs = append(out.JobIDs, j.ID)
 	}
-	if out.Number, err = u.Store.Create(ctx, b); err != nil {
+	if out.Number, err = u.Store.Create(ctx, b, func(n uint64) (idempotency.Write, error) {
+		return receipt(s.Receipt, Created{Build: b, Number: n})
+	}); err != nil {
 		return Submitted{}, err
 	}
 	return out, nil
@@ -180,19 +225,30 @@ func (u *Submitter) now() time.Time {
 }
 
 // supported refuses a pipeline with anything but command, block and input
-// steps of one job each, or with more steps than one transaction creates.
-func supported(p *pipeline.Pipeline) error {
+// steps of one job each and wait steps, or with more steps and meta-data
+// entries than one transaction creates.
+func supported(p *pipeline.Pipeline, metaData int) error {
+	jobs := 0
+	for _, st := range p.Steps {
+		if st.Kind != pipeline.KindWait {
+			jobs++
+		}
+	}
 	switch {
-	case len(p.Steps) == 0:
-		return &Unsupported{Path: "steps", Reason: "a build needs at least one step"}
-	case len(p.Steps) > MaxSubmittedSteps:
-		return &Unsupported{Path: "steps", Reason: fmt.Sprintf("%d steps; submission takes at most %d", len(p.Steps), MaxSubmittedSteps)}
+	case jobs == 0:
+		return &Unsupported{Path: "steps", Reason: "a build needs at least one step with a job"}
+	case jobs > MaxSubmittedSteps:
+		return &Unsupported{Path: "steps", Reason: fmt.Sprintf("%d steps with a job; submission takes at most %d", jobs, MaxSubmittedSteps)}
+	case metaData > maxSubmitActions-3-3*jobs:
+		return &Unsupported{Path: "meta_data", Reason: fmt.Sprintf("%d entries; a build of %d steps with a job takes at most %d", metaData, jobs, maxSubmitActions-3-3*jobs)}
 	}
 	for i, st := range p.Steps {
 		path := fmt.Sprintf("steps[%d]", i)
 		switch {
+		case st.Kind == pipeline.KindWait:
+			continue
 		case st.Kind != pipeline.KindCommand && st.Kind != pipeline.KindBlock && st.Kind != pipeline.KindInput:
-			return &Unsupported{Path: path, Reason: fmt.Sprintf("a %s step; submission takes command, block and input steps only", st.Kind)}
+			return &Unsupported{Path: path, Reason: fmt.Sprintf("a %s step; submission takes command, block, input and wait steps only", st.Kind)}
 		case st.Matrix != nil || st.Parallelism > 1:
 			return &Unsupported{Path: path, Reason: "a matrix or parallel step; submission takes one job per step"}
 		case st.Skip != nil || len(st.Branches) > 0:
@@ -202,4 +258,26 @@ func supported(p *pipeline.Pipeline) error {
 		}
 	}
 	return nil
+}
+
+// inheritEnv gives each step of p p's top-level env and the build's
+// environment env, under the step's own: the step's wins over env's,
+// which wins over p's (pipelines/configure/environment_variables.md
+// "Environment variable precedence").
+func inheritEnv(p *pipeline.Pipeline, env map[string]string) {
+	if len(env) == 0 && len(p.Env) == 0 {
+		return
+	}
+	for _, st := range p.Steps {
+		if st.Kind == pipeline.KindWait {
+			continue
+		}
+		merged := maps.Clone(p.Env)
+		if merged == nil {
+			merged = map[string]string{}
+		}
+		maps.Copy(merged, env)
+		maps.Copy(merged, st.Env)
+		st.Env = merged
+	}
 }

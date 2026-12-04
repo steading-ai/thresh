@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/steading-ai/workshop/idempotency"
+
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
@@ -110,6 +112,22 @@ type Plan struct {
 	// Retries are the new attempts the plan creates, each its node's
 	// latest in place of the job it retries.
 	Retries []Retry
+	// Receipt is the idempotency receipt of the call the plan carries
+	// out, committed with it; nil for none. A plan that changes nothing
+	// else commits it while the build is at the plan's version.
+	Receipt idempotency.Write
+}
+
+// Receipt returns the idempotency receipt to commit with a write whose
+// outcome is T, or nil for none (Workshop's idempotency.ReceiptFor).
+type Receipt[T any] func(T) (idempotency.Write, error)
+
+// receipt calls r with v, or returns nil when r is nil.
+func receipt[T any](r Receipt[T], v T) (idempotency.Write, error) {
+	if r == nil {
+		return nil, nil
+	}
+	return r(v)
 }
 
 // Cancel is who canceled and why.

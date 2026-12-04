@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 	"github.com/buildkite/agent/v4/logger"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/log"
 
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/credstest"
@@ -20,33 +20,16 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/metadata"
 	"github.com/steading-ai/thresh/internal/domain/metadata/metadatatest"
 	"github.com/steading-ai/thresh/internal/edge"
+	"github.com/steading-ai/thresh/internal/edge/edgetest"
 	edgemetadata "github.com/steading-ai/thresh/internal/edge/metadata"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
-
-// inProcess sends a client's requests to the router without a network,
-// with the Authorization header the agent's own transport sets: the agent
-// leaves authorization to a client it is given.
-type inProcess struct {
-	h     http.Handler
-	token string
-}
-
-func (t inProcess) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Token "+t.token)
-	rec := httptest.NewRecorder()
-	t.h.ServeHTTP(rec, r)
-	resp := rec.Result()
-	resp.Request = r
-	return resp, nil
-}
 
 // agentClient is the pinned agent's API client, sending token to h.
 func agentClient(h http.Handler, token string) *api.Client {
 	return api.NewClient(logger.Discard, api.Config{
 		Endpoint: "http://edge.invalid" + edge.Base + "/", Token: token,
-		HTTPClient: &http.Client{Transport: inProcess{h, token}},
+		HTTPClient: &http.Client{Transport: edgetest.Transport(h, token)},
 	})
 }
 
@@ -93,7 +76,7 @@ var _ = Describe("The meta-data operations", Label(testsupport.Unit, testsupport
 		store.AddJob(metadata.Job{ID: jobA1, BuildID: buildA, EnvID: "env-a1"})
 		store.AddJob(metadata.Job{ID: jobA2, BuildID: buildA, EnvID: "env-a2"})
 		store.AddJob(metadata.Job{ID: jobB1, BuildID: buildB, EnvID: "env-b1"})
-		router = edge.New(edge.Options{Credentials: svc})
+		router = edge.New(edge.Options{Credentials: svc, Log: log.Discard()})
 		edgemetadata.Register(router, edgemetadata.Options{MetaData: &metadata.Service{Store: store}})
 	})
 

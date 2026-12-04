@@ -8,18 +8,12 @@ import (
 	surfacev1 "github.com/steading-ai/workshop/gen/steading/surface/v1"
 	"github.com/steading-ai/workshop/idempotency"
 	"github.com/steading-ai/workshop/rpcerror"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api/request"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
-)
-
-// DefaultPageSize and MaxPageSize bound a page of ListTokens.
-const (
-	DefaultPageSize = 50
-	MaxPageSize     = 100
 )
 
 // Operator serves OperatorService: the token procedures, and
@@ -41,7 +35,7 @@ func (o *Operator) CreateToken(ctx context.Context, req *threshv1.CreateTokenReq
 		t.ExpiresAt = spec.GetExpiresAt().AsTime()
 	}
 	issued, bearer, err := o.Tokens.Issue(ctx, t, func(t apitoken.Token) (idempotency.Write, error) {
-		return receipt(ctx, &threshv1.CreateTokenResponse{Token: message(t)})
+		return request.Receipt(ctx, &threshv1.CreateTokenResponse{Token: message(t)})
 	})
 	if err != nil {
 		return nil, tokenError(err)
@@ -51,15 +45,9 @@ func (o *Operator) CreateToken(ctx context.Context, req *threshv1.CreateTokenReq
 
 // ListTokens lists tokens' descriptions, newest first.
 func (o *Operator) ListTokens(ctx context.Context, req *threshv1.ListTokensRequest) (*threshv1.ListTokensResponse, error) {
-	size := int(req.GetPageSize())
-	switch {
-	case size < 0:
-		return nil, rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, "page_size is negative",
-			rpcerror.WithMetadata("field", "page_size"))
-	case size == 0:
-		size = DefaultPageSize
-	case size > MaxPageSize:
-		size = MaxPageSize
+	size, err := request.Size(req.GetPageSize())
+	if err != nil {
+		return nil, err
 	}
 	after, ok := strings.CutPrefix(req.GetPageToken(), pageTokenPrefix)
 	if req.GetPageToken() != "" && (!ok || !ulid(after)) {
@@ -91,22 +79,12 @@ func (o *Operator) RevokeToken(ctx context.Context, req *threshv1.RevokeTokenReq
 			rpcerror.WithMetadata("field", "token_id"))
 	}
 	t, err := o.Tokens.Revoke(ctx, req.GetTokenId(), func(t apitoken.Token) (idempotency.Write, error) {
-		return receipt(ctx, &threshv1.RevokeTokenResponse{Token: message(t)})
+		return request.Receipt(ctx, &threshv1.RevokeTokenResponse{Token: message(t)})
 	})
 	if err != nil {
 		return nil, tokenError(err)
 	}
 	return &threshv1.RevokeTokenResponse{Token: message(t)}, nil
-}
-
-// receipt returns the receipt to commit with the call's work, or nil when
-// the call needs none.
-func receipt(ctx context.Context, response proto.Message) (idempotency.Write, error) {
-	w, ok, err := idempotency.ReceiptFor(ctx, response)
-	if !ok {
-		return nil, err
-	}
-	return w, err
 }
 
 func message(t apitoken.Token) *threshv1.Token {

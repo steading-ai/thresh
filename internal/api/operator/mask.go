@@ -6,6 +6,8 @@ import (
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+
+	"github.com/steading-ai/thresh/internal/api/request"
 )
 
 // merge sets each field of dst that paths names to src's value, clearing
@@ -30,10 +32,10 @@ func merge(dst, src proto.Message, paths []string, resource string, mutable, imm
 		fd := fields.ByName(protoreflect.Name(p))
 		switch {
 		case fd == nil || !slices.Contains(mutable, p) && !slices.Contains(immutable, p):
-			return invalid("update_mask", fmt.Sprintf("update_mask names %q, which an update can't change", p))
+			return request.Invalid("update_mask", fmt.Sprintf("update_mask names %q, which an update can't change", p))
 		case slices.Contains(immutable, p):
 			if !d.Get(fd).Equal(s.Get(fd)) {
-				return invalid(resource+"."+p, fmt.Sprintf("%s can't change once created", p))
+				return request.Invalid(resource+"."+p, fmt.Sprintf("%s can't change once created", p))
 			}
 		case s.Has(fd):
 			d.Set(fd, s.Get(fd))

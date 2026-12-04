@@ -20,6 +20,7 @@ import (
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api/request"
 	"github.com/steading-ai/thresh/internal/api/resource"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/event"
@@ -82,9 +83,9 @@ func or(d, def time.Duration) time.Duration {
 func (h *Handlers) GetLog(ctx context.Context, req *threshv1.GetLogRequest) (*threshv1.GetLogResponse, error) {
 	switch {
 	case req.GetOffset() < 0:
-		return nil, invalid("offset", "offset is negative")
+		return nil, request.Invalid("offset", "offset is negative")
 	case req.GetMaxBytes() < 0:
-		return nil, invalid("max_bytes", "max_bytes is negative")
+		return nil, request.Invalid("max_bytes", "max_bytes is negative")
 	}
 	limit := uint64(MaxLogBytes)
 	if n := req.GetMaxBytes(); n > 0 && n < MaxLogBytes {
@@ -216,13 +217,13 @@ func (h *Handlers) ListArtifacts(ctx context.Context, req *threshv1.ListArtifact
 	size := int(req.GetPageSize())
 	switch {
 	case size < 0:
-		return nil, invalid("page_size", "page_size is negative")
+		return nil, request.Invalid("page_size", "page_size is negative")
 	case size == 0 || size > maxPage:
 		size = maxPage
 	}
 	start, err := pageStart(req.GetPageToken())
 	if err != nil {
-		return nil, invalid("page_token", "page_token is not one ListArtifacts returned")
+		return nil, request.Invalid("page_token", "page_token is not one ListArtifacts returned")
 	}
 	as, err := h.Service.ListArtifacts(ctx, h.Viewer(ctx), req.GetBuildId(), observe.ArtifactFilter{JobID: req.GetJobId(), PathGlob: req.GetPathGlob()})
 	if err != nil {
@@ -274,10 +275,6 @@ func (h *Handlers) GetArtifactDownloadUrl(ctx context.Context, req *threshv1.Get
 		return nil, fail(err, "artifact_id")
 	}
 	return &threshv1.GetArtifactDownloadUrlResponse{Url: d.URL, ExpiresAt: timestamppb.New(d.ExpiresAt)}, nil
-}
-
-func invalid(field, msg string) error {
-	return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, msg, rpcerror.WithMetadata("field", field))
 }
 
 // fail answers a use case's error. Something missing and something the

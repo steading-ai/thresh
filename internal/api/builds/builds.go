@@ -8,7 +8,6 @@ package builds
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"strings"
 
@@ -19,6 +18,7 @@ import (
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api/request"
 	"github.com/steading-ai/thresh/internal/api/resource"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -27,11 +27,10 @@ import (
 	"github.com/steading-ai/thresh/internal/pipeline"
 )
 
-// Page sizes of ListBuilds and ListJobs. MaxPageSize is the
-// max_page_size the proto declares; a larger page_size is clamped to it.
+// Page sizes of ListBuilds and ListJobs.
 const (
-	DefaultPageSize = 50
-	MaxPageSize     = 100
+	DefaultPageSize = request.DefaultPageSize
+	MaxPageSize     = request.MaxPageSize
 )
 
 // Submitter creates builds: *build.Submitter.
@@ -101,7 +100,7 @@ func (h *Handlers) job(ctx context.Context, id string) (*threshv1.Job, error) {
 
 // ListBuilds implements BuildService.
 func (h *Handlers) ListBuilds(ctx context.Context, req *threshv1.ListBuildsRequest) (*threshv1.ListBuildsResponse, error) {
-	size, cursor, err := paging(req.GetPageSize(), req.GetPageToken())
+	size, cursor, err := request.Paging(req.GetPageSize(), req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -116,7 +115,7 @@ func (h *Handlers) ListBuilds(ctx context.Context, req *threshv1.ListBuildsReque
 	if err != nil {
 		return nil, failPipeline(err)
 	}
-	out := &threshv1.ListBuildsResponse{NextPageToken: token(page.Next)}
+	out := &threshv1.ListBuildsResponse{NextPageToken: request.Token(page.Next)}
 	for _, b := range page.Builds {
 		out.Builds = append(out.Builds, resource.Build(b, page.Pipeline.Slug))
 	}
@@ -146,7 +145,7 @@ func (h *Handlers) GetBuildGraph(ctx context.Context, req *threshv1.GetBuildGrap
 func (h *Handlers) SubmitBuild(ctx context.Context, req *threshv1.SubmitBuildRequest) (*threshv1.SubmitBuildResponse, error) {
 	slug := req.GetPipelineSlug()
 	if slug == "" {
-		return nil, invalid("pipeline_slug", "pipeline_slug is required")
+		return nil, request.Invalid("pipeline_slug", "pipeline_slug is required")
 	}
 	if !h.Viewer(ctx).Sees(slug) {
 		return nil, pipelineNotFound(slug, nil)
@@ -161,7 +160,7 @@ func (h *Handlers) SubmitBuild(ctx context.Context, req *threshv1.SubmitBuildReq
 				ID: b.ID, PipelineID: b.PipelineID, Number: c.Number, State: b.State.State,
 				Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: b.CreatedAt, Env: b.Env,
 			}, slug)}
-			return receipt(ctx, resp)
+			return request.Receipt(ctx, resp)
 		},
 	})
 	var (
@@ -198,7 +197,7 @@ func (h *Handlers) CancelBuild(ctx context.Context, req *threshv1.CancelBuildReq
 		after := proto.CloneOf(b)
 		after.State = resource.BuildState(s)
 		resp = &threshv1.CancelBuildResponse{Build: after}
-		return receipt(ctx, resp)
+		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "build_id")
@@ -221,7 +220,7 @@ func (h *Handlers) RetryJob(ctx context.Context, req *threshv1.RetryJobRequest) 
 			State: state.JobPending, Attempt: j.Attempt + 1, RetryOf: j.ID, QueueID: j.QueueID, ConcurrencyGroup: j.ConcurrencyGroup,
 		}
 		resp = &threshv1.RetryJobResponse{Job: resource.Job(observe.WithReason(next))}
-		return receipt(ctx, resp)
+		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "job_id")
@@ -239,22 +238,12 @@ func (h *Handlers) UnblockJob(ctx context.Context, req *threshv1.UnblockJobReque
 	err = h.Unblocker.Unblock(ctx, req.GetJobId(), req.GetFields(), func(string) (idempotency.Write, error) {
 		j.State, j.WaitReason = state.JobUnblocked, ""
 		resp = &threshv1.UnblockJobResponse{Job: resource.Job(j)}
-		return receipt(ctx, resp)
+		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "job_id")
 	}
 	return resp, nil
-}
-
-// receipt returns the receipt to commit with the call's work, or nil when
-// the call needs none.
-func receipt(ctx context.Context, response proto.Message) (idempotency.Write, error) {
-	w, ok, err := idempotency.ReceiptFor(ctx, response)
-	if !ok {
-		return nil, err
-	}
-	return w, err
 }
 
 // GetJob implements JobService.
@@ -268,7 +257,7 @@ func (h *Handlers) GetJob(ctx context.Context, req *threshv1.GetJobRequest) (*th
 
 // ListJobs implements JobService.
 func (h *Handlers) ListJobs(ctx context.Context, req *threshv1.ListJobsRequest) (*threshv1.ListJobsResponse, error) {
-	size, cursor, err := paging(req.GetPageSize(), req.GetPageToken())
+	size, cursor, err := request.Paging(req.GetPageSize(), req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -277,43 +266,11 @@ func (h *Handlers) ListJobs(ctx context.Context, req *threshv1.ListJobsRequest) 
 	if err != nil {
 		return nil, fail(err, "build_id")
 	}
-	out := &threshv1.ListJobsResponse{NextPageToken: token(page.Next)}
+	out := &threshv1.ListJobsResponse{NextPageToken: request.Token(page.Next)}
 	for _, j := range page.Jobs {
 		out.Jobs = append(out.Jobs, resource.Job(j))
 	}
 	return out, nil
-}
-
-// paging reads a List request's page_size, clamped to MaxPageSize, and
-// its page_token.
-func paging(size int32, pageToken string) (int, string, error) {
-	switch {
-	case size < 0:
-		return 0, "", invalid("page_size", "page_size is negative")
-	case size == 0:
-		size = DefaultPageSize
-	case size > MaxPageSize:
-		size = MaxPageSize
-	}
-	if pageToken == "" {
-		return int(size), "", nil
-	}
-	c, err := base64.RawURLEncoding.DecodeString(pageToken)
-	if err != nil || len(c) == 0 {
-		return 0, "", invalid("page_token", "page_token is not one this procedure returned")
-	}
-	return int(size), string(c), nil
-}
-
-func token(cursor string) string {
-	if cursor == "" {
-		return ""
-	}
-	return base64.RawURLEncoding.EncodeToString([]byte(cursor))
-}
-
-func invalid(field, msg string) error {
-	return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, msg, rpcerror.WithMetadata("field", field))
 }
 
 func pipelineNotFound(slug string, cause error) error {
@@ -355,7 +312,7 @@ func fail(err error, field string) error {
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_NOT_FOUND, "no such "+strings.TrimSuffix(field, "_id")+" that this token can read",
 			rpcerror.WithMetadata("field", field), rpcerror.WithCause(err))
 	case errors.Is(err, observe.ErrBadCursor):
-		return invalid("page_token", "page_token is not one this procedure returned")
+		return request.Invalid("page_token", "page_token is not one this procedure returned")
 	case errors.Is(err, observe.ErrInvalid):
 		msg := strings.TrimPrefix(err.Error(), observe.ErrInvalid.Error()+": ")
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, msg, rpcerror.WithCause(err))

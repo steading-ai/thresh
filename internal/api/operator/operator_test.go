@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
+	"github.com/steading-ai/thresh/internal/api/request"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/spending"
@@ -105,13 +106,13 @@ var _ = Describe("Operator lists and errors", Label(testsupport.Unit, testsuppor
 			if next == "" {
 				break
 			}
-			_, after, _ = paging(2, next)
+			_, after, _ = request.Paging(2, next)
 		}
 		Expect(seen).To(Equal([]string{"01", "02", "03", "04", "05"}))
-		_, _, err := paging(0, "!!")
+		_, _, err := request.Paging(0, "!!")
 		Expect(rpcerror.Detail(err).GetMetadata()).To(HaveKeyWithValue("field", "page_token"))
-		size, _, _ := paging(1000, "")
-		Expect(size).To(Equal(MaxPageSize))
+		size, _, _ := request.Paging(1000, "")
+		Expect(size).To(Equal(request.MaxPageSize))
 	})
 
 	DescribeTable("maps the use cases' errors to reasons",

@@ -8,7 +8,6 @@ package operator
 import (
 	"cmp"
 	"context"
-	"encoding/base64"
 	"errors"
 	"fmt"
 	"slices"
@@ -23,17 +22,11 @@ import (
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/api/request"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/observe"
 	"github.com/steading-ai/thresh/internal/domain/spending"
-)
-
-// DefaultPageSize and MaxPageSize bound a page of a List procedure; a
-// larger page_size is clamped.
-const (
-	DefaultPageSize = 50
-	MaxPageSize     = 100
 )
 
 // attempts bounds the re-reads of an update that lost a race.
@@ -98,7 +91,7 @@ func (h *Handlers) GetCluster(ctx context.Context, req *threshv1.GetClusterReque
 
 // ListClusters implements OperatorService, in order of creation.
 func (h *Handlers) ListClusters(ctx context.Context, req *threshv1.ListClustersRequest) (*threshv1.ListClustersResponse, error) {
-	size, after, err := paging(req.GetPageSize(), req.GetPageToken())
+	size, after, err := request.Paging(req.GetPageSize(), req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -119,7 +112,7 @@ func (h *Handlers) CreateCluster(ctx context.Context, req *threshv1.CreateCluste
 	var resp *threshv1.CreateClusterResponse
 	_, err := h.Config.CreateCluster(ctx, clusterOf(req.GetCluster(), config.Cluster{}), func(c config.Cluster) (idempotency.Write, error) {
 		resp = &threshv1.CreateClusterResponse{Cluster: Cluster(c)}
-		return receipt(ctx, resp)
+		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "cluster")
@@ -142,7 +135,7 @@ func (h *Handlers) UpdateCluster(ctx context.Context, req *threshv1.UpdateCluste
 		}
 		_, err = h.Config.UpdateCluster(ctx, clusterOf(m, was), func(c config.Cluster) (idempotency.Write, error) {
 			resp = &threshv1.UpdateClusterResponse{Cluster: Cluster(c)}
-			return receipt(ctx, resp)
+			return request.Receipt(ctx, resp)
 		})
 		return err
 	})
@@ -163,7 +156,7 @@ func (h *Handlers) GetQueue(ctx context.Context, req *threshv1.GetQueueRequest) 
 
 // ListQueues implements OperatorService, in order of creation.
 func (h *Handlers) ListQueues(ctx context.Context, req *threshv1.ListQueuesRequest) (*threshv1.ListQueuesResponse, error) {
-	size, after, err := paging(req.GetPageSize(), req.GetPageToken())
+	size, after, err := request.Paging(req.GetPageSize(), req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +198,7 @@ func (h *Handlers) CreateQueue(ctx context.Context, req *threshv1.CreateQueueReq
 	var resp *threshv1.CreateQueueResponse
 	_, err := h.Config.CreateQueue(ctx, queueOf(req.GetQueue(), config.Queue{}), func(q config.Queue) (idempotency.Write, error) {
 		resp = &threshv1.CreateQueueResponse{Queue: Queue(q)}
-		return receipt(ctx, resp)
+		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "queue")
@@ -230,7 +223,7 @@ func (h *Handlers) UpdateQueue(ctx context.Context, req *threshv1.UpdateQueueReq
 		}
 		_, err = h.Config.UpdateQueue(ctx, queueOf(m, was), func(q config.Queue) (idempotency.Write, error) {
 			resp = &threshv1.UpdateQueueResponse{Queue: Queue(q)}
-			return receipt(ctx, resp)
+			return request.Receipt(ctx, resp)
 		})
 		return err
 	})
@@ -250,7 +243,10 @@ func (h *Handlers) GetPipeline(ctx context.Context, req *threshv1.GetPipelineReq
 }
 
 // pipeline returns the pipeline slug names, if the call's token may see
-// it; one it may not is answered as one that doesn't exist.
+// it; one it may not is answered as one that doesn't exist. Only read and
+// submit tokens may be restricted (apitoken.Service.Issue), so the check
+// decides only CapacityService's reads; the operate procedures keep it
+// as a second line.
 func (h *Handlers) pipeline(ctx context.Context, slug string) (config.Pipeline, error) {
 	if !h.Viewer(ctx).Sees(slug) {
 		return config.Pipeline{}, fmt.Errorf("pipeline %q: %w", slug, config.ErrNotFound)
@@ -260,7 +256,7 @@ func (h *Handlers) pipeline(ctx context.Context, slug string) (config.Pipeline, 
 
 // ListPipelines implements OperatorService, in order of creation.
 func (h *Handlers) ListPipelines(ctx context.Context, req *threshv1.ListPipelinesRequest) (*threshv1.ListPipelinesResponse, error) {
-	size, after, err := paging(req.GetPageSize(), req.GetPageToken())
+	size, after, err := request.Paging(req.GetPageSize(), req.GetPageToken())
 	if err != nil {
 		return nil, err
 	}
@@ -286,7 +282,7 @@ func (h *Handlers) CreatePipeline(ctx context.Context, req *threshv1.CreatePipel
 	var resp *threshv1.CreatePipelineResponse
 	_, err := h.Config.CreatePipeline(ctx, pipelineOf(req.GetPipeline(), config.Pipeline{}), func(p config.Pipeline) (idempotency.Write, error) {
 		resp = &threshv1.CreatePipelineResponse{Pipeline: Pipeline(p)}
-		return receipt(ctx, resp)
+		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "pipeline")
@@ -313,7 +309,7 @@ func (h *Handlers) UpdatePipeline(ctx context.Context, req *threshv1.UpdatePipel
 		}
 		_, err = h.Config.UpdatePipeline(ctx, pipelineOf(m, was), func(p config.Pipeline) (idempotency.Write, error) {
 			resp = &threshv1.UpdatePipelineResponse{Pipeline: Pipeline(p)}
-			return receipt(ctx, resp)
+			return request.Receipt(ctx, resp)
 		})
 		return err
 	})
@@ -329,7 +325,7 @@ func (h *Handlers) UpdatePipeline(ctx context.Context, req *threshv1.UpdatePipel
 // again to the same values.
 func (h *Handlers) SetLimits(ctx context.Context, req *threshv1.SetLimitsRequest) (*threshv1.SetLimitsResponse, error) {
 	if len(req.GetLimits()) == 0 {
-		return nil, invalid("limits", "limits names no limit to set")
+		return nil, request.Invalid("limits", "limits names no limit to set")
 	}
 	resp := &threshv1.SetLimitsResponse{}
 	writes := make([]func(w write) error, 0, len(req.GetLimits()))
@@ -339,7 +335,7 @@ func (h *Handlers) SetLimits(ctx context.Context, req *threshv1.SetLimitsRequest
 		switch l.GetScope() {
 		case threshv1.LimitScope_LIMIT_SCOPE_GLOBAL:
 			if l.MaxEnvironments == nil {
-				return nil, invalid(field+".max_environments", "the global limit can't be cleared")
+				return nil, request.Invalid(field+".max_environments", "the global limit can't be cleared")
 			}
 			resp.Limits = append(resp.Limits, limit(l.GetScope(), "", "", n))
 			writes = append(writes, func(w write) error {
@@ -358,7 +354,7 @@ func (h *Handlers) SetLimits(ctx context.Context, req *threshv1.SetLimitsRequest
 				return h.updatePipeline(ctx, slug, func(p *config.Pipeline) { p.Limit = config.Limit(n) }, w)
 			})
 		default:
-			return nil, invalid(field+".scope", "scope must be global, queue or pipeline")
+			return nil, request.Invalid(field+".scope", "scope must be global, queue or pipeline")
 		}
 	}
 	if err := h.each(ctx, writes, resp); err != nil {
@@ -371,7 +367,7 @@ func (h *Handlers) SetLimits(ctx context.Context, req *threshv1.SetLimitsRequest
 // does.
 func (h *Handlers) SetPrices(ctx context.Context, req *threshv1.SetPricesRequest) (*threshv1.SetPricesResponse, error) {
 	if len(req.GetPrices()) == 0 {
-		return nil, invalid("prices", "prices names no queue to price")
+		return nil, request.Invalid("prices", "prices names no queue to price")
 	}
 	resp := &threshv1.SetPricesResponse{}
 	writes := make([]func(w write) error, 0, len(req.GetPrices()))
@@ -392,7 +388,7 @@ func (h *Handlers) SetPrices(ctx context.Context, req *threshv1.SetPricesRequest
 // month's estimate as it stood, against the new limit.
 func (h *Handlers) SetSpendingLimit(ctx context.Context, req *threshv1.SetSpendingLimitRequest) (*threshv1.SetSpendingLimitResponse, error) {
 	if req.GetLimitMicros() < 0 {
-		return nil, invalid("limit_micros", "limit_micros is negative")
+		return nil, request.Invalid("limit_micros", "limit_micros is negative")
 	}
 	st, err := spending.StatusAt(ctx, h.Spending, h.now())
 	if err != nil {
@@ -401,7 +397,7 @@ func (h *Handlers) SetSpendingLimit(ctx context.Context, req *threshv1.SetSpendi
 	st.LimitMicros = req.GetLimitMicros()
 	resp := &threshv1.SetSpendingLimitResponse{Estimate: estimate(st)}
 	err = h.global(ctx, func(g *config.GlobalLimits) { g.SpendingMicros = req.GetLimitMicros() }, false, func() (idempotency.Write, error) {
-		return receipt(ctx, resp)
+		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "")
@@ -514,7 +510,7 @@ func (h *Handlers) each(ctx context.Context, writes []func(w write) error, resp 
 	for i, w := range writes {
 		var rcpt write = func() (idempotency.Write, error) { return nil, nil }
 		if i == len(writes)-1 {
-			rcpt = func() (idempotency.Write, error) { return receipt(ctx, resp) }
+			rcpt = func() (idempotency.Write, error) { return request.Receipt(ctx, resp) }
 		}
 		if err := w(rcpt); err != nil {
 			return err
@@ -597,42 +593,7 @@ func pageOf[T any](all []T, id func(T) string, after string, size int) ([]T, str
 	if end == len(all) {
 		return all[start:end], ""
 	}
-	return all[start:end], base64.RawURLEncoding.EncodeToString([]byte(id(all[end-1])))
-}
-
-// paging reads a List request's page_size, clamped to MaxPageSize, and
-// the ID its page_token resumes after.
-func paging(size int32, pageToken string) (int, string, error) {
-	switch {
-	case size < 0:
-		return 0, "", invalid("page_size", "page_size is negative")
-	case size == 0:
-		size = DefaultPageSize
-	case size > MaxPageSize:
-		size = MaxPageSize
-	}
-	if pageToken == "" {
-		return int(size), "", nil
-	}
-	after, err := base64.RawURLEncoding.DecodeString(pageToken)
-	if err != nil || len(after) == 0 {
-		return 0, "", invalid("page_token", "page_token is not one this procedure returned")
-	}
-	return int(size), string(after), nil
-}
-
-// receipt returns the receipt to commit with the call's work, or nil
-// when the call needs none.
-func receipt(ctx context.Context, response proto.Message) (idempotency.Write, error) {
-	w, ok, err := idempotency.ReceiptFor(ctx, response)
-	if !ok {
-		return nil, err
-	}
-	return w, err
-}
-
-func invalid(field, msg string) error {
-	return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, msg, rpcerror.WithMetadata("field", field))
+	return all[start:end], request.Token(id(all[end-1]))
 }
 
 // fail maps a use case's error to the API's. field names what a not-found

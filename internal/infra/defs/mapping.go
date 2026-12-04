@@ -1,5 +1,7 @@
 package defs
 
+import "encoding/json"
+
 // EventSourceMapping is a Lambda event-source mapping from a DynamoDB
 // stream to a function, with the parameters
 // https://docs.aws.amazon.com/lambda/latest/api/API_CreateEventSourceMapping.html
@@ -22,6 +24,23 @@ type EventSourceMapping struct {
 	// OnFailure is the name of the SQS queue a discarded batch's shard and
 	// sequence-number range goes to.
 	OnFailure string
+	// FilterSortKeys, when set, are the only sort keys whose records reach
+	// the function; the mapping drops the rest (FilterCriteria).
+	FilterSortKeys []string
+}
+
+// FilterCriteria returns the mapping's filter as the one pattern of
+// CreateEventSourceMapping's FilterCriteria: a record passes when its sort
+// key is one of FilterSortKeys
+// (https://docs.aws.amazon.com/lambda/latest/dg/with-ddb-filtering.html,
+// "Filtering with table keys"). It is empty when there is no filter.
+func (m EventSourceMapping) FilterCriteria() string {
+	if len(m.FilterSortKeys) == 0 {
+		return ""
+	}
+	pattern := map[string]any{"dynamodb": map[string]any{"Keys": map[string]any{"sk": map[string]any{"S": m.FilterSortKeys}}}}
+	b, _ := json.Marshal(pattern)
+	return string(b)
 }
 
 // ReactorStream feeds the table's stream to the reactor, with the settings
@@ -38,4 +57,7 @@ var ReactorStream = EventSourceMapping{
 	MaximumRecordAgeInSeconds:      -1,
 	ReportBatchItemFailures:        true,
 	OnFailure:                      StreamRecovery.Name,
+	// The sort keys of the entities the reactor handles; the rest, chunks
+	// of job logs above all, never invoke it (docs/adr/0008-log-storage.md).
+	FilterSortKeys: []string{"BUILD", "JOB", "ENV", "AGENT", "PIPELINE"},
 }

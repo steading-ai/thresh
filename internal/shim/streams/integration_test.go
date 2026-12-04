@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"os/exec"
 	"path/filepath"
@@ -178,16 +179,21 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 		return f
 	}
 
-	put := func(ctx context.Context, f *fixture, pk string, attrs map[string]string) {
+	// putKey writes an item at pk and sk; put writes one at sort key JOB,
+	// which the reactor's filter passes.
+	putKey := func(ctx context.Context, f *fixture, pk, sk string, attrs map[string]string) {
 		item := map[string]ddbtypes.AttributeValue{
 			"pk": &ddbtypes.AttributeValueMemberS{Value: pk},
-			"sk": &ddbtypes.AttributeValueMemberS{Value: "ITEM"},
+			"sk": &ddbtypes.AttributeValueMemberS{Value: sk},
 		}
 		for k, v := range attrs {
 			item[k] = &ddbtypes.AttributeValueMemberS{Value: v}
 		}
 		_, err := db.PutItem(ctx, &dynamodb.PutItemInput{TableName: &f.table, Item: item})
 		Expect(err).NotTo(HaveOccurred())
+	}
+	put := func(ctx context.Context, f *fixture, pk string, attrs map[string]string) {
+		putKey(ctx, f, pk, "JOB", attrs)
 	}
 
 	start := func(ctx context.Context, f *fixture) {
@@ -234,7 +240,7 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 		Expect(r.EventSource).To(Equal("aws:dynamodb"))
 		Expect(r.Change.Keys).To(HaveLen(2))
 		Expect(r.Change.Keys["pk"].String()).To(Equal("A"))
-		Expect(r.Change.Keys["sk"].String()).To(Equal("ITEM"))
+		Expect(r.Change.Keys["sk"].String()).To(Equal("JOB"))
 		Expect(r.Change.NewImage["v"].String()).To(Equal("2"))
 		Expect(r.Change.OldImage["v"].String()).To(Equal("1"))
 		Expect(r.Change.StreamViewType).To(Equal("NEW_AND_OLD_IMAGES"))
@@ -242,6 +248,18 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 		Expect(r.Change.SequenceNumber > recs[0].Change.SequenceNumber).To(BeTrue())
 		Expect(r.Change.ApproximateCreationDateTime.IsZero()).To(BeFalse())
 		Expect(f.rec.Errors()).To(BeEmpty(), "the handler decoded every event")
+	})
+
+	It("never invokes the function for a record the filter refuses, such as a chunk of a job's log", Label(testsupport.Op("logs.chunk.upload")), func(ctx SpecContext) {
+		f := newFixture(ctx)
+		start(ctx, f)
+		for i := range 5 {
+			putKey(ctx, f, "LOG#j", fmt.Sprintf("CHUNK#%010d", i), map[string]string{"v": "chunk"})
+		}
+		put(ctx, f, "JOB#j", map[string]string{"v": "1"})
+		Eventually(f.rec.Records).WithTimeout(20 * time.Second).Should(HaveLen(1))
+		Consistently(f.rec.Records).WithTimeout(2 * time.Second).Should(HaveLen(1))
+		Expect(f.rec.Records()[0].Change.Keys["sk"].String()).To(Equal("JOB"))
 	})
 
 	It("redelivers from the record a partial failure names, never the records before it", func(ctx SpecContext) {

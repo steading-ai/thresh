@@ -2,10 +2,12 @@ package defs_test
 
 import (
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -37,6 +39,20 @@ var _ = Describe("the queue, bucket and function definitions", Label(testsupport
 			Expect("../../../cmd/" + f.Name).To(BeADirectory())
 			Expect(f.LocalReplicas).To(BeNumerically(">=", 1), f.Name)
 		}
+	})
+
+	It("give a mapping's filter as Lambda's pattern over the sort key, and none when it has none", func() {
+		m := defs.EventSourceMapping{FilterSortKeys: []string{"JOB", "ENV"}}
+		Expect(m.FilterCriteria()).To(MatchJSON(`{"dynamodb":{"Keys":{"sk":{"S":["JOB","ENV"]}}}}`))
+		Expect(defs.EventSourceMapping{}.FilterCriteria()).To(BeEmpty())
+	})
+
+	It("expire log chunk objects no sooner than their items, in whole days, on the store bucket", func() {
+		items := time.Duration(defs.MaxJobRuntime)*time.Hour + logs.ExpiryMargin
+		Expect(time.Duration(defs.LogChunks.Days) * 24 * time.Hour).To(BeNumerically(">=", items))
+		Expect(time.Duration(defs.LogChunks.Days-1)*24*time.Hour).To(BeNumerically("<", items), "the fewest whole days that cover them")
+		Expect(defs.Store.Expiry).To(ContainElement(defs.LogChunks))
+		Expect(defs.LogChunks.Tagging()).To(Equal("thresh-object=log-chunk"))
 	})
 
 	It("name at least one bucket", func() {

@@ -211,7 +211,7 @@ var _ = Describe("delivering a batch", Label(testsupport.Unit, testsupport.Req(3
 		Expect(payload).To(MatchJSON(`{"Records":[{
 			"awsRegion":"us-east-1","eventID":"e1","eventName":"INSERT","eventSource":"aws:dynamodb","eventVersion":"1.1",
 			"eventSourceARN":"` + streamArn + `",
-			"dynamodb":{"ApproximateCreationDateTime":1796256001,"Keys":{"pk":{"S":"ITEM#0"}},"NewImage":{"pk":{"S":"ITEM#0"}},
+			"dynamodb":{"ApproximateCreationDateTime":1796256001,"Keys":{"pk":{"S":"ITEM#0"},"sk":{"S":"JOB"}},"NewImage":{"pk":{"S":"ITEM#0"}},
 				"SequenceNumber":"` + seqNum(1) + `","SizeBytes":10,"StreamViewType":"NEW_AND_OLD_IMAGES"}}]}`))
 	})
 })

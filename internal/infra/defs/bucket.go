@@ -4,11 +4,45 @@ package defs
 // may qualify it to make it globally unique.
 type Bucket struct {
 	Name string
+	// Expiry lists the bucket's lifecycle rules that expire objects.
+	Expiry []Expiry
+}
+
+// Expiry is a lifecycle rule expiring the objects that carry a tag, a
+// number of whole days after each was created
+// (https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html).
+type Expiry struct {
+	ID       string
+	TagKey   string
+	TagValue string
+	Days     int
+}
+
+// Tagging is the rule's tag as PutObject's Tagging header takes it.
+func (e Expiry) Tagging() string { return e.TagKey + "=" + e.TagValue }
+
+// MaxJobRuntime is the longest a job may run, in hours: an environment's
+// lifetime may be at most this, and log chunks outlive it by the
+// compactor's window (docs/adr/0008-log-storage.md "Write").
+const MaxJobRuntime = 4
+
+// CompactorWindow is how long past MaxJobRuntime a log's chunks are kept
+// for its compaction, in hours.
+const CompactorWindow = 48
+
+// LogChunks expires the objects holding large chunks of job logs, and any
+// a retried upload orphaned, once their items have: MaxJobRuntime and
+// CompactorWindow rounded up to whole days. Chunk keys hold the job ID
+// before chunks/, which a prefix filter can't skip, so the rule matches a
+// tag the chunk's upload sets.
+var LogChunks = Expiry{
+	ID: "log-chunks", TagKey: "thresh-object", TagValue: "log-chunk",
+	Days: (MaxJobRuntime + CompactorWindow + 23) / 24,
 }
 
 // Store holds job logs, artifacts and caches, under the per-job prefixes
 // docs/security.md scopes credentials to.
-var Store = Bucket{Name: "thresh"}
+var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks}}
 
 // Buckets lists every bucket.
 var Buckets = []Bucket{Store}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 
@@ -182,9 +183,12 @@ func (s *Shim) readShard(ctx context.Context, shardID, position string) {
 		}
 		chunks := make([][]types.Record, len(lanes))
 		for _, r := range out.Records {
+			last = aws.ToString(r.Dynamodb.SequenceNumber)
+			if !s.passes(r) {
+				continue
+			}
 			i := s.laneOf(r)
 			chunks[i] = append(chunks[i], r)
-			last = aws.ToString(r.Dynamodb.SequenceNumber)
 		}
 		for i, c := range chunks {
 			if len(c) == 0 {
@@ -228,6 +232,18 @@ func (s *Shim) laneOf(r types.Record) int {
 		_, _ = fmt.Fprintf(h, "%v", r.Dynamodb.Keys[s.partitionKey])
 	}
 	return int(h.Sum32() % uint32(s.cfg.ParallelizationFactor))
+}
+
+// passes reports whether r gets through the mapping's filter.
+func (s *Shim) passes(r types.Record) bool {
+	if len(s.cfg.FilterSortKeys) == 0 {
+		return true
+	}
+	if r.Dynamodb == nil {
+		return false
+	}
+	sk, ok := r.Dynamodb.Keys["sk"].(*types.AttributeValueMemberS)
+	return ok && slices.Contains(s.cfg.FilterSortKeys, sk.Value)
 }
 
 // lane delivers the records it receives in batches, one batch at a time.

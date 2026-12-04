@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/aws/smithy-go"
+
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -303,11 +305,34 @@ func bucket(ctx context.Context, c *s3.Client, b defs.Bucket) (bool, error) {
 	// BucketAlreadyExists means another account owns the name, which on
 	// AWS is a failure; only BucketAlreadyOwnedByYou means it is ours.
 	var owned *s3types.BucketAlreadyOwnedByYou
-	switch {
-	case err == nil:
-		return true, nil
-	case errors.As(err, &owned):
-		return false, nil
+	made := err == nil
+	if !made && !errors.As(err, &owned) {
+		return false, err
 	}
-	return false, err
+	return made, expire(ctx, c, b)
+}
+
+// expire sets b's lifecycle rules, replacing any. An S3 that doesn't
+// implement lifecycle configuration, as the local stack's versitygw
+// doesn't, keeps every object.
+func expire(ctx context.Context, c *s3.Client, b defs.Bucket) error {
+	if len(b.Expiry) == 0 {
+		return nil
+	}
+	rules := make([]s3types.LifecycleRule, 0, len(b.Expiry))
+	for _, e := range b.Expiry {
+		rules = append(rules, s3types.LifecycleRule{
+			ID: aws.String(e.ID), Status: s3types.ExpirationStatusEnabled,
+			Filter:     &s3types.LifecycleRuleFilter{Tag: &s3types.Tag{Key: aws.String(e.TagKey), Value: aws.String(e.TagValue)}},
+			Expiration: &s3types.LifecycleExpiration{Days: aws.Int32(int32(e.Days))},
+		})
+	}
+	_, err := c.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{
+		Bucket: &b.Name, LifecycleConfiguration: &s3types.BucketLifecycleConfiguration{Rules: rules},
+	})
+	var api smithy.APIError
+	if errors.As(err, &api) && api.ErrorCode() == "NotImplemented" {
+		return nil
+	}
+	return err
 }

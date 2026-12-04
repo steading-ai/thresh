@@ -21,8 +21,15 @@ const streamArn = "arn:aws:dynamodb:us-east-1:123456789012:table/t/stream/2026-1
 
 var discard = slog.New(slog.NewTextHandler(io.Discard, nil))
 
-// record returns a stream record for item pk with sequence number seq.
+// record returns a stream record for item pk, at sort key JOB, with
+// sequence number seq.
 func record(pk string, seq int) types.Record {
+	return keyed(pk, "JOB", seq)
+}
+
+// keyed returns a stream record for the item at pk and sk with sequence
+// number seq.
+func keyed(pk, sk string, seq int) types.Record {
 	created := time.Date(2026, 12, 3, 0, 0, seq, 0, time.UTC)
 	return types.Record{
 		EventID: aws.String("e" + strconv.Itoa(seq)), EventName: types.OperationTypeInsert,
@@ -30,7 +37,7 @@ func record(pk string, seq int) types.Record {
 		Dynamodb: &types.StreamRecord{
 			SequenceNumber:              aws.String(seqNum(seq)),
 			ApproximateCreationDateTime: &created,
-			Keys:                        map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}},
+			Keys:                        map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}, "sk": &types.AttributeValueMemberS{Value: sk}},
 			NewImage:                    map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}},
 			StreamViewType:              types.StreamViewTypeNewAndOldImages,
 			SizeBytes:                   aws.Int64(10),

@@ -6,6 +6,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -85,5 +86,17 @@ var _ = Describe("the stream codec", Label(testsupport.Unit, testsupport.Req(20)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(entity).To(BeEmpty())
 		Expect(v).To(BeNil())
+	})
+})
+
+var _ = Describe("the reactor stream's filter", Label(testsupport.Unit, testsupport.Req(20), testsupport.Op("job.finish")), func() {
+	It("passes the sort key of every entity DecodeStream decodes, and only those", func() {
+		Expect(defs.ReactorStream.FilterSortKeys).To(ConsistOf(
+			items.EntityBuild, items.EntityJob, items.EntityEnvironment, items.EntityAgent, items.EntityPipeline,
+		))
+	})
+
+	It("refuses a chunk of a job's log", func() {
+		Expect(defs.ReactorStream.FilterSortKeys).NotTo(ContainElement(items.LogChunkKey("j", 1).SK))
 	})
 })

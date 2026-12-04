@@ -45,6 +45,9 @@ type Config struct {
 	// MaximumRecordAge is zero for no limit.
 	MaximumRecordAge        time.Duration
 	ReportBatchItemFailures bool
+	// FilterSortKeys, when set, are the only sort keys whose records are
+	// delivered; the rest are passed over, as a mapping's filter does.
+	FilterSortKeys []string
 	// OnFailureQueueURL is the SQS queue a discarded batch's shard and
 	// sequence-number range goes to; empty discards it with a log line.
 	OnFailureQueueURL string
@@ -80,6 +83,7 @@ func FromMapping(m defs.EventSourceMapping) Config {
 		BisectBatchOnFunctionError: m.BisectBatchOnFunctionError,
 		MaximumRetryAttempts:       m.MaximumRetryAttempts,
 		ReportBatchItemFailures:    m.ReportBatchItemFailures,
+		FilterSortKeys:             m.FilterSortKeys,
 	}
 	if m.MaximumRecordAgeInSeconds > 0 {
 		c.MaximumRecordAge = time.Duration(m.MaximumRecordAgeInSeconds) * time.Second
@@ -104,6 +108,7 @@ const (
 	EnvFunctionResponseTypes      = "FUNCTION_RESPONSE_TYPES"
 	EnvDestinationOnFailure       = "DESTINATION_ON_FAILURE"
 	EnvRedeliverOnce              = "SHIM_REDELIVER_ONCE"
+	EnvFilterSortKeys             = "FILTER_SORT_KEYS"
 )
 
 // replicaPlaceholder in FUNCTION_URL stands for a replica's number, 1 to
@@ -169,6 +174,11 @@ func FromEnv(getenv func(string) string) (Config, error) {
 			c.ReportBatchItemFailures = true
 		default:
 			errs = append(errs, fmt.Errorf("%s: unknown response type %q", EnvFunctionResponseTypes, t))
+		}
+	}
+	for k := range strings.SplitSeq(getenv(EnvFilterSortKeys), ",") {
+		if k = strings.TrimSpace(k); k != "" {
+			c.FilterSortKeys = append(c.FilterSortKeys, k)
 		}
 	}
 	if url := getenv(EnvFunctionURL); url != "" {

@@ -239,6 +239,9 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			cfg := streams.FromMapping(defs.ReactorStream)
 			cfg.OnFailureQueueURL = ""
 			cfg.RedeliverOnce = redeliver
+			// The counter's records too, which the reactor's filter drops and
+			// no handler reads, so the invoker sees every write of it.
+			cfg.FilterSortKeys = append(slices.Clone(cfg.FilterSortKeys), items.GlobalCapacityKey.SK)
 			shim := streams.New(cfg, aws.ToString(out.Table.LatestStreamArn), "pk", st, nil, f.invoker, log)
 			runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 			done := make(chan struct{})

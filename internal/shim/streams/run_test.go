@@ -57,6 +57,23 @@ var _ = Describe("reading a stream", Label(testsupport.Unit, testsupport.Req(34)
 		Expect(order).To(Equal([]string{seqNum(1), seqNum(2), seqNum(3)}))
 	})
 
+	It("passes over the records the filter refuses, delivering the rest in order", func(ctx SpecContext) {
+		cfg := streams.FromMapping(defs.ReactorStream)
+		s := &stream{
+			shards: []types.Shard{{ShardId: aws.String("s")}},
+			records: map[string][]types.Record{
+				"s": {keyed("LOG#j", "CHUNK#0000000001", 1), record("JOB#j", 2), keyed("LOG#j", "CHUNK#0000000002", 3), record("JOB#j", 4)},
+			},
+		}
+		inv := &invoker{respond: ok}
+		run(ctx, cfg, s, inv, 2)
+		var order []string
+		for _, b := range inv.Batches() {
+			order = append(order, b...)
+		}
+		Expect(order).To(Equal([]string{seqNum(2), seqNum(4)}))
+	})
+
 	It("keeps each partition key's records in order while keys proceed in parallel", func(ctx SpecContext) {
 		cfg := streams.FromMapping(defs.ReactorStream)
 		cfg.BatchSize = 1
@@ -99,6 +116,12 @@ var _ = Describe("the mapping's settings", Label(testsupport.Unit, testsupport.R
 		Expect(c.BisectBatchOnFunctionError).To(BeFalse())
 		Expect(c.ReportBatchItemFailures).To(BeFalse())
 		Expect(c.FunctionURLs).To(Equal([]string{"http://f"}))
+	})
+
+	It("read the filter's sort keys from a comma-separated list", func() {
+		c, err := streams.FromEnv(env(map[string]string{"EVENT_SOURCE_TABLE": "t", "FUNCTION_URL": "http://f", "FILTER_SORT_KEYS": "JOB, ENV,"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.FilterSortKeys).To(Equal([]string{"JOB", "ENV"}))
 	})
 
 	It("expand a replica template into one URL per replica", func() {

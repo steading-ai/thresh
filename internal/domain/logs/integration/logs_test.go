@@ -72,10 +72,11 @@ var _ = Describe("Job logs against the stack", Ordered, Label(testsupport.Integr
 		compacted, err := svc.Read(ctx, jobID, 0, 1<<30)
 		Expect(err).NotTo(HaveOccurred())
 		// A cursor names where a live read stopped among the chunks, so it
-		// differs once the log is compacted.
+		// differs once the log is compacted, which also makes it final.
 		Expect(live.Cursor).NotTo(BeEmpty())
 		Expect(compacted.Cursor).NotTo(BeEmpty())
-		live.Cursor, compacted.Cursor = "", ""
+		Expect(compacted.Final).To(BeTrue())
+		live.Cursor, compacted.Cursor, compacted.Final = "", "", false
 		Expect(compacted).To(Equal(live))
 		_, err = bucket.Get(ctx, logs.LogKey(jobID))
 		Expect(err).NotTo(HaveOccurred(), "the compacted object exists")

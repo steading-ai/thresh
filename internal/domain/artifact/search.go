@@ -55,7 +55,7 @@ func (s *Service) Search(ctx context.Context, c Caller, buildID string, q Query)
 	if err != nil {
 		return nil, err
 	}
-	match, err := glob(q.Query)
+	match, err := Glob(q.Query)
 	if err != nil {
 		return nil, err
 	}
@@ -139,8 +139,9 @@ func (s *Service) latestAttempts(ctx context.Context, as []Artifact) ([]Artifact
 	return slices.DeleteFunc(as, func(a Artifact) bool { return jobs[a.JobID].RetriedBy != "" }), nil
 }
 
-// glob compiles a search query to a regular expression over a path.
-func glob(q string) (*regexp.Regexp, error) {
+// Glob compiles a path pattern to a regular expression over a path: `*`
+// and `?` match within a segment, `**` across segments.
+func Glob(q string) (*regexp.Regexp, error) {
 	var b strings.Builder
 	b.WriteString("^")
 	for i := 0; i < len(q); i++ {

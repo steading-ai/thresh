@@ -267,6 +267,9 @@ type Page struct {
 	// Cursor resumes a read at Next, through ReadFrom, without searching
 	// for where Next is.
 	Cursor string
+	// Final is set when the log is compacted: every chunk the edge
+	// accepted is in it, and no more will come.
+	Final bool
 }
 
 // A live read asks the store for firstPage chunks, then for twice as many
@@ -324,7 +327,7 @@ func (s *Service) read(ctx context.Context, jobID string, from, limit uint64, hi
 	switch {
 	case err == nil:
 		p, err := s.readCompacted(ctx, l, from, limit)
-		p.Cursor = encodeCursor(0, p.Next)
+		p.Cursor, p.Final = encodeCursor(0, p.Next), true
 		return p, err
 	case !errors.Is(err, ErrNotFound):
 		return Page{}, err

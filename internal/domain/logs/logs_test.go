@@ -73,11 +73,12 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 	}
 
 	// bytesOf is a page without its cursor, which names where a live read
-	// stopped among the chunks and so differs once the log is compacted.
+	// stopped among the chunks, and without Final, which is set once the
+	// log is compacted.
 	bytesOf := func(p logs.Page) logs.Page {
 		GinkgoHelper()
 		Expect(p.Cursor).NotTo(BeEmpty())
-		p.Cursor = ""
+		p.Cursor, p.Final = "", false
 		return p
 	}
 
@@ -99,6 +100,8 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		Expect(svc.Compact(ctx, "J")).To(Succeed())
 		Expect(bytesOf(readAll())).To(Equal(bytesOf(p)))
 		Expect(mem.ranges).To(Equal(1), "one ranged read of the compacted object")
+		Expect(p.Final).To(BeFalse())
+		Expect(readAll().Final).To(BeTrue(), "a compacted log is final")
 	})
 
 	It("reads chunks that arrive as sequences 3, 1, 2 in offset order", func() {

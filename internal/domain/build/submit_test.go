@@ -106,11 +106,27 @@ steps:
 		Entry("a trigger step", "steps:\n  - trigger: other\n", "a trigger step"),
 		Entry("a dependent step", "steps:\n  - command: a\n    key: a\n  - command: b\n    depends_on: a\n", "dependent"),
 		Entry("a parallel step", "steps:\n  - command: a\n    parallelism: 2\n", "parallel"),
-		Entry("a concurrency group", "steps:\n  - command: a\n    concurrency: 1\n    concurrency_group: g\n", "concurrency group"),
 		Entry("a skipped step", "steps:\n  - command: a\n    skip: true\n  - command: b\n", "skipped"),
 		Entry("a branch-filtered step", "steps:\n  - command: a\n    branches: main\n", "branch-filtered"),
 		Entry("no steps", "steps: []\n", "at least one step"),
 	)
+
+	It("takes a step in a concurrency group, keeping its limit, group and method on the step", Label(testsupport.Req(15)), func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n    concurrency: {limit: 1, group: prod/deploy, method: eager}\n"})
+		Expect(err).NotTo(HaveOccurred())
+		c := store.created[0].Steps[0].Step.Concurrency
+		Expect(c).NotTo(BeNil())
+		Expect(*c.Limit).To(Equal(1))
+		Expect(c.Group).To(Equal("prod/deploy"))
+		Expect(c.Method).To(Equal(pipeline.MethodEager))
+	})
+
+	It("refuses a positive concurrency limit with no group, as Buildkite's upload does", Label(testsupport.Req(15)), func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n    concurrency: 2\n"})
+		Expect(err).To(MatchError(ContainSubstring("concurrency_group_id")))
+		Expect(err).To(MatchError(ContainSubstring("A positive concurrency limit requires a group name")))
+		Expect(store.created).To(BeEmpty())
+	})
 
 	It("refuses YAML that isn't a pipeline", func(ctx SpecContext) {
 		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps: {"})

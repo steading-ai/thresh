@@ -329,7 +329,9 @@ func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expres
 			// A retry keeps its place in its queue and its concurrency
 			// group (pipelines/configure/retry.md "Retry behavior").
 			ScheduledAt: old.ScheduledAt, UploadOrder: old.UploadOrder,
+			ConcurrencyGroup: old.ConcurrencyGroup, ConcurrencyLimit: old.ConcurrencyLimit, ConcurrencyMethod: old.ConcurrencyMethod,
 		}
+		job.SetQueued()
 		// A retry is placed where its job was, or waits for a queue as it
 		// did.
 		for _, v := range PlacedJob(job, old.ClusterID, targeting.Placement{QueueID: old.QueueID, Rules: old.Agents, Reason: old.WaitReason}) {

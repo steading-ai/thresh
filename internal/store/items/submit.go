@@ -126,6 +126,10 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 			ID: j.ID, BuildID: b.ID, StepID: j.StepID, Attempt: 1, State: j.State.State, Version: j.State.Version,
 			PipelineID: b.PipelineID, Priority: int32(j.Priority), ScheduledAt: Time(b.CreatedAt), UploadOrder: j.UploadOrder,
 		}
+		if st := steps[j.StepID].Step; Grouped(st) {
+			job.SetGroup(st)
+			gi.Nodes[j.Node].ConcurrencyGroup = job.ConcurrencyGroup
+		}
 		for _, v := range PlacedJob(job, j.ClusterID, j.Placement) {
 			it, err := Encode(v)
 			if err != nil {

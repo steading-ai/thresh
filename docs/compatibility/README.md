@@ -4,6 +4,8 @@
 
 [`open-questions.md`](open-questions.md) classes every open question of [`docs/specs/016-open-questions.md`](../specs/016-open-questions.md) by what Thresh does about it and which node owns it, and [`decisions.md`](decisions.md) holds the decisions nodes write that no other document holds. The same `unit` specs check the triage against the index.
 
+[`pipeline-features.md`](pipeline-features.md) lists the pipeline step attributes whose behaviour differs from Buildkite's, or that Thresh accepts without acting on.
+
 ## Fields
 
 - `id`: the manifest's operation ID.

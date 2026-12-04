@@ -116,6 +116,38 @@ pipelines:
 		}}))
 	})
 
+	It("queues a grouped step's job in its group, and a retry of it in the same place", Label(testsupport.Req(15)), func(ctx SpecContext) {
+		yaml := "steps:\n  - command: deploy\n    concurrency: 1\n    concurrency_group: prod/deploy\n    concurrency_method: eager\n  - command: test\n"
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Commit: "HEAD", Branch: "main", YAML: yaml})
+		Expect(err).NotTo(HaveOccurred())
+		j, err := items.Decode[items.Job](get(ctx, items.JobKey(out.JobIDs[0])))
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{j.ConcurrencyGroup, j.ConcurrencyLimit, j.ConcurrencyMethod}).To(Equal([]any{"prod/deploy", 1, pipeline.MethodEager}))
+		Expect(j.LimitedPK).To(Equal(items.LimitedPartition("prod/deploy")))
+		Expect(j.LimitedSK).To(Equal(j.ScheduledAt + "#" + items.N10(j.UploadOrder) + "#" + j.ID))
+		other, err := items.Decode[items.Job](get(ctx, items.JobKey(out.JobIDs[1])))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(other.ConcurrencyGroup).To(BeEmpty())
+		Expect(other.LimitedPK).To(BeEmpty())
+
+		builds := items.Builds{Table: table}
+		snap, err := builds.Snapshot(ctx, out.BuildID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Limited).To(Equal(map[dag.ID]bool{0: true}))
+
+		retry := ids.ULID(time.Now())
+		Expect(builds.Write(ctx, build.Plan{
+			BuildID: out.BuildID, Build: state.Versioned[state.BuildState]{State: snap.State, Version: snap.Version},
+			GraphVersion: snap.GraphVersion, State: snap.State,
+			Retries: []build.Retry{{Node: 0, Of: snap.Jobs[0][0], ID: retry, Rule: -1}},
+		})).To(Succeed())
+		r, err := items.Decode[items.Job](get(ctx, items.JobKey(retry)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]any{r.ConcurrencyGroup, r.ConcurrencyLimit, r.ConcurrencyMethod, r.ScheduledAt}).To(Equal([]any{"prod/deploy", 1, pipeline.MethodEager, j.ScheduledAt}))
+		Expect(r.LimitedPK).To(Equal(j.LimitedPK))
+		Expect(r.LimitedSK).To(Equal(j.ScheduledAt + "#" + items.N10(j.UploadOrder) + "#" + retry))
+	})
+
 	It("writes nothing when any item of the build can't be written, as one transaction", func(ctx SpecContext) {
 		// IDs are drawn as: the build, then each step's step and job.
 		prefix, n := testkit.RunName("id"), 0

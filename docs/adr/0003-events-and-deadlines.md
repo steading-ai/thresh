@@ -103,6 +103,7 @@ The reconciler is the backstop for everything the event path can miss. Each pass
 - compares up to N non-terminal execution environments (N is configuration, default 100) with their backends and repairs drift: an environment the backend lost, one that outlived its job, one stuck provisioning. A sparse GSI holds only non-terminal environments, sorted by when each was last reconciled, so every environment is reached within ⌈count / N⌉ passes;
 - fires every deadline whose due time is still set and more than its tolerance in the past, found through `next_due`, by the same handler a timer invokes. The sweep reads the current epoch, so safety comes from the handler's conditional write on that epoch, which loses to any transition racing it. Firing clears the due time and recomputes `next_due`. This repairs a timer that was never armed;
 - enqueues a scheduling pass for every queue whose oldest runnable job has waited longer than a configured bound (R16).
+- offers every concurrency group's slots, a page of groups at a time, which releases a slot held by a job that ended without the reactor's release reaching it and admits the jobs waiting behind it (`docs/data-model.md`, "Concurrency slot").
 
 Repairs go through the same conditional writes and recorded intents as the reactor. An EventBridge Scheduler schedule with `rate(5 minutes)`, named `thresh-reconciler`, sends the reconciler's message to the timers queue, and the timers Lambda runs a pass. Scheduler is already the timers' mechanism, so the reconciler needs no second one.
 

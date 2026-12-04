@@ -26,6 +26,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/concurrency"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/job"
@@ -242,6 +243,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.DAG(reg, evaluator)
 	handlers.Cancel(reg, &cancel.Service{Store: items.Builds{Table: t}}, evaluator)
 	handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: t}})
+	handlers.Concurrency(reg, &concurrency.Service{Store: items.Concurrency{Table: t}})
 	handlers.Logs(reg, compactions)
 	fn.reactor = &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}
 	return fn, nil

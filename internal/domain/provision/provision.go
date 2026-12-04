@@ -49,6 +49,8 @@ type Job struct {
 	Unplaced bool
 	// RetryOf is the job this attempt retries, if it is a retry.
 	RetryOf string
+	// Group is its step's concurrency group, empty for none.
+	Group string
 }
 
 // Env is what the use cases read of an environment.

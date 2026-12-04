@@ -49,7 +49,7 @@ A second table would need a second stream and a second event-source mapping.
 | capacity counter | `CAPACITY#<scope>` | `COUNTER` | `<scope>` is `GLOBAL`, `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts environments from reservation until they end (R11); a queue's counter also holds `rounds`, the reservations scheduling passes committed in it, and `backoff_until`, an RFC 3339 time before which a pass reserves nothing (ADR 0005, "Fairness" and "Interplay"); created with `in_use = 0` in the transaction that creates its queue or pipeline |
 | fair share | `SHARE#<queueID>` | `PIPELINE#<pipelineID>` | the pipeline's environments in the queue (`envs`), its runnable jobs in the queue (`runnable`), `since` and `eligible` (ADR 0005, "Fairness"); `runnable + 1`, with the job's `runnable_ppk` set, in every transition into `runnable` (`dependencies_met` from `pending` or `waiting`, `slot_acquired`, and `requeue` from `provisioning`), and `runnable - 1`, with `runnable_ppk` removed, in every transition out (`reserve`, `cancel` and `expire`), each in the job's own transaction; `capacity.Audit` recomputes it from the jobs; created by the first update that touches it, and deleted by the pass, conditioned on `runnable = 0 AND envs = 0`, once both reach zero |
 | executing counter | `EXECUTING#<scope>` | `COUNTER` | `<scope>` is `QUEUE#<queueID>` or `PIPELINE#<pipelineID>`; `in_use` counts jobs from `acquired` until terminal (R11), updated in the acquire transaction and in every transition from `acquired`, `running`, `canceling` or `timing_out` into `finished`, `lost`, `canceled` or `timed_out`; it limits nothing |
-| concurrency group | `CONCURRENCY#<group>` | `COUNTER` | Buildkite `concurrency_group`; `in_use` and `limit` as for capacity (R15) |
+| concurrency group | `CONCURRENCY#<group>` | `COUNTER` | Buildkite `concurrency_group`: `holders`, the string set of the IDs of the jobs holding its slots, and `by_parent` keys listing it under `CONCURRENCY` (R15; "Concurrency slot") |
 | activity shard | `ACTIVITY#<0-15>` | `COUNTER` | the 16 shards counting non-terminal builds and environments (ADR 0003) |
 | build | `BUILD#<buildID>` | `BUILD` | `blocked_state` holds a blocked build's severity; `cancel_reason` and `canceled_by` the first cancellation that moved it to `canceling` or `canceled`; the pipeline definition lives in S3 when it exceeds 300 KB, and the item holds its key |
 | step | `BUILD#<buildID>` | `STEP#<stepID>` | `definition` holds the step as `internal/pipeline` encodes it to JSON, from which acquire builds the job payload |
@@ -80,10 +80,10 @@ Every index is a GSI with string keys and `ALL` projection. An index's key attri
 
 | Index | Partition key | Sort key | Serves |
 |---|---|---|---|
-| `by_parent` | `parent_pk` | `parent_sk` | listing children: builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); queues of a cluster by key (`CLUSTER#<id>`, `<key>`); the organization's clusters by name (`ORG#CLUSTERS`, `<name>`), pipelines by slug (`ORG#PIPELINES`, `<slug>`) and operator tokens (`ORG#TOKENS`) |
+| `by_parent` | `parent_pk` | `parent_sk` | listing children: concurrency groups by name, for the reconciler (`CONCURRENCY`, `<group>`); builds of a pipeline by number (`PIPELINE#<id>`, `BUILD#<n10>`); jobs of a build (`BUILD#<id>`, `JOB#<stepID>#<n10 attempt>`); environments of a job (`JOB#<id>`, `ENV#<envID>`); queues of a cluster by key (`CLUSTER#<id>`, `<key>`); the organization's clusters by name (`ORG#CLUSTERS`, `<name>`), pipelines by slug (`ORG#PIPELINES`, `<slug>`) and operator tokens (`ORG#TOKENS`) |
 | `runnable` | `runnable_pk` | `runnable_sk` | a scheduling pass's candidates: `RUNNABLE#<queueID>`, sorted by `<n10 2147483647 minus priority>#<scheduled_at>#<n10 upload order>#<jobID>`, Buildkite's dispatch order (ADR 0005, "Fairness"); set when a job becomes `runnable` and removed at every transition out |
 | `runnable_pipeline` | `runnable_ppk` | `runnable_sk` | a pass's head of each pipeline: `RUNNABLE#<queueID>#<pipelineID>`, in the `runnable` index's order; set and removed with the `runnable` keys |
-| `limited` | `limited_pk` | `limited_sk` | a concurrency group's waiting jobs: `LIMITED#<group>`, by `scheduled_at`, upload order and job ID ("Concurrency slot") |
+| `limited` | `limited_pk` | `limited_sk` | a concurrency group's queued jobs, those of its steps that don't hold a slot: `LIMITED#<group>`, by `scheduled_at`, upload order and job ID ("Concurrency slot") |
 | `runnable_age` | `runnable_pk` | `runnable_at` | the reconciler's starvation check (R16): the oldest runnable job of a queue, whatever its priority, with a `Query` limited to one item |
 | `due` | `due_pk` | `next_due` | the reconciler's deadline sweep: `DUE#<0-15>` by a hash of the item's ID, sorted by the earliest due time across the item's deadlines (ADR 0003) |
 | `live_envs` | `live_pk` | `reconciled_at` | the reconciler's environment pass and `ListEnvironments` of live environments: `LIVE#<0-15>`, non-terminal environments by when each was last reconciled (ADR 0003) |
@@ -140,7 +140,7 @@ That is 9 items, far under the 100-item limit, and each is a few hundred bytes, 
 
 ## Release transaction
 
-An environment holds its capacity, spending reservation, activity count and fair share until it ends. ADR 0002 has two ends, `terminated` and `failed`, and both release the same way. A concurrency slot is the job's, not the environment's, and is released by the job's terminal transition ("Concurrency slot" below). Every action targets a different item.
+An environment holds its capacity, spending reservation, activity count and fair share until it ends. ADR 0002 has two ends, `terminated` and `failed`, and both release the same way. A concurrency slot is the job's, not the environment's, and is released after the job's terminal transition ("Concurrency slot" below). Every action targets a different item.
 
 | # | Action | Item | Condition | Effect |
 |---|---|---|---|---|
@@ -164,17 +164,25 @@ A job that another writer moved first fails that condition, and the release read
 
 ## Concurrency slot
 
-A job whose step has a `concurrency_group` takes a slot in it before it becomes runnable, as `docs/state-machines.md` gives it: `limiting` or `limited` to `runnable` on `slot_acquired`, in one transaction.
+A job whose step has a `concurrency_group` and a positive `concurrency` takes a slot in its group before it becomes runnable, as `docs/state-machines.md` gives it: `limiting` or `limited` to `runnable` on `slot_acquired`. The policy is `internal/domain/concurrency`; this section is how the table holds it.
+
+A job carries the group, limit and method its step had when it was created (`concurrency_group`, `concurrency_limit`, `concurrency_method`), and a retry copies them with its job's `scheduled_at` and upload order, as Buildkite stores them on each job ("Changing concurrency limits" and "Retries and concurrency groups" in `pages/pipelines/configure/workflows/controlling_concurrency.md`). A group may so hold jobs of different limits, and each is checked against its own.
+
+From its creation until it takes a slot or ends, a job is **queued** in its group: `limited_pk = LIMITED#<group>` and `limited_sk = <scheduled_at>#<n10 upload order>#<jobID>` put it in the `limited` index, in its group's scheduling order, whatever its state. A queued job that is `pending` or `waiting` holds its place in an `ordered` group without being able to take a slot; one `limiting` or `limited` is ready to.
+
+Taking a slot is one transaction:
 
 | # | Action | Item | Condition | Effect |
 |---|---|---|---|---|
-| 1 | Update | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(in_use) OR in_use < :concurrency`, where `:concurrency` is the step's current value | `in_use + 1` and `#limit = :concurrency`, creating the item on first use |
-| 2 | Update | `JOB#<jobID>` / `JOB` | `#state IN (:limiting, :limited) AND version = :v` | `#state = runnable`, `version = :v + 1`; sets the `runnable` keys and `runnable_ppk`; removes `limited_pk` and `limited_sk` |
+| 1 | Update | `CONCURRENCY#<group>` / `COUNTER` | `attribute_not_exists(holders) OR size(holders) < :limit`, the job's own limit | `ADD holders {jobID}` and its `by_parent` keys, creating the item on first use |
+| 2 | Update | `JOB#<jobID>` / `JOB` | `version = :v`, read `limiting` or `limited` | `#state = runnable`, `version = :v + 1`; sets the `runnable` keys and `runnable_ppk`, arms expiry; removes `limited_pk` and `limited_sk` |
 | 3 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | none | `runnable = if_not_exists(runnable, 0) + 1` |
 
-The job's transition into any terminal state releases the slot in the same transaction, with `in_use - 1` conditioned on `in_use > 0` (`ReleaseConcurrency`). A job waiting for a slot is `limited`, with `limited_pk = LIMITED#<group>` and `limited_sk = <scheduled_at>#<n10 upload order>#<jobID>`, so a freed slot is offered to the oldest waiting job under `ordered` and to the highest-priority, then oldest, under `eager` (ADR 0005, "Interplay"). The reactor makes the offer, on the stream record of the transition that released the slot: it reads the group's first waiting jobs and runs the transaction above for the first; a lost race, to another offer or a cancel, moves it to the next.
+The reactor decides which jobs try it (`internal/reactor/handlers`, `Concurrency`). A job of a group entering `limiting` or `limited` **offers** the group's slots: the offer reads the group's holders and the state and version of each job the index lists as queued, strongly consistent, so a job's own move to `limiting` is never read stale, decides with `concurrency.Admit`, runs the transaction for each job admitted, and moves each `limiting` job that wasn't to `limited`. A lost race, to another offer or a cancel, makes the offer read again. The slot condition is atomic, so a group's limit is never exceeded, while the order is decided from a read, so two offers at once may admit in an order a single offer wouldn't.
 
-Item 1 compares `in_use` with the step's current `concurrency`, not with the stored limit, and stores that value. A condition is evaluated against the item before the update, so comparing with the stored limit would leave a full group stuck at its old limit after a pipeline raised it. Steps that share a group must declare the same `concurrency`. Pipeline upload rejects a step whose value differs from one already stored for its group, rather than letting two pipelines flip the limit between them.
+A slot is held until the job reaches a terminal state, matching Buildkite's active states. The `ReleaseConcurrency` effect is the reactor's, on the stream record of that transition: `DELETE holders {jobID}` on the group, and removing the job's `limited` keys if it was still queued, then an offer of what that freed. Deleting a set element that is absent changes nothing, so a record delivered twice releases once; a counter would count it twice. A release the stream never delivers can't hold a slot for good: every offer reads each holder's job strongly and releases one that has ended or is gone, and the reconciler offers every group's slots, listing the groups through `by_parent` (`parent_pk = CONCURRENCY`, `parent_sk = <group>`, set by the slot transaction). An offer still losing races after three reads fails, so its trigger is retried. A group's holders are one item, so its limit is bounded by the 400 KB item size, some ten thousand job IDs.
+
+A job's `scheduled_at` is its build's creation time. Buildkite gives a job added by a pipeline upload the upload job's creation time, which Thresh will need when it takes uploads.
 
 ## Hot keys
 

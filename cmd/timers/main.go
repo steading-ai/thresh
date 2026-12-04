@@ -15,6 +15,7 @@ import (
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
 
+	"github.com/steading-ai/thresh/internal/domain/concurrency"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
@@ -146,6 +147,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		Kinds:     kinds,
 		Tolerance: time.Duration(s.ReconcileLate) * time.Second,
 	}
-	d.Reconciler = &timers.Reconciler{Steps: []timers.Step{sweep}, Cursors: timers.MemoryCursors{}, PageSize: s.ReconcilePage, Budget: reconcileBudget}
+	groups := &concurrency.Sweep{Service: &concurrency.Service{Store: items.Concurrency{Table: t}}}
+	d.Reconciler = &timers.Reconciler{Steps: []timers.Step{sweep, groups}, Cursors: timers.MemoryCursors{}, PageSize: s.ReconcilePage, Budget: reconcileBudget}
 	return d, nil
 }

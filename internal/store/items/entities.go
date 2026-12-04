@@ -163,6 +163,16 @@ type Job struct {
 	RunnablePPK string `dynamodbav:"runnable_ppk,omitempty"`
 	RunnableSK  string `dynamodbav:"runnable_sk,omitempty"`
 	RunnableAt  string `dynamodbav:"runnable_at,omitempty"`
+	// ConcurrencyGroup, ConcurrencyLimit and ConcurrencyMethod are its
+	// step's concurrency group as the job was created with it (R15); a
+	// job of no group has none. LimitedPK and LimitedSK queue it in its
+	// group until it takes a slot or ends (docs/data-model.md
+	// "Concurrency slot"); SetQueued sets them.
+	ConcurrencyGroup  string `dynamodbav:"concurrency_group,omitempty"`
+	ConcurrencyLimit  int    `dynamodbav:"concurrency_limit,omitempty"`
+	ConcurrencyMethod string `dynamodbav:"concurrency_method,omitempty"`
+	LimitedPK         string `dynamodbav:"limited_pk,omitempty"`
+	LimitedSK         string `dynamodbav:"limited_sk,omitempty"`
 }
 
 // JobFinish is a job's accepted job.finish request.

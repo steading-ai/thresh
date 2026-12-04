@@ -556,7 +556,12 @@ func recordInterpolation(root, project string) error {
 			}
 			seen[name] = true
 			if v, ok := os.LookupEnv(name); ok {
-				lines = append(lines, name+"="+v)
+				// Single quotes keep Compose from reading $ or # in the
+				// value, and can't hold a quote or a line break.
+				if strings.ContainsAny(v, "'\n") {
+					return fmt.Errorf("devstack: %s holds a quote or a line break, which a Compose env file can't record", name)
+				}
+				lines = append(lines, name+"='"+v+"'")
 			}
 		}
 	}

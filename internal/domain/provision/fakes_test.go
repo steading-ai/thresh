@@ -199,14 +199,17 @@ type backend struct {
 	mu         sync.Mutex
 	provisions map[string]int
 	terminates map[string]int
+	describes  map[string]int
 	err        error
+	// describeErr, when set, is Describe's error for every environment.
+	describeErr error
 	// during, when set, runs inside Provision, as another writer acting
 	// while the backend creates the environment.
 	during func()
 }
 
 func newBackend() *backend {
-	return &backend{provisions: map[string]int{}, terminates: map[string]int{}}
+	return &backend{provisions: map[string]int{}, terminates: map[string]int{}, describes: map[string]int{}}
 }
 
 func (b *backend) Provision(_ context.Context, spec exec.EnvSpec) (exec.Handle, error) {
@@ -237,6 +240,10 @@ func (b *backend) Terminate(_ context.Context, id string) error {
 func (b *backend) Describe(_ context.Context, id string) (exec.Handle, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.describes[id]++
+	if b.describeErr != nil {
+		return exec.Handle{}, b.describeErr
+	}
 	if b.provisions[id] == 0 || b.err != nil {
 		return exec.Handle{}, exec.ErrUnknown
 	}

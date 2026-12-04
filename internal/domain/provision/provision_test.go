@@ -217,6 +217,19 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.used()).To(BeZero())
 		})
 
+		It("fails teardown when the backend can't say whether it has a drained environment, so the record is retried", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(p.Reserve(ctx, "j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			s.endJob("j1", state.JobCanceled)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			b.describeErr = errors.New("throttled")
+			Expect(p.Teardown(ctx, envID)).To(MatchError("throttled"))
+			Expect(s.env(envID).State).To(Equal(state.EnvDraining))
+			Expect(s.used()).To(Equal(1))
+		})
+
 		It("provisions nothing for an environment drained while its token was published, and ends it at teardown", Label(testsupport.Req(11)), func() {
 			setup(1)
 			p.Credentials = credentials{published: func(string) {
@@ -246,10 +259,13 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			Expect(b.count(b.terminates, envID)).To(Equal(1))
 			Expect(s.env(envID).State).To(Equal(state.EnvDraining))
+			Expect(s.env(envID).Ref).To(Equal("ref-"+envID), "Launch records what the backend created")
 			Expect(s.used()).To(Equal(1), "what the backend created still runs")
 
+			b.describeErr = exec.ErrUnknown
 			Expect(p.Teardown(ctx, envID)).To(Succeed())
-			Expect(s.env(envID).State).To(Equal(state.EnvDraining), "the backend knows it, so teardown waits for its event")
+			Expect(b.count(b.describes, envID)).To(BeZero(), "a recorded ref needs no Describe, which may lag")
+			Expect(s.env(envID).State).To(Equal(state.EnvDraining), "the backend has it, so teardown waits for its event")
 			Expect(p.Observe(ctx, exec.Event{EnvID: envID, Kind: exec.Terminated})).To(Succeed())
 			Expect(s.env(envID).State).To(Equal(state.EnvTerminated))
 			Expect(s.used()).To(BeZero())

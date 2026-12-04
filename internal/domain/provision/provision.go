@@ -229,11 +229,14 @@ func (p *Provisioner) Fill(ctx context.Context, queue string) error {
 // that refuses outright, with a CapacityError that isn't retryable, fails
 // the environment, which releases its slot and returns its job to
 // runnable. Any other error fails the call, so the record is retried:
-// Provision is idempotent by environment ID (R19). When the environment
-// was drained or ended while the backend was creating it, Launch
-// terminates what the backend created. An environment that ended while
-// its token was being published has its token withdrawn and revoked
-// again, since Gone may have run before the token existed.
+// Provision is idempotent by environment ID (R19). An environment drained
+// before the backend was asked is left to Teardown, which ends it. When
+// the environment was drained or ended while the backend was creating it,
+// Launch records the backend's ref on a draining one, so Teardown knows
+// the backend has it, and terminates what the backend created. An
+// environment that ended while its token was being published has its
+// token withdrawn and revoked again, since Gone may have run before the
+// token existed.
 func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	env, err := p.Store.Env(ctx, id)
 	if err != nil {
@@ -274,6 +277,11 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if env, err = p.Store.Env(ctx, id); err != nil {
 		return err
 	}
+	if env.State == state.EnvDraining {
+		if err := p.ignoreStale(p.Store.Transition(ctx, env, state.EnvDraining, h.Ref)); err != nil {
+			return err
+		}
+	}
 	if env.State == state.EnvDraining || state.Env.Terminal(env.State) {
 		return p.Backend.Terminate(ctx, env.ID)
 	}
@@ -301,11 +309,14 @@ func (p *Provisioner) Reclaim(ctx context.Context, id string) error {
 }
 
 // Teardown terminates environment id if it is draining, and the
-// backend's terminated event then ends it. An environment drained before
-// the backend accepted it, which the backend doesn't know, has nothing to
-// terminate and ends here. Launch has returned by then, since both run on
-// the environment's own records, in order: whatever it created, the
-// backend knows.
+// backend's terminated event then ends it. It runs after Launch has
+// returned, since both react to the environment's own records, in order.
+// An environment with the backend's ref recorded is terminated. For one
+// without, Teardown asks Describe: an environment the backend reports
+// unknown was never created, no terminated event will come, and Teardown
+// ends it here. That trusts Describe to know an environment as soon as
+// Provision created it, in the one case a recorded ref doesn't cover: a
+// Provision that failed after creating the environment.
 func (p *Provisioner) Teardown(ctx context.Context, id string) error {
 	return retry(func() error { return p.teardown(ctx, id) })
 }

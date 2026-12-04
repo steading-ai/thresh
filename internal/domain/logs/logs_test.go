@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"encoding/binary"
 	"math"
 	mrand "math/rand/v2"
 	"strings"
@@ -70,6 +72,15 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		return p
 	}
 
+	// bytesOf is a page without its cursor, which names where a live read
+	// stopped among the chunks and so differs once the log is compacted.
+	bytesOf := func(p logs.Page) logs.Page {
+		GinkgoHelper()
+		Expect(p.Cursor).NotTo(BeEmpty())
+		p.Cursor = ""
+		return p
+	}
+
 	It("reads back 50 chunks uploaded shuffled, 10 of them twice, as the original bytes with no gaps, the same once compacted", func() {
 		original, ups := split(50)
 		sends := append(ups, ups[:10]...)
@@ -86,7 +97,7 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 
 		By("compacting it, and reading the same bytes back")
 		Expect(svc.Compact(ctx, "J")).To(Succeed())
-		Expect(readAll()).To(Equal(p))
+		Expect(bytesOf(readAll())).To(Equal(bytesOf(p)))
 		Expect(mem.ranges).To(Equal(1), "one ranged read of the compacted object")
 	})
 
@@ -192,7 +203,16 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 	It("refuses a sequence that can't be keyed in order and bytes past the last offset", func() {
 		Expect(svc.Append(ctx, "E", "J", logs.MaxSequence+1, 0, 2, gz([]byte("hi")))).To(MatchError(logs.ErrOutOfRange))
 		Expect(svc.Append(ctx, "E", "J", 1, math.MaxUint64-1, 2, gz([]byte("hi")))).To(MatchError(logs.ErrOutOfRange))
+		svc.MaxChunks = logs.MaxSequence
 		Expect(svc.Append(ctx, "E", "J", logs.MaxSequence, 0, 2, gz([]byte("hi")))).To(Succeed())
+	})
+
+	It("refuses a chunk past the log's last sequence, which bounds its chunks", func() {
+		Expect(svc.Append(ctx, "E", "J", logs.DefaultMaxChunks+1, 0, 2, gz([]byte("hi")))).To(MatchError(logs.ErrTooLarge))
+		Expect(svc.Append(ctx, "E", "J", logs.DefaultMaxChunks, 0, 2, gz([]byte("hi")))).To(Succeed())
+		svc.MaxChunks = 3
+		Expect(svc.Append(ctx, "E", "J", 4, 2, 2, gz([]byte("hi")))).To(MatchError(logs.ErrTooLarge))
+		Expect(mem.chunks["J"]).To(HaveLen(1))
 	})
 
 	It("refuses a chunk past the log's maximum without overflowing", func() {
@@ -243,7 +263,7 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		for _, r := range reads {
 			p, err := svc.Read(ctx, "J", r.from, r.limit)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(p).To(Equal(live[r]), "from %d, limit %d", r.from, r.limit)
+			Expect(bytesOf(p)).To(Equal(bytesOf(live[r])), "from %d, limit %d", r.from, r.limit)
 		}
 	})
 
@@ -251,18 +271,132 @@ var _ = Describe("Job logs", Label(testsupport.Unit, testsupport.Req(10), testsu
 		Expect(svc.Compact(ctx, "J")).To(Succeed())
 		Expect(mem.objects).To(BeEmpty())
 		Expect(mem.logs).To(BeEmpty())
-		Expect(readAll()).To(Equal(logs.Page{}))
+		Expect(bytesOf(readAll())).To(Equal(logs.Page{}))
 	})
 
-	It("lays out 100,000 chunks without comparing each with every other", func() {
+	// hundredThousand stores 100,000 chunks of "hi" in sequence and offset
+	// order, without Append's checks, which would take a while.
+	hundredThousand := func() {
 		gzHi := gz([]byte("hi"))
+		mem.chunks["J"] = mapOr(mem.chunks["J"])
 		for i := range 100_000 {
-			mem.chunks["J"] = mapOr(mem.chunks["J"])
 			mem.chunks["J"][uint64(i+1)] = logs.Chunk{Sequence: uint64(i + 1), Offset: uint64(i * 2), Size: 2, Body: gzHi}
 		}
+	}
+
+	It("lays out 100,000 chunks out of offset order without comparing each with every other", func() {
+		hundredThousand()
+		mem.unordered["J"] = true
 		p, err := svc.Read(ctx, "J", 199_990, 100)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Data).To(Equal([]byte("hihihihihi")))
+	})
+
+	It("reads the last page of a 100,000-chunk log from a bounded number of chunk items", func() {
+		hundredThousand()
+		p, err := svc.Read(ctx, "J", 199_990, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Data).To(Equal([]byte("hihihihihi")))
+		Expect(p.Next).To(Equal(uint64(200_000)))
+		Expect(mem.calls).To(BeNumerically("<=", 1+1+17+2), "the order marker, the last chunk, a probe per bit of the sequences, and the window's two reads of 4 and 8")
+		Expect(mem.items).To(BeNumerically("<=", 1+17+2*5), "the last chunk, the probes, and at most twice the window's 5 chunks")
+
+		By("resuming from its cursor with no search")
+		mem.calls, mem.items = 0, 0
+		_, err = svc.ReadFrom(ctx, "J", p.Cursor, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mem.calls).To(BeNumerically("<=", 5))
+		Expect(mem.items).To(BeNumerically("<=", 3))
+	})
+
+	It("reads a whole log page by page through cursors, each page reading a few chunks", func() {
+		original, ups := split(30)
+		for _, u := range ups {
+			Expect(send(u)).To(Succeed())
+		}
+		Expect(mem.unordered).To(BeEmpty())
+		p, err := svc.Read(ctx, "J", 0, 1000)
+		Expect(err).NotTo(HaveOccurred())
+		got := p.Data
+		// covering is how many chunks hold bytes of [from, end).
+		covering := func(from, end uint64) int {
+			n := 0
+			for _, u := range ups {
+				if u.offset < end && u.offset+uint64(len(u.data)) > from {
+					n++
+				}
+			}
+			return n
+		}
+		for p.Next < p.Length {
+			mem.items = 0
+			from := p.Next
+			p, err = svc.ReadFrom(ctx, "J", p.Cursor, 1000)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(mem.items).To(BeNumerically("<=", 2+max(4, 2*(covering(from, p.Next)+1))),
+				"the cursor's chunk, the last, and at most twice the chunks the page covers and the one after")
+			got = append(got, p.Data...)
+		}
+		Expect(got).To(Equal(original))
+
+		By("refusing a cursor no read returned")
+		_, err = svc.ReadFrom(ctx, "J", "not-a-cursor", 10)
+		Expect(err).To(MatchError(logs.ErrCursor))
+
+		By("resuming from a live cursor once the log is compacted")
+		live, err := svc.Read(ctx, "J", 0, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Compact(ctx, "J")).To(Succeed())
+		p, err = svc.ReadFrom(ctx, "J", live.Cursor, 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Data).To(Equal(original[100:200]))
+	})
+
+	It("reads every range of a log with sparse sequences and gaps as the full layout does, from an offset or a forged cursor", func() {
+		_, ups := split(40)
+		for i, u := range ups {
+			if i%5 == 2 {
+				continue
+			}
+			u.seq = uint64(i*3 + 1)
+			Expect(send(u)).To(Succeed())
+		}
+		Expect(mem.unordered).To(BeEmpty())
+		length := ups[39].offset + uint64(len(ups[39].data))
+		r := mrand.New(mrand.NewPCG(1, 2))
+		for range 300 {
+			from, limit := r.Uint64N(length+50), 1+r.Uint64N(3000)
+			mem.unordered["J"] = false
+			windowed, err := svc.Read(ctx, "J", from, limit)
+			Expect(err).NotTo(HaveOccurred())
+			// The last sequence, whose chunk starts after most offsets, so
+			// the read searches as it would for a bare offset.
+			forged := make([]byte, 17)
+			forged[0] = 1
+			binary.BigEndian.PutUint64(forged[1:], 118)
+			binary.BigEndian.PutUint64(forged[9:], from)
+			hinted, err := svc.ReadFrom(ctx, "J", base64.RawURLEncoding.EncodeToString(forged), limit)
+			Expect(err).NotTo(HaveOccurred())
+			mem.unordered["J"] = true
+			laidOut, err := svc.Read(ctx, "J", from, limit)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(bytesOf(windowed)).To(Equal(bytesOf(laidOut)), "from %d, limit %d", from, limit)
+			Expect(bytesOf(hinted)).To(Equal(bytesOf(laidOut)), "from %d, limit %d, forged cursor", from, limit)
+		}
+	})
+
+	It("marks a log whose chunks' offsets fall out of sequence order, whichever arrives last, and still reads it in offset order", func() {
+		original, ups := split(4)
+		Expect(send(ups[0])).To(Succeed())
+		Expect(send(ups[2])).To(Succeed())
+		Expect(mem.unordered).To(BeEmpty())
+		swapped := upload{seq: ups[3].seq, offset: ups[1].offset, data: ups[1].data}
+		Expect(send(swapped)).To(Succeed())
+		Expect(mem.unordered).To(HaveKey("J"), "sequence 4 starts before sequence 3")
+		Expect(send(upload{seq: ups[1].seq, offset: ups[3].offset, data: ups[3].data})).To(Succeed())
+		want := append(append(append(append([]byte{}, ups[0].data...), ups[1].data...), ups[2].data...), ups[3].data...)
+		Expect(want).To(Equal(original))
+		Expect(readAll().Data).To(Equal(original))
 	})
 
 	It("reads part of a compacted log", func() {

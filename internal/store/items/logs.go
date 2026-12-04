@@ -34,7 +34,23 @@ const (
 	logPartition = "LOG#"
 	chunkPrefix  = "CHUNK#"
 	logSortKey   = "LOG"
+	// unorderedSortKey is the key of the item that marks a log's chunks
+	// out of offset order.
+	unorderedSortKey = "UNORDERED"
 )
+
+// LogUnordered marks a job's chunks out of offset order: `LOG#<jobID>` /
+// `UNORDERED` (docs/adr/0008-log-storage.md "Read and tail").
+type LogUnordered struct {
+	JobID string `dynamodbav:"-"`
+	// ExpiresAt is the table's TTL attribute, in epoch seconds.
+	ExpiresAt int64 `dynamodbav:"expires_at"`
+}
+
+// Key implements Keyed.
+func (u LogUnordered) Key() store.Key {
+	return store.Key{PK: logPartition + u.JobID, SK: unorderedSortKey}
+}
 
 // LogChunkKey is the key of a chunk of jobID's log.
 func LogChunkKey(jobID string, sequence uint64) store.Key {
@@ -140,6 +156,60 @@ func (s Logs) Chunks(ctx context.Context, jobID string) ([]logs.Chunk, error) {
 		out = append(out, c)
 	}
 	return out, nil
+}
+
+// ChunksFrom implements logs.Store.
+func (s Logs) ChunksFrom(ctx context.Context, jobID string, first uint64, n int) ([]logs.Chunk, error) {
+	if first > logs.MaxSequence || n <= 0 {
+		return nil, nil
+	}
+	var out []logs.Chunk
+	err := s.Table.Pages(ctx, logPartition+jobID, chunkPrefix+N10(first), chunkPrefix+N10(logs.MaxSequence), true, int32(min(n, chunkPage)), func(its []store.Item) (bool, error) {
+		for _, it := range its {
+			c, err := chunkOf(it)
+			if err != nil {
+				return false, err
+			}
+			if out = append(out, c); len(out) == n {
+				return false, nil
+			}
+		}
+		return true, nil
+	})
+	return out, err
+}
+
+// ChunkBefore implements logs.Store.
+func (s Logs) ChunkBefore(ctx context.Context, jobID string, before uint64) (logs.Chunk, error) {
+	if before == 0 {
+		return logs.Chunk{}, fmt.Errorf("no chunk of %s before 0: %w", jobID, logs.ErrNotFound)
+	}
+	it, err := s.Table.Last(ctx, logPartition+jobID, chunkPrefix+N10(0), chunkPrefix+N10(min(before-1, logs.MaxSequence)), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return logs.Chunk{}, fmt.Errorf("%w: %w", logs.ErrNotFound, err)
+	}
+	if err != nil {
+		return logs.Chunk{}, err
+	}
+	return chunkOf(it)
+}
+
+// MarkUnordered implements logs.Store.
+func (s Logs) MarkUnordered(ctx context.Context, jobID string, expires time.Time) error {
+	it, err := Encode(LogUnordered{JobID: jobID, ExpiresAt: expires.Unix()})
+	if err != nil {
+		return err
+	}
+	return s.Table.Write(ctx, new(store.Tx).Put(it, expression.ConditionBuilder{}))
+}
+
+// Unordered implements logs.Store.
+func (s Logs) Unordered(ctx context.Context, jobID string) (bool, error) {
+	_, err := s.Table.Get(ctx, LogUnordered{JobID: jobID}.Key(), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func chunkOf(it store.Item) (logs.Chunk, error) {

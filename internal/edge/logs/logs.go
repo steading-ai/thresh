@@ -34,7 +34,7 @@ const (
 	MsgQuery    = "sequence, offset and size must be unsigned decimal integers"
 	MsgBadChunk = "the chunk isn't gzip of size bytes"
 	MsgInactive = "the job takes no log chunks in its state"
-	MsgTooLarge = "the chunk is over the largest chunk, or the log over its maximum size"
+	MsgTooLarge = "the chunk is over the largest chunk, or the log over its maximum size or number of chunks"
 	MsgRange    = "the sequence or offset is out of range"
 	MsgBusy     = "the chunk is being stored by another request; send it again"
 	MsgConflict = "another chunk is stored under this sequence"

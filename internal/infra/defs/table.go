@@ -75,6 +75,7 @@ var Items = []ItemKey{
 	{"native API token", "TOKEN#<tokenID>", "TOKEN"},
 	{"log", "LOG#<jobID>", "LOG"},
 	{"log chunk", "LOG#<jobID>", "CHUNK#<n10 sequence>"},
+	{"log order marker", "LOG#<jobID>", "UNORDERED"},
 	{"artifact", "BUILD#<buildID>", "ARTIFACT#<artifactID>"},
 	{"artifact batch", "BUILD#<buildID>", "ARTIFACTBATCH#<batchID>"},
 	{"meta-data entry", "BUILD#<buildID>", "META#<key>"},

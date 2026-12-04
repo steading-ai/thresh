@@ -71,6 +71,9 @@ var _ = Describe("Job logs against the stack", Ordered, Label(testsupport.Integr
 		Expect(svc.Compact(ctx, jobID)).To(Succeed())
 		compacted, err := svc.Read(ctx, jobID, 0, 1<<30)
 		Expect(err).NotTo(HaveOccurred())
+		// A cursor names where a live read stopped among the chunks, so it
+		// differs once the log is compacted.
+		live.Cursor, compacted.Cursor = "", ""
 		Expect(compacted).To(Equal(live))
 		_, err = bucket.Get(ctx, logs.LogKey(jobID))
 		Expect(err).NotTo(HaveOccurred(), "the compacted object exists")
@@ -92,6 +95,70 @@ var _ = Describe("Job logs against the stack", Ordered, Label(testsupport.Integr
 		p, err = svc.Read(ctx, jobID, 0, 1<<30)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Gaps).To(Equal([]logs.Gap{gap}))
+	})
+
+	It("finds chunks by sequence either side of a point, including the last sequence, and marks a log out of offset order", func(ctx SpecContext) {
+		envID, jobID := running(ctx)
+		st := items.Logs{Table: table}
+		_, err := st.ChunkBefore(ctx, jobID, logs.MaxSequence+1)
+		Expect(err).To(MatchError(logs.ErrNotFound))
+		svc := *svc
+		svc.MaxChunks = logs.MaxSequence
+		for seq, offset := range map[uint64]uint64{2: 20, 5: 50, 9: 90, logs.MaxSequence: 200} {
+			Expect(svc.Append(ctx, envID, jobID, seq, offset, 2, gz([]byte("hi")))).To(Succeed())
+		}
+		sequences := func(cs []logs.Chunk) []uint64 {
+			var out []uint64
+			for _, c := range cs {
+				out = append(out, c.Sequence)
+			}
+			return out
+		}
+		from, err := st.ChunksFrom(ctx, jobID, 3, 2)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sequences(from)).To(Equal([]uint64{5, 9}))
+		from, err = st.ChunksFrom(ctx, jobID, 6, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sequences(from)).To(Equal([]uint64{9, logs.MaxSequence}))
+		from, err = st.ChunksFrom(ctx, jobID, logs.MaxSequence+1, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(from).To(BeEmpty(), "past the last sequence, whose key sorts below it")
+		for before, want := range map[uint64]uint64{5: 2, 6: 5, logs.MaxSequence: 9, logs.MaxSequence + 1: logs.MaxSequence} {
+			c, err := st.ChunkBefore(ctx, jobID, before)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(c.Sequence).To(Equal(want), "before %d", before)
+		}
+		_, err = st.ChunkBefore(ctx, jobID, 2)
+		Expect(err).To(MatchError(logs.ErrNotFound))
+
+		unordered, err := st.Unordered(ctx, jobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(unordered).To(BeFalse())
+		Expect(svc.Append(ctx, envID, jobID, 7, 0, 2, gz([]byte("XY")))).To(Succeed())
+		unordered, err = st.Unordered(ctx, jobID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(unordered).To(BeTrue(), "sequence 7 starts before sequence 5")
+		p, err := svc.Read(ctx, jobID, 0, 4)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(p.Data)).To(Equal("XY"))
+		Expect(p.Gaps).To(Equal([]logs.Gap{{Offset: 2, End: 4}}))
+	})
+
+	It("reads a live log page by page through cursors, as one read does", func(ctx SpecContext) {
+		envID, jobID := running(ctx)
+		original, ups := split(30)
+		for _, u := range ups {
+			Expect(svc.Append(ctx, envID, jobID, u.seq, u.offset, uint64(len(u.data)), gz(u.data))).To(Succeed())
+		}
+		p, err := svc.Read(ctx, jobID, 0, 700)
+		Expect(err).NotTo(HaveOccurred())
+		got := p.Data
+		for p.Next < p.Length {
+			p, err = svc.ReadFrom(ctx, jobID, p.Cursor, 700)
+			Expect(err).NotTo(HaveOccurred())
+			got = append(got, p.Data...)
+		}
+		Expect(bytes.Equal(got, original)).To(BeTrue())
 	})
 
 	It("accepts a repeat of a small and a large chunk, and refuses other bytes under a stored sequence", func(ctx SpecContext) {

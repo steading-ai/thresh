@@ -61,6 +61,19 @@ type Store interface {
 	// Chunks returns every chunk of a job in sequence order, read
 	// consistently.
 	Chunks(ctx context.Context, jobID string) ([]Chunk, error)
+	// ChunksFrom returns at most n of a job's chunks from sequence first
+	// on, in sequence order, read consistently.
+	ChunksFrom(ctx context.Context, jobID string, first uint64, n int) ([]Chunk, error)
+	// ChunkBefore returns the chunk with the highest sequence below
+	// before, read consistently, or an error wrapping ErrNotFound when
+	// there is none.
+	ChunkBefore(ctx context.Context, jobID string, before uint64) (Chunk, error)
+	// MarkUnordered records that a job's chunks are out of offset order;
+	// expires is when TTL may remove the record.
+	MarkUnordered(ctx context.Context, jobID string, expires time.Time) error
+	// Unordered reports whether MarkUnordered recorded a job's chunks as
+	// out of offset order, read consistently.
+	Unordered(ctx context.Context, jobID string) (bool, error)
 	// ChunkPages calls fn with a job's chunks from sequence first on, in
 	// sequence order and a page at a time, read eventually consistently,
 	// until they end or fn returns false or an error. A page holds a
@@ -106,8 +119,8 @@ var (
 	// ErrBadChunk: the body isn't gzip, or doesn't decompress to its size.
 	ErrBadChunk = errors.New("logs: the chunk doesn't match its size")
 	// ErrTooLarge: the chunk is over the largest chunk, or would take the
-	// log past its maximum size.
-	ErrTooLarge = errors.New("logs: the chunk or the log is over its maximum size")
+	// log past its maximum size or number of chunks.
+	ErrTooLarge = errors.New("logs: the chunk or the log is over its maximum size or number of chunks")
 	// ErrOutOfRange: the sequence or the chunk's bytes are past what a
 	// log can address.
 	ErrOutOfRange = errors.New("logs: the sequence or offset is out of range")
@@ -116,6 +129,8 @@ var (
 	ErrBusy = errors.New("logs: busy; try again")
 	// ErrConflict: another chunk is stored under the sequence.
 	ErrConflict = errors.New("logs: another chunk has this sequence")
+	// ErrCursor: a cursor that no read returned.
+	ErrCursor = errors.New("logs: not a log cursor")
 )
 
 // Compaction is the message that asks for a job's log to be compacted.

@@ -29,6 +29,11 @@ type memory struct {
 	// claims holds each log's claim, and pages the chunk pages read.
 	claims map[string]claim
 	pages  int
+	// unordered holds the jobs MarkUnordered marked; calls and items
+	// count the chunk reads made and the chunk items they returned.
+	unordered map[string]bool
+	calls     int
+	items     int
 }
 
 type claim struct {
@@ -43,7 +48,7 @@ func newMemory() *memory {
 	return &memory{
 		jobs: map[string]logs.Job{}, chunks: map[string]map[uint64]logs.Chunk{},
 		expires: map[string]time.Time{}, logs: map[string]logs.Log{}, objects: map[string][]byte{},
-		claims: map[string]claim{},
+		claims: map[string]claim{}, unordered: map[string]bool{},
 	}
 }
 
@@ -78,6 +83,7 @@ func (m *memory) PutChunk(_ context.Context, jobID string, c logs.Chunk, expires
 func (m *memory) Chunk(_ context.Context, jobID string, sequence uint64) (logs.Chunk, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls++
 	c, ok := m.chunks[jobID][sequence]
 	if !ok {
 		return logs.Chunk{}, logs.ErrNotFound
@@ -88,11 +94,54 @@ func (m *memory) Chunk(_ context.Context, jobID string, sequence uint64) (logs.C
 func (m *memory) Chunks(_ context.Context, jobID string) ([]logs.Chunk, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.calls++
+	m.items += len(m.chunks[jobID])
 	var out []logs.Chunk
 	for _, seq := range slices.Sorted(maps.Keys(m.chunks[jobID])) {
 		out = append(out, m.chunks[jobID][seq])
 	}
 	return out, nil
+}
+
+func (m *memory) ChunksFrom(_ context.Context, jobID string, first uint64, n int) ([]logs.Chunk, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	seqs := slices.Sorted(maps.Keys(m.chunks[jobID]))
+	at, _ := slices.BinarySearch(seqs, first)
+	var out []logs.Chunk
+	for _, seq := range seqs[at:min(len(seqs), at+n)] {
+		out = append(out, m.chunks[jobID][seq])
+	}
+	m.items += len(out)
+	return out, nil
+}
+
+func (m *memory) ChunkBefore(_ context.Context, jobID string, before uint64) (logs.Chunk, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	seqs := slices.Sorted(maps.Keys(m.chunks[jobID]))
+	at, _ := slices.BinarySearch(seqs, before)
+	if at == 0 {
+		return logs.Chunk{}, logs.ErrNotFound
+	}
+	m.items++
+	return m.chunks[jobID][seqs[at-1]], nil
+}
+
+func (m *memory) MarkUnordered(_ context.Context, jobID string, _ time.Time) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.unordered[jobID] = true
+	return nil
+}
+
+func (m *memory) Unordered(_ context.Context, jobID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.calls++
+	return m.unordered[jobID], nil
 }
 
 func (m *memory) Log(_ context.Context, jobID string) (logs.Log, error) {

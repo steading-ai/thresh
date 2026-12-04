@@ -198,6 +198,32 @@ func (t *Table) Pages(ctx context.Context, pk, from, to string, consistent bool,
 	}
 }
 
+// Last returns the item of partition pk with the highest sort key in
+// [from, to], or an error wrapping ErrNotFound when there is none.
+func (t *Table) Last(ctx context.Context, pk, from, to string, consistent bool) (Item, error) {
+	key := expression.Key("pk").Equal(expression.Value(pk)).And(expression.Key("sk").Between(expression.Value(from), expression.Value(to)))
+	expr, err := expression.NewBuilder().WithKeyCondition(key).Build()
+	if err != nil {
+		return nil, fmt.Errorf("store: last of %s: %w", pk, err)
+	}
+	page, err := t.api.Query(ctx, &dynamodb.QueryInput{
+		TableName:                 &t.name,
+		ConsistentRead:            aws.Bool(consistent),
+		KeyConditionExpression:    expr.KeyCondition(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+		Limit:                     aws.Int32(1),
+		ScanIndexForward:          aws.Bool(false),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("store: last of %s: %w", pk, err)
+	}
+	if len(page.Items) == 0 {
+		return nil, fmt.Errorf("store: last of %s in [%s, %s]: %w", pk, from, to, ErrNotFound)
+	}
+	return page.Items[0], nil
+}
+
 // IndexPage reads one page of at most limit items of a global secondary
 // index's partition, where attr is the index's partition key attribute:
 // in sort-key order, or the reverse when backward, starting after start,

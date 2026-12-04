@@ -4,9 +4,12 @@ import (
 	"bytes"
 	"cmp"
 	"compress/gzip"
+	"container/heap"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -32,6 +35,10 @@ const DefaultMaxChunkSize = 8 << 20
 // keyed in ten digits, which sort in order only below 10^10.
 const MaxSequence = 9_999_999_999
 
+// DefaultMaxChunks caps a log's sequences, and so its chunks, when
+// Service sets none (docs/adr/0008-log-storage.md "Defaults").
+const DefaultMaxChunks = 1 << 18
+
 // ExpiryMargin is the compactor's window past the longest a job may run
 // (docs/adr/0008-log-storage.md "Write").
 const ExpiryMargin = 48 * time.Hour
@@ -48,6 +55,9 @@ type Service struct {
 	// MaxChunkSize caps a chunk's uncompressed size; DefaultMaxChunkSize
 	// when 0.
 	MaxChunkSize uint64
+	// MaxChunks caps a chunk's sequence, and so the number of a log's
+	// chunks; DefaultMaxChunks when 0.
+	MaxChunks uint64
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 	// ClaimFor is how long a compaction's claim on a log lasts; it must
@@ -128,31 +138,68 @@ func (s *Service) Append(ctx context.Context, envID, jobID string, sequence, off
 			return err
 		}
 	}
-	err = s.Store.PutChunk(ctx, jobID, c, s.now().Add(s.MaxJobRuntime+ExpiryMargin))
-	if !errors.Is(err, ErrExists) {
+	expires := s.now().Add(s.MaxJobRuntime + ExpiryMargin)
+	err = s.Store.PutChunk(ctx, jobID, c, expires)
+	if errors.Is(err, ErrExists) {
+		stored, err := s.Store.Chunk(ctx, jobID, sequence)
+		if err != nil {
+			return err
+		}
+		if stored.Offset != offset || stored.Size != size || stored.Sum != c.Sum {
+			return ErrConflict
+		}
+	} else if err != nil {
 		return err
 	}
-	stored, err := s.Store.Chunk(ctx, jobID, sequence)
-	if err != nil {
-		return err
-	}
-	if stored.Offset != offset || stored.Size != size || stored.Sum != c.Sum {
-		return ErrConflict
-	}
-	return nil
+	// A repeat checks again, so an upload that failed after storing the
+	// chunk and before checking is checked when the agent retries it.
+	return s.order(ctx, jobID, c, expires)
 }
 
-// bounds refuses a chunk whose sequence can't be keyed in order, or whose
-// bytes would pass the largest chunk, the log's maximum, or the largest
+// order marks the log unordered when c's bytes don't lie between those of
+// the chunks either side of it in sequence order, which a live read by
+// offset relies on (docs/adr/0008-log-storage.md "Read and tail"). It
+// runs once c is stored, so of two neighbours stored at once, the one
+// checked later sees the other.
+func (s *Service) order(ctx context.Context, jobID string, c Chunk, expires time.Time) error {
+	ordered := true
+	prev, err := s.Store.ChunkBefore(ctx, jobID, c.Sequence)
+	switch {
+	case err == nil:
+		ordered = prev.Offset+prev.Size <= c.Offset
+	case !errors.Is(err, ErrNotFound):
+		return err
+	}
+	if ordered {
+		next, err := s.Store.ChunksFrom(ctx, jobID, c.Sequence+1, 1)
+		if err != nil {
+			return err
+		}
+		ordered = len(next) == 0 || c.Offset+c.Size <= next[0].Offset
+	}
+	if ordered {
+		return nil
+	}
+	return s.Store.MarkUnordered(ctx, jobID, expires)
+}
+
+// bounds refuses a chunk whose sequence can't be keyed in order or is
+// past the log's last, or whose bytes would pass the largest chunk, the log's maximum, or the largest
 // offset there is.
 func (s *Service) bounds(sequence, offset, size uint64) error {
 	maxChunk := s.MaxChunkSize
 	if maxChunk == 0 {
 		maxChunk = DefaultMaxChunkSize
 	}
+	maxChunks := s.MaxChunks
+	if maxChunks == 0 {
+		maxChunks = DefaultMaxChunks
+	}
 	switch {
 	case sequence > MaxSequence:
 		return ErrOutOfRange
+	case sequence > maxChunks:
+		return ErrTooLarge
 	case offset > math.MaxUint64-size:
 		return ErrOutOfRange
 	case size > maxChunk:
@@ -216,28 +263,185 @@ type Page struct {
 	Gaps []Gap
 	// Length is the end of the furthest chunk stored.
 	Length uint64
+	// Cursor resumes a read at Next, through ReadFrom, without searching
+	// for where Next is.
+	Cursor string
 }
 
-// Read returns up to limit bytes of jobID's log from offset from.
+// A live read asks the store for firstPage chunks, then for twice as many
+// each time, up to readPage: a page of a log usually needs a few chunks,
+// and an item read is paid for whether the page uses it or not.
+const (
+	firstPage = 4
+	readPage  = 100
+)
+
+// Read returns up to limit bytes of jobID's log from offset from. On a
+// live log it finds the first chunk to read by binary search over
+// sequences (docs/adr/0008-log-storage.md "Read and tail").
 func (s *Service) Read(ctx context.Context, jobID string, from, limit uint64) (Page, error) {
-	l, err := s.Store.Log(ctx, jobID)
-	switch {
-	case err == nil:
-		return s.readCompacted(ctx, l, from, limit)
-	case !errors.Is(err, ErrNotFound):
-		return Page{}, err
-	}
-	chunks, err := s.Store.Chunks(ctx, jobID)
+	return s.read(ctx, jobID, from, limit, nil)
+}
+
+// ReadFrom returns up to limit bytes of jobID's log from where the read
+// that returned cursor ended. It fails with ErrCursor for a cursor no
+// read returned.
+func (s *Service) ReadFrom(ctx context.Context, jobID, cursor string, limit uint64) (Page, error) {
+	sequence, offset, err := decodeCursor(cursor)
 	if err != nil {
 		return Page{}, err
 	}
-	segs := layout(chunks)
-	end := from + min(limit, math.MaxUint64-from)
-	var p Page
-	if n := len(segs); n > 0 {
-		p.Length = segs[n-1].end()
+	return s.read(ctx, jobID, offset, limit, &sequence)
+}
+
+// cursorVersion starts every cursor, so a later form can be told apart.
+const cursorVersion = 1
+
+// encodeCursor is a cursor naming the chunk sequence a read of offset
+// may start from.
+func encodeCursor(sequence, offset uint64) string {
+	b := make([]byte, 17)
+	b[0] = cursorVersion
+	binary.BigEndian.PutUint64(b[1:], sequence)
+	binary.BigEndian.PutUint64(b[9:], offset)
+	return base64.RawURLEncoding.EncodeToString(b)
+}
+
+func decodeCursor(cursor string) (sequence, offset uint64, err error) {
+	b, err := base64.RawURLEncoding.DecodeString(cursor)
+	if err != nil || len(b) != 17 || b[0] != cursorVersion {
+		return 0, 0, ErrCursor
 	}
-	p.Next = min(end, max(p.Length, from))
+	return binary.BigEndian.Uint64(b[1:]), binary.BigEndian.Uint64(b[9:]), nil
+}
+
+// read reads [from, from+limit) of jobID's log. A live read starts at the
+// chunk hint names, when it starts at or before from.
+func (s *Service) read(ctx context.Context, jobID string, from, limit uint64, hint *uint64) (Page, error) {
+	end := from + min(limit, math.MaxUint64-from)
+	l, err := s.Store.Log(ctx, jobID)
+	switch {
+	case err == nil:
+		p, err := s.readCompacted(ctx, l, from, limit)
+		p.Cursor = encodeCursor(0, p.Next)
+		return p, err
+	case !errors.Is(err, ErrNotFound):
+		return Page{}, err
+	}
+	unordered, err := s.Store.Unordered(ctx, jobID)
+	if err != nil {
+		return Page{}, err
+	}
+	if unordered {
+		chunks, err := s.Store.Chunks(ctx, jobID)
+		if err != nil {
+			return Page{}, err
+		}
+		segs := layout(chunks)
+		var length uint64
+		if n := len(segs); n > 0 {
+			length = segs[n-1].end()
+		}
+		p, err := s.fill(ctx, segs, from, end, length)
+		p.Cursor = encodeCursor(0, p.Next)
+		return p, err
+	}
+	last, err := s.Store.ChunkBefore(ctx, jobID, MaxSequence+1)
+	if errors.Is(err, ErrNotFound) {
+		return Page{Next: from, Cursor: encodeCursor(0, from)}, nil
+	}
+	if err != nil {
+		return Page{}, err
+	}
+	first, err := s.start(ctx, jobID, from, last, hint)
+	if err != nil {
+		return Page{}, err
+	}
+	var window []Chunk
+	for at, n := first, firstPage; ; n = min(2*n, readPage) {
+		page, err := s.Store.ChunksFrom(ctx, jobID, at, n)
+		if err != nil {
+			return Page{}, err
+		}
+		done := len(page) < n
+		for _, c := range page {
+			if c.Offset >= end {
+				done = true
+				break
+			}
+			window = append(window, c)
+		}
+		if done {
+			break
+		}
+		at = page[len(page)-1].Sequence + 1
+	}
+	// In an ordered log the last chunk ends furthest.
+	p, err := s.fill(ctx, layout(window), from, end, last.Offset+last.Size)
+	if err != nil {
+		return Page{}, err
+	}
+	resume := first
+	for _, c := range window {
+		if c.Offset <= p.Next {
+			resume = c.Sequence
+		}
+	}
+	p.Cursor = encodeCursor(resume, p.Next)
+	return p, nil
+}
+
+// start returns the sequence a live read of an ordered log from offset
+// from starts at: the last chunk that starts at or before from, or 0, for
+// the first chunk, when none does. hint, when it names a stored chunk
+// that starts at or before from, is taken as it is; otherwise the chunk is
+// found by binary search over sequences, each probe reading the first
+// chunk at or after a sequence, which lands on one that exists. In an
+// ordered log offsets rise with sequences, so every chunk from a probe's
+// on starts after from once the probe's does.
+func (s *Service) start(ctx context.Context, jobID string, from uint64, last Chunk, hint *uint64) (uint64, error) {
+	// A hint of 0 names no chunk: a read that found none starting at or
+	// before its offset, which says nothing once the log has grown.
+	if hint != nil && *hint != 0 {
+		c, err := s.Store.Chunk(ctx, jobID, *hint)
+		switch {
+		case err == nil && c.Offset <= from:
+			return c.Sequence, nil
+		case err != nil && !errors.Is(err, ErrNotFound):
+			return 0, err
+		}
+	}
+	if last.Offset <= from {
+		return last.Sequence, nil
+	}
+	var best uint64
+	lo, hi := uint64(0), last.Sequence
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		page, err := s.Store.ChunksFrom(ctx, jobID, mid, 1)
+		if err != nil {
+			return 0, err
+		}
+		if len(page) == 0 {
+			return 0, fmt.Errorf("logs: no chunk of %s from sequence %d, before its last, %d", jobID, mid, last.Sequence)
+		}
+		c := page[0]
+		switch {
+		case c.Sequence >= hi, c.Offset > from:
+			hi = mid
+		default:
+			best, lo = c.Sequence, c.Sequence+1
+		}
+	}
+	return best, nil
+}
+
+// fill reads the bytes segs hold in [from, end) into a page of a log of
+// length bytes. segs are in offset order, and cover every byte of the log
+// in the range that any chunk does, so the bytes from their end to length
+// are a gap.
+func (s *Service) fill(ctx context.Context, segs []segment, from, end, length uint64) (Page, error) {
+	p := Page{Length: length, Next: min(end, max(length, from))}
 	for _, sg := range segs {
 		if sg.end() <= from || sg.offset >= end {
 			continue
@@ -249,7 +453,15 @@ func (s *Service) Read(ctx context.Context, jobID string, from, limit uint64) (P
 		lo, hi := max(sg.offset, from), min(sg.end(), end)
 		p.Data = append(p.Data, plain[lo-sg.chunk.Offset:hi-sg.chunk.Offset]...)
 	}
-	p.Gaps = clip(gaps(segs), from, p.Next)
+	gs := gaps(segs)
+	if n := len(segs); n == 0 || segs[n-1].end() < length {
+		var at uint64
+		if n > 0 {
+			at = segs[n-1].end()
+		}
+		gs = append(gs, Gap{Offset: at, End: length})
+	}
+	p.Gaps = clip(gs, from, p.Next)
 	return p, nil
 }
 
@@ -267,53 +479,72 @@ func (sg segment) end() uint64 { return sg.offset + sg.size }
 // whole reports whether the segment is its chunk entire.
 func (sg segment) whole() bool { return sg.offset == sg.chunk.Offset && sg.size == sg.chunk.Size }
 
-// layout returns the bytes each chunk holds, in offset order. Chunks come
-// in sequence order, and where two claim the same bytes, the earlier
-// sequence keeps them (docs/adr/0008-log-storage.md "Compaction"). The
-// segments held so far stay sorted and disjoint, so a chunk is checked
-// only against those it overlaps, found by binary search; chunks that
-// arrive in offset order, as the agent's do, append at the end.
+// layout returns the bytes each chunk holds, in offset order: where
+// chunks claim the same bytes, the earliest sequence keeps them
+// (docs/adr/0008-log-storage.md "Compaction"). It sweeps the chunks'
+// edges in offset order, holding the chunks that cover the sweep in a
+// heap by sequence, so n chunks take O(n log n) in any order.
 func layout(chunks []Chunk) []segment {
-	var held []segment
+	type edge struct {
+		at    uint64
+		i     int
+		start bool
+	}
+	cs := make([]Chunk, 0, len(chunks))
 	for _, c := range chunks {
-		if c.Size == 0 {
+		if c.Size > 0 {
+			cs = append(cs, c)
+		}
+	}
+	edges := make([]edge, 0, 2*len(cs))
+	for i, c := range cs {
+		edges = append(edges, edge{at: c.Offset, i: i, start: true}, edge{at: c.Offset + c.Size, i: i})
+	}
+	slices.SortFunc(edges, func(a, b edge) int { return cmp.Compare(a.at, b.at) })
+	covering := &bySequence{chunks: cs}
+	ended := make([]bool, len(cs))
+	var out []segment
+	for k := 0; k < len(edges); {
+		at := edges[k].at
+		for ; k < len(edges) && edges[k].at == at; k++ {
+			if edges[k].start {
+				heap.Push(covering, edges[k].i)
+			} else {
+				ended[edges[k].i] = true
+			}
+		}
+		for covering.Len() > 0 && ended[covering.at[0]] {
+			heap.Pop(covering)
+		}
+		if covering.Len() == 0 || k == len(edges) {
 			continue
 		}
-		pieces := []segment{{chunk: c, offset: c.Offset, size: c.Size}}
-		first, _ := slices.BinarySearchFunc(held, c.Offset, func(sg segment, at uint64) int {
-			if sg.end() <= at {
-				return -1
-			}
-			return 1
-		})
-		for k := first; k < len(held) && held[k].offset < c.Offset+c.Size && len(pieces) > 0; k++ {
-			var rest []segment
-			for _, p := range pieces {
-				rest = append(rest, subtract(p, held[k].offset, held[k].end())...)
-			}
-			pieces = rest
+		owner, next := cs[covering.at[0]], edges[k].at
+		if n := len(out); n > 0 && out[n-1].chunk.Sequence == owner.Sequence && out[n-1].end() == at {
+			out[n-1].size += next - at
+			continue
 		}
-		for _, p := range pieces {
-			at, _ := slices.BinarySearchFunc(held, p.offset, func(sg segment, off uint64) int { return cmp.Compare(sg.offset, off) })
-			held = slices.Insert(held, at, p)
-		}
-	}
-	return held
-}
-
-// subtract returns what is left of p outside [lo, hi).
-func subtract(p segment, lo, hi uint64) []segment {
-	if hi <= p.offset || lo >= p.end() {
-		return []segment{p}
-	}
-	var out []segment
-	if lo > p.offset {
-		out = append(out, segment{chunk: p.chunk, offset: p.offset, size: lo - p.offset})
-	}
-	if hi < p.end() {
-		out = append(out, segment{chunk: p.chunk, offset: hi, size: p.end() - hi})
+		out = append(out, segment{chunk: owner, offset: at, size: next - at})
 	}
 	return out
+}
+
+// bySequence is a heap of indexes into chunks, the lowest sequence first.
+type bySequence struct {
+	chunks []Chunk
+	at     []int
+}
+
+func (h *bySequence) Len() int { return len(h.at) }
+func (h *bySequence) Less(i, j int) bool {
+	return h.chunks[h.at[i]].Sequence < h.chunks[h.at[j]].Sequence
+}
+func (h *bySequence) Swap(i, j int) { h.at[i], h.at[j] = h.at[j], h.at[i] }
+func (h *bySequence) Push(x any)    { h.at = append(h.at, x.(int)) }
+func (h *bySequence) Pop() any {
+	x := h.at[len(h.at)-1]
+	h.at = h.at[:len(h.at)-1]
+	return x
 }
 
 // gaps returns the ranges before the end of the last segment that no

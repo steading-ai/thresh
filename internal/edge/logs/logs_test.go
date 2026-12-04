@@ -240,6 +240,31 @@ func (m *memStore) Chunks(_ context.Context, jobID string) ([]logs.Chunk, error)
 	return out, nil
 }
 
+func (m *memStore) ChunksFrom(ctx context.Context, jobID string, first uint64, n int) ([]logs.Chunk, error) {
+	all, err := m.Chunks(ctx, jobID)
+	var out []logs.Chunk
+	for _, c := range all {
+		if c.Sequence >= first && len(out) < n {
+			out = append(out, c)
+		}
+	}
+	return out, err
+}
+
+func (m *memStore) ChunkBefore(ctx context.Context, jobID string, before uint64) (logs.Chunk, error) {
+	all, err := m.Chunks(ctx, jobID)
+	for i := len(all) - 1; i >= 0; i-- {
+		if all[i].Sequence < before {
+			return all[i], err
+		}
+	}
+	return logs.Chunk{}, logs.ErrNotFound
+}
+
+func (m *memStore) MarkUnordered(context.Context, string, time.Time) error { return nil }
+
+func (m *memStore) Unordered(context.Context, string) (bool, error) { return false, nil }
+
 func (m *memStore) Log(context.Context, string) (logs.Log, error) {
 	return logs.Log{}, logs.ErrNotFound
 }

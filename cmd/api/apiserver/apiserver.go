@@ -14,7 +14,10 @@ import (
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
 	"github.com/steading-ai/workshop/log"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
 
+	_ "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/internal/adapters/artifacts"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/api"
@@ -137,8 +140,12 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 			Settle:         defs.EdgeTimeout * time.Second,
 		}},
 	}))
+	var h http.Handler = mux
+	if s.Entry == "http" && s.Addr == "" {
+		h = refuseStreams(mux)
+	}
 	if !s.DevRoutes {
-		return mux, nil
+		return h, nil
 	}
 	dev := &devroute.Handler{
 		Token:     s.DevToken,
@@ -149,5 +156,33 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		Unblocker: &build.Unblocker{Store: items.Builds{Table: t}},
 	}
 	mux.Handle(devroute.Prefix, dev.Routes())
-	return mux, nil
+	return h, nil
+}
+
+// refuseStreams answers 404, which a Connect client reads as
+// unimplemented, to a server-streaming procedure called through the HTTP
+// API: the HTTP API buffers a response until the handler returns, so a
+// Watch there would only run into the integration timeout. Those
+// procedures are served under the stream mapping
+// (docs/adr/0006-ingress-and-native-api.md, "Topology").
+func refuseStreams(next http.Handler) http.Handler {
+	streaming := map[string]bool{}
+	protoregistry.GlobalFiles.RangeFilesByPackage("thresh.v1", func(f protoreflect.FileDescriptor) bool {
+		for i := range f.Services().Len() {
+			svc := f.Services().Get(i)
+			for j := range svc.Methods().Len() {
+				if m := svc.Methods().Get(j); m.IsStreamingServer() {
+					streaming["/"+string(svc.FullName())+"/"+string(m.Name())] = true
+				}
+			}
+		}
+		return true
+	})
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if streaming[r.URL.Path] {
+			http.Error(w, "a streaming procedure is served under /stream", http.StatusNotFound)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }

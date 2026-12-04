@@ -45,6 +45,23 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
 	})
 
+	It("refuses a streaming procedure on the HTTP API entry and serves it on the stream entry", Label(testsupport.Req(33)), func(ctx SpecContext) {
+		for entry, code := range map[string]int{"http": http.StatusNotFound, "stream": http.StatusOK} {
+			s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENTRY": entry}))
+			Expect(err).NotTo(HaveOccurred())
+			h, err := apiserver.Wire(ctx, s)
+			Expect(err).NotTo(HaveOccurred())
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/thresh.v1.LogService/WatchLog", strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/connect+json")
+			h.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(code), entry)
+			if entry == "stream" {
+				Expect(rec.Body.String()).To(ContainSubstring("unauthenticated"), "it reaches the handler, which wants a token")
+			}
+		}
+	})
+
 	It("answers a native API call without a token unauthenticated, before reading any state", Label(testsupport.Req(31)), func(ctx SpecContext) {
 		s, err := apiserver.Load(nil, getenv(nil))
 		Expect(err).NotTo(HaveOccurred())

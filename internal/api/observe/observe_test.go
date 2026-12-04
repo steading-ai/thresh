@@ -133,13 +133,21 @@ var _ = Describe("Reading builds through the native API", func() {
 				return &threshv1.GetArtifactDownloadUrlRequest{BuildId: fmt.Sprintf("B%d", n), ArtifactId: fmt.Sprintf("AB%d", n)}
 			},
 		}
-		Expect(requests).To(HaveLen(6))
+		requests[threshv1connect.EventServiceWatchEventsProcedure+" with another pipeline's cursor"] = func(n int) proto.Message {
+			// A cursor of api's log, which a watch of api's build gave out.
+			return &threshv1.WatchEventsRequest{BuildId: fmt.Sprintf("B%d", n), After: event.Encode("P2", 1)}
+		}
+		Expect(requests).To(HaveLen(7))
 		for name, req := range requests {
 			procedure, _, _ := strings.Cut(name, " ")
 			_, err := w.call(ctx, procedure, web, req(1))
-			Expect(err).NotTo(HaveOccurred(), "%s of web with a web token", name)
-			_, err = w.call(ctx, procedure, unrestricted, req(2))
-			Expect(err).NotTo(HaveOccurred(), "%s of api with an unrestricted token", name)
+			if strings.HasSuffix(name, "cursor") {
+				Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "%s: a cursor of api's log reads nothing of it: %v", name, err)
+			} else {
+				Expect(err).NotTo(HaveOccurred(), "%s of web with a web token", name)
+				_, err = w.call(ctx, procedure, unrestricted, req(2))
+				Expect(err).NotTo(HaveOccurred(), "%s of api with an unrestricted token", name)
+			}
 			for _, n := range []int{2, 9} {
 				_, err := w.call(ctx, procedure, web, req(n))
 				Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound), "%s of %d with a web token: %v", name, n, err)

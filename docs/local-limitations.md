@@ -10,6 +10,10 @@ Lambda streams a custom runtime's response only when the runtime sets `Lambda-Ru
 
 Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). Whether an API Gateway HTTP API passes such a body to Lambda intact, base64-encoded with `isBase64Encoded: true`, is unverified. The local gateway shim (`internal/shim/gateway`) assumes it does: it base64-encodes any body with a `Content-Encoding`, or that isn't UTF-8, unmodified and with its `Content-Encoding` header, so local specs can't detect a gateway that decodes or rejects it. The deployment epic proves log-chunk upload end to end before relying on it.
 
+## Delivery of a stream's messages
+
+A `Watch` stream sends a heartbeat at least every 30 seconds so the Regional REST API's 5-minute idle timeout never ends it, and the gateway shim enforces that timeout and the 15-minute limit. What the shim can't show is whether API Gateway passes each write on as the handler flushes it or holds bytes back, as a proxy that buffers small writes would: the shim copies each write to the client as it is made. A client that sees messages late, or a heartbeat never arrive, would show it. The deployment epic watches a quiet stream through the REST API for longer than the idle timeout and checks each message's arrival time.
+
 ## Binary bodies through the REST STREAM integration
 
 The native API's streaming procedures carry protobuf request bodies (`application/proto`, `application/connect+proto`). The REST API lists both as binary media types (`docs/adr/0006-ingress-and-native-api.md`), but whether a binary request body reaches a Lambda behind a STREAM-mode integration unaltered is unverified (<https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-payload-encodings.html>). The local gateway shim passes bodies through by construction. The deployment epic proves a `Watch` call end to end with protobuf encoding; Connect's JSON encoding is the fallback for streaming calls.

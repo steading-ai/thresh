@@ -21,6 +21,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -93,7 +94,7 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 		return nil, err
 	}
 	prov := items.Provisioning{Table: t}
-	p := &provision.Provisioner{Store: prov, NewID: func() string { return ids.ULID(time.Now()) }}
+	p := &provision.Provisioner{Store: prov, NewID: func() string { return ids.ULID(time.Now()) }, Prices: spending.Config{}}
 	return &scheduler.Handler{
 		Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: t}, Reserver: p, Aging: uint64(s.Aging)},
 		Enqueuer:  q,

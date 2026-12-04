@@ -214,6 +214,10 @@ func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 		case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopeQueue:
 			res.Limit = capacity.ScopeQueue
 			return res, nil
+		case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopeSpending:
+			// The month's spending limit refuses every queue alike.
+			res.Limit = capacity.ScopeSpending
+			return res, nil
 		case errors.Is(err, provision.ErrLimit):
 			res.Limit = capacity.ScopeGlobal
 			return res, nil

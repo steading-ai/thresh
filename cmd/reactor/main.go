@@ -31,6 +31,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
@@ -182,6 +183,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		NewID:       func() string { return ids.ULID(time.Now()) },
 		Endpoint:    s.EdgeEndpoint,
 		Lifetime:    time.Duration(s.EnvLifetime) * time.Second,
+		Prices:      spending.Config{},
 	}
 	sink := exec.SinkFunc(func(ev exec.Event) {
 		if err := p.Observe(context.Background(), ev); err != nil {

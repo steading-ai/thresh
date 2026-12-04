@@ -25,6 +25,9 @@ type queue struct {
 	limit       int
 	globalInUse int
 	globalLimit int
+	// spendable is how many more reservations the spending limit admits,
+	// or none left once it reaches zero; negative for no spending limit.
+	spendable int
 	// pipeLimit and pipeInUse are the pipelines' counters.
 	pipeLimit map[string]int
 	pipeInUse map[string]int
@@ -60,7 +63,7 @@ type served struct {
 
 func newQueue(limit, global int) *queue {
 	return &queue{
-		id: "q", limit: limit, globalLimit: global,
+		id: "q", limit: limit, globalLimit: global, spendable: -1,
 		pipeLimit: map[string]int{}, pipeInUse: map[string]int{},
 		shares: map[string]*scheduler.Share{}, runnable: map[string][]scheduler.Head{},
 		hidden: map[string]int{}, ghosts: map[string][]scheduler.Head{},
@@ -175,6 +178,8 @@ func (q *queue) ReserveRound(_ context.Context, j provision.Job, round uint64) e
 	switch {
 	case q.globalInUse >= q.globalLimit:
 		return limit(capacity.Key{Scope: capacity.ScopeGlobal})
+	case q.spendable == 0:
+		return limit(capacity.Key{Scope: capacity.ScopeSpending})
 	case q.limit > 0 && q.inUse >= q.limit:
 		return limit(capacity.Key{Scope: capacity.ScopeQueue, ID: q.id})
 	case q.pipeLimit[j.PipelineID] > 0 && q.pipeInUse[j.PipelineID] >= q.pipeLimit[j.PipelineID]:
@@ -192,6 +197,9 @@ func (q *queue) ReserveRound(_ context.Context, j provision.Job, round uint64) e
 	q.runnable[j.PipelineID] = slices.Delete(jobs, i, i+1)
 	q.inUse++
 	q.globalInUse++
+	if q.spendable > 0 {
+		q.spendable--
+	}
 	q.pipeInUse[j.PipelineID]++
 	q.rounds++
 	sh.Envs++

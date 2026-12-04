@@ -75,6 +75,17 @@ var _ = Describe("a scheduling pass", Label(testsupport.Unit), func() {
 		Expect(res.Limit).To(Equal(capacity.ScopeGlobal))
 	})
 
+	It("stops at the spending limit, which refuses every pipeline alike, and reports it", Label(testsupport.Req(18), testsupport.Req(14)), func(ctx SpecContext) {
+		q := newQueue(0, 100)
+		q.spendable = 2
+		q.add("A", 5, 0)
+		q.add("B", 5, 0)
+		res := pass(ctx, q)
+		Expect(res.Reserved).To(Equal(2))
+		Expect(res.Limit).To(Equal(capacity.ScopeSpending))
+		Expect(q.served).To(HaveLen(2))
+	})
+
 	It("passes over a pipeline at its limit and serves the others", Label(testsupport.Req(13)), func(ctx SpecContext) {
 		q := newQueue(0, 100)
 		q.pipeLimit["A"] = 1

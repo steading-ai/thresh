@@ -17,15 +17,18 @@ import (
 	"github.com/steading-ai/workshop/lambdahttp"
 	"github.com/steading-ai/workshop/log"
 
+	"github.com/steading-ai/thresh/internal/adapters/artifacts"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/agent"
+	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/edge"
+	edgeartifacts "github.com/steading-ai/thresh/internal/edge/artifacts"
 	"github.com/steading-ai/thresh/internal/edge/jobs"
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
 	edgelogs "github.com/steading-ai/thresh/internal/edge/logs"
@@ -36,23 +39,27 @@ import (
 
 // settings is the edge's configuration.
 type settings struct {
-	Addr             string   `config:"addr"`
-	Table            string   `config:"table"`
-	DynamoDBEndpoint string   `config:"dynamodb_endpoint"`
-	KeyFile          string   `config:"key_file"`
-	KMSKeys          []string `config:"kms_keys"`
-	MaxBody          int64    `config:"max_body"`
-	Organization     string   `config:"organization"`
-	PingInterval     int      `config:"ping_interval"`
-	Heartbeat        int      `config:"heartbeat_interval"`
-	JobStatus        int      `config:"job_status_interval"`
-	ChunksInterval   int      `config:"chunks_interval_seconds"`
-	ChunksMaxSize    int64    `config:"chunks_max_size_bytes"`
-	LogMaxSize       int64    `config:"log_max_size_bytes"`
-	TimeoutDefault   int      `config:"job_timeout_default_minutes"`
-	TimeoutMaximum   int      `config:"job_timeout_maximum_minutes"`
-	Bucket           string   `config:"bucket"`
-	S3PathStyle      bool     `config:"s3_path_style"`
+	Addr              string   `config:"addr"`
+	Table             string   `config:"table"`
+	DynamoDBEndpoint  string   `config:"dynamodb_endpoint"`
+	KeyFile           string   `config:"key_file"`
+	KMSKeys           []string `config:"kms_keys"`
+	MaxBody           int64    `config:"max_body"`
+	Organization      string   `config:"organization"`
+	PingInterval      int      `config:"ping_interval"`
+	Heartbeat         int      `config:"heartbeat_interval"`
+	JobStatus         int      `config:"job_status_interval"`
+	ChunksInterval    int      `config:"chunks_interval_seconds"`
+	ChunksMaxSize     int64    `config:"chunks_max_size_bytes"`
+	LogMaxSize        int64    `config:"log_max_size_bytes"`
+	TimeoutDefault    int      `config:"job_timeout_default_minutes"`
+	TimeoutMaximum    int      `config:"job_timeout_maximum_minutes"`
+	Bucket            string   `config:"bucket"`
+	S3PathStyle       bool     `config:"s3_path_style"`
+	ArtifactEndpoint  string   `config:"artifact_endpoint_url"`
+	ArtifactExpiry    int      `config:"artifact_url_expiry_seconds"`
+	ArtifactThreshold int64    `config:"artifact_multipart_threshold_bytes"`
+	ArtifactPartSize  int64    `config:"artifact_part_size_bytes"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -71,8 +78,12 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns and the edge takes no more chunks, in bytes"},
 	{Name: "job_timeout_default_minutes", Default: "0", Usage: "the timeout, in minutes, of a command step that neither it nor its pipeline sets; 0 for none"},
 	{Name: "job_timeout_maximum_minutes", Default: "0", Usage: "the longest timeout, in minutes, any command step takes, whatever it or its pipeline sets; 0 for none, and at most the longest job timeout an environment's lifetime leaves room for"},
-	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks"},
+	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks and artifacts"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
+	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact URLs it presigns name, when environments reach S3 at another address than the edge does"},
+	{Name: "artifact_url_expiry_seconds", Default: fmt.Sprint(int(artifacts.MaxExpiry / time.Second)), Usage: "how long each presigned artifact URL lasts, in seconds; positive and at most an hour"},
+	{Name: "artifact_multipart_threshold_bytes", Default: fmt.Sprint(int64(artifact.DefaultThreshold)), Usage: "the size above which an artifact is uploaded in parts, in bytes; from 5 MiB to 5 GiB"},
+	{Name: "artifact_part_size_bytes", Default: fmt.Sprint(int64(artifact.DefaultPartSize)), Usage: "the size each part of an artifact's upload is at least, in bytes; from 5 MiB to 2.5 GiB"},
 }}
 
 func main() {
@@ -127,6 +138,11 @@ func check(s settings) error {
 		// The agent would cut chunks the edge refuses with 413, and drop
 		// them.
 		return fmt.Errorf("edge: chunks_max_size_bytes %d is over the largest chunk the edge takes, %d", s.ChunksMaxSize, logs.DefaultMaxChunkSize)
+	case s.ArtifactExpiry <= 0 || time.Duration(s.ArtifactExpiry)*time.Second > artifacts.MaxExpiry:
+		return fmt.Errorf("edge: artifact_url_expiry_seconds must be from 1 to %d, got %d", int(artifacts.MaxExpiry/time.Second), s.ArtifactExpiry)
+	}
+	if err := artifact.CheckConfig(s.ArtifactThreshold, s.ArtifactPartSize); err != nil {
+		return fmt.Errorf("edge: %w", err)
 	}
 	return nil
 }
@@ -197,6 +213,16 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		MaxJobRuntime: defs.MaxJobRuntime * time.Hour,
 		MaxLogSize:    uint64(s.LogMaxSize),
 		MaxChunkSize:  logs.DefaultMaxChunkSize,
+	}})
+	storage, err := artifacts.Open(ctx, s.Bucket, s.S3PathStyle, s.ArtifactEndpoint, time.Duration(s.ArtifactExpiry)*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	edgeartifacts.Register(rt, edgeartifacts.Options{Artifacts: &artifact.Service{
+		Store:     items.Artifacts{Table: t},
+		Storage:   storage,
+		Threshold: s.ArtifactThreshold,
+		PartSize:  s.ArtifactPartSize,
 	}})
 	return rt, nil
 }

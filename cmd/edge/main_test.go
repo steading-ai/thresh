@@ -74,4 +74,16 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_MAXIMUM_MINUTES": "226"}))).To(MatchError(ContainSubstring("from 0 to 225, got 226")))
 		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_DEFAULT_MINUTES": "-1"}))).To(MatchError(ContainSubstring("job_timeout_default_minutes")))
 	})
+
+	It("presigns artifact URLs for an hour at most, and refuses a multipart threshold or part size S3 can't honour", Label(testsupport.Req(7)), func() {
+		testsupport.ForbidNetwork()
+		s := load(nil)
+		Expect(s.ArtifactExpiry).To(Equal(3600))
+		Expect(s.ArtifactThreshold).To(Equal(int64(5 << 30)))
+		Expect(check(load(map[string]string{"THRESH_ARTIFACT_URL_EXPIRY_SECONDS": "3601"}))).To(MatchError(ContainSubstring("artifact_url_expiry_seconds must be from 1 to 3600")))
+		Expect(check(load(map[string]string{"THRESH_ARTIFACT_URL_EXPIRY_SECONDS": "0"}))).To(MatchError(ContainSubstring("artifact_url_expiry_seconds")))
+		Expect(check(load(map[string]string{"THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES": "16777216", "THRESH_ARTIFACT_PART_SIZE_BYTES": "8388608"}))).To(Succeed())
+		Expect(check(load(map[string]string{"THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES": "1024"}))).To(MatchError(ContainSubstring("multipart threshold")))
+		Expect(check(load(map[string]string{"THRESH_ARTIFACT_PART_SIZE_BYTES": "1024"}))).To(MatchError(ContainSubstring("part size")))
+	})
 })

@@ -53,9 +53,10 @@ var LogChunks = Expiry{
 
 // Store holds job logs, artifacts and caches, under the per-job prefixes
 // docs/security.md scopes credentials to.
-// A compactor killed by its timeout leaves its multipart upload's parts,
-// which S3 bills until they are aborted; the rule aborts them once no
-// compaction could still complete them.
+// A compactor killed by its timeout, and an artifact whose agent never
+// reports its state, leave a multipart upload's parts, which S3 bills
+// until they are aborted; the rule aborts them once no compaction could
+// still complete them, long after an artifact's part URLs have expired.
 var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks}, AbortUploadsAfter: 2}
 
 // Buckets lists every bucket.

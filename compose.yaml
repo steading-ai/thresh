@@ -374,6 +374,9 @@ services:
       THRESH_KEY_FILE: /keys/signing.pem
       # versitygw takes requests by path, not by bucket host name.
       THRESH_S3_PATH_STYLE: "true"
+      # When artifacts are uploaded in parts; unset for the defaults.
+      THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES: ${THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES:-}
+      THRESH_ARTIFACT_PART_SIZE_BYTES: ${THRESH_ARTIFACT_PART_SIZE_BYTES:-}
     depends_on:
       dynamodb: {condition: service_healthy}
       s3: {condition: service_healthy}

@@ -17,6 +17,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/creds"
+	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -46,6 +47,7 @@ var _ = Describe("The wired edge against the stack", Ordered, Label(testsupport.
 			Table: defs.Thresh.Name, KeyFile: keyFile, MaxBody: 10 << 20, Organization: "thresh",
 			PingInterval: 10, Heartbeat: 60, JobStatus: 5, ChunksInterval: 1,
 			ChunksMaxSize: job.ChunksMaxSizeBytes, LogMaxSize: 1 << 30, Bucket: defs.Store.Name, S3PathStyle: true,
+			ArtifactExpiry: 3600, ArtifactThreshold: artifact.DefaultThreshold, ArtifactPartSize: artifact.DefaultPartSize,
 		}
 		Expect(check(s)).To(Succeed())
 		router, err := build(ctx, s)

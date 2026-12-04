@@ -294,7 +294,14 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 	})
 })
 
-var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsupport.Req(1), testsupport.Req(27)), func() {
+// failingWithdraw is credentials whose Withdraw fails.
+type failingWithdraw struct{ credentials }
+
+func (failingWithdraw) Withdraw(context.Context, string) error {
+	return errors.New("parameter store unreachable")
+}
+
+var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsupport.Req(1), testsupport.Req(27), testsupport.Op("agent.register")), func() {
 	var (
 		c *calls
 		p *provision.Provisioner
@@ -314,6 +321,34 @@ var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsup
 	It("withdraws the acquisition token and revokes every token once the environment is gone", func(ctx SpecContext) {
 		Expect(p.Gone(ctx, "e1")).To(Succeed())
 		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}))
+		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
+	})
+
+	It("withdraws and revokes again when the environment ended while its token was being published", func(ctx SpecContext) {
+		s := newStore(1)
+		s.addRunnable("j1")
+		b := newBackend()
+		creds := credentials{calls: c}
+		creds.published = func(envID string) {
+			// The job was canceled meanwhile: the environment ended, and
+			// Gone ran before the token existed.
+			s.mu.Lock()
+			e := s.envs[envID]
+			e.State, e.Version = state.EnvFailed, e.Version.Next()
+			s.envs[envID] = e
+			s.mu.Unlock()
+		}
+		p := &provision.Provisioner{Store: s, Backend: b, Credentials: creds, Tokens: creds, NewID: func() string { return "e1" }, Lifetime: time.Hour}
+		Expect(p.Reserve(ctx, "j1")).To(Succeed())
+		Expect(p.Launch(ctx, "e1")).To(Succeed())
+		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}))
+		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
+		Expect(b.count(b.provisions, "e1")).To(BeZero(), "nothing is created for an environment that ended")
+	})
+
+	It("still revokes when withdrawing fails, and reports the failure", func(ctx SpecContext) {
+		p.Credentials = failingWithdraw{credentials{calls: c}}
+		Expect(p.Gone(ctx, "e1")).To(MatchError(ContainSubstring("parameter store unreachable")))
 		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
 	})
 })

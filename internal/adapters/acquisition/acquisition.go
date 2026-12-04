@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -37,9 +38,10 @@ type Issuer interface {
 type Publisher struct {
 	SSM    API
 	Tokens Issuer
-	// Window is how long a token is good for: the acquire window, the
-	// environment's boot deadline.
-	Window time.Duration
+	// TTL is how long a token is accepted for. docs/security.md bounds it
+	// by the environment's acquire window, a deadline no code arms yet,
+	// so the two are configured apart.
+	TTL time.Duration
 	// Log receives a record per parameter written or deleted. Records
 	// name the environment and the parameter, never the token.
 	Log *log.Logger
@@ -65,12 +67,12 @@ func (p *Publisher) log() *log.Logger {
 
 // Open returns a publisher using the AWS SDK's default configuration,
 // which honours AWS_ENDPOINT_URL_SSM.
-func Open(ctx context.Context, tokens Issuer, window time.Duration, l *log.Logger) (*Publisher, error) {
+func Open(ctx context.Context, tokens Issuer, ttl time.Duration, l *log.Logger) (*Publisher, error) {
 	cfg, err := config.LoadDefaultConfig(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("acquisition: AWS configuration: %w", err)
 	}
-	return &Publisher{SSM: ssm.NewFromConfig(cfg), Tokens: tokens, Window: window, Log: l}, nil
+	return &Publisher{SSM: ssm.NewFromConfig(cfg), Tokens: tokens, TTL: ttl, Log: l}, nil
 }
 
 // Bootstrap mints envID's acquisition token for jobID and writes it as a
@@ -78,10 +80,10 @@ func Open(ctx context.Context, tokens Issuer, window time.Duration, l *log.Logge
 // token a launch retried after already wrote. It returns the parameter's
 // name.
 func (p *Publisher) Bootstrap(ctx context.Context, envID, jobID string) (string, error) {
-	if p.Window <= 0 {
-		return "", errors.New("acquisition: Window must be positive")
+	if p.TTL <= 0 {
+		return "", errors.New("acquisition: TTL must be positive")
 	}
-	token, err := p.Tokens.IssueAcquisition(ctx, envID, jobID, p.now().Add(p.Window))
+	token, err := p.Tokens.IssueAcquisition(ctx, envID, jobID, p.now().Add(p.TTL))
 	if err != nil {
 		return "", err
 	}
@@ -94,12 +96,21 @@ func (p *Publisher) Bootstrap(ctx context.Context, envID, jobID string) (string,
 		Overwrite: aws.Bool(true),
 	})
 	if err != nil {
-		// The SDK's error names the operation and the parameter, not the
-		// value.
-		return "", fmt.Errorf("acquisition: writing %s: %w", name, err)
+		return "", fmt.Errorf("acquisition: writing %s: %w", name, redact(err, token))
 	}
 	p.log().Info(ctx, "published an acquisition token", "env_id", envID, "job_id", jobID, "parameter", name)
 	return name, nil
+}
+
+// redact returns err with every occurrence of token replaced, so an error
+// that echoes the request never carries the token to a log. An error that
+// doesn't hold the token is returned as it is.
+func redact(err error, token string) error {
+	msg := err.Error()
+	if !strings.Contains(msg, token) {
+		return err
+	}
+	return errors.New(strings.ReplaceAll(msg, token, "[REDACTED]"))
 }
 
 // Withdraw deletes envID's acquisition-token parameter. A parameter

@@ -12,7 +12,8 @@ const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 // ULID returns a new ULID for at: 48 bits of Unix milliseconds then 80
 // random bits, as 26 characters of Crockford base32
 // (https://github.com/ulid/spec). ULIDs made in different milliseconds
-// sort as strings in time order.
+// sort as strings in time order; those made in one millisecond sort at
+// random, since nothing makes them monotonic.
 func ULID(at time.Time) string {
 	var b [16]byte
 	ms := uint64(at.UnixMilli())

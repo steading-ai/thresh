@@ -42,7 +42,7 @@ type settings struct {
 	Backend          string   `config:"backend"`
 	EdgeEndpoint     string   `config:"edge_endpoint"`
 	EnvLifetime      int      `config:"env_lifetime_seconds"`
-	AcquireWindow    int      `config:"acquire_window_seconds"`
+	TokenTTL         int      `config:"acquisition_token_ttl_seconds"`
 	RunID            string   `config:"run_id"`
 	Network          string   `config:"env_network"`
 	EnvSSMEndpoint   string   `config:"env_ssm_endpoint"`
@@ -57,7 +57,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "backend", Usage: "the execution backend: local (containers) or fake (in-process, for development)"},
 	{Name: "edge_endpoint", Usage: "the edge's /v3 URL, as an environment reaches it"},
 	{Name: "env_lifetime_seconds", Default: "14400", Usage: "how long an environment may exist; positive"},
-	{Name: "acquire_window_seconds", Default: "600", Usage: "how long an environment's acquisition token is good for; positive"},
+	{Name: "acquisition_token_ttl_seconds", Default: "600", Usage: "how long an environment's acquisition token is accepted for; positive"},
 	{Name: "run_id", Usage: "the deployment's name, which the local backend labels its containers with; required by local"},
 	{Name: "env_network", Usage: "the container network the local backend's environments join"},
 	{Name: "env_ssm_endpoint", Usage: "the SSM endpoint, as the local backend's environments reach it"},
@@ -101,8 +101,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, errors.New("reactor: THRESH_EDGE_ENDPOINT is required")
 	case s.EnvLifetime <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: env_lifetime_seconds must be positive, got %d", s.EnvLifetime)
-	case s.AcquireWindow <= 0:
-		return settings{}, 0, fmt.Errorf("reactor: acquire_window_seconds must be positive, got %d", s.AcquireWindow)
+	case s.TokenTTL <= 0:
+		return settings{}, 0, fmt.Errorf("reactor: acquisition_token_ttl_seconds must be positive, got %d", s.TokenTTL)
 	}
 	return s, limit, nil
 }
@@ -130,7 +130,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		return nil, err
 	}
 	svc := &creds.Service{Records: items.Credentials{Table: t}, Keys: signing, SigningKey: signingKey}
-	publisher, err := acquisition.Open(ctx, svc, time.Duration(s.AcquireWindow)*time.Second, log.New("acquisition"))
+	publisher, err := acquisition.Open(ctx, svc, time.Duration(s.TokenTTL)*time.Second, log.New("acquisition"))
 	if err != nil {
 		return nil, err
 	}

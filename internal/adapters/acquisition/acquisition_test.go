@@ -113,7 +113,7 @@ var _ = Describe("acquisition tokens published through SSM", Ordered, Label(test
 		svc := &creds.Service{Records: &records{m: map[string]creds.Record{}}, Keys: local, SigningKey: local.ID()}
 		var buf bytes.Buffer
 		pub := &acquisition.Publisher{
-			SSM: client, Tokens: svc, Window: 10 * time.Minute,
+			SSM: client, Tokens: svc, TTL: 10 * time.Minute,
 			Log: log.Open(log.Options{Format: log.JSON, Writer: &buf}),
 		}
 		return fixture{svc: svc, pub: pub, log: &buf}
@@ -166,6 +166,9 @@ var _ = Describe("acquisition tokens published through SSM", Ordered, Label(test
 		p, err := read(ctx, name)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Version).To(Equal(int64(2)))
+		claims, err := f.svc.VerifyAcquisition(ctx, aws.ToString(p.Value))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(claims.Env).To(Equal(env))
 	})
 
 	It("deletes the parameter once the agent registers, and again without error once the environment is gone", func(ctx SpecContext) {
@@ -177,7 +180,9 @@ var _ = Describe("acquisition tokens published through SSM", Ordered, Label(test
 
 		Expect(p.Registered(ctx, env)).To(Succeed())
 		gone(ctx, name)
+		Expect(p.Registered(ctx, env)).To(Succeed(), "a redelivered registration")
 		Expect(p.Gone(ctx, env)).To(Succeed())
+		Expect(p.Gone(ctx, env)).To(Succeed(), "a redelivered end")
 		gone(ctx, name)
 	})
 
@@ -195,5 +200,37 @@ var _ = Describe("acquisition tokens published through SSM", Ordered, Label(test
 		_, err = f.svc.VerifyAcquisition(ctx, aws.ToString(param.Value))
 		Expect(err).To(HaveOccurred(), "the token of a gone environment is refused")
 		Expect(f.log.String()).NotTo(ContainSubstring(aws.ToString(param.Value)))
+	})
+})
+
+// echoing is an SSM client whose PutParameter fails with an error quoting
+// the request, value included, as a validation error might.
+type echoing struct{}
+
+func (echoing) PutParameter(_ context.Context, in *ssm.PutParameterInput, _ ...func(*ssm.Options)) (*ssm.PutParameterOutput, error) {
+	return nil, errors.New("ValidationException: bad request: Value=" + aws.ToString(in.Value))
+}
+
+func (echoing) DeleteParameter(context.Context, *ssm.DeleteParameterInput, ...func(*ssm.Options)) (*ssm.DeleteParameterOutput, error) {
+	return nil, errors.New("unreachable")
+}
+
+// issuer mints a fixed token.
+type issuer string
+
+func (i issuer) IssueAcquisition(context.Context, string, string, time.Time) (string, error) {
+	return string(i), nil
+}
+
+var _ = Describe("a failed publication", Label(testsupport.Unit, testsupport.Req(27), testsupport.Op("agent.register")), func() {
+	It("keeps the token out of the error it returns, even when SSM's error quotes it", func(ctx SpecContext) {
+		const token = "bkjat_secret.token.value"
+		var buf bytes.Buffer
+		pub := &acquisition.Publisher{SSM: echoing{}, Tokens: issuer(token), TTL: time.Minute, Log: log.Open(log.Options{Format: log.JSON, Writer: &buf})}
+		_, err := pub.Bootstrap(ctx, "e1", "j1")
+		Expect(err).To(MatchError(ContainSubstring("ValidationException")))
+		Expect(err.Error()).NotTo(ContainSubstring(token))
+		Expect(err.Error()).To(ContainSubstring("[REDACTED]"))
+		Expect(buf.String()).NotTo(ContainSubstring(token))
 	})
 })

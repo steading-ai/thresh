@@ -233,8 +233,12 @@ func (b *backend) count(m map[string]int, id string) int {
 }
 
 // credentials hands out a reference per environment, and counts the
-// withdrawals and revocations of each when calls isn't nil.
-type credentials struct{ calls *calls }
+// withdrawals and revocations of each when calls isn't nil. published,
+// when set, runs after each Bootstrap.
+type credentials struct {
+	calls     *calls
+	published func(envID string)
+}
 
 type calls struct {
 	mu        sync.Mutex
@@ -250,7 +254,10 @@ func (c *calls) add(m map[string]int, id string) {
 	m[id]++
 }
 
-func (credentials) Bootstrap(_ context.Context, envID, _ string) (string, error) {
+func (c credentials) Bootstrap(_ context.Context, envID, _ string) (string, error) {
+	if c.published != nil {
+		c.published(envID)
+	}
 	return "/thresh/env/" + envID + "/acquisition-token", nil
 }
 

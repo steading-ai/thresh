@@ -12,7 +12,7 @@ func env(vars map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
 }
 
-var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupport.Req(12)), func() {
+var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupport.Req(12), testsupport.Op("job.acquire")), func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
 
 	required := func() map[string]string {
@@ -28,7 +28,7 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Expect(err).NotTo(HaveOccurred())
 		Expect(limit).To(Equal(5))
 		Expect(s.EnvLifetime).To(Equal(14400))
-		Expect(s.AcquireWindow).To(Equal(600))
+		Expect(s.TokenTTL).To(Equal(600))
 	})
 
 	It("refuses to start without THRESH_GLOBAL_ENV_LIMIT, before reaching anything", func(ctx SpecContext) {

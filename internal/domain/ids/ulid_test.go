@@ -10,7 +10,7 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-var _ = Describe("ULIDs", Label(testsupport.Unit, testsupport.Req(12)), func() {
+var _ = Describe("ULIDs", Label(testsupport.Unit, testsupport.Req(12), testsupport.Op("job.acquire")), func() {
 	It("writes 26 Crockford base32 characters", func() {
 		Expect(ids.ULID(time.Now())).To(MatchRegexp(`^[0-7][0-9A-HJKMNP-TV-Z]{25}$`))
 	})

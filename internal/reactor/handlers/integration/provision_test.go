@@ -8,8 +8,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"sync"
@@ -21,11 +23,16 @@ import (
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/testkit"
 
+	"github.com/steading-ai/thresh/internal/adapters/acquisition"
 	adapters "github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/creds"
+	"github.com/steading-ai/thresh/internal/creds/keys"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -146,41 +153,16 @@ func (b *backend) counts() (provisions, terminates map[string]int) {
 	return provisions, terminates
 }
 
-// params publishes nothing, since the fake backend reads no credential,
-// and counts each environment's withdrawals and revocations.
-type params struct{ calls *calls }
-
-type calls struct {
-	mu        sync.Mutex
-	withdrawn map[string]int
-	revoked   map[string]int
-}
-
-func (c *calls) add(m map[string]int, id string) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	m[id]++
-}
-
-func (c *calls) count(m map[string]int, id string) int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return m[id]
-}
+// params publishes nothing: the fake backend reads no credential.
+type params struct{}
 
 func (params) Bootstrap(_ context.Context, envID, _ string) (string, error) {
 	return "/thresh/env/" + envID + "/acquisition-token", nil
 }
 
-func (p params) Withdraw(_ context.Context, envID string) error {
-	p.calls.add(p.calls.withdrawn, envID)
-	return nil
-}
+func (params) Withdraw(context.Context, string) error { return nil }
 
-func (p params) RevokeAgentToken(_ context.Context, envID string) error {
-	p.calls.add(p.calls.revoked, envID)
-	return nil
-}
+func (params) RevokeAgentToken(context.Context, string) error { return nil }
 
 func newID() string {
 	b := make([]byte, 8)
@@ -191,18 +173,21 @@ func newID() string {
 var _ = Describe("the provisioner fed by the table's stream", Ordered,
 	Label(testsupport.Integration, testsupport.Req(1), testsupport.Req(11), testsupport.Req(12), testsupport.Req(14), testsupport.Req(20)), func() {
 		var (
-			db *dynamodb.Client
-			st *dynamodbstreams.Client
+			db        *dynamodb.Client
+			st        *dynamodbstreams.Client
+			endpoints devstack.Endpoints
+			awsCfg    aws.Config
 		)
 
 		BeforeAll(func(ctx SpecContext) {
-			endpoints := stack.Use(ctx)
+			endpoints = stack.Use(ctx)
 			cfg := aws.Config{
 				Region:      devstack.Region,
 				Credentials: credentials.NewStaticCredentialsProvider(devstack.AccessKeyID, devstack.SecretAccessKey, ""),
 			}
 			db = dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(endpoints.DynamoDB) })
 			st = dynamodbstreams.NewFromConfig(cfg, func(o *dynamodbstreams.Options) { o.BaseEndpoint = aws.String(endpoints.DynamoDB) })
+			awsCfg = cfg
 		})
 
 		// fixture is a per-spec copy of the table, with the global counter
@@ -211,12 +196,11 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			table   *store.Table
 			backend *backend
 			invoker *invoker
-			calls   *calls
 		}
 
 		// newFixture makes the table and starts the shim, redelivering
 		// every batch when redeliver is set.
-		newFixture := func(ctx context.Context, limit int, redeliver bool) *fixture {
+		newFixture := func(ctx context.Context, limit int, redeliver bool, configure ...func(*fixture, *provision.Provisioner)) *fixture {
 			def := defs.Thresh
 			def.Name = testkit.RunName("thresh-provision")
 			_, err := adapters.EnsureTable(ctx, db, def)
@@ -228,12 +212,12 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			out, err := db.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: &def.Name})
 			Expect(err).NotTo(HaveOccurred())
 
-			f := &fixture{table: store.New(db, def.Name), calls: &calls{withdrawn: map[string]int{}, revoked: map[string]int{}}}
+			f := &fixture{table: store.New(db, def.Name)}
 			Expect(items.EnsureGlobalCapacity(ctx, f.table, limit)).To(Succeed())
 
 			log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 			p := &provision.Provisioner{
-				Store: items.Provisioning{Table: f.table}, Credentials: params{calls: f.calls}, Tokens: params{calls: f.calls},
+				Store: items.Provisioning{Table: f.table}, Credentials: params{}, Tokens: params{},
 				NewID: newID, Endpoint: "http://edge/v3", Lifetime: time.Hour,
 			}
 			f.backend = &backend{provisions: map[string]int{}, failOnce: map[string]bool{}, failLaunch: map[string]bool{}, terminated: map[string]int{}}
@@ -244,6 +228,9 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			}), fake.Options{Limits: exec.Limits{Rate: 1000, Burst: 100}})
 			DeferCleanup(f.backend.Close)
 			p.Backend = f.backend
+			for _, c := range configure {
+				c(f, p)
+			}
 
 			reg := &reactor.Registry{}
 			handlers.Provision(reg, p)
@@ -443,15 +430,11 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			Expect(env(ctx, f, envID).State).To(Equal(state.EnvTerminated))
 		})
 
-		It("withdraws an environment's acquisition token once its agent registers, and revokes its tokens once it is gone", func(ctx SpecContext) {
-			f := newFixture(ctx, 1, false)
-			submit(ctx, f, 1)
-			Eventually(func() string { return job(ctx, f, "j01").EnvID }).WithTimeout(30 * time.Second).ShouldNot(BeEmpty())
-			envID := job(ctx, f, "j01").EnvID
-
-			// The edge moves a registering environment to bound; the
-			// backend's events may move it first, so read again until it
-			// lands.
+		// registers moves environment envID to bound, as the edge does when
+		// its agent registers; the backend's events may move it first, so
+		// it reads again until the write lands.
+		registers := func(ctx context.Context, f *fixture, envID string) {
+			GinkgoHelper()
 			Eventually(func() error {
 				e := env(ctx, f, envID)
 				if e.State != state.EnvProvisioning && e.State != state.EnvBooting {
@@ -462,12 +445,52 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				})
 				return err
 			}).WithTimeout(30 * time.Second).Should(Succeed())
-			Eventually(func() int { return f.calls.count(f.calls.withdrawn, envID) }).WithTimeout(30 * time.Second).Should(Equal(1))
-			Expect(f.calls.count(f.calls.revoked, envID)).To(BeZero())
+		}
 
-			finish(ctx, f, "j01")
-			Eventually(func() state.EnvState { return env(ctx, f, envID).State }).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
-			Eventually(func() int { return f.calls.count(f.calls.revoked, envID) }).WithTimeout(30 * time.Second).Should(Equal(1))
-			Expect(f.calls.count(f.calls.withdrawn, envID)).To(Equal(2), "once at registration, once when gone")
-		})
+		for _, redeliver := range []bool{false, true} {
+			It(fmt.Sprintf("publishes an environment's token to SSM, deletes it once its agent registers, and revokes its tokens once it is gone (redelivered: %t)", redeliver), func(ctx SpecContext) {
+				var (
+					svc    *creds.Service
+					client *ssm.Client
+				)
+				f := newFixture(ctx, 1, redeliver, func(f *fixture, p *provision.Provisioner) {
+					local, err := keys.OpenLocal(filepath.Join(GinkgoT().TempDir(), "signing.pem"))
+					Expect(err).NotTo(HaveOccurred())
+					svc = &creds.Service{Records: items.Credentials{Table: f.table}, Keys: local, SigningKey: local.ID()}
+					client = ssm.NewFromConfig(awsCfg, func(o *ssm.Options) { o.BaseEndpoint = aws.String(endpoints.SSM) })
+					p.Credentials = &acquisition.Publisher{SSM: client, Tokens: svc, TTL: 10 * time.Minute}
+					p.Tokens = svc
+				})
+				submit(ctx, f, 1)
+				Eventually(func() string { return job(ctx, f, "j01").EnvID }).WithTimeout(30 * time.Second).ShouldNot(BeEmpty())
+				envID := job(ctx, f, "j01").EnvID
+				name := acquisition.Name(envID)
+				var token string
+				Eventually(func() error {
+					out, err := client.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(name), WithDecryption: aws.Bool(true)})
+					if err == nil {
+						token = aws.ToString(out.Parameter.Value)
+					}
+					return err
+				}).WithTimeout(30 * time.Second).Should(Succeed())
+				claims, err := svc.VerifyAcquisition(ctx, token)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(claims.Env).To(Equal(envID))
+
+				parameterGone := func() bool {
+					_, err := client.GetParameter(ctx, &ssm.GetParameterInput{Name: aws.String(name)})
+					var missing *ssmtypes.ParameterNotFound
+					return errors.As(err, &missing)
+				}
+				registers(ctx, f, envID)
+				Eventually(parameterGone).WithTimeout(30 * time.Second).Should(BeTrue())
+				_, err = svc.VerifyAcquisition(ctx, token)
+				Expect(err).NotTo(HaveOccurred(), "registration deletes the parameter; acquire spends the token")
+
+				finish(ctx, f, "j01")
+				Eventually(func() state.EnvState { return env(ctx, f, envID).State }).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
+				Eventually(func() error { _, err := svc.VerifyAcquisition(ctx, token); return err }).WithTimeout(30 * time.Second).Should(HaveOccurred())
+				Expect(parameterGone()).To(BeTrue())
+			})
+		}
 	})

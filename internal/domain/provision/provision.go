@@ -206,7 +206,9 @@ func (p *Provisioner) Fill(ctx context.Context, queue string) error {
 // runnable. Any other error fails the call, so the record is retried:
 // Provision is idempotent by environment ID (R19). When the environment
 // was drained or ended while the backend was creating it, Launch
-// terminates what the backend created.
+// terminates what the backend created. An environment that ended while
+// its token was being published has its token withdrawn and revoked
+// again, since Gone may have run before the token existed.
 func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	env, err := p.Store.Env(ctx, id)
 	if err != nil {
@@ -218,6 +220,12 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	ref, err := p.Credentials.Bootstrap(ctx, env.ID, env.JobID)
 	if err != nil {
 		return err
+	}
+	if env, err = p.Store.Env(ctx, id); err != nil {
+		return err
+	}
+	if state.Env.Terminal(env.State) {
+		return p.Gone(ctx, env.ID)
 	}
 	h, err := p.Backend.Provision(ctx, exec.EnvSpec{
 		ID: env.ID, JobID: env.JobID, Queue: env.QueueID, Endpoint: p.Endpoint,
@@ -249,14 +257,12 @@ func (p *Provisioner) Registered(ctx context.Context, id string) error {
 	return p.Credentials.Withdraw(ctx, id)
 }
 
-// Gone withdraws the acquisition token of environment id, which has
-// terminated or failed, and revokes every token it holds (the
-// environment's RevokeAgentToken effect).
+// Gone revokes every token environment id holds, which has terminated or
+// failed (the environment's RevokeAgentToken effect), and withdraws its
+// acquisition token. Each runs whether or not the other failed, so an
+// unreachable parameter store doesn't hold up the revocation.
 func (p *Provisioner) Gone(ctx context.Context, id string) error {
-	if err := p.Credentials.Withdraw(ctx, id); err != nil {
-		return err
-	}
-	return p.Tokens.RevokeAgentToken(ctx, id)
+	return errors.Join(p.Tokens.RevokeAgentToken(ctx, id), p.Credentials.Withdraw(ctx, id))
 }
 
 // Reclaim terminates environment id, which failed after the backend

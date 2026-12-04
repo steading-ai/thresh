@@ -3,9 +3,11 @@ package job
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
+	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/pipeline"
 )
 
@@ -22,9 +24,6 @@ type Org struct {
 // ChunksMaxSizeBytes is the log chunk size docs/adr/0008-log-storage.md
 // chooses.
 const ChunksMaxSizeBytes = 1 << 20
-
-// DefaultQueue is the queue a step names when its agents name none.
-const DefaultQueue = "default"
 
 // Payload is the job payload acquire answers, an `api.Job`
 // (docs/specs/006-job-acquisition.md "Wire format").
@@ -47,8 +46,10 @@ var required = []string{
 }
 
 // NewPayload builds j's payload. The step's env comes first, so the
-// variables Thresh sets win over a step's. It fails when a variable the
-// bootstrap requires would be empty.
+// variables Thresh sets win over a step's, among them a
+// BUILDKITE_AGENT_META_DATA_* variable for each of the queue's tags
+// (targeting.MetaData). It fails when the job has no queue, or a variable
+// the bootstrap requires would be empty.
 func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 	step := c.Step
 	env := map[string]string{}
@@ -67,9 +68,8 @@ func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 	if provider == "" {
 		provider = "git"
 	}
-	queue := step.Agents["queue"]
-	if queue == "" {
-		queue = DefaultQueue
+	if c.Queue.Key == "" {
+		return Payload{}, fmt.Errorf("job %s has no queue", j.ID)
 	}
 	retries := uint64(0)
 	if j.Attempt > 1 {
@@ -97,11 +97,11 @@ func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 		"BUILDKITE_PIPELINE_DEFAULT_BRANCH": c.Pipeline.DefaultBranch,
 		"BUILDKITE_ORGANIZATION_SLUG":       org.Slug,
 		"BUILDKITE_AGENT_NAME":              c.AgentName,
-		"BUILDKITE_AGENT_META_DATA_QUEUE":   queue,
 		"BUILDKITE_RETRY_COUNT":             strconv.FormatUint(retries, 10),
 	} {
 		env[k] = v
 	}
+	maps.Copy(env, targeting.MetaData(c.Queue))
 	if len(step.ArtifactPaths) > 0 {
 		env["BUILDKITE_ARTIFACT_PATHS"] = strings.Join(step.ArtifactPaths, ";")
 	}

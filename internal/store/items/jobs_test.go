@@ -66,7 +66,7 @@ var _ = Describe("Jobs in the table", Ordered, Label(testsupport.Integration, te
 	// and job's IDs.
 	seed := func(ctx SpecContext, envState state.EnvState) (string, string) {
 		GinkgoHelper()
-		p, b, env, jobID, agentID := testkit.RunName("p"), testkit.RunName("b"), testkit.RunName("env"), testkit.RunName("job"), testkit.RunName("agent")
+		p, b, env, jobID, agentID, q := testkit.RunName("p"), testkit.RunName("b"), testkit.RunName("env"), testkit.RunName("job"), testkit.RunName("agent"), testkit.RunName("q")
 		def, err := json.Marshal(pipeline.Step{Kind: pipeline.KindCommand, Key: "test", Command: &pipeline.Command{Command: "make test"}})
 		Expect(err).NotTo(HaveOccurred())
 		for _, v := range []items.Keyed{
@@ -74,8 +74,9 @@ var _ = Describe("Jobs in the table", Ordered, Label(testsupport.Integration, te
 			items.Build{ID: b, PipelineID: p, Number: 1, State: state.BuildRunning, Version: state.First, Commit: "abc", Branch: "main"},
 			items.Step{ID: "s1", BuildID: b, Definition: string(def)},
 			items.Agent{ID: agentID, EnvID: env, Name: "thresh-1", Version: state.First},
+			items.Queue{ID: q, ClusterID: "c", QueueKey: "linux", Image: "agent", MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64", Tags: map[string]string{"os": "linux"}, Version: state.First},
 			items.Environment{ID: env, JobID: jobID, State: envState, Version: state.First, AgentID: agentID},
-			items.Job{ID: jobID, BuildID: b, StepID: "s1", Attempt: 1, PipelineID: p, EnvID: env, State: state.JobProvisioning, Version: state.First},
+			items.Job{ID: jobID, BuildID: b, StepID: "s1", Attempt: 1, PipelineID: p, QueueID: q, EnvID: env, State: state.JobProvisioning, Version: state.First},
 		} {
 			it, err := items.Encode(v)
 			Expect(err).NotTo(HaveOccurred())
@@ -100,6 +101,8 @@ var _ = Describe("Jobs in the table", Ordered, Label(testsupport.Integration, te
 				Expect(p.ID).To(Equal(jobID))
 				Expect(p.Env).To(HaveKeyWithValue("BUILDKITE_AGENT_NAME", "thresh-1"))
 				Expect(p.Env).To(HaveKeyWithValue("BUILDKITE_COMMAND", "make test"))
+				Expect(p.Env).To(HaveKeyWithValue("BUILDKITE_AGENT_META_DATA_QUEUE", "linux"))
+				Expect(p.Env).To(HaveKeyWithValue("BUILDKITE_AGENT_META_DATA_OS", "linux"))
 			})
 		}
 		wg.Wait()

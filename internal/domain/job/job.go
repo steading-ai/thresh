@@ -11,6 +11,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
 )
@@ -73,9 +74,11 @@ type Build struct {
 
 // Context is what a job's payload is built from besides the job.
 type Context struct {
-	Pipeline  Pipeline
-	Build     Build
-	Step      pipeline.Step
+	Pipeline Pipeline
+	Build    Build
+	Step     pipeline.Step
+	// Queue is the queue the job was placed on (internal/domain/targeting).
+	Queue     config.Queue
 	AgentName string
 }
 

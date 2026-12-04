@@ -83,6 +83,13 @@ func (s Jobs) Context(ctx context.Context, j job.Job, env job.Env) (job.Context,
 	if err := json.Unmarshal([]byte(st.Definition), &c.Step); err != nil {
 		return job.Context{}, fmt.Errorf("step %s of build %s: %w", j.StepID, j.BuildID, err)
 	}
+	if j.QueueID != "" {
+		q, err := get[Queue](ctx, s.Table, QueueKey(j.QueueID))
+		if err != nil {
+			return job.Context{}, err
+		}
+		c.Queue = q.domain()
+	}
 	if env.AgentID != "" {
 		a, err := get[Agent](ctx, s.Table, AgentKey(env.AgentID))
 		if err != nil {

@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
@@ -32,6 +33,7 @@ func newMemStore() *memStore {
 				Agents: map[string]string{"queue": "linux"}, ArtifactPaths: []string{"out/*.log"},
 				Plugins: []any{map[string]any{"docker#v5.0.0": map[string]any{"image": "golang"}}},
 			},
+			Queue:     config.Queue{ID: "q1", Key: "linux"},
 			AgentName: "thresh-%hostname",
 		},
 	}

@@ -200,14 +200,15 @@ stateDiagram-v2
     provisioning --> booting: launched, running
     provisioning --> failed: failed
     booting --> failed: failed
+    requested --> bound: registered
     provisioning --> bound: registered
     booting --> bound: registered
+    bound --> bound: provision_accepted, interrupted
     provisioning --> draining: exited, lost, job_ended, stop_requested, acquire_window, lifetime
     booting --> draining: exited, lost, job_ended, stop_requested, acquire_window, lifetime
     bound --> draining: exited, lost, job_ended, stop_requested, acquire_window, lifetime, ping, heartbeat_loss
     provisioning --> provisioning: interrupted
     booting --> booting: interrupted
-    bound --> bound: interrupted
     draining --> draining: interrupted, teardown_grace
     requested --> draining: job_ended, stop_requested, acquire_window, lifetime
     draining --> terminated: terminate_confirmed
@@ -225,8 +226,10 @@ Created in `requested`, with effects: `ArmTimer(acquire_window)`, `ArmTimer(env_
 | `provisioning` | `running` | `booting` | none |
 | `provisioning` | `failed` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)` |
 | `booting` | `failed` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)` |
+| `requested` | `registered` | `bound` | `ArmTimer(heartbeat_loss)` |
 | `provisioning` | `registered` | `bound` | `ArmTimer(heartbeat_loss)` |
 | `booting` | `registered` | `bound` | `ArmTimer(heartbeat_loss)` |
+| `bound` | `provision_accepted` | `bound` | none |
 | `provisioning` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
 | `booting` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
 | `bound` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |

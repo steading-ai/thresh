@@ -27,12 +27,12 @@ func newMemStore() *memStore {
 	}
 }
 
-// seed adds environment envID in s, bound to job jobID in j.
-func (m *memStore) seed(envID string, s state.EnvState, jobID string, j state.JobState) {
+// seed adds environment envID in s, bound to job jobID, provisioning.
+func (m *memStore) seed(envID string, s state.EnvState, jobID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.envs[envID] = agent.Env{ID: envID, JobID: jobID, State: s, Version: state.First}
-	m.jobs[jobID] = agent.Job{ID: jobID, EnvID: envID, State: j}
+	m.jobs[jobID] = agent.Job{ID: jobID, EnvID: envID, State: state.JobProvisioning}
 }
 
 func (m *memStore) env(id string) agent.Env {

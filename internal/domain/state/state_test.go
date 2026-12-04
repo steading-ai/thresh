@@ -190,6 +190,17 @@ var _ = Describe("the environment machine", Label(testsupport.Unit, testsupport.
 		Expect(effects).To(ContainElements(state.ArmTimer{Kind: state.TeardownGraceTimer}, state.DisarmTimer{Kind: state.HeartbeatLossTimer}))
 	})
 
+	It("binds an environment whose agent registers before its acceptance is recorded, which then changes nothing", func() {
+		to, effects, err := state.Env.Next(state.EnvRequested, state.EnvRegistered)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(to).To(Equal(state.EnvBound))
+		Expect(effects).To(ContainElement(state.ArmTimer{Kind: state.HeartbeatLossTimer}))
+		to, effects, err = state.Env.Next(state.EnvBound, state.EnvProvisionAccepted)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(to).To(Equal(state.EnvBound))
+		Expect(effects).To(BeEmpty())
+	})
+
 	It("records an interruption without changing state", func() {
 		to, effects, err := state.Env.Next(state.EnvBound, state.EnvInterrupted)
 		Expect(err).NotTo(HaveOccurred())

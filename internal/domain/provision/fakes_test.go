@@ -26,6 +26,8 @@ type store struct {
 	// interfere, when set, runs once before the next Transition, as
 	// another writer moving the environment first.
 	interfere func(envs map[string]provision.Env)
+	// transitionErr, when set, is the next Transition's answer.
+	transitionErr error
 	// waiting holds the queues the limit turned away; reserves counts
 	// Reserve calls.
 	waiting  map[string]bool
@@ -180,6 +182,10 @@ func (s *store) Transition(_ context.Context, env provision.Env, to state.EnvSta
 	if f := s.interfere; f != nil {
 		s.interfere = nil
 		f(s.envs)
+	}
+	if err := s.transitionErr; err != nil {
+		s.transitionErr = nil
+		return err
 	}
 	cur := s.envs[env.ID]
 	if cur.Version != env.Version {

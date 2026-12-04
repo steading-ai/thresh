@@ -179,7 +179,7 @@ func eligible(env Env, job Job) (state.EnvState, error) {
 	case state.EnvBound:
 		// A registration repeated before acquire.
 		return env.State, nil
-	case state.EnvProvisioning, state.EnvBooting:
+	case state.EnvRequested, state.EnvProvisioning, state.EnvBooting:
 		to, _, err := state.Env.Next(env.State, state.EnvRegistered)
 		if err != nil {
 			return "", ErrNotEligible

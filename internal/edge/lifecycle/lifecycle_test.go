@@ -76,8 +76,8 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 		Expect(err).NotTo(HaveOccurred())
 		svc = &creds.Service{Records: newRecords(), Keys: local, SigningKey: local.ID()}
 		store = newMemStore()
-		store.seed("env-1", state.EnvBooting, "job-1", state.JobProvisioning)
-		store.seed("env-2", state.EnvBooting, "job-2", state.JobProvisioning)
+		store.seed("env-1", state.EnvBooting, "job-1")
+		store.seed("env-2", state.EnvBooting, "job-2")
 		logs = &bytes.Buffer{}
 		router = edge.New(edge.Options{Credentials: svc, Log: log.Discard()})
 		Expect(lifecycle.Register(router, lifecycle.Options{
@@ -103,6 +103,12 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 			Expect(store.agents[r["id"].(string)].Features).To(ConsistOf("acquire-job"))
 		})
 
+		It("binds an environment whose agent registers before the provisioner records that the backend accepted it", func() {
+			store.seed("env-3", state.EnvRequested, "job-3")
+			register(acquisition("env-3", "job-3"))
+			Expect(store.env("env-3").State).To(Equal(state.EnvBound))
+		})
+
 		It("answers a repeat before acquire with the same agent and a new token, revoking the old one", func() {
 			token := acquisition("env-1", "job-1")
 			first := register(token)
@@ -117,7 +123,7 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 
 		It("answers the exact not-eligible 422 for a canceled job, a draining environment, or another environment's job", func() {
 			store.setJob("job-1", state.JobCanceled)
-			store.seed("env-3", state.EnvDraining, "job-3", state.JobProvisioning)
+			store.seed("env-3", state.EnvDraining, "job-3")
 			for _, token := range []string{acquisition("env-1", "job-1"), acquisition("env-3", "job-3"), acquisition("env-2", "job-1")} {
 				rec := do(http.MethodPost, "/register", token, registerBody)
 				Expect(rec.Code).To(Equal(http.StatusUnprocessableEntity))

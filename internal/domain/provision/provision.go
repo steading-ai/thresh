@@ -255,6 +255,9 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
+	if env.State == state.EnvBound && env.Ref == "" {
+		return p.recordRef(ctx, env)
+	}
 	if env.State != state.EnvRequested {
 		return nil
 	}
@@ -298,6 +301,10 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if env, err = p.Store.Env(ctx, id); err != nil {
 		return err
 	}
+	if env.State == state.EnvBound {
+		// Its agent registered first; the acceptance records the ref.
+		return p.ignoreStale(p.apply(ctx, env, state.EnvProvisionAccepted, h.Ref))
+	}
 	if env.State == state.EnvDraining {
 		if err := p.ignoreStale(p.Store.Transition(ctx, env, state.EnvDraining, h.Ref)); err != nil {
 			return err
@@ -307,6 +314,22 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 		return p.Backend.Terminate(ctx, env.ID)
 	}
 	return nil
+}
+
+// recordRef records the backend's ref on env, bound before a Launch that
+// called Provision recorded the acceptance, as when recording it failed
+// and the record is retried. Asking Provision again would republish the
+// token its agent has used, so Describe answers instead.
+func (p *Provisioner) recordRef(ctx context.Context, env Env) error {
+	h, err := p.Backend.Describe(ctx, env.ID)
+	if errors.Is(err, exec.ErrUnknown) {
+		// Teardown asks again, and ends it if the backend still doesn't know it.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return p.ignoreStale(p.apply(ctx, env, state.EnvProvisionAccepted, h.Ref))
 }
 
 // Registered withdraws the acquisition token of environment id, whose

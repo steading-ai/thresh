@@ -77,9 +77,13 @@ var Env = newMachine("environment",
 		{From: []EnvState{EnvProvisioning}, On: EnvLaunched, To: EnvBooting},
 		{From: []EnvState{EnvProvisioning}, On: EnvRunning, To: EnvBooting},
 		{From: []EnvState{EnvProvisioning, EnvBooting}, On: EnvFailedEvent, To: EnvFailed, Effects: envFail},
-		// A container's agent can register before the backend's launched
-		// event arrives.
-		{From: []EnvState{EnvProvisioning, EnvBooting}, On: EnvRegistered, To: EnvBound, Effects: []Effect{ArmTimer{Kind: HeartbeatLossTimer}}},
+		// An agent can register before its backend's launched event
+		// arrives, and before the provisioner records that Provision was
+		// accepted: Provision has been called once the environment's
+		// acquisition token is published. The late acceptance then
+		// records the backend's ref and changes nothing else.
+		{From: []EnvState{EnvRequested, EnvProvisioning, EnvBooting}, On: EnvRegistered, To: EnvBound, Effects: []Effect{ArmTimer{Kind: HeartbeatLossTimer}}},
+		{From: []EnvState{EnvBound}, On: EnvProvisionAccepted, To: ""},
 		{From: []EnvState{EnvProvisioning, EnvBooting, EnvBound}, On: EnvExited, To: EnvDraining, Effects: envDrain},
 		{From: []EnvState{EnvProvisioning, EnvBooting, EnvBound}, On: EnvLost, To: EnvDraining, Effects: envDrain},
 		// An interruption is recorded and changes nothing else.

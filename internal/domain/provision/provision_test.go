@@ -251,6 +251,41 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.used()).To(BeZero())
 		})
 
+		It("leaves bound an environment whose agent registered before its acceptance was recorded, recording the backend's ref", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			s.interfere = func(envs map[string]provision.Env) {
+				e := envs[envID]
+				e.State, e.Version = state.EnvBound, e.Version.Next()
+				envs[envID] = e
+			}
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.env(envID)).To(And(HaveField("State", state.EnvBound), HaveField("Ref", "ref-"+envID)))
+			Expect(b.count(b.terminates, envID)).To(BeZero())
+			Expect(s.used()).To(Equal(1))
+		})
+
+		It("records the backend's ref when a retried launch finds the environment bound, without provisioning or publishing again", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			s.transitionErr = errors.New("throttled")
+			Expect(p.Launch(ctx, envID)).To(MatchError("throttled"))
+			s.interfere = nil
+			s.mu.Lock()
+			e := s.envs[envID]
+			e.State, e.Version = state.EnvBound, e.Version.Next()
+			s.envs[envID] = e
+			s.mu.Unlock()
+
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.env(envID)).To(And(HaveField("State", state.EnvBound), HaveField("Ref", "ref-"+envID)))
+			Expect(b.count(b.provisions, envID)).To(Equal(1))
+		})
+
 		It("keeps the slot of an environment drained while the backend created it until the backend reports it terminated", Label(testsupport.Req(11)), func() {
 			setup(1)
 			s.addRunnable("j1")

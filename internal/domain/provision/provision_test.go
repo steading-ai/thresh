@@ -12,6 +12,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -67,13 +68,29 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 	}
 
 	Describe("reserving", Label(testsupport.Req(11), testsupport.Req(12), testsupport.Req(14)), func() {
+		It("prices the environment at its queue's hourly price for the queue's expected duration", Label(testsupport.Req(18)), func() {
+			setup(1)
+			now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+			p.Now, p.Prices = func() time.Time { return now }, spending.Config{}
+			s.addRunnable("j1")
+			q := s.queues["q"]
+			q.Template.HourlyPriceMicros, q.Template.ExpectedMinutes = 2_000_000, 30
+			s.queues["q"] = q
+			Expect(reserve("j1")).To(Succeed())
+			Expect(s.env(s.job("j1").EnvID).Spend).To(Equal(spending.Reservation{Month: "2026-12", EstimateMicros: 1_000_000, HourlyMicros: 2_000_000, At: now}))
+		})
+
 		It("reserves an environment for a runnable job under the limit", func() {
 			setup(1)
 			s.addRunnable("j1")
 			Expect(reserve("j1")).To(Succeed())
 			j := s.job("j1")
 			Expect(j.State).To(Equal(state.JobProvisioning))
-			Expect(s.env(j.EnvID)).To(Equal(provision.Env{
+			env := s.env(j.EnvID)
+			Expect(env.Spend.EstimateMicros).To(BeZero(), "a provisioner with no price table prices nothing")
+			Expect(env.Spend.Month).NotTo(BeEmpty())
+			env.Spend = spending.Reservation{}
+			Expect(env).To(Equal(provision.Env{
 				ID: j.EnvID, JobID: "j1", QueueID: "q", State: state.EnvRequested, Version: state.First,
 				Holds: []capacity.Key{{Scope: capacity.ScopeGlobal}, {Scope: capacity.ScopeQueue, ID: "q"}},
 			}), "a job with no pipeline holds the global and its queue's counters")

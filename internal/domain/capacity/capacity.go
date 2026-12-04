@@ -16,6 +16,10 @@ const (
 	ScopeGlobal   Scope = "global"
 	ScopeQueue    Scope = "queue"
 	ScopePipeline Scope = "pipeline"
+	// ScopeSpending is the month's spending limit (R18), which a
+	// reservation checks beside the counters
+	// (docs/adr/0005-capacity-and-scheduling.md, "Spending").
+	ScopeSpending Scope = "spending"
 )
 
 // Key names one counter: a scope and, for a queue or pipeline, its ID.
@@ -25,8 +29,8 @@ type Key struct {
 }
 
 func (k Key) String() string {
-	if k.Scope == ScopeGlobal {
-		return string(ScopeGlobal)
+	if k.Scope == ScopeGlobal || k.Scope == ScopeSpending {
+		return string(k.Scope)
 	}
 	return string(k.Scope) + " " + k.ID
 }
@@ -52,6 +56,9 @@ type LimitReached struct {
 }
 
 func (e *LimitReached) Error() string {
+	if e.Key.Scope == ScopeSpending {
+		return "capacity: the spending limit is reached"
+	}
 	return fmt.Sprintf("capacity: the %s environment limit is reached", e.Key)
 }
 

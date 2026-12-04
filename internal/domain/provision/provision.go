@@ -29,6 +29,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/exec"
@@ -64,6 +65,10 @@ type Env struct {
 	// Holds are the counters its reservation took, which its end gives
 	// back.
 	Holds []capacity.Key
+	// Spend is the spending its reservation counted, which its end
+	// replaces with its actual cost; zero for an environment reserved
+	// with no price.
+	Spend spending.Reservation
 }
 
 // Store keeps jobs and environments.
@@ -80,7 +85,9 @@ type Store interface {
 	// to provisioning with env's ID, and creates env requested holding
 	// those slots, in one write. It fails with an error wrapping ErrLimit
 	// and a *capacity.LimitReached naming the limit when one is reached,
-	// and with ErrStale when j moved or env exists. The same write counts
+	// and with ErrStale when j moved or env exists. One of those limits
+	// is the month's spending limit, which the same write checks before
+	// adding env.Spend's estimate to the month's spending. The same write counts
 	// env in j's pipeline's fair share of its queue and, when round isn't
 	// zero, counts a round of the queue and records it as the round that
 	// served the pipeline; it fails with ErrRound when a later round
@@ -163,6 +170,9 @@ type Provisioner struct {
 	Endpoint string
 	// Lifetime bounds how long an environment may exist.
 	Lifetime time.Duration
+	// Prices prices each queue's template for the spending estimate; a
+	// nil table prices every environment at nothing.
+	Prices spending.PriceTable
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -185,17 +195,45 @@ func (p *Provisioner) ReserveRound(ctx context.Context, j Job, round uint64) err
 // records j's queue as waiting, so a released slot finds it, and returns
 // ErrLimit; when j moved, it returns ErrStale.
 func (p *Provisioner) reserve(ctx context.Context, j Job, round uint64) error {
+	spend, err := p.price(ctx, j)
+	if err != nil {
+		return err
+	}
 	env := Env{
 		ID: p.NewID(), JobID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.EnvRequested, Version: state.First,
-		Holds: capacity.Holds(j.QueueID, j.PipelineID),
+		Holds: capacity.Holds(j.QueueID, j.PipelineID), Spend: spend,
 	}
-	err := p.Store.Reserve(ctx, j, env, round)
+	err = p.Store.Reserve(ctx, j, env, round)
 	if errors.Is(err, ErrLimit) {
 		if err := p.Store.Wait(ctx, j.QueueID); err != nil {
 			return err
 		}
 	}
 	return err
+}
+
+// price is the spending j's environment reserves: its queue's hourly
+// price for the queue's expected duration. No step-key durations are
+// recorded yet, so the queue's default is the expectation, and a job's
+// timeout is set only when it is acquired, so it doesn't cut it
+// (docs/adr/0005-capacity-and-scheduling.md, "Spending").
+func (p *Provisioner) price(ctx context.Context, j Job) (spending.Reservation, error) {
+	now := p.now()
+	if p.Prices == nil || j.QueueID == "" {
+		return spending.Reserve(now, 0, spending.Expectation{}), nil
+	}
+	q, err := p.Store.Queue(ctx, j.QueueID)
+	if errors.Is(err, ErrNotFound) {
+		return spending.Reserve(now, 0, spending.Expectation{}), nil
+	}
+	if err != nil {
+		return spending.Reservation{}, err
+	}
+	hourly, err := p.Prices.HourlyMicros(ctx, q)
+	if err != nil {
+		return spending.Reservation{}, fmt.Errorf("provision: pricing queue %s: %w", q.ID, err)
+	}
+	return spending.Reserve(now, hourly, spending.Expectation{Default: time.Duration(q.Template.ExpectedMinutes) * time.Minute}), nil
 }
 
 // Launch provisions environment id if it is still requested, from its

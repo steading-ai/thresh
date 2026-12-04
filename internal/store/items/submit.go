@@ -24,7 +24,7 @@ var _ build.SubmitStore = Submissions{}
 
 // PipelineSlugged implements build.SubmitStore.
 func (s Submissions) PipelineSlugged(ctx context.Context, slug string) (config.Pipeline, error) {
-	return Config(s).PipelineSlugged(ctx, slug)
+	return Config{Table: s.Table}.PipelineSlugged(ctx, slug)
 }
 
 // Cluster implements build.SubmitStore.

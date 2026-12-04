@@ -4,11 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -46,8 +48,12 @@ type Queue struct {
 	DiskMiB   int    `dynamodbav:"disk_mib"`
 	Arch      string `dynamodbav:"arch"`
 	// Tags are its template's agent tags.
-	Tags    map[string]string `dynamodbav:"tags,omitempty"`
-	Version state.Version     `dynamodbav:"version"`
+	Tags map[string]string `dynamodbav:"tags,omitempty"`
+	// HourlyPriceMicros and ExpectedMinutes price its template for the
+	// spending estimate.
+	HourlyPriceMicros int64         `dynamodbav:"hourly_price_micros,omitempty"`
+	ExpectedMinutes   int           `dynamodbav:"expected_minutes,omitempty"`
+	Version           state.Version `dynamodbav:"version"`
 	// Limit copies the limit its capacity counter holds, written in the
 	// same transaction; the counter's is the one a reservation checks.
 	Limit int `dynamodbav:"limit,omitempty"`
@@ -107,9 +113,19 @@ func pipelineSlugKey(slug string) store.Key {
 // config.Store.
 type Config struct {
 	Table *store.Table
+	// Now is the clock that picks the month a spending limit change sets;
+	// time.Now when nil.
+	Now func() time.Time
 }
 
 var _ config.Store = Config{}
+
+func (c Config) now() time.Time {
+	if c.Now == nil {
+		return time.Now()
+	}
+	return c.Now()
+}
 
 var (
 	versioned = expression.Name(store.VersionAttribute)
@@ -301,6 +317,7 @@ func queueItem(q config.Queue) Queue {
 	return Queue{
 		ID: q.ID, ClusterID: q.ClusterID, QueueKey: q.Key, Default: q.Default, Image: q.Template.Image,
 		MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch, Tags: q.Template.Tags,
+		HourlyPriceMicros: q.Template.HourlyPriceMicros, ExpectedMinutes: q.Template.ExpectedMinutes,
 		Limit: int(q.Limit), Version: q.Version,
 	}
 }
@@ -310,7 +327,7 @@ func (q Queue) domain() config.Queue {
 		ID: q.ID, ClusterID: q.ClusterID, Key: q.QueueKey, Default: q.Default, Limit: config.Limit(q.Limit),
 		Template: config.Template{Image: q.Image, Resources: config.Resources{
 			MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch,
-		}, Tags: q.Tags},
+		}, Tags: q.Tags, HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes},
 		Version: q.Version,
 	}
 }
@@ -360,6 +377,8 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 		Set(expression.Name("memory_mib"), expression.Value(r.MemoryMiB)).
 		Set(expression.Name("disk_mib"), expression.Value(r.DiskMiB)).
 		Set(expression.Name("arch"), expression.Value(r.Arch)).
+		Set(expression.Name("hourly_price_micros"), expression.Value(q.Template.HourlyPriceMicros)).
+		Set(expression.Name("expected_minutes"), expression.Value(q.Template.ExpectedMinutes)).
 		Set(versioned, expression.Value(q.Version.Next()))
 	if len(q.Template.Tags) > 0 {
 		upd = upd.Set(expression.Name("tags"), expression.Value(q.Template.Tags))
@@ -504,22 +523,25 @@ func (c Config) Pipelines(ctx context.Context) ([]config.Pipeline, error) {
 
 // SetGlobalLimits implements config.Store. The spending limit and the
 // version are on the organization's configuration, and the environment
-// limit on the global capacity counter, written together.
+// limit on the global capacity counter, written together with the
+// current month's spending ledger, whose limit a reservation checks; a
+// later month's ledger takes the limit when it is created.
 func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits) error {
 	cond := versioned.Equal(expression.Value(g.Version))
 	if g.Version == 0 {
 		cond = expression.AttributeNotExists(versioned)
 	}
-	spending := expression.Set(versioned, expression.Value(g.Version.Next()))
+	org := expression.Set(versioned, expression.Value(g.Version.Next()))
 	if g.SpendingMicros > 0 {
-		spending = spending.Set(expression.Name("spending_limit"), expression.Value(g.SpendingMicros))
+		org = org.Set(expression.Name("spending_limit"), expression.Value(g.SpendingMicros))
 	} else {
-		spending = spending.Remove(expression.Name("spending_limit"))
+		org = org.Remove(expression.Name("spending_limit"))
 	}
 	err := c.Table.Write(ctx, new(store.Tx).
-		Update(OrgConfigKey, spending, cond).
+		Update(OrgConfigKey, org, cond).
 		Update(GlobalCapacityKey, limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))).
-			Set(expression.Name(operatorSet), expression.Value(true)), config.Limit(g.Environments)), expression.ConditionBuilder{}))
+			Set(expression.Name(operatorSet), expression.Value(true)), config.Limit(g.Environments)), expression.ConditionBuilder{}).
+		Update(SpendingLedgerKey(spending.Month(c.now())), ledgerLimit(g.SpendingMicros), expression.ConditionBuilder{}))
 	if conflicted(err) {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}

@@ -213,6 +213,15 @@ type Environment struct {
 	// removes LivePK.
 	LivePK       string `dynamodbav:"live_pk,omitempty"`
 	ReconciledAt string `dynamodbav:"reconciled_at,omitempty"`
+	// SpendMonth, SpendEstimate, HourlyPrice and ReservedAt are the
+	// spending its reservation counted in SpendMonth's ledger, which its
+	// end replaces with its actual cost (docs/data-model.md, "Release
+	// transaction"); absent on an environment reserved before spending
+	// was kept.
+	SpendMonth    string `dynamodbav:"spend_month,omitempty"`
+	SpendEstimate int64  `dynamodbav:"spend_estimate,omitempty"`
+	HourlyPrice   int64  `dynamodbav:"hourly_price_micros,omitempty"`
+	ReservedAt    string `dynamodbav:"reserved_at,omitempty"`
 }
 
 // LiveShards is how many partitions the live_envs index spreads

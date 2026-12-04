@@ -18,6 +18,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	domain "github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/scheduler"
@@ -303,7 +304,10 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		Expect(err).NotTo(HaveOccurred())
 		j, err := prov.Job(ctx, fmt.Sprintf("job-%06d", seq.Load()))
 		Expect(err).NotTo(HaveOccurred())
-		env := domain.Env{ID: "env-round", JobID: j.ID, QueueID: queue, PipelineID: pipeA, State: state.EnvRequested, Version: state.First, Holds: capacity.Holds(queue, pipeA)}
+		env := domain.Env{
+			ID: "env-round", JobID: j.ID, QueueID: queue, PipelineID: pipeA, State: state.EnvRequested, Version: state.First, Holds: capacity.Holds(queue, pipeA),
+			Spend: spending.Reserve(time.Now(), 0, spending.Expectation{}),
+		}
 		Expect(prov.Reserve(ctx, j, env, 9)).To(MatchError(domain.ErrRound))
 		Expect(prov.Reserve(ctx, j, env, 10)).To(Succeed())
 		Expect(shareOf(ctx, pipeA)).To(And(shareWith(pipeA, 1, 0), HaveField("Since", uint64(10))))

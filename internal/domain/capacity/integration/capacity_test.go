@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -16,6 +17,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	domain "github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
@@ -75,7 +77,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 	envFor := func(j domain.Job) domain.Env {
 		return domain.Env{
 			ID: "env-" + j.ID, JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First,
-			Holds: capacity.Holds(j.QueueID, j.PipelineID),
+			Holds: capacity.Holds(j.QueueID, j.PipelineID), Spend: spending.Reserve(time.Now(), 0, spending.Expectation{}),
 		}
 	}
 

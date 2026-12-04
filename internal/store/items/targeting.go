@@ -53,7 +53,7 @@ var _ targeting.Store = Targeting{}
 // Cluster implements targeting.Store: the cluster's queues come from the
 // index that lists them under it.
 func (t Targeting) Cluster(ctx context.Context, id string) (targeting.Cluster, error) {
-	qs, err := Config(t).Queues(ctx, id)
+	qs, err := Config{Table: t.Table}.Queues(ctx, id)
 	return targeting.Cluster{ID: id, Queues: qs}, err
 }
 

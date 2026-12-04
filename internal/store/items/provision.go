@@ -18,6 +18,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -151,7 +152,11 @@ func ProvisionJob(j Job) provision.Job {
 
 // ProvisionEnv is the provisioner's view of e.
 func ProvisionEnv(e Environment) provision.Env {
-	return provision.Env{ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, PipelineID: e.PipelineID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds)}
+	at, _ := parseTime(e.ReservedAt)
+	return provision.Env{
+		ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, PipelineID: e.PipelineID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds),
+		Spend: spending.Reservation{Month: e.SpendMonth, EstimateMicros: e.SpendEstimate, HourlyMicros: e.HourlyPrice, At: at},
+	}
 }
 
 // Job implements provision.Store.
@@ -186,23 +191,38 @@ func (s Provisioning) Env(ctx context.Context, id string) (provision.Env, error)
 // jittered backoff (docs/data-model.md, "When a transaction is
 // cancelled"), and then fails with ErrConflict. The same transaction
 // counts env in its pipeline's share item and, for a round, the queue's
-// rounds (reservation items 2 and 9).
+// rounds (reservation items 2 and 9), and adds env's spending estimate to
+// its month's ledger, conditioned on the ledger's limit, recording it in
+// env's spending reservation (items 6 and 7). A ledger that doesn't exist
+// yet is created with the organization's spending limit and the
+// reservation tried again; a reached limit is a *capacity.LimitReached
+// of capacity.ScopeSpending.
 func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provision.Env, round uint64) error {
 	holds := env.Holds
 	if !slices.Contains(holds, capacity.Key{Scope: capacity.ScopeGlobal}) {
 		return fmt.Errorf("provision: environment %s holds no global counter: %v", env.ID, holds)
 	}
+	if env.Spend.Month == "" || env.Spend.At.IsZero() {
+		return fmt.Errorf("provision: environment %s has no spending reservation", env.ID)
+	}
 	e, err := Encode(Environment{
 		ID: env.ID, JobID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.EnvRequested, Version: state.First, Holds: holdsOf(holds),
 		LivePK: LivePK(env.ID), ReconciledAt: Time(s.now()),
+		SpendMonth: env.Spend.Month, SpendEstimate: env.Spend.EstimateMicros, HourlyPrice: env.Spend.HourlyMicros, ReservedAt: Time(env.Spend.At),
+	})
+	if err != nil {
+		return err
+	}
+	r, err := Encode(SpendingReservation{
+		Month: env.Spend.Month, EnvID: env.ID, Estimate: env.Spend.EstimateMicros, Hourly: env.Spend.HourlyMicros, At: Time(env.Spend.At),
 	})
 	if err != nil {
 		return err
 	}
 	s.Table.CreateDeadlines(e, state.EntityEnvironment, state.Env.CreateTimers())
-	conflicts, created := 0, map[capacity.Key]bool{}
+	conflicts, created, ledger := 0, map[capacity.Key]bool{}, false
 	for {
-		err := s.Table.Write(ctx, s.reservation(j, env, e, holds, round))
+		err := s.Table.Write(ctx, s.reservation(j, env, e, r, holds, round))
 		var txErr *store.TxError
 		switch {
 		case err == nil:
@@ -217,7 +237,15 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 			return fmt.Errorf("%w: %w", provision.ErrConflict, err)
 		case !errors.As(err, &txErr) || txErr.Code != store.CodeConditionalCheckFailed:
 			return err
-		case txErr.Index == len(holds)+2:
+		case txErr.Index == len(holds)+ledgerAt && len(txErr.Current) > 0:
+			return fmt.Errorf("%w: %w", provision.ErrLimit, &capacity.LimitReached{Key: capacity.Key{Scope: capacity.ScopeSpending}})
+		case txErr.Index == len(holds)+ledgerAt && !ledger:
+			ledger = true
+			if err := s.createLedger(ctx, env.Spend.Month); err != nil {
+				return err
+			}
+			continue
+		case txErr.Index == len(holds)+shareAt:
 			return fmt.Errorf("%w: %w", provision.ErrRound, err)
 		case txErr.Index >= len(holds):
 			return fmt.Errorf("%w: %w", provision.ErrStale, err)
@@ -242,6 +270,24 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 // again.
 const conflictRetries = 5
 
+// The reservation's actions after the counters it holds: the job, the
+// environment, the spending ledger, the spending reservation, then the
+// share item.
+const (
+	ledgerAt = 2
+	shareAt  = 4
+)
+
+// createLedger creates month's ledger with the organization's spending
+// limit, or none while the organization has no configuration.
+func (s Provisioning) createLedger(ctx context.Context, month string) error {
+	g, err := Config{Table: s.Table}.GlobalLimits(ctx)
+	if err != nil && !errors.Is(err, config.ErrNotFound) {
+		return err
+	}
+	return createLedger(ctx, s.Table, month, g.SpendingMicros)
+}
+
 // backoff waits a random time up to 10 ms doubled for each attempt, or
 // until ctx ends.
 func backoff(ctx context.Context, attempt int) error {
@@ -256,10 +302,11 @@ func backoff(ctx context.Context, attempt int) error {
 }
 
 // reservation is the transaction that reserves env for j, counting it at
-// each of holds and in j's share item, and counting round when it isn't
-// zero. Its actions are holds in order, the job, the environment, then
-// the share item.
-func (s Provisioning) reservation(j provision.Job, env provision.Env, e store.Item, holds []capacity.Key, round uint64) *store.Tx {
+// each of holds and in j's share item, counting round when it isn't
+// zero, and adding its spending to its month's ledger. Its actions are
+// holds in order, the job, the environment, the ledger, the spending
+// reservation, then the share item.
+func (s Provisioning) reservation(j provision.Job, env provision.Env, e, spend store.Item, holds []capacity.Key, round uint64) *store.Tx {
 	tx := new(store.Tx)
 	under := expression.Name(inUse).LessThan(expression.Name("limit"))
 	for _, k := range holds {
@@ -281,6 +328,10 @@ func (s Provisioning) reservation(j provision.Job, env provision.Env, e store.It
 			state.EntityJob, state.Job.Timers(state.JobRunnable, state.JobProvisioning)),
 		expression.Name("state").Equal(expression.Value(state.JobRunnable)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 	tx.Put(e, expression.AttributeNotExists(expression.Name("pk")))
+	estimate := expression.Name("estimate")
+	tx.Update(SpendingLedgerKey(env.Spend.Month), expression.Add(estimate, expression.Value(env.Spend.EstimateMicros)),
+		expression.AttributeExists(estimate).And(expression.AttributeNotExists(expression.Name("limit")).Or(estimate.LessThan(expression.Name("limit")))))
+	tx.Put(spend, expression.AttributeNotExists(expression.Name("pk")))
 	if j.PipelineID == "" {
 		return tx
 	}
@@ -312,12 +363,13 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 }
 
 // End implements provision.Store with the release transaction's
-// environment, the capacity counters it holds, its pipeline's share item,
-// and its job's item (docs/data-model.md, "Release transaction"). It
-// reads the job first: a job that moves before the write cancels it with
-// provision.ErrJobMoved, and the caller reads the job again. A failed in_use > 0 guard means a counter that was
-// corrupted, and is returned as it is, so the record fails loudly rather
-// than driving the counter negative.
+// environment, the capacity counters it holds, its spending, its
+// pipeline's share item, and its job's item (docs/data-model.md,
+// "Release transaction"). It reads the job first: a job that moves
+// before the write cancels it with provision.ErrJobMoved, and the caller
+// reads the job again. A failed in_use > 0 guard means a counter that
+// was corrupted, and is returned as it is, so the record fails loudly
+// rather than driving the counter negative.
 func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState) error {
 	if len(env.Holds) == 0 {
 		return fmt.Errorf("provision: environment %s holds no counters to release", env.ID)
@@ -334,6 +386,17 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		tx.Update(CapacityKey(k),
 			expression.Add(expression.Name(inUse), expression.Value(-1)),
 			expression.Name(inUse).GreaterThan(expression.Value(0)))
+	}
+	// The ledger of the reservation's month takes the environment's actual
+	// cost in place of its estimate: its billable life if the backend
+	// accepted it, nothing if it never did (release items 5 and 6).
+	if r := env.Spend; r.Month != "" {
+		if r.At.IsZero() {
+			return fmt.Errorf("provision: environment %s's spending reservation has no time it was reserved", env.ID)
+		}
+		actual := r.Actual(s.now(), env.Ref != "")
+		tx.Update(SpendingLedgerKey(r.Month), expression.Add(expression.Name("estimate"), expression.Value(actual-r.EstimateMicros)), expression.ConditionBuilder{})
+		tx.Delete(SpendingReservationKey(r.Month, env.ID), expression.AttributeExists(expression.Name("pk")))
 	}
 	// A job item that is missing takes nothing back: the environment's
 	// release mustn't depend on it. An environment with no pipeline holds

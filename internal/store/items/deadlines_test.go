@@ -16,6 +16,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
 	"github.com/steading-ai/thresh/internal/store"
@@ -138,7 +139,7 @@ var _ = Describe("Each transition's write", Label(testsupport.Unit, testsupport.
 		w := &writes{gets: map[string]store.Item{}}
 		p := items.Provisioning{Table: table(w, state.EnvLifetimeTimer)}
 		global := []capacity.Key{{Scope: capacity.ScopeGlobal}}
-		Expect(p.Reserve(ctx, provision.Job{ID: "J", State: state.JobRunnable, Version: 2}, provision.Env{ID: "E1", Holds: global}, 0)).To(Succeed())
+		Expect(p.Reserve(ctx, provision.Job{ID: "J", State: state.JobRunnable, Version: 2}, provision.Env{ID: "E1", Holds: global, Spend: spending.Reserve(time.Now(), 0, spending.Expectation{})}, 0)).To(Succeed())
 		Expect(w.touched["ENV#E1"]).To(Equal(of(state.EnvLifetimeTimer, due, epoch)))
 
 		Expect(p.Transition(ctx, provision.Env{ID: "E2", State: state.EnvBound, Version: 3}, state.EnvDraining, "")).To(Succeed())

@@ -32,10 +32,10 @@ func (s *Service) now() time.Time {
 	return time.Now()
 }
 
-// opaque returns prefix and 32 random bytes in unpadded base64url, 43
+// Opaque returns prefix and 32 random bytes in unpadded base64url, 43
 // characters, inside the agent redactor's alphabet and length window
 // (docs/security.md "Credentials").
-func opaque(prefix string) (string, error) {
+func Opaque(prefix string) (string, error) {
 	b := make([]byte, opaqueBytes)
 	if _, err := rand.Read(b); err != nil {
 		return "", fmt.Errorf("creds: %w", err)
@@ -61,7 +61,7 @@ func (s *Service) IssueAgent(ctx context.Context, envID string) (string, error) 
 		if err != nil {
 			return "", err
 		}
-		token, err := opaque(PrefixAgent)
+		token, err := Opaque(PrefixAgent)
 		if err != nil {
 			return "", err
 		}
@@ -82,7 +82,7 @@ func (s *Service) IssueJob(ctx context.Context, envID, jobID string) (string, er
 }
 
 func (s *Service) issueOpaque(ctx context.Context, prefix string, r Record) (string, error) {
-	token, err := opaque(prefix)
+	token, err := Opaque(prefix)
 	if err != nil {
 		return "", err
 	}
@@ -151,8 +151,7 @@ func (s *Service) ResolveJob(ctx context.Context, token string) (r Record, finis
 
 // lookup finds the record of an opaque token of kind.
 func (s *Service) lookup(ctx context.Context, token, prefix string, kind Kind) (Record, error) {
-	body, ok := strings.CutPrefix(token, prefix)
-	if !ok || base64.RawURLEncoding.DecodedLen(len(body)) != opaqueBytes {
+	if !WellFormed(token, prefix) {
 		return Record{}, ErrTokenMalformed
 	}
 	r, err := s.Records.Get(ctx, Hash(token))
@@ -166,4 +165,11 @@ func (s *Service) lookup(ctx context.Context, token, prefix string, kind Kind) (
 		return Record{}, ErrTokenExpired
 	}
 	return r, nil
+}
+
+// WellFormed reports whether token is prefix and an opaque body of the
+// length Opaque makes.
+func WellFormed(token, prefix string) bool {
+	body, ok := strings.CutPrefix(token, prefix)
+	return ok && len(body) == base64.RawURLEncoding.EncodedLen(opaqueBytes)
 }

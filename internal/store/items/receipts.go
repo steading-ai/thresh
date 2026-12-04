@@ -1,0 +1,78 @@
+package items
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"strconv"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/steading-ai/workshop/idempotency"
+	"github.com/steading-ai/workshop/idempotency/dynamostore"
+
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// Receipts keeps the native API's idempotency receipts in the table, each
+// `RECEIPT#<principal>#<key>` / `RECEIPT`, where the key hashes the
+// procedure and the request ID: idempotency.Store. A receipt expires
+// through the table's time to live.
+type Receipts struct {
+	Table *store.Table
+}
+
+var _ idempotency.Store = Receipts{}
+
+// ReceiptKey is the key of k's receipt.
+func ReceiptKey(k idempotency.Key) store.Key {
+	h := sha256.New()
+	for _, part := range []string{k.Procedure, k.RequestID} {
+		h.Write([]byte(strconv.Itoa(len(part)) + ":" + part))
+	}
+	return store.Key{PK: "RECEIPT#" + k.Principal + "#" + base64.RawURLEncoding.EncodeToString(h.Sum(nil)), SK: "RECEIPT"}
+}
+
+// Lookup implements idempotency.Store.
+func (r Receipts) Lookup(ctx context.Context, k idempotency.Key) (idempotency.Receipt, bool, error) {
+	it, err := r.Table.Get(ctx, ReceiptKey(k), true)
+	if errors.Is(err, store.ErrNotFound) {
+		return idempotency.Receipt{}, false, nil
+	}
+	if err != nil {
+		return idempotency.Receipt{}, false, err
+	}
+	hash, okH := it["hash"].(*types.AttributeValueMemberB)
+	response, okR := it["response"].(*types.AttributeValueMemberB)
+	expiry, okE := it[defs.Thresh.TTLAttribute].(*types.AttributeValueMemberN)
+	if !okH || !okR || !okE || len(hash.Value) != sha256.Size {
+		return idempotency.Receipt{}, false, fmt.Errorf("items: receipt %s is missing an attribute", ReceiptKey(k))
+	}
+	secs, err := strconv.ParseInt(expiry.Value, 10, 64)
+	if err != nil {
+		return idempotency.Receipt{}, false, fmt.Errorf("items: receipt %s: %w", ReceiptKey(k), err)
+	}
+	out := idempotency.Receipt{Response: response.Value, ExpiresAt: time.Unix(secs, 0)}
+	copy(out.Hash[:], hash.Value)
+	return out, true, nil
+}
+
+// ReceiptWrite implements idempotency.Store: the write is the receipt's
+// item, which a store write adds to its transaction, conditioned on no
+// receipt existing.
+func (r Receipts) ReceiptWrite(k idempotency.Key, hash [32]byte, response []byte, expiresAt time.Time) (idempotency.Write, error) {
+	if len(response) > dynamostore.MaxResponse {
+		return nil, fmt.Errorf("%w: %d bytes", dynamostore.ErrTooLarge, len(response))
+	}
+	key := ReceiptKey(k)
+	return store.Item{
+		"pk":                     &types.AttributeValueMemberS{Value: key.PK},
+		"sk":                     &types.AttributeValueMemberS{Value: key.SK},
+		"hash":                   &types.AttributeValueMemberB{Value: hash[:]},
+		"response":               &types.AttributeValueMemberB{Value: response},
+		defs.Thresh.TTLAttribute: &types.AttributeValueMemberN{Value: strconv.FormatInt(expiresAt.Unix(), 10)},
+	}, nil
+}

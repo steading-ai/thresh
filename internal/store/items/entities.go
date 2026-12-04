@@ -219,6 +219,9 @@ type Credential struct {
 	RevokedAt string `dynamodbav:"revoked_at,omitempty"`
 	// Revocation says why it was revoked.
 	Revocation string `dynamodbav:"revocation,omitempty"`
+	// Pipelines are the slugs of the pipelines a native API token is
+	// restricted to.
+	Pipelines []string `dynamodbav:"pipelines,omitempty"`
 }
 
 // CredentialKey is the key of the credential whose token hashes to hash.

@@ -72,6 +72,7 @@ var Items = []ItemKey{
 	{"credential", "CRED#<sha256 of token>", "CRED"},
 	{"credential reference", "ENV#<envID>", "CRED#<kind>#<sha256 of token>"},
 	{"live agent token", "ENV#<envID>", "LIVE#agent"},
+	{"native API token", "TOKEN#<tokenID>", "TOKEN"},
 	{"log", "LOG#<jobID>", "LOG"},
 	{"log chunk", "LOG#<jobID>", "CHUNK#<n10 sequence>"},
 	{"artifact", "BUILD#<buildID>", "ARTIFACT#<artifactID>"},
@@ -79,7 +80,7 @@ var Items = []ItemKey{
 	{"meta-data entry", "BUILD#<buildID>", "META#<key>"},
 	{"annotation", "BUILD#<buildID>", "ANNOTATION#<context>"},
 	{"pipeline upload", "UPLOAD#<uuid>", "UPLOAD"},
-	{"idempotency receipt", "RECEIPT#<scope>#<key>", "RECEIPT"},
+	{"idempotency receipt", "RECEIPT#<principal>#<key>", "RECEIPT"},
 	{"spending ledger", "SPEND#<yyyy-mm>", "LEDGER"},
 	{"spending reservation", "SPEND#<yyyy-mm>", "RESERVATION#<envID>"},
 }

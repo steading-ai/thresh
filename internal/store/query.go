@@ -197,3 +197,35 @@ func (t *Table) Pages(ctx context.Context, pk, from, to string, consistent bool,
 		in.ExclusiveStartKey = page.LastEvaluatedKey
 	}
 }
+
+// IndexPage reads one page of at most limit items of a global secondary
+// index's partition, where attr is the index's partition key attribute:
+// in sort-key order, or the reverse when backward, starting after start,
+// the key of an item of the index, or from the first when start is nil.
+// It returns the page and the key to start the next page after, which is
+// nil when the partition has no more. An index is eventually consistent,
+// so an item written just now may be missing.
+func (t *Table) IndexPage(ctx context.Context, index, attr, pk string, limit int32, backward bool, start Item) ([]Item, Item, error) {
+	key := expression.Key(attr).Equal(expression.Value(pk))
+	expr, err := expression.NewBuilder().WithKeyCondition(key).Build()
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: %s of %s: %w", index, pk, err)
+	}
+	page, err := t.api.Query(ctx, &dynamodb.QueryInput{
+		TableName:                 &t.name,
+		IndexName:                 &index,
+		KeyConditionExpression:    expr.KeyCondition(),
+		ExpressionAttributeNames:  expr.Names(),
+		ExpressionAttributeValues: expr.Values(),
+		Limit:                     &limit,
+		ScanIndexForward:          aws.Bool(!backward),
+		ExclusiveStartKey:         start,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("store: %s of %s: %w", index, pk, err)
+	}
+	if len(page.LastEvaluatedKey) == 0 {
+		return page.Items, nil, nil
+	}
+	return page.Items, page.LastEvaluatedKey, nil
+}

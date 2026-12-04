@@ -13,7 +13,8 @@ import (
 // Deadlines registers the arming of timers from the stream
 // (docs/adr/0003-events-and-deadlines.md "The reactor arms timers"): when a
 // build's, job's or environment's deadline epoch moves, a due time set
-// arms the timer at it, and one removed disarms it. Arming follows the
+// arms the timer at it, and one removed disarms it; a deadline that had no
+// due time before has no timer to disarm. Arming follows the
 // record rather than the write, so a crash between the two loses nothing:
 // the record is delivered again until the arm succeeds. Arming again is
 // harmless, since a timer names its kind and entity, and the Dispatcher
@@ -28,7 +29,9 @@ func Deadlines(reg *reactor.Registry, t timers.Timers) {
 			for _, k := range moved(c) {
 				d := c.NewDeadlines[k]
 				if d.Due.IsZero() {
-					errs = append(errs, t.Disarm(ctx, timers.Kind(k), id))
+					if !c.OldDeadlines[k].Due.IsZero() {
+						errs = append(errs, t.Disarm(ctx, timers.Kind(k), id))
+					}
 					continue
 				}
 				errs = append(errs, t.Arm(ctx, timers.Kind(k), id, d.Epoch, d.Due))

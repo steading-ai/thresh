@@ -77,6 +77,10 @@ var _ = Describe("The deadline handler", Label(testsupport.Unit, testsupport.Req
 		)).To(Equal([]string{"disarm termination_grace J"}))
 	})
 
+	It("leaves a deadline that had no due time when its epoch moves without one, as a job without a timeout ends", func(ctx SpecContext) {
+		Expect(dispatch(ctx, image(4), image(5, "deadline.job_timeout.epoch", "1"))).To(BeEmpty())
+	})
+
 	It("arms an item created armed", func(ctx SpecContext) {
 		Expect(dispatch(ctx, nil,
 			image(1, "deadline.env_lifetime.epoch", "1", "deadline.env_lifetime.due", "2026-12-04T13:00:00.000Z"),

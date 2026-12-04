@@ -147,8 +147,7 @@ type Environment struct {
 	HeartbeatAt string `dynamodbav:"heartbeat_at,omitempty"`
 	// Holds are the scopes of the capacity counters its reservation
 	// incremented, `GLOBAL`, `QUEUE#<queueID>` and `PIPELINE#<pipelineID>`,
-	// which its end decrements. An environment without them holds the
-	// global counter alone.
+	// which its end decrements.
 	Holds []string `dynamodbav:"holds,omitempty"`
 }
 

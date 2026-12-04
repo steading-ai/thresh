@@ -59,11 +59,10 @@ func holdsOf(keys []capacity.Key) []string {
 	return out
 }
 
-// heldBy is what an environment item's holds name.
+// heldBy is the counters an environment item's holds name. A scope it
+// doesn't recognise is left out, and capacity.Audit reports the counter
+// it misses.
 func heldBy(holds []string) []capacity.Key {
-	if len(holds) == 0 {
-		return []capacity.Key{{Scope: capacity.ScopeGlobal}}
-	}
 	out := make([]capacity.Key, 0, len(holds))
 	for _, h := range holds {
 		if k, ok := parseScope(h); ok {

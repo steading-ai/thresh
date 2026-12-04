@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -174,13 +175,14 @@ func (s Provisioning) Runnable(ctx context.Context, queue string, n int) ([]prov
 // capacity counters, job and environment items (docs/data-model.md,
 // "Reservation transaction"): one conditional increment for each counter
 // env holds, the global one first. A queue or pipeline counter that
-// doesn't exist yet, for a queue or pipeline its configuration never
-// created, is created with no limit and the reservation tried again, and
-// a transaction another write conflicted with is tried again once.
+// doesn't exist yet, because its configuration never created it, is
+// created with no limit and the reservation tried again, as the data
+// model's cancellation rules give it. A transaction another write
+// conflicted with is tried again once.
 func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provision.Env) error {
 	holds := env.Holds
-	if len(holds) == 0 {
-		holds = capacity.Holds(j.QueueID, j.PipelineID)
+	if !slices.Contains(holds, capacity.Key{Scope: capacity.ScopeGlobal}) {
+		return fmt.Errorf("provision: environment %s holds no global counter: %v", env.ID, holds)
 	}
 	e, err := Encode(Environment{ID: env.ID, JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First, Holds: holdsOf(holds)})
 	if err != nil {
@@ -255,20 +257,23 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 }
 
 // End implements provision.Store with the release transaction's
-// environment, the capacity counters it holds, and its job's item (docs/data-model.md, "Release
-// transaction"). It reads the job first: a job that moves before the write
+// environment, the capacity counters it holds, and its job's item
+// (docs/data-model.md, "Release transaction"). It reads the job first: a job that moves before the write
 // cancels it with an error that isn't ErrStale, so the record is retried
 // against the job's new state. A failed in_use > 0 guard means a counter
 // that was corrupted, and is returned as it is, so the record fails
 // loudly rather than driving the counter negative.
 func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState) error {
+	if len(env.Holds) == 0 {
+		return fmt.Errorf("provision: environment %s holds no counters to release", env.ID)
+	}
 	var tx store.Tx
 	tx.Update(EnvironmentKey(env.ID),
 		expression.
 			Set(expression.Name("state"), expression.Value(to)).
 			Set(expression.Name("version"), expression.Value(env.Version.Next())),
 		expression.Name("state").Equal(expression.Value(env.State)).And(expression.Name("version").Equal(expression.Value(env.Version))))
-	for _, k := range heldOrGlobal(env.Holds) {
+	for _, k := range env.Holds {
 		tx.Update(CapacityKey(k),
 			expression.Add(expression.Name(inUse), expression.Value(-1)),
 			expression.Name(inUse).GreaterThan(expression.Value(0)))
@@ -337,13 +342,4 @@ func (s Provisioning) Waiting(ctx context.Context) ([]string, error) {
 	}
 	sort.Strings(out)
 	return out, nil
-}
-
-// heldOrGlobal is holds, or the global counter alone for an environment
-// reserved before environments recorded what they hold.
-func heldOrGlobal(holds []capacity.Key) []capacity.Key {
-	if len(holds) == 0 {
-		return []capacity.Key{{Scope: capacity.ScopeGlobal}}
-	}
-	return holds
 }

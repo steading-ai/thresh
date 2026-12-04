@@ -86,12 +86,13 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		return d
 	}
 
-	It("never lets 64 concurrent reservations take a counter past its limit, and audits to no drift once all are released", func(ctx SpecContext) {
-		q, p := limits(ctx, 10, 6, 4)
+	// race reserves for 64 jobs at once: a quarter in queue q and pipeline
+	// p, a quarter in each alone, and a quarter in neither. It returns the
+	// environments reserved and how often each scope's limit refused.
+	race := func(ctx context.Context, q, p string) ([]domain.Env, map[capacity.Scope]int) {
+		GinkgoHelper()
 		var jobs []domain.Job
 		for i := range 64 {
-			// A quarter in the limited queue and pipeline, a quarter in each
-			// alone, and a quarter in neither.
 			queueID, pipelineID := "other-queue", "other-pipeline"
 			if i%4 < 2 {
 				queueID = q
@@ -128,6 +129,22 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 			})
 		}
 		wg.Wait()
+		return won, reached
+	}
+
+	// releaseAll ends every environment in envs.
+	releaseAll := func(ctx context.Context, envs []domain.Env) {
+		GinkgoHelper()
+		for _, env := range envs {
+			Expect(prov.Transition(ctx, env, state.EnvProvisioning, "")).To(Succeed())
+			env.State, env.Version = state.EnvProvisioning, env.Version.Next()
+			Expect(prov.End(ctx, env, state.EnvTerminated)).To(Succeed())
+		}
+	}
+
+	It("never lets 64 concurrent reservations take a counter past its limit, and audits to no drift once all are released", func(ctx SpecContext) {
+		q, p := limits(ctx, 10, 6, 4)
+		won, reached := race(ctx, q, p)
 
 		snap, err := audit.Snapshot(ctx)
 		Expect(err).NotTo(HaveOccurred())
@@ -138,15 +155,33 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(reached).To(HaveKey(capacity.ScopeGlobal))
 		Expect(drift(ctx)).To(BeEmpty())
 
-		for _, env := range won {
-			Expect(prov.Transition(ctx, env, state.EnvProvisioning, "")).To(Succeed())
-			env.State, env.Version = state.EnvProvisioning, env.Version.Next()
-			Expect(prov.End(ctx, env, state.EnvTerminated)).To(Succeed())
-		}
+		releaseAll(ctx, won)
 		Expect(drift(ctx)).To(BeEmpty())
 		snap, err = audit.Snapshot(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(snap.Environments).To(BeEmpty(), "every counter is back to zero")
+	})
+
+	It("fills the queue and pipeline limits exactly under 64 concurrent reservations when the global limit doesn't bind", func(ctx SpecContext) {
+		q, p := limits(ctx, 64, 6, 4)
+		won, reached := race(ctx, q, p)
+
+		// 32 jobs want queue q and 32 want pipeline p, so both limits are
+		// reached whatever order the reservations land in.
+		snap, err := audit.Snapshot(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Environments[capacity.Key{Scope: capacity.ScopeQueue, ID: q}]).To(Equal(6))
+		Expect(snap.Environments[capacity.Key{Scope: capacity.ScopePipeline, ID: p}]).To(Equal(4))
+		Expect(reached).To(HaveKey(capacity.ScopeQueue))
+		Expect(reached).To(HaveKey(capacity.ScopePipeline))
+		Expect(reached).NotTo(HaveKey(capacity.ScopeGlobal))
+		Expect(drift(ctx)).To(BeEmpty())
+
+		releaseAll(ctx, won)
+		Expect(drift(ctx)).To(BeEmpty())
+		snap, err = audit.Snapshot(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Environments).To(BeEmpty())
 	})
 
 	It("lets exactly 2 of 5 simultaneous passes reserve under a global limit of 2", func(ctx SpecContext) {
@@ -267,6 +302,12 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(err).NotTo(HaveOccurred())
 		Expect(snap.Executing).To(BeEmpty())
 		Expect(snap.Environments).To(HaveLen(3), "the environment still holds its slots until it ends")
+		Expect(drift(ctx)).To(BeEmpty())
+
+		Expect(prov.End(ctx, env, state.EnvTerminated)).To(Succeed())
+		snap, err = audit.Snapshot(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Environments).To(BeEmpty(), "its end gives every slot back")
 		Expect(drift(ctx)).To(BeEmpty())
 	})
 })

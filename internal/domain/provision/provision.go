@@ -75,9 +75,8 @@ type Store interface {
 	// with ErrStale when env moved.
 	Transition(ctx context.Context, env Env, to state.EnvState, ref string) error
 	// End moves env to to, terminated or failed, and releases the slots
-	// it holds,
-	// in one write conditioned on env's version; when env's job is still
-	// provisioning for env, the same write moves the job back to
+	// it holds, in one write conditioned on env's version; when env's job
+	// is still provisioning for env, the same write moves the job back to
 	// runnable. It fails with ErrStale when env moved.
 	End(ctx context.Context, env Env, to state.EnvState) error
 	// Wait records that queue has runnable jobs the limit turned away,

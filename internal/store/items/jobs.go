@@ -149,7 +149,7 @@ func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f jo
 	switch {
 	case errors.As(err, &txErr) && txErr.Index == 0 && txErr.Code == store.CodeConditionalCheckFailed && len(txErr.Current) == 0:
 		return fmt.Errorf("job %s: %w", j.ID, job.ErrNotFound)
-	case errors.As(err, &txErr) && txErr.Index == 0 && (txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()):
+	case errors.As(err, &txErr) && (txErr.Index == 0 && txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()):
 		return fmt.Errorf("job %s: %w", j.ID, job.ErrStale)
 	}
 	return err

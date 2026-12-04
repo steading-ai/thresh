@@ -326,9 +326,12 @@ func discover(ctx context.Context, root, project string, m Mode) (Endpoints, err
 // Down removes project's containers, networks and volumes, and its
 // directory under .thresh. It names every overlay and every profile
 // whatever the stack started with, so the offline gateway's network and
-// the profiles' services go too even when the endpoints file is missing;
-// and first removes the environment containers a Containers stack's
-// reactor left, which hold the stack's network.
+// the profiles' services go too even when the endpoints file is missing.
+// Environment containers a Containers stack's reactor left hold the
+// stack's network, so it first stops every service, which ends any
+// provisioning in flight, and removes them. A step that fails doesn't
+// keep Compose's down from running; when that fails too, Down returns
+// every error.
 func Down(ctx context.Context, root, project string) error {
 	if err := validate(project); err != nil {
 		return err
@@ -338,11 +341,10 @@ func Down(ctx context.Context, root, project string) error {
 		return err
 	}
 	defer unlock()
-	if err := removeEnvironments(ctx, project); err != nil {
-		return err
-	}
+	_, stopErr := compose(ctx, root, project, everything, "--profile", "*", "stop")
+	envErr := removeEnvironments(ctx, project)
 	if _, err := compose(ctx, root, project, everything, "--profile", "*", "down", "--volumes", "--remove-orphans"); err != nil {
-		return err
+		return errors.Join(stopErr, envErr, err)
 	}
 	if current, err := Current(root); err == nil && current == project {
 		if err := os.Remove(currentFile(root)); err != nil && !errors.Is(err, fs.ErrNotExist) {

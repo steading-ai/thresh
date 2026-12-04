@@ -59,13 +59,14 @@ var _ = Describe("A stack's lock", Label(testsupport.Unit, testsupport.Req(34)),
 	})
 
 	// A docker-compose that records when each call starts and ends stands
-	// in for Docker, so the spec sees whether two changes to one stack
-	// overlap.
+	// in for Compose, so the spec sees whether two changes to one stack
+	// overlap, and a docker that lists no containers for the CLI.
 	It("holds every change to a stack's containers apart, as concurrent Downs show", func(ctx SpecContext) {
 		bin := GinkgoT().TempDir()
 		log := filepath.Join(bin, "calls")
 		script := "#!/bin/sh\necho \"start $(date +%s%N)\" >> " + log + "\nsleep 0.3\necho \"end $(date +%s%N)\" >> " + log + "\n"
 		Expect(os.WriteFile(filepath.Join(bin, "docker-compose"), []byte(script), 0o755)).To(Succeed())
+		Expect(os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"), 0o755)).To(Succeed())
 		GinkgoT().Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 		var wg sync.WaitGroup
 		for range 3 {
@@ -78,7 +79,7 @@ var _ = Describe("A stack's lock", Label(testsupport.Unit, testsupport.Req(34)),
 		out, err := os.ReadFile(log)
 		Expect(err).NotTo(HaveOccurred())
 		lines := strings.Fields(string(out))
-		Expect(lines).To(HaveLen(12), "three calls, each a start and an end")
+		Expect(lines).To(HaveLen(24), "three Downs, each stopping the stack and then removing it, each call a start and an end")
 		for i := 0; i < len(lines); i += 4 {
 			Expect([]string{lines[i], lines[i+2]}).To(Equal([]string{"start", "end"}), "calls never interleave: %v", lines)
 		}

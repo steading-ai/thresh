@@ -25,7 +25,7 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
 
-var _ = Describe("Submitted builds in the table", Ordered, Label(testsupport.Integration, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+var _ = Describe("Submitted builds in the table", Ordered, Label(testsupport.Integration, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
 	var (
 		table *store.Table
 		u     *build.Submitter
@@ -102,8 +102,17 @@ pipelines:
 		Expect(err).NotTo(HaveOccurred())
 		Expect(table.Create(ctx, existing)).To(Succeed())
 
+		before, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+		Expect(err).NotTo(HaveOccurred())
+		pipelineNumber := func() uint64 {
+			p, err := items.Decode[items.Pipeline](get(ctx, items.PipelineKey(before.ID)))
+			Expect(err).NotTo(HaveOccurred())
+			return p.NextBuildNumber
+		}
+		next := pipelineNumber()
 		_, err = clash.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n  - command: b\n"})
 		Expect(err).To(HaveOccurred())
+		Expect(pipelineNumber()).To(Equal(next), "the pipeline's build number, untaken")
 		for _, key := range []store.Key{items.BuildKey(id(1)), items.StepKey(id(1), id(2)), items.JobKey(id(3)), items.BuildGraphKey(id(1))} {
 			_, err := table.Get(ctx, key, true)
 			Expect(errors.Is(err, store.ErrNotFound)).To(BeTrue(), "%s", key)

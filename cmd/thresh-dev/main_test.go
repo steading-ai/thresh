@@ -60,7 +60,7 @@ func (r *running) Read(_ context.Context, _ string, from, _ uint64) (logs.Page, 
 	return logs.Page{Data: data, Next: from + uint64(len(data)), Length: uint64(len(log))}, nil
 }
 
-var _ = Describe("thresh-dev", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+var _ = Describe("thresh-dev", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
 	var (
 		env map[string]string
 		r   *running

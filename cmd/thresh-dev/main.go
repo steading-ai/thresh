@@ -205,8 +205,8 @@ func printBuild(w io.Writer, b devroute.BuildResponse) error {
 	return nil
 }
 
-// ended is the build states that are final.
-var ended = map[string]bool{"passed": true, "failed": true, "canceled": true, "skipped": true, "not_run": true}
+// buildEnded is the build states that are final.
+var buildEnded = map[string]bool{"passed": true, "failed": true, "canceled": true, "skipped": true, "not_run": true}
 
 // wait polls the build until it ends, prints it, and fails unless it
 // passed.
@@ -216,7 +216,7 @@ func (c *client) wait(ctx context.Context, w io.Writer, id string) error {
 		if err != nil {
 			return err
 		}
-		if ended[b.State] {
+		if buildEnded[b.State] {
 			if err := printBuild(w, b); err != nil {
 				return err
 			}

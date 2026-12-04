@@ -96,7 +96,7 @@ Each scope implies those before it. A token may also be restricted to named pipe
 
 ### The development submission route
 
-`/dev/*` submits a pipeline of independent command steps before `BuildService` exists, so the agent path can be exercised end to end early. It is enabled only by configuration, off by default, refused where the deployment is AWS, and requires a static development token from configuration, since no operate token can be issued before `OperatorService` exists. Once `BuildService.SubmitBuild` lands it is removed, or kept for tests only.
+`/dev/*` submits a pipeline of independent command steps before `BuildService` exists, so the agent path can be exercised end to end early. It is enabled only by configuration, off by default, and refused where `THRESH_ENV` is `aws`, which every deployment must set; it requires a static development token from configuration, since no operate token can be issued before `OperatorService` exists. Once `BuildService.SubmitBuild` lands it is removed, or kept for tests only.
 
 ### Interval knobs
 

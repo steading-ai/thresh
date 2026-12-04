@@ -23,7 +23,7 @@ func (e *evaluated) Snapshot(_ context.Context, id string) (build.Snapshot, erro
 
 func (e *evaluated) Write(context.Context, build.Plan) error { return nil }
 
-var _ = Describe("the DAG trigger on builds", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+var _ = Describe("the DAG trigger on builds", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
 	It("evaluates a build when it is created, and not when it changes", func(ctx SpecContext) {
 		reg, e := &reactor.Registry{}, &evaluated{}
 		handlers.DAG(reg, &build.Evaluator{Store: e, Attempts: 1})

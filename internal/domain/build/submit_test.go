@@ -38,7 +38,7 @@ func (s *submissions) Create(_ context.Context, b build.NewBuild) (uint64, error
 	return uint64(len(s.created)), nil
 }
 
-var _ = Describe("submitting a build", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+var _ = Describe("submitting a build", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
 	var (
 		store *submissions
 		u     *build.Submitter
@@ -92,6 +92,8 @@ steps:
 		Entry("a dependent step", "steps:\n  - command: a\n    key: a\n  - command: b\n    depends_on: a\n", "dependent"),
 		Entry("a parallel step", "steps:\n  - command: a\n    parallelism: 2\n", "parallel"),
 		Entry("a concurrency group", "steps:\n  - command: a\n    concurrency: 1\n    concurrency_group: g\n", "concurrency group"),
+		Entry("a skipped step", "steps:\n  - command: a\n    skip: true\n  - command: b\n", "skipped"),
+		Entry("a branch-filtered step", "steps:\n  - command: a\n    branches: main\n", "branch-filtered"),
 		Entry("no steps", "steps: []\n", "at least one step"),
 	)
 

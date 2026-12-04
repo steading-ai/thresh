@@ -194,6 +194,8 @@ func supported(p *pipeline.Pipeline) error {
 			return &Unsupported{Path: path, Reason: fmt.Sprintf("a %s step; submission takes command steps only", st.Kind)}
 		case st.Matrix != nil || st.Parallelism > 1:
 			return &Unsupported{Path: path, Reason: "a matrix or parallel step; submission takes one job per step"}
+		case st.Skip != nil || len(st.Branches) > 0:
+			return &Unsupported{Path: path, Reason: "a skipped or branch-filtered step; submission takes steps that always run"}
 		case st.Concurrency != nil && st.Concurrency.Group != "":
 			return &Unsupported{Path: path, Reason: "a step in a concurrency group; submission takes none"}
 		case st.If != "" || len(st.DependsOn) > 0:

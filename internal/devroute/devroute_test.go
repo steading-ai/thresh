@@ -68,7 +68,7 @@ func (logPage) Read(_ context.Context, _ string, from, _ uint64) (logs.Page, err
 	return logs.Page{Data: data, Next: from + uint64(len(data)), Length: 6}, nil
 }
 
-var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
 	var (
 		srv   *httptest.Server
 		store *oneCluster

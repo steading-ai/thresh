@@ -14,7 +14,7 @@ func getenv(vars map[string]string) func(string) string {
 	return func(k string) string { return vars[k] }
 }
 
-var _ = Describe("the api function's configuration", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+var _ = Describe("the api function's configuration", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
 
 	It("refuses to start with the development route where THRESH_ENV is aws", func() {

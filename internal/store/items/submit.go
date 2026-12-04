@@ -79,6 +79,9 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 	if err != nil {
 		return nil, err
 	}
+	if len(b.Jobs) > len(b.Graph.Nodes) {
+		return nil, fmt.Errorf("build %s: %d jobs for a graph of %d nodes", b.ID, len(b.Jobs), len(b.Graph.Nodes))
+	}
 	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Graph: string(graph), Nodes: make([]GraphNode, len(b.Graph.Nodes))}
 	var fixed []store.Item
 	for _, st := range b.Steps {
@@ -97,6 +100,9 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 		steps[st.ID] = st
 	}
 	for _, j := range b.Jobs {
+		if int(j.Node) < 0 || int(j.Node) >= len(gi.Nodes) {
+			return nil, fmt.Errorf("build %s: job %s names node %d of a graph of %d", b.ID, j.ID, j.Node, len(gi.Nodes))
+		}
 		gj := GraphJob{ID: j.ID}
 		if sf := steps[j.StepID].Step.SoftFail; sf != nil {
 			raw, err := json.Marshal(sf)

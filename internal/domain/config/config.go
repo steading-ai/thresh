@@ -108,6 +108,10 @@ type Resources struct {
 // environments have besides `queue=<key>`, which a step's agents rules
 // match (internal/domain/targeting).
 type Template struct {
+	// Backend names the execution backend the queue's environments run
+	// on; empty for the deployment's default. The name is configuration:
+	// nothing in the domain depends on the backend it names (R4).
+	Backend   string
 	Image     string
 	Resources Resources
 	Tags      map[string]string
@@ -129,10 +133,16 @@ const (
 	MaxExpectedMinutes   = 7 * 24 * 60
 )
 
+// backendName is what a template's backend name may be.
+var backendName = regexp.MustCompile(`^[a-z][a-z0-9-]{0,31}$`)
+
 // maxTag is the longest tag value.
 const maxTag = 100
 
 func (t Template) validate(p *problems, what string) {
+	if t.Backend != "" && !backendName.MatchString(t.Backend) {
+		p.addf("%s backend must be 1 to 32 lowercase letters, digits or '-', starting with a letter, not %q", what, t.Backend)
+	}
 	if t.Image == "" {
 		p.addf("%s needs an image", what)
 	}

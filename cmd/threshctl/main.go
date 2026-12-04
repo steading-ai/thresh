@@ -63,7 +63,7 @@ func parseSeed(args []string, stderr io.Writer) (seedOptions, error) {
 	fs := flag.NewFlagSet("seed", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var o seedOptions
-	fs.StringVar(&o.image, "image", "", "replace every queue's image with this one")
+	fs.StringVar(&o.image, "image", "", "replace the image of every queue on the default backend with this one")
 	fs.StringVar(&o.table, "table", defs.Thresh.Name, "the table to seed")
 	if err := fs.Parse(args); err != nil {
 		return o, err

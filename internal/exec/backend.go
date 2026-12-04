@@ -69,6 +69,9 @@ type EnvSpec struct {
 
 // Template is what a queue's environments run on.
 type Template struct {
+	// Backend names the backend the queue's environments run on; empty
+	// for the deployment's default. Router dispatches on it.
+	Backend string
 	// Image is a container image digest or an AMI ID.
 	Image     string
 	Resources Resources

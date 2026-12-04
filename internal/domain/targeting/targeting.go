@@ -197,7 +197,8 @@ type Job struct {
 // The queue's key is the spec's Queue, which the environment passes as
 // the agent's --queue: the agent exits when its tags carry queue= too
 // (docs/adr/0002-execution-model.md). The caller adds the endpoint and
-// the bootstrap credential. It names no backend (R4).
+// the bootstrap credential. It passes on the template's backend name and
+// depends on no backend (R4).
 func EnvSpecFor(q config.Queue, j Job) exec.EnvSpec {
 	tags := Tags(q)
 	delete(tags, queueTag)
@@ -212,7 +213,7 @@ func EnvSpecFor(q config.Queue, j Job) exec.EnvSpec {
 	r := q.Template.Resources
 	return exec.EnvSpec{
 		ID: j.EnvID, JobID: j.ID, Queue: q.Key,
-		Template: exec.Template{Image: q.Template.Image, Resources: exec.Resources{
+		Template: exec.Template{Backend: q.Template.Backend, Image: q.Template.Image, Resources: exec.Resources{
 			MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch,
 		}},
 		Env:      env,

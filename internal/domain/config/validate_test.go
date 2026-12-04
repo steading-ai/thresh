@@ -50,6 +50,7 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 			Entry("an empty key", func(q *config.Queue) { q.Key = "" }, "queue key"),
 			Entry("a key with a space", func(q *config.Queue) { q.Key = "big box" }, "queue key"),
 			Entry("no image", func(q *config.Queue) { q.Template.Image = "" }, "needs an image"),
+			Entry("a backend name with capitals", func(q *config.Queue) { q.Template.Backend = "Synthetic" }, "backend must be"),
 			Entry("a negative hourly price", func(q *config.Queue) { q.Template.HourlyPriceMicros = -1 }, "hourly price"),
 			Entry("an hourly price over the most", func(q *config.Queue) { q.Template.HourlyPriceMicros = config.MaxHourlyPriceMicros + 1 }, "hourly price"),
 			Entry("a negative expected duration", func(q *config.Queue) { q.Template.ExpectedMinutes = -1 }, "expected duration"),

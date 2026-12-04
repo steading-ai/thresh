@@ -35,8 +35,11 @@ type FileCluster struct {
 
 // FileQueue is a file's queue.
 type FileQueue struct {
-	Key       string `yaml:"key"`
-	Default   bool   `yaml:"default"`
+	Key     string `yaml:"key"`
+	Default bool   `yaml:"default"`
+	// Backend names the execution backend; empty for the deployment's
+	// default.
+	Backend   string `yaml:"backend"`
 	Image     string `yaml:"image"`
 	MilliCPU  int    `yaml:"milli_cpu"`
 	MemoryMiB int    `yaml:"memory_mib"`
@@ -89,13 +92,17 @@ func Parse(data []byte) (File, error) {
 	return f, f.Validate()
 }
 
-// WithImage returns f with every queue's image replaced by image.
+// WithImage returns f with the image of every queue on the default
+// backend replaced by image. A queue that names its backend keeps its
+// own, which means what that backend says it does.
 func (f File) WithImage(image string) File {
 	clusters := make([]FileCluster, len(f.Clusters))
 	for i, c := range f.Clusters {
 		c.Queues = append([]FileQueue(nil), c.Queues...)
 		for j := range c.Queues {
-			c.Queues[j].Image = image
+			if c.Queues[j].Backend == "" {
+				c.Queues[j].Image = image
+			}
 		}
 		clusters[i] = c
 	}
@@ -111,7 +118,7 @@ func (q FileQueue) queue(clusterID string) Queue {
 	return Queue{
 		ClusterID: clusterID, Key: q.Key, Default: q.Default, Limit: Limit(q.Limit),
 		Template: Template{
-			Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}, Tags: q.Tags,
+			Backend: q.Backend, Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}, Tags: q.Tags,
 			HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes,
 		},
 	}
@@ -266,7 +273,7 @@ func (s *Service) seedPipeline(ctx context.Context, want Pipeline) error {
 // sameQueue reports whether a and b are equal, tags compared by content.
 func sameQueue(a, b Queue) bool {
 	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Key == b.Key && a.Default == b.Default &&
-		a.Limit == b.Limit && a.Version == b.Version && a.Template.Image == b.Template.Image &&
+		a.Limit == b.Limit && a.Version == b.Version && a.Template.Image == b.Template.Image && a.Template.Backend == b.Template.Backend &&
 		a.Template.Resources == b.Template.Resources && maps.Equal(a.Template.Tags, b.Template.Tags) &&
 		a.Template.HourlyPriceMicros == b.Template.HourlyPriceMicros && a.Template.ExpectedMinutes == b.Template.ExpectedMinutes
 }

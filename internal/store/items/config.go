@@ -42,6 +42,9 @@ type Queue struct {
 	ClusterID string `dynamodbav:"cluster_id"`
 	QueueKey  string `dynamodbav:"key"`
 	Default   bool   `dynamodbav:"default"`
+	// Backend names its template's execution backend; absent for the
+	// deployment's default.
+	Backend   string `dynamodbav:"backend,omitempty"`
 	Image     string `dynamodbav:"image"`
 	MilliCPU  int    `dynamodbav:"milli_cpu"`
 	MemoryMiB int    `dynamodbav:"memory_mib"`
@@ -315,7 +318,7 @@ func (c Config) Clusters(ctx context.Context) ([]config.Cluster, error) {
 func queueItem(q config.Queue) Queue {
 	r := q.Template.Resources
 	return Queue{
-		ID: q.ID, ClusterID: q.ClusterID, QueueKey: q.Key, Default: q.Default, Image: q.Template.Image,
+		ID: q.ID, ClusterID: q.ClusterID, QueueKey: q.Key, Default: q.Default, Backend: q.Template.Backend, Image: q.Template.Image,
 		MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch, Tags: q.Template.Tags,
 		HourlyPriceMicros: q.Template.HourlyPriceMicros, ExpectedMinutes: q.Template.ExpectedMinutes,
 		Limit: int(q.Limit), Version: q.Version,
@@ -325,7 +328,7 @@ func queueItem(q config.Queue) Queue {
 func (q Queue) domain() config.Queue {
 	return config.Queue{
 		ID: q.ID, ClusterID: q.ClusterID, Key: q.QueueKey, Default: q.Default, Limit: config.Limit(q.Limit),
-		Template: config.Template{Image: q.Image, Resources: config.Resources{
+		Template: config.Template{Backend: q.Backend, Image: q.Image, Resources: config.Resources{
 			MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch,
 		}, Tags: q.Tags, HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes},
 		Version: q.Version,
@@ -380,6 +383,11 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 		Set(expression.Name("hourly_price_micros"), expression.Value(q.Template.HourlyPriceMicros)).
 		Set(expression.Name("expected_minutes"), expression.Value(q.Template.ExpectedMinutes)).
 		Set(versioned, expression.Value(q.Version.Next()))
+	if q.Template.Backend != "" {
+		upd = upd.Set(expression.Name("backend"), expression.Value(q.Template.Backend))
+	} else {
+		upd = upd.Remove(expression.Name("backend"))
+	}
 	if len(q.Template.Tags) > 0 {
 		upd = upd.Set(expression.Name("tags"), expression.Value(q.Template.Tags))
 	} else {

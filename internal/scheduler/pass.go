@@ -20,6 +20,10 @@ type Queue struct {
 	Limit       int
 	GlobalInUse int
 	GlobalLimit int
+	// BackoffUntil is when the queue's backend stops refusing new
+	// environments; zero when it isn't refusing
+	// (docs/adr/0005-capacity-and-scheduling.md, "Interplay").
+	BackoffUntil time.Time
 }
 
 // Store reads and keeps the items a pass uses.
@@ -56,14 +60,26 @@ type Scheduler struct {
 	// Aging is the aging threshold in rounds, operator configuration;
 	// DefaultAging when zero.
 	Aging uint64
-	// LagWaits is how many times a pass that finds only pipelines whose
-	// runnable jobs the index doesn't show yet waits for the index before
-	// it gives up on them; DefaultLagWaits when zero. The first wait is
-	// LagWait, DefaultLagWait when zero, and each doubles the last.
+	// Burst caps the environments one pass reserves: the backend's
+	// Limits().Burst. Zero is no cap.
+	Burst int
+	// LagWaits is how many times, in all, a pass waits for the runnable
+	// index to show a pipeline's runnable jobs before it gives up on
+	// them; DefaultLagWaits when zero. The first wait is LagWait,
+	// DefaultLagWait when zero, and each doubles the last.
 	LagWaits int
 	LagWait  time.Duration
 	// Sleep waits d or until ctx ends; a timer when nil.
 	Sleep func(ctx context.Context, d time.Duration) error
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+func (s *Scheduler) now() time.Time {
+	if s.Now == nil {
+		return time.Now()
+	}
+	return s.Now()
 }
 
 // The defaults for waiting on a lagging index. Five waits from 50 ms wait
@@ -92,28 +108,39 @@ type Result struct {
 	// Reserved counts the environments it reserved.
 	Reserved int
 	// Limit is the scope of the limit that stopped it, global or the
-	// queue's; empty when it stopped because nothing was eligible.
+	// queue's; empty when it stopped for another reason.
 	Limit capacity.Scope
+	// Capped is whether it stopped at the Burst cap.
+	Capped bool
+	// BackoffUntil is set when it stopped because the queue's backend is
+	// refusing new environments until then.
+	BackoffUntil time.Time
 	// Lagging lists pipelines whose share item counts runnable jobs the
 	// runnable index still didn't show once the pass had waited for it,
 	// so the pass couldn't serve them.
 	Lagging []string
 }
 
-// maxMisses bounds the reservations in a row a pass may lose to other
-// writers before it gives up, so passes racing on one queue can't keep
-// each other busy forever. Every miss is a job or round another writer
-// took, so the queue still moved.
+// maxMisses bounds the reservations in a row a pass may lose to a
+// concurrent pass's round or to transaction conflicts before it gives up,
+// so passes racing on one queue can't keep each other busy forever. A
+// job another writer moved isn't a miss: the pass remembers it, so it
+// can't try it again.
 const maxMisses = 32
 
 // ErrContended is returned by a pass that lost maxMisses reservations in
 // a row to other writers.
 var ErrContended = errors.New("scheduler: reservations kept losing to other writers")
 
-// Pass reserves environments for queue's runnable jobs until a limit stops
-// it or no pipeline is eligible. Each round reads the counters and share
-// items again, so a pass delivered twice, or two passes at once, reserve
-// no more than the limits allow (R20).
+// Pass reserves environments for queue's runnable jobs until a limit, the
+// Burst cap or the backend's backoff stops it, or no pipeline is
+// eligible. Each round reads the counters and share items again, so a
+// pass delivered twice, or two passes at once, reserve no more than the
+// limits allow (R20). While a pipeline with runnable jobs has no head the
+// index shows, its head's priority is unknown, so the pass waits for the
+// index before it reserves anything, LagWaits times at most: reserving
+// first could serve a lower priority class than the hidden head's (R15).
+// Past those waits it serves what the index shows.
 func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 	aging := s.Aging
 	if aging == 0 {
@@ -140,21 +167,27 @@ func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 		case q.Limit > 0 && q.InUse >= q.Limit:
 			res.Limit = capacity.ScopeQueue
 			return res, nil
+		case s.now().Before(q.BackoffUntil):
+			res.BackoffUntil = q.BackoffUntil
+			return res, nil
+		case s.Burst > 0 && res.Reserved >= s.Burst:
+			res.Capped = true
+			return res, nil
 		}
 		cands, lagging, err := p.candidates(ctx, q.Rounds)
-		res.Lagging = lagging
 		if err != nil {
 			return res, err
 		}
-		if len(cands) == 0 {
-			if len(lagging) == 0 || waited == waits {
-				return res, nil
-			}
+		if len(lagging) > 0 && waited < waits {
 			if err := s.sleep(ctx, wait<<waited); err != nil {
 				return res, err
 			}
 			waited++
 			continue
+		}
+		res.Lagging = lagging
+		if len(cands) == 0 {
+			return res, nil
 		}
 		round := q.Rounds + 1
 		c := Order(cands, round, aging)[0]
@@ -163,7 +196,10 @@ func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 		case err == nil:
 			res.Reserved++
 			delete(p.full, c.PipelineID)
+			// The lagging index may still show the job it reserved.
+			p.staleJob(c.PipelineID, c.Head.Job)
 			misses = 0
+			res.Lagging = nil
 			continue
 		case errors.As(err, &reached) && reached.Key.Scope == capacity.ScopePipeline:
 			// A pipeline's limit refuses only its own jobs.
@@ -179,9 +215,13 @@ func (s *Scheduler) Pass(ctx context.Context, queue string) (Result, error) {
 			// Another writer moved the job since the index showed it: try
 			// the next head.
 			p.staleJob(c.PipelineID, c.Head.Job)
+			continue
 		case errors.Is(err, provision.ErrRound):
 			// A concurrent pass served the pipeline at a later round:
 			// read the rounds again.
+		case errors.Is(err, provision.ErrConflict):
+			// Other writers kept conflicting with the reservation: try
+			// again from a fresh read.
 		default:
 			return res, err
 		}

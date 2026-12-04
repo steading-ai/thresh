@@ -14,6 +14,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	domain "github.com/steading-ai/thresh/internal/domain/provision"
@@ -140,7 +141,7 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		return scheduler.Share{PipelineID: pipeline}
 	}
 
-	It("serves the pipeline with one job ahead of 40 of another's, and counts each share", func(ctx SpecContext) {
+	It("serves the pipeline with one job beside 40 of another's in one pass at capacity 2, and counts each share", func(ctx SpecContext) {
 		setup(ctx, 2)
 		runnable(ctx, pipeA, 40)
 		runnable(ctx, pipeB, 1)
@@ -237,6 +238,93 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		all, err := shares.Shares(ctx, queue)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(all).To(BeEmpty())
+	})
+
+	It("counts jobs into and out of their share items across a plan larger than one transaction, and none for a job with no pipeline", func(ctx SpecContext) {
+		setup(ctx, 0)
+		const n = 150
+		write := func(v items.Keyed) {
+			GinkgoHelper()
+			it, err := items.Encode(v)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
+		write(items.Build{ID: "b", PipelineID: pipeA, Number: 1, State: state.BuildRunning, Version: state.First})
+		write(items.BuildGraph{BuildID: "b", Version: state.First, Graph: "{}"})
+		var ready build.Plan
+		ready.BuildID, ready.Build, ready.GraphVersion, ready.State = "b", state.Versioned[state.BuildState]{State: state.BuildRunning, Version: state.First}, state.First, state.BuildRunning
+		for i := range n + 4 {
+			q, p := "q1", pipeA
+			if i%2 == 1 {
+				q = "q2"
+			}
+			if i >= n {
+				p = ""
+			}
+			id := fmt.Sprintf("plan-%03d", i)
+			write(items.Job{ID: id, BuildID: "b", StepID: id, Attempt: 1, PipelineID: p, QueueID: q, State: state.JobPending, Version: state.First})
+			ready.Jobs = append(ready.Jobs, build.JobChange{ID: id, From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobRunnable, BecameReady: true})
+		}
+		Expect(items.Builds{Table: table}.Write(ctx, ready)).To(Succeed())
+
+		counts := func(q string) (int, int) {
+			GinkgoHelper()
+			all, err := items.Scheduling{Table: table}.Shares(ctx, q)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(all).To(HaveLen(1), "one share item for the pipeline, none for the jobs with no pipeline")
+			return all[0].Envs, all[0].Runnable
+		}
+		for _, q := range []string{"q1", "q2"} {
+			envs, runnable := counts(q)
+			Expect(envs).To(BeZero())
+			Expect(runnable).To(Equal(n / 2))
+		}
+		b, err := table.Get(ctx, items.BuildKey("b"), true)
+		Expect(err).NotTo(HaveOccurred())
+		bi, err := items.Decode[items.Build](b)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bi.Version).To(Equal(state.First.Next().Next()), "two transactions, each holding as many jobs as fit beside their two share items")
+
+		cancel := build.Plan{BuildID: "b", Build: state.Versioned[state.BuildState]{State: state.BuildRunning, Version: bi.Version}, GraphVersion: state.First, State: state.BuildRunning}
+		for i := range n - 10 {
+			cancel.Jobs = append(cancel.Jobs, build.JobChange{ID: fmt.Sprintf("plan-%03d", i), From: state.Versioned[state.JobState]{State: state.JobRunnable, Version: state.First.Next()}, To: state.JobCanceled})
+		}
+		Expect(items.Builds{Table: table}.Write(ctx, cancel)).To(Succeed())
+		for _, q := range []string{"q1", "q2"} {
+			_, runnable := counts(q)
+			Expect(runnable).To(Equal(5))
+		}
+	})
+
+	It("refuses a reservation at a round earlier than the one that last served the pipeline", func(ctx SpecContext) {
+		setup(ctx, 0)
+		runnable(ctx, pipeA, 1)
+		_, err := table.Update(ctx, items.ShareKey(queue, pipeA), expression.Set(expression.Name("since"), expression.Value(10)), expression.ConditionBuilder{})
+		Expect(err).NotTo(HaveOccurred())
+		j, err := prov.Job(ctx, fmt.Sprintf("job-%06d", seq.Load()))
+		Expect(err).NotTo(HaveOccurred())
+		env := domain.Env{ID: "env-round", JobID: j.ID, QueueID: queue, PipelineID: pipeA, State: state.EnvRequested, Version: state.First, Holds: capacity.Holds(queue, pipeA)}
+		Expect(prov.Reserve(ctx, j, env, 9)).To(MatchError(domain.ErrRound))
+		Expect(prov.Reserve(ctx, j, env, 10)).To(Succeed())
+		Expect(shareOf(ctx, pipeA)).To(And(shareWith(pipeA, 1, 0), HaveField("Since", uint64(10))))
+	})
+
+	It("marks eligibility only on a share item that exists, and never moves since back", func(ctx SpecContext) {
+		setup(ctx, 0)
+		runnable(ctx, pipeA, 1)
+		Expect(shares.Mark(ctx, queue, pipeA, true, 4)).To(Succeed())
+		Expect(shareOf(ctx, pipeA)).To(And(HaveField("Eligible", true), HaveField("Since", uint64(4))))
+		Expect(shares.Mark(ctx, queue, pipeA, false, 6)).To(Succeed())
+		Expect(shareOf(ctx, pipeA)).To(And(HaveField("Eligible", false), HaveField("Since", uint64(4))), "marking ineligible keeps since")
+		_, err := table.Update(ctx, items.ShareKey(queue, pipeA), expression.Set(expression.Name("since"), expression.Value(9)), expression.ConditionBuilder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(shares.Mark(ctx, queue, pipeA, true, 7)).To(Succeed())
+		Expect(shareOf(ctx, pipeA)).To(And(HaveField("Eligible", false), HaveField("Since", uint64(9))), "a later round served it")
+
+		Expect(shares.Mark(ctx, queue, pipeB, true, 1)).To(Succeed())
+		all, err := shares.Shares(ctx, queue)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(all).To(HaveLen(1), "no share item for a pipeline with nothing in the queue")
 	})
 })
 

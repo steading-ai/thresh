@@ -2,6 +2,7 @@ package scheduler_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sync"
 	"time"
@@ -101,8 +102,9 @@ var _ = Describe("a scheduling pass", Label(testsupport.Unit), func() {
 		q.add("A", 1, 0)
 		q.add("B", 2, 0)
 		pass(ctx, q)
-		Expect(q.served).To(HaveLen(2))
-		Expect(q.shares["B"].Since).To(BeNumerically(">=", 8))
+		Expect(q.marks[:2]).To(ConsistOf(mark{"A", true, 7}, mark{"B", true, 7}), "both found eligible at round count 7")
+		Expect(q.served).To(Equal([]served{{q.served[0].Job, "A", 8}, {q.served[1].Job, "B", 9}}))
+		Expect(q.shares["B"].Since).To(Equal(uint64(9)), "the round that served B")
 		Expect(q.shares["B"].Eligible).To(BeTrue())
 		_, ok := q.shares["A"]
 		Expect(ok).To(BeTrue(), "A still holds an environment")
@@ -173,19 +175,73 @@ var _ = Describe("a scheduling pass", Label(testsupport.Unit), func() {
 			Expect(waits).To(Equal(3))
 		})
 
-		It("doesn't wait when another pipeline can be served", func(ctx SpecContext) {
+		It("waits for a hidden head before serving another pipeline, since the hidden one may outrank it", Label(testsupport.Req(15)), func(ctx SpecContext) {
 			q := newQueue(1, 100)
-			q.add("A", 1, 0)
-			q.add("B", 1, 0)
-			q.hidden["A"] = 1
+			q.add("urgent", 1, 5)
+			q.add("routine", 3, 0)
+			q.hidden["urgent"] = 1
 			s := &scheduler.Scheduler{Store: q, Reserver: q, Sleep: func(context.Context, time.Duration) error {
-				Fail("a pass with work to do waited")
+				q.mu.Lock()
+				q.hidden["urgent"] = 0
+				q.mu.Unlock()
 				return nil
 			}}
 			res, err := s.Pass(ctx, q.id)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(res.Reserved).To(Equal(1))
+			Expect(q.servedPipelines()).To(Equal([]string{"urgent"}))
 		})
+
+		It("serves what the index shows once it has waited enough", func(ctx SpecContext) {
+			q := newQueue(1, 100)
+			q.add("urgent", 1, 5)
+			q.add("routine", 3, 0)
+			q.hidden["urgent"] = 1
+			waits := 0
+			s := &scheduler.Scheduler{Store: q, Reserver: q, Sleep: func(context.Context, time.Duration) error { waits++; return nil }}
+			res, err := s.Pass(ctx, q.id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(waits).To(Equal(scheduler.DefaultLagWaits))
+			Expect(q.servedPipelines()).To(Equal([]string{"routine"}))
+			Expect(res.Limit).To(Equal(capacity.ScopeQueue))
+			Expect(res.Lagging).To(BeEmpty(), "a pass that stopped at a limit reports no lagging pipeline")
+		})
+	})
+
+	It("stops at the burst cap, and reports it", Label(testsupport.Req(19)), func(ctx SpecContext) {
+		q := newQueue(0, 100)
+		q.add("A", 10, 0)
+		s := &scheduler.Scheduler{Store: q, Reserver: q, Burst: 3}
+		res, err := s.Pass(ctx, q.id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res).To(Equal(scheduler.Result{Reserved: 3, Capped: true}))
+	})
+
+	It("reserves nothing while the queue's backend refuses, and reports until when", Label(testsupport.Req(19)), func(ctx SpecContext) {
+		q := newQueue(0, 100)
+		q.add("A", 2, 0)
+		now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		q.backoff = now.Add(time.Minute)
+		s := &scheduler.Scheduler{Store: q, Reserver: q, Now: func() time.Time { return now }}
+		res, err := s.Pass(ctx, q.id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res).To(Equal(scheduler.Result{BackoffUntil: q.backoff}))
+		now = q.backoff
+		res, err = s.Pass(ctx, q.id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.Reserved).To(Equal(2))
+	})
+
+	It("works through a run of taken jobs the lagging index still shows without giving up as contended", Label(testsupport.Req(20)), func(ctx SpecContext) {
+		q := newQueue(0, 100)
+		q.add("A", 1, 0)
+		for i := range 40 {
+			g := q.runnable["A"][0]
+			g.Job.ID = fmt.Sprintf("taken-%02d", i)
+			q.ghosts["A"] = append(q.ghosts["A"], g)
+		}
+		res := pass(ctx, q)
+		Expect(res.Reserved).To(Equal(1))
 	})
 
 	It("reserves nothing more when delivered again, or when 20 passes run at once", Label(testsupport.Req(20)), func(ctx SpecContext) {

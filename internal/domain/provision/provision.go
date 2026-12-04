@@ -81,7 +81,8 @@ type Store interface {
 	// served the pipeline; it fails with ErrRound when a later round
 	// already served it (docs/adr/0005-capacity-and-scheduling.md,
 	// "Fairness"). Round zero is a reservation made outside a scheduling
-	// pass.
+	// pass. It fails with ErrConflict when other writes kept conflicting
+	// with it.
 	Reserve(ctx context.Context, j Job, env Env, round uint64) error
 	// Transition moves env to state to, conditioned on its version, and
 	// records ref, the backend's handle, when it isn't empty. It fails
@@ -120,6 +121,7 @@ var (
 	ErrStale    = errors.New("provision: changed")
 	ErrLimit    = errors.New("provision: an environment limit is reached")
 	ErrRound    = errors.New("provision: a later round served the pipeline")
+	ErrConflict = errors.New("provision: other writes kept conflicting with the reservation")
 )
 
 // Provisioner runs the use cases.

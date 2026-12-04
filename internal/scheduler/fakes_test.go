@@ -1,10 +1,12 @@
 package scheduler_test
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/provision"
@@ -38,6 +40,16 @@ type queue struct {
 	ghosts map[string][]scheduler.Head
 	// seq numbers the jobs added, in scheduled_at order.
 	seq int
+	// marks records each Mark that changed a share item.
+	marks []mark
+	// backoff is the queue's backoff_until.
+	backoff time.Time
+}
+
+type mark struct {
+	Pipeline string
+	Eligible bool
+	Since    uint64
 }
 
 type served struct {
@@ -98,7 +110,7 @@ func (q *queue) release(pipeline string) {
 func (q *queue) Queue(context.Context, string) (scheduler.Queue, error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return scheduler.Queue{Rounds: q.rounds, InUse: q.inUse, Limit: q.limit, GlobalInUse: q.globalInUse, GlobalLimit: q.globalLimit}, nil
+	return scheduler.Queue{Rounds: q.rounds, InUse: q.inUse, Limit: q.limit, GlobalInUse: q.globalInUse, GlobalLimit: q.globalLimit, BackoffUntil: q.backoff}, nil
 }
 
 func (q *queue) Shares(context.Context, string) ([]scheduler.Share, error) {
@@ -108,18 +120,8 @@ func (q *queue) Shares(context.Context, string) ([]scheduler.Share, error) {
 	for _, sh := range q.shares {
 		out = append(out, *sh)
 	}
-	slices.SortFunc(out, func(a, b scheduler.Share) int { return compare(a.PipelineID, b.PipelineID) })
+	slices.SortFunc(out, func(a, b scheduler.Share) int { return cmp.Compare(a.PipelineID, b.PipelineID) })
 	return out, nil
-}
-
-func compare(a, b string) int {
-	switch {
-	case a < b:
-		return -1
-	case a > b:
-		return 1
-	}
-	return 0
 }
 
 func (q *queue) Heads(_ context.Context, _, pipeline string, n int) ([]scheduler.Head, error) {
@@ -145,8 +147,10 @@ func (q *queue) Mark(_ context.Context, _, pipeline string, eligible bool, round
 	case !ok:
 	case eligible && !sh.Eligible && sh.Since <= round:
 		sh.Eligible, sh.Since = true, round
+		q.marks = append(q.marks, mark{pipeline, true, round})
 	case !eligible && sh.Eligible:
 		sh.Eligible = false
+		q.marks = append(q.marks, mark{pipeline, false, sh.Since})
 	}
 	return nil
 }

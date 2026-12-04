@@ -10,8 +10,6 @@ import (
 // `PIPELINE#<pipelineID>` (docs/data-model.md, "fair share";
 // docs/adr/0005-capacity-and-scheduling.md, "Fairness").
 type Share struct {
-	QueueID    string `dynamodbav:"-"`
-	PipelineID string `dynamodbav:"-"`
 	// Envs counts its environments in the queue that haven't ended, and
 	// Runnable its runnable jobs in the queue.
 	Envs     int `dynamodbav:"envs"`
@@ -21,9 +19,6 @@ type Share struct {
 	Since    uint64 `dynamodbav:"since,omitempty"`
 	Eligible bool   `dynamodbav:"eligible,omitempty"`
 }
-
-// Key implements Keyed.
-func (s Share) Key() store.Key { return ShareKey(s.QueueID, s.PipelineID) }
 
 // SharePartition is the partition of queue's share items.
 func SharePartition(queue string) string { return "SHARE#" + queue }

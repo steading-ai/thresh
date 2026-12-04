@@ -168,7 +168,10 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 				if err != nil {
 					return err
 				}
-				share = ShareKey(j.QueueID, j.PipelineID)
+				// A job with no pipeline has no share item.
+				if j.PipelineID != "" {
+					share = ShareKey(j.QueueID, j.PipelineID)
+				}
 				if leaving {
 					upd, delta = runnableRemove(upd), -1
 				} else {

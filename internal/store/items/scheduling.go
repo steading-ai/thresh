@@ -3,7 +3,9 @@ package items
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 
@@ -23,34 +25,47 @@ type Scheduling struct {
 
 var _ scheduler.Store = Scheduling{}
 
-// capacityCounter reads the counter at k, strongly consistent: its in_use,
-// its limit, zero for none, and its rounds. A counter that doesn't exist
-// reads as zeros.
-func (s Scheduling) capacityCounter(ctx context.Context, k capacity.Key) (inUse, limit int, rounds uint64, err error) {
+// capacityCounter is what a pass reads of a capacity counter: its in_use,
+// its limit, zero for none, its rounds, and when its backend stops
+// refusing new environments.
+type capacityCounter struct {
+	InUse        int    `dynamodbav:"in_use"`
+	Limit        int    `dynamodbav:"limit"`
+	Rounds       uint64 `dynamodbav:"rounds"`
+	BackoffUntil string `dynamodbav:"backoff_until"`
+}
+
+// counter reads the counter at k, strongly consistent. A counter that
+// doesn't exist reads as zeros.
+func (s Scheduling) counter(ctx context.Context, k capacity.Key) (capacityCounter, error) {
 	it, err := s.Table.Get(ctx, CapacityKey(k), true)
 	if errors.Is(err, store.ErrNotFound) {
-		return 0, 0, 0, nil
+		return capacityCounter{}, nil
 	}
 	if err != nil {
-		return 0, 0, 0, err
+		return capacityCounter{}, err
 	}
-	c, err := Decode[struct {
-		InUse  int    `dynamodbav:"in_use"`
-		Limit  int    `dynamodbav:"limit"`
-		Rounds uint64 `dynamodbav:"rounds"`
-	}](it)
-	return c.InUse, c.Limit, c.Rounds, err
+	c, err := Decode[capacityCounter](it)
+	return c, err
 }
 
 // Queue implements scheduler.Store.
 func (s Scheduling) Queue(ctx context.Context, queue string) (scheduler.Queue, error) {
-	var q scheduler.Queue
-	var err error
-	if q.InUse, q.Limit, q.Rounds, err = s.capacityCounter(ctx, capacity.Key{Scope: capacity.ScopeQueue, ID: queue}); err != nil {
-		return q, err
+	qc, err := s.counter(ctx, capacity.Key{Scope: capacity.ScopeQueue, ID: queue})
+	if err != nil {
+		return scheduler.Queue{}, err
 	}
-	q.GlobalInUse, q.GlobalLimit, _, err = s.capacityCounter(ctx, capacity.Key{Scope: capacity.ScopeGlobal})
-	return q, err
+	gc, err := s.counter(ctx, capacity.Key{Scope: capacity.ScopeGlobal})
+	if err != nil {
+		return scheduler.Queue{}, err
+	}
+	q := scheduler.Queue{Rounds: qc.Rounds, InUse: qc.InUse, Limit: qc.Limit, GlobalInUse: gc.InUse, GlobalLimit: gc.Limit}
+	if qc.BackoffUntil != "" {
+		if q.BackoffUntil, err = time.Parse(time.RFC3339Nano, qc.BackoffUntil); err != nil {
+			return q, fmt.Errorf("queue %s: backoff_until: %w", queue, err)
+		}
+	}
+	return q, nil
 }
 
 // Shares implements scheduler.Store.
@@ -94,8 +109,8 @@ func (s Scheduling) Heads(ctx context.Context, queue, pipeline string, n int) ([
 
 // PipelineFull implements scheduler.Store.
 func (s Scheduling) PipelineFull(ctx context.Context, pipeline string) (bool, error) {
-	inUse, limit, _, err := s.capacityCounter(ctx, capacity.Key{Scope: capacity.ScopePipeline, ID: pipeline})
-	return limit > 0 && inUse >= limit, err
+	c, err := s.counter(ctx, capacity.Key{Scope: capacity.ScopePipeline, ID: pipeline})
+	return c.Limit > 0 && c.InUse >= c.Limit, err
 }
 
 // Mark implements scheduler.Store with the plain updates of

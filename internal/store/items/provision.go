@@ -190,9 +190,9 @@ func (s Provisioning) Runnable(ctx context.Context, queue string, n int) ([]prov
 // model's cancellation rules give it. A transaction another write
 // conflicted with is tried again, up to conflictRetries times, after a
 // jittered backoff (docs/data-model.md, "When a transaction is
-// cancelled"). The same transaction counts env in
-// its pipeline's share item and, for a round, the queue's rounds
-// (reservation items 2 and 9).
+// cancelled"), and then fails with ErrConflict. The same transaction
+// counts env in its pipeline's share item and, for a round, the queue's
+// rounds (reservation items 2 and 9).
 func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provision.Env, round uint64) error {
 	holds := env.Holds
 	if !slices.Contains(holds, capacity.Key{Scope: capacity.ScopeGlobal}) {
@@ -215,6 +215,8 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 				return err
 			}
 			continue
+		case errors.As(err, &txErr) && txErr.Retryable():
+			return fmt.Errorf("%w: %w", provision.ErrConflict, err)
 		case !errors.As(err, &txErr) || txErr.Code != store.CodeConditionalCheckFailed:
 			return err
 		case txErr.Index == len(holds)+2:
@@ -311,12 +313,12 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 
 // End implements provision.Store with the release transaction's
 // environment, the capacity counters it holds, its pipeline's share item,
-// and its job's item (docs/data-model.md, "Release transaction"). It reads the job first: a
-// job that moves before the write cancels it with an error that isn't
-// ErrStale, so the record is retried against the job's new state. A failed
-// in_use > 0 guard means a counter that was corrupted, and is returned as
-// it is, so the record fails loudly rather than driving the counter
-// negative.
+// and its job's item (docs/data-model.md, "Release transaction"). It
+// reads the job first: a job that moves before the write cancels it with
+// an error that isn't ErrStale, so the record is retried against the
+// job's new state. A failed in_use > 0 guard means a counter that was
+// corrupted, and is returned as it is, so the record fails loudly rather
+// than driving the counter negative.
 func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvState) error {
 	if len(env.Holds) == 0 {
 		return fmt.Errorf("provision: environment %s holds no counters to release", env.ID)

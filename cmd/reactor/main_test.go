@@ -1,0 +1,59 @@
+package main
+
+import (
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// env is a lookup over vars, as os.LookupEnv.
+func env(vars map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := vars[k]; return v, ok }
+}
+
+var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupport.Req(12)), func() {
+	BeforeEach(func() { testsupport.ForbidNetwork() })
+
+	required := func() map[string]string {
+		return map[string]string{
+			"THRESH_GLOBAL_ENV_LIMIT": "5",
+			"THRESH_BACKEND":          "fake",
+			"THRESH_EDGE_ENDPOINT":    "http://edge/v3",
+		}
+	}
+
+	It("loads with the global limit, a backend and the edge endpoint", func() {
+		s, limit, err := load(nil, env(required()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(limit).To(Equal(5))
+		Expect(s.EnvLifetime).To(Equal(14400))
+		Expect(s.AcquireWindow).To(Equal(600))
+	})
+
+	It("refuses to start without THRESH_GLOBAL_ENV_LIMIT, before reaching anything", func(ctx SpecContext) {
+		vars := required()
+		delete(vars, "THRESH_GLOBAL_ENV_LIMIT")
+		_, err := wire(ctx, nil, env(vars))
+		Expect(err).To(MatchError(ContainSubstring("THRESH_GLOBAL_ENV_LIMIT is required")))
+	})
+
+	DescribeTable("refuses to start misconfigured",
+		func(key, value, message string) {
+			vars := required()
+			if value == "" {
+				delete(vars, key)
+			} else {
+				vars[key] = value
+			}
+			_, _, err := load(nil, env(vars))
+			Expect(err).To(MatchError(ContainSubstring(message)))
+		},
+		Entry("a limit below 1", "THRESH_GLOBAL_ENV_LIMIT", "0", "at least 1"),
+		Entry("no backend", "THRESH_BACKEND", "", "THRESH_BACKEND must be local or fake"),
+		Entry("an unknown backend", "THRESH_BACKEND", "ec2", "THRESH_BACKEND must be local or fake"),
+		Entry("local without a run ID", "THRESH_BACKEND", "local", "THRESH_RUN_ID"),
+		Entry("no edge endpoint", "THRESH_EDGE_ENDPOINT", "", "THRESH_EDGE_ENDPOINT is required"),
+		Entry("a lifetime that isn't positive", "THRESH_ENV_LIFETIME_SECONDS", "0", "env_lifetime_seconds must be positive"),
+	)
+})

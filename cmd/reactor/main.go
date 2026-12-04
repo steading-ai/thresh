@@ -1,22 +1,166 @@
 // Command reactor is the Lambda consuming the table's DynamoDB stream
-// (docs/adr/0003-events-and-deadlines.md "Reactor"). No domain handler is
-// registered yet, so every record decodes and is acknowledged.
+// (docs/adr/0003-events-and-deadlines.md "Reactor"). It registers the
+// provisioner's handlers and the step graph's re-evaluation.
 package main
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
+	"github.com/spf13/pflag"
+	wsconfig "github.com/steading-ai/workshop/config"
+	"github.com/steading-ai/workshop/log"
 
+	"github.com/steading-ai/thresh/internal/adapters/acquisition"
+	"github.com/steading-ai/thresh/internal/adapters/kms"
+	"github.com/steading-ai/thresh/internal/creds"
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/exec/fake"
+	"github.com/steading-ai/thresh/internal/exec/local"
 	"github.com/steading-ai/thresh/internal/reactor"
+	"github.com/steading-ai/thresh/internal/reactor/handlers"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
 )
 
+// settings is the reactor's configuration. The global environment limit
+// is read apart, by capacity.GlobalLimit.
+type settings struct {
+	Table            string   `config:"table"`
+	DynamoDBEndpoint string   `config:"dynamodb_endpoint"`
+	KeyFile          string   `config:"key_file"`
+	KMSKeys          []string `config:"kms_keys"`
+	Backend          string   `config:"backend"`
+	EdgeEndpoint     string   `config:"edge_endpoint"`
+	EnvLifetime      int      `config:"env_lifetime_seconds"`
+	AcquireWindow    int      `config:"acquire_window_seconds"`
+	RunID            string   `config:"run_id"`
+	Network          string   `config:"env_network"`
+	EnvSSMEndpoint   string   `config:"env_ssm_endpoint"`
+	EnvSSMRegion     string   `config:"env_ssm_region"`
+}
+
+var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
+	{Name: "table", Default: "thresh", Usage: "the DynamoDB table"},
+	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
+	{Name: "key_file", Usage: "the file-backed P-256 signing key, generated when missing; used when kms_keys is empty"},
+	{Name: "kms_keys", Usage: "KMS key IDs or ARNs whose tokens verify, the signing key first"},
+	{Name: "backend", Usage: "the execution backend: local (containers) or fake (in-process, for development)"},
+	{Name: "edge_endpoint", Usage: "the edge's /v3 URL, as an environment reaches it"},
+	{Name: "env_lifetime_seconds", Default: "14400", Usage: "how long an environment may exist; positive"},
+	{Name: "acquire_window_seconds", Default: "600", Usage: "how long an environment's acquisition token is good for; positive"},
+	{Name: "run_id", Usage: "the deployment's name, which the local backend labels its containers with; required by local"},
+	{Name: "env_network", Usage: "the container network the local backend's environments join"},
+	{Name: "env_ssm_endpoint", Usage: "the SSM endpoint, as the local backend's environments reach it"},
+	{Name: "env_ssm_region", Usage: "the SSM region the local backend's environments use"},
+}}
+
 func main() {
-	r := &reactor.Reactor{
-		Codec:    codec{},
-		Registry: &reactor.Registry{},
-		Log:      slog.New(slog.NewJSONHandler(os.Stderr, nil)),
+	r, err := wire(context.Background(), os.Args[1:], os.LookupEnv)
+	if err != nil {
+		log.New("reactor").Error(context.Background(), "reactor stopped", "error", err.Error())
+		os.Exit(1)
 	}
 	lambda.Start(r.Handle)
+}
+
+// load reads the settings and the global limit, before anything reaches
+// the network, so a misconfigured function stops at once.
+func load(args []string, lookup func(string) (string, bool)) (settings, int, error) {
+	flags := pflag.NewFlagSet("reactor", pflag.ContinueOnError)
+	if err := wsconfig.Bind(table, flags); err != nil {
+		return settings{}, 0, err
+	}
+	if err := flags.Parse(args); err != nil {
+		return settings{}, 0, err
+	}
+	getenv := func(k string) string { v, _ := lookup(k); return v }
+	s, _, err := wsconfig.Load[settings](table, flags, getenv)
+	if err != nil {
+		return settings{}, 0, err
+	}
+	limit, err := capacity.GlobalLimit(lookup)
+	if err != nil {
+		return settings{}, 0, fmt.Errorf("reactor: %w", err)
+	}
+	switch {
+	case s.Backend != "local" && s.Backend != "fake":
+		return settings{}, 0, fmt.Errorf("reactor: THRESH_BACKEND must be local or fake, not %q", s.Backend)
+	case s.Backend == "local" && s.RunID == "":
+		return settings{}, 0, errors.New("reactor: the local backend requires THRESH_RUN_ID")
+	case s.EdgeEndpoint == "":
+		return settings{}, 0, errors.New("reactor: THRESH_EDGE_ENDPOINT is required")
+	case s.EnvLifetime <= 0:
+		return settings{}, 0, fmt.Errorf("reactor: env_lifetime_seconds must be positive, got %d", s.EnvLifetime)
+	case s.AcquireWindow <= 0:
+		return settings{}, 0, fmt.Errorf("reactor: acquire_window_seconds must be positive, got %d", s.AcquireWindow)
+	}
+	return s, limit, nil
+}
+
+// wire wires the provisioner and the step graph's evaluator to the
+// store, the backend and the credentials, and registers their handlers.
+func wire(ctx context.Context, args []string, lookup func(string) (string, bool)) (*reactor.Reactor, error) {
+	s, limit, err := load(args, lookup)
+	if err != nil {
+		return nil, err
+	}
+	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
+	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint})
+	if err != nil {
+		return nil, err
+	}
+	if err := items.EnsureGlobalCapacity(ctx, t, limit); err != nil {
+		return nil, err
+	}
+	signing, signingKey, err := kms.Signing(ctx, s.KMSKeys, s.KeyFile)
+	if errors.Is(err, kms.ErrNoSigningKey) {
+		return nil, errors.New("reactor: set THRESH_KMS_KEYS or THRESH_KEY_FILE")
+	}
+	if err != nil {
+		return nil, err
+	}
+	svc := &creds.Service{Records: items.Credentials{Table: t}, Keys: signing, SigningKey: signingKey}
+	publisher, err := acquisition.Open(ctx, svc, time.Duration(s.AcquireWindow)*time.Second, log.New("acquisition"))
+	if err != nil {
+		return nil, err
+	}
+	p := &provision.Provisioner{
+		Store:       items.Provisioning{Table: t},
+		Credentials: publisher,
+		Tokens:      svc,
+		NewID:       func() string { return ids.ULID(time.Now()) },
+		Endpoint:    s.EdgeEndpoint,
+		Lifetime:    time.Duration(s.EnvLifetime) * time.Second,
+	}
+	sink := exec.SinkFunc(func(ev exec.Event) {
+		if err := p.Observe(context.Background(), ev); err != nil {
+			logger.Error("observing a backend event", "env_id", ev.EnvID, "kind", string(ev.Kind), "error", err.Error())
+		}
+	})
+	switch s.Backend {
+	case "local":
+		b, err := local.New(local.Config{
+			RunID: s.RunID, Network: s.Network, SSMEndpoint: s.EnvSSMEndpoint, SSMRegion: s.EnvSSMRegion, Log: logger,
+		}, sink)
+		if err != nil {
+			return nil, err
+		}
+		p.Backend = b
+	case "fake":
+		p.Backend = fake.New(sink, fake.Options{})
+	}
+	reg := &reactor.Registry{}
+	handlers.Provision(reg, p)
+	handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: t}})
+	return &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}, nil
 }

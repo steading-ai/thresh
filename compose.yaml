@@ -10,6 +10,19 @@
 
 name: thresh
 
+# The AWS settings every Lambda and shim gets: the example key pair and the
+# emulators' endpoints.
+x-aws: &aws
+  AWS_REGION: us-east-1
+  AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
+  AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+  AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:18080
+  AWS_ENDPOINT_URL_DYNAMODB_STREAMS: http://dynamodb:18080
+  AWS_ENDPOINT_URL_SQS: http://sqs:9324
+  AWS_ENDPOINT_URL_S3: http://s3:7070
+  AWS_ENDPOINT_URL_STS: http://moto:5000
+  AWS_ENDPOINT_URL_SSM: http://moto:5000
+
 services:
   dynamodb:
     # extenddb/extenddb-dev 1.1.0, in memory, so a stack starts empty.
@@ -89,19 +102,22 @@ services:
       replicas: 10
     volumes:
       - ./.thresh/bin/reactor:/var/runtime/bootstrap:ro
-    environment: &aws
-      AWS_REGION: us-east-1
-      AWS_ACCESS_KEY_ID: AKIAIOSFODNN7EXAMPLE
-      AWS_SECRET_ACCESS_KEY: wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
-      AWS_ENDPOINT_URL_DYNAMODB: http://dynamodb:18080
-      AWS_ENDPOINT_URL_DYNAMODB_STREAMS: http://dynamodb:18080
-      AWS_ENDPOINT_URL_SQS: http://sqs:9324
-      AWS_ENDPOINT_URL_S3: http://s3:7070
-      AWS_ENDPOINT_URL_STS: http://moto:5000
-      AWS_ENDPOINT_URL_SSM: http://moto:5000
+      - edge-keys:/keys
+    environment:
+      <<: *aws
+      # The edge's signing key: the reactor signs the acquisition tokens
+      # the edge verifies.
+      THRESH_KEY_FILE: /keys/signing.pem
+      THRESH_GLOBAL_ENV_LIMIT: "10"
+      # The in-process fake: environments that never run an agent. The
+      # local backend needs a container runtime the emulator doesn't
+      # have.
+      THRESH_BACKEND: fake
+      THRESH_EDGE_ENDPOINT: http://shim-gateway:8080/v3
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
+      moto: {condition: service_healthy}
 
   shim-streams:
     # The same al2023 image, for its base system; the shim is not a Lambda.
@@ -208,7 +224,7 @@ services:
 volumes:
   # The scheduler shim's schedules, kept across a restart of its container.
   timers: {}
-  # The edge's signing key, shared by its replicas.
+  # The edge's signing key, shared by its replicas and the reactor's.
   edge-keys: {}
 
 configs:

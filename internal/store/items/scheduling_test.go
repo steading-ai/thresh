@@ -59,17 +59,17 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		shares = items.Scheduling{Table: table}
 
 		svc := &config.Service{Store: items.Config{Table: table}}
-		_, err = svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 100})
+		_, err = svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 100}, nil)
 		Expect(err).NotTo(HaveOccurred())
-		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Limit: config.Limit(queueLimit), Template: config.Template{
 			Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"},
-		}})
+		}}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		queue = q.ID
 		for _, p := range []*string{&pipeA, &pipeB} {
-			created, err := svc.CreatePipeline(ctx, config.Pipeline{ClusterID: c.ID, Slug: fmt.Sprintf("p%d", seq.Add(1)), Repository: "r", DefaultBranch: "main"})
+			created, err := svc.CreatePipeline(ctx, config.Pipeline{ClusterID: c.ID, Slug: fmt.Sprintf("p%d", seq.Add(1)), Repository: "r", DefaultBranch: "main"}, nil)
 			Expect(err).NotTo(HaveOccurred())
 			*p = created.ID
 		}

@@ -38,9 +38,11 @@ type Queue struct {
 	// template describes each environment the queue provisions. Required to create.
 	Template *EnvironmentTemplate `protobuf:"bytes,5,opt,name=template,proto3" json:"template,omitempty"`
 	// created_at is when the queue was created.
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// cluster_default makes it the queue a job with no queue rule targets; a cluster has at most one.
+	ClusterDefault bool `protobuf:"varint,7,opt,name=cluster_default,json=clusterDefault,proto3" json:"cluster_default,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *Queue) Reset() {
@@ -115,20 +117,35 @@ func (x *Queue) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Queue) GetClusterDefault() bool {
+	if x != nil {
+		return x.ClusterDefault
+	}
+	return false
+}
+
 // EnvironmentTemplate describes the execution environment a queue
 // provisions for each job.
 type EnvironmentTemplate struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// backend names the execution backend, such as "local" or "ecs".
+	// backend names the execution backend; empty for the deployment's default.
 	Backend string `protobuf:"bytes,1,opt,name=backend,proto3" json:"backend,omitempty"`
 	// image is the container image the environment runs.
 	Image string `protobuf:"bytes,2,opt,name=image,proto3" json:"image,omitempty"`
 	// vcpu_millis is the environment's CPU, in thousandths of a vCPU.
 	VcpuMillis int32 `protobuf:"varint,3,opt,name=vcpu_millis,json=vcpuMillis,proto3" json:"vcpu_millis,omitempty"`
 	// memory_mib is the environment's memory, in MiB.
-	MemoryMib     int32 `protobuf:"varint,4,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MemoryMib int32 `protobuf:"varint,4,opt,name=memory_mib,json=memoryMib,proto3" json:"memory_mib,omitempty"`
+	// disk_mib is the environment's ephemeral disk, in MiB; 0 for the backend's default.
+	DiskMib int32 `protobuf:"varint,5,opt,name=disk_mib,json=diskMib,proto3" json:"disk_mib,omitempty"`
+	// arch is the environment's CPU architecture, amd64 or arm64.
+	Arch string `protobuf:"bytes,6,opt,name=arch,proto3" json:"arch,omitempty"`
+	// tags are the agent tags its environments have besides queue=<key>, which a step's agents rules match.
+	Tags map[string]string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// expected_minutes is how long its environments are expected to run while a step has too few recent durations, for the spending estimate; 0 expects nothing.
+	ExpectedMinutes int32 `protobuf:"varint,8,opt,name=expected_minutes,json=expectedMinutes,proto3" json:"expected_minutes,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *EnvironmentTemplate) Reset() {
@@ -189,11 +206,39 @@ func (x *EnvironmentTemplate) GetMemoryMib() int32 {
 	return 0
 }
 
+func (x *EnvironmentTemplate) GetDiskMib() int32 {
+	if x != nil {
+		return x.DiskMib
+	}
+	return 0
+}
+
+func (x *EnvironmentTemplate) GetArch() string {
+	if x != nil {
+		return x.Arch
+	}
+	return ""
+}
+
+func (x *EnvironmentTemplate) GetTags() map[string]string {
+	if x != nil {
+		return x.Tags
+	}
+	return nil
+}
+
+func (x *EnvironmentTemplate) GetExpectedMinutes() int32 {
+	if x != nil {
+		return x.ExpectedMinutes
+	}
+	return 0
+}
+
 var File_thresh_v1_queue_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_queue_proto_rawDesc = "" +
 	"\n" +
-	"\x15thresh/v1/queue.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x84\x02\n" +
+	"\x15thresh/v1/queue.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xad\x02\n" +
 	"\x05Queue\x12\x1f\n" +
 	"\bqueue_id\x18\x01 \x01(\tB\x04\xe2A\x01\bR\aqueueId\x12#\n" +
 	"\n" +
@@ -202,14 +247,22 @@ const file_thresh_v1_queue_proto_rawDesc = "" +
 	"\vdescription\x18\x04 \x01(\tR\vdescription\x12:\n" +
 	"\btemplate\x18\x05 \x01(\v2\x1e.thresh.v1.EnvironmentTemplateR\btemplate\x12?\n" +
 	"\n" +
-	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt\"\x85\x01\n" +
+	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt\x12'\n" +
+	"\x0fcluster_default\x18\a \x01(\bR\x0eclusterDefault\"\xd6\x02\n" +
 	"\x13EnvironmentTemplate\x12\x18\n" +
 	"\abackend\x18\x01 \x01(\tR\abackend\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12\x1f\n" +
 	"\vvcpu_millis\x18\x03 \x01(\x05R\n" +
 	"vcpuMillis\x12\x1d\n" +
 	"\n" +
-	"memory_mib\x18\x04 \x01(\x05R\tmemoryMibB\x96\x01\n" +
+	"memory_mib\x18\x04 \x01(\x05R\tmemoryMib\x12\x19\n" +
+	"\bdisk_mib\x18\x05 \x01(\x05R\adiskMib\x12\x12\n" +
+	"\x04arch\x18\x06 \x01(\tR\x04arch\x12<\n" +
+	"\x04tags\x18\a \x03(\v2(.thresh.v1.EnvironmentTemplate.TagsEntryR\x04tags\x12)\n" +
+	"\x10expected_minutes\x18\b \x01(\x05R\x0fexpectedMinutes\x1a7\n" +
+	"\tTagsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x96\x01\n" +
 	"\rcom.thresh.v1B\n" +
 	"QueueProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +
 	"Thresh::V1b\x06proto3"
@@ -226,20 +279,22 @@ func file_thresh_v1_queue_proto_rawDescGZIP() []byte {
 	return file_thresh_v1_queue_proto_rawDescData
 }
 
-var file_thresh_v1_queue_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
+var file_thresh_v1_queue_proto_msgTypes = make([]protoimpl.MessageInfo, 3)
 var file_thresh_v1_queue_proto_goTypes = []any{
 	(*Queue)(nil),                 // 0: thresh.v1.Queue
 	(*EnvironmentTemplate)(nil),   // 1: thresh.v1.EnvironmentTemplate
-	(*timestamppb.Timestamp)(nil), // 2: google.protobuf.Timestamp
+	nil,                           // 2: thresh.v1.EnvironmentTemplate.TagsEntry
+	(*timestamppb.Timestamp)(nil), // 3: google.protobuf.Timestamp
 }
 var file_thresh_v1_queue_proto_depIdxs = []int32{
 	1, // 0: thresh.v1.Queue.template:type_name -> thresh.v1.EnvironmentTemplate
-	2, // 1: thresh.v1.Queue.created_at:type_name -> google.protobuf.Timestamp
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	3, // 1: thresh.v1.Queue.created_at:type_name -> google.protobuf.Timestamp
+	2, // 2: thresh.v1.EnvironmentTemplate.tags:type_name -> thresh.v1.EnvironmentTemplate.TagsEntry
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_thresh_v1_queue_proto_init() }
@@ -253,7 +308,7 @@ func file_thresh_v1_queue_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thresh_v1_queue_proto_rawDesc), len(file_thresh_v1_queue_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   2,
+			NumMessages:   3,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

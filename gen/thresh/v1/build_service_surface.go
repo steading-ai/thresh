@@ -194,7 +194,7 @@ var BuildServiceSurface = surface.Table{
 					Name:  "pipeline-yaml",
 					Field: "pipeline_yaml",
 					Type:  surface.FlagString,
-					Help:  "pipeline_yaml is the pipeline to run; empty runs the pipeline's upload step, `buildkite-agent pipeline upload`.",
+					Help:  "pipeline_yaml is the pipeline to run; empty runs the pipeline's steps, or without those the upload step, `buildkite-agent pipeline upload`.",
 				},
 				{
 					Name:  "meta-data",

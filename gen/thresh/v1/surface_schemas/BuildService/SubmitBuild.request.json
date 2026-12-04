@@ -31,7 +31,7 @@
       "type": "string"
     },
     "pipeline_yaml": {
-      "description": "pipeline_yaml is the pipeline to run; empty runs the pipeline's upload step, `buildkite-agent pipeline upload`.",
+      "description": "pipeline_yaml is the pipeline to run; empty runs the pipeline's steps, or without those the upload step, `buildkite-agent pipeline upload`.",
       "type": "string"
     },
     "meta_data": {

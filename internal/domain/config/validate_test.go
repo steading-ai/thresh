@@ -1,6 +1,8 @@
 package config_test
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -47,6 +49,7 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 				Expect(q.Validate()).To(SatisfyAll(MatchError(config.ErrInvalid), MatchError(ContainSubstring(says))))
 			},
 			Entry("no cluster", func(q *config.Queue) { q.ClusterID = "" }, "needs a cluster"),
+			Entry("a description past 1000 bytes", func(q *config.Queue) { q.Description = strings.Repeat("d", 1001) }, "description must be at most 1000 bytes"),
 			Entry("an empty key", func(q *config.Queue) { q.Key = "" }, "queue key"),
 			Entry("a key with a space", func(q *config.Queue) { q.Key = "big box" }, "queue key"),
 			Entry("no image", func(q *config.Queue) { q.Template.Image = "" }, "needs an image"),
@@ -98,6 +101,8 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 			Entry("no cluster", func(p *config.Pipeline) { p.ClusterID = "" }, "needs a cluster"),
 			Entry("a bad slug", func(p *config.Pipeline) { p.Slug = "-web" }, "pipeline slug"),
 			Entry("no repository", func(p *config.Pipeline) { p.Repository = "" }, "repository"),
+			Entry("a name with surrounding space", func(p *config.Pipeline) { p.Name = " Web" }, "name must be at most"),
+			Entry("steps past 64 KiB", func(p *config.Pipeline) { p.Steps = strings.Repeat("s", config.MaxSteps+1) }, "steps must be at most"),
 			Entry("no default branch", func(p *config.Pipeline) { p.DefaultBranch = "" }, "default branch"),
 			Entry("a negative limit", func(p *config.Pipeline) { p.Limit = -2 }, "limit"),
 			Entry("a priority past 32 bits", func(p *config.Pipeline) { p.Priority = 1 << 40 }, "priority"),
@@ -108,7 +113,8 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 		)
 	})
 
-	It("refuses a cluster with no name", func() {
+	It("refuses a cluster with no name, or with a description past 1000 bytes", func() {
 		Expect(config.Cluster{Name: " "}.Validate()).To(MatchError(ContainSubstring("cluster name")))
+		Expect(config.Cluster{Name: "c", Description: strings.Repeat("d", 1001)}.Validate()).To(MatchError(ContainSubstring("description")))
 	})
 })

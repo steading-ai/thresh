@@ -121,15 +121,15 @@ var _ = Describe("Unplaced jobs in the table", Ordered, Label(testsupport.Integr
 
 	It("reads a cluster's queues as they are the moment after they are written, and a waiting job", func(ctx SpecContext) {
 		svc := &config.Service{Store: items.Config{Table: table}}
-		c, err := svc.CreateCluster(ctx, config.Cluster{Name: testkit.RunName("c")})
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: testkit.RunName("c")}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		q, err := svc.CreateQueue(ctx, config.Queue{
 			ClusterID: c.ID, Key: "mac", Default: true,
 			Template: config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"}},
-		})
+		}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		q.Template.Tags = map[string]string{"os": "macos"}
-		q, err = svc.UpdateQueue(ctx, q)
+		q, err = svc.UpdateQueue(ctx, q, nil)
 		Expect(err).NotTo(HaveOccurred())
 		got, err := tg.Cluster(ctx, c.ID)
 		Expect(err).NotTo(HaveOccurred())

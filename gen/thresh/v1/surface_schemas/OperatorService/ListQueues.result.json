@@ -21,7 +21,7 @@
       "description": "EnvironmentTemplate describes the execution environment a queue provisions for each job.",
       "properties": {
         "backend": {
-          "description": "backend names the execution backend, such as \"local\" or \"ecs\".",
+          "description": "backend names the execution backend; empty for the deployment's default.",
           "type": "string"
         },
         "image": {
@@ -34,6 +34,25 @@
         },
         "memory_mib": {
           "description": "memory_mib is the environment's memory, in MiB.",
+          "type": "integer"
+        },
+        "disk_mib": {
+          "description": "disk_mib is the environment's ephemeral disk, in MiB; 0 for the backend's default.",
+          "type": "integer"
+        },
+        "arch": {
+          "description": "arch is the environment's CPU architecture, amd64 or arm64.",
+          "type": "string"
+        },
+        "tags": {
+          "description": "tags are the agent tags its environments have besides queue=\u003ckey\u003e, which a step's agents rules match.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "expected_minutes": {
+          "description": "expected_minutes is how long its environments are expected to run while a step has too few recent durations, for the spending estimate; 0 expects nothing.",
           "type": "integer"
         }
       }
@@ -66,6 +85,10 @@
           "description": "created_at is when the queue was created.",
           "type": "string",
           "format": "date-time"
+        },
+        "cluster_default": {
+          "description": "cluster_default makes it the queue a job with no queue rule targets; a cluster has at most one.",
+          "type": "boolean"
         }
       }
     }

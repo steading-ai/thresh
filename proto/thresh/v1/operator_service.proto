@@ -604,3 +604,27 @@ message RevokeTokenResponse {
   // token describes the token, with revoked_at set.
   Token token = 1;
 }
+
+// OperatorErrorReason is why an operator or capacity call was refused.
+enum OperatorErrorReason {
+  // No reason.
+  OPERATOR_ERROR_REASON_UNSPECIFIED = 0;
+
+  // The configuration breaks a rule; metadata lists each problem.
+  OPERATOR_ERROR_REASON_CONFIG_INVALID = 1 [(steading.surface.v1.enum_value) = {
+    next_step: "correct each problem in metadata and send the request again"
+    default_code: CODE_INVALID_ARGUMENT
+  }];
+
+  // A cluster name, queue key within its cluster, pipeline slug or cluster default queue is taken.
+  OPERATOR_ERROR_REASON_NAME_TAKEN = 2 [(steading.surface.v1.enum_value) = {
+    next_step: "choose another name, or update the existing one instead"
+    default_code: CODE_ALREADY_EXISTS
+  }];
+
+  // The global limits were never set, so there is no environment limit to keep beside the spending limit.
+  OPERATOR_ERROR_REASON_GLOBAL_LIMITS_UNSET = 3 [(steading.surface.v1.enum_value) = {
+    next_step: "set the global environment limit with SetLimits first"
+    default_code: CODE_FAILED_PRECONDITION
+  }];
+}

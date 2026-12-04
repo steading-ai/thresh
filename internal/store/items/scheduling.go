@@ -49,6 +49,28 @@ func (s Scheduling) counter(ctx context.Context, k capacity.Key) (capacityCounte
 	return c, err
 }
 
+var _ capacity.UsageStore = Scheduling{}
+
+// Counter implements capacity.UsageStore.
+func (s Scheduling) Counter(ctx context.Context, k capacity.Key) (int, int, error) {
+	c, err := s.counter(ctx, k)
+	return c.InUse, c.Limit, err
+}
+
+// Waiting implements capacity.UsageStore, from the queue's fair-share
+// items, read strongly consistent.
+func (s Scheduling) Waiting(ctx context.Context, queue string) (map[string]int, error) {
+	shares, err := s.Shares(ctx, queue)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]int, len(shares))
+	for _, sh := range shares {
+		out[sh.PipelineID] = sh.Runnable
+	}
+	return out, nil
+}
+
 // Queue implements scheduler.Store.
 func (s Scheduling) Queue(ctx context.Context, queue string) (scheduler.Queue, error) {
 	qc, err := s.counter(ctx, capacity.Key{Scope: capacity.ScopeQueue, ID: queue})

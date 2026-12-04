@@ -3,6 +3,7 @@ package ids
 
 import (
 	"crypto/rand"
+	"strings"
 	"time"
 )
 
@@ -31,4 +32,24 @@ func ULID(at time.Time) string {
 		hi >>= 5
 	}
 	return string(out[:])
+}
+
+// Time returns the time ULID id was made for, to the millisecond, and
+// whether id is a ULID: its first ten characters are its 48 bits of Unix
+// milliseconds.
+func Time(id string) (time.Time, bool) {
+	if len(id) != 26 {
+		return time.Time{}, false
+	}
+	var ms uint64
+	for i := range 26 {
+		v := strings.IndexByte(crockford, id[i])
+		if v < 0 || i == 0 && v > 7 {
+			return time.Time{}, false
+		}
+		if i < 10 {
+			ms = ms<<5 | uint64(v)
+		}
+	}
+	return time.UnixMilli(int64(ms)).UTC(), true
 }

@@ -79,9 +79,9 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			table = store.New(db, def.Name)
 
 			svc = &config.Service{Store: items.Config{Table: table}}
-			main, err = svc.CreateCluster(ctx, config.Cluster{Name: "main"})
+			main, err = svc.CreateCluster(ctx, config.Cluster{Name: "main"}, nil)
 			Expect(err).NotTo(HaveOccurred())
-			defaultQ, err = svc.CreateQueue(ctx, queueOf(main.ID, "default", true, map[string]string{"os": "linux"}))
+			defaultQ, err = svc.CreateQueue(ctx, queueOf(main.ID, "default", true, map[string]string{"os": "linux"}), nil)
 			Expect(err).NotTo(HaveOccurred())
 
 			eval = &build.Evaluator{Store: items.Builds{Table: table}}
@@ -189,13 +189,13 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			Entry("a tag the default queue lacks, until it is given the tag", `steps: [{key: a, command: "true", agents: {os: windows}}]`,
 				"no queue matches the agents rules {os=windows}", func(ctx context.Context) config.Queue {
 					defaultQ.Template.Tags = map[string]string{"os": "windows"}
-					q, err := svc.UpdateQueue(ctx, defaultQ)
+					q, err := svc.UpdateQueue(ctx, defaultQ, nil)
 					Expect(err).NotTo(HaveOccurred())
 					return q
 				}),
 			Entry("a queue key the cluster lacks, from the pipeline's default rules, until the queue is created", "agents: {queue: mac}\nsteps: [{key: a, command: \"true\"}]",
 				`has no queue "mac"`, func(ctx context.Context) config.Queue {
-					q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, nil))
+					q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, nil), nil)
 					Expect(err).NotTo(HaveOccurred())
 					return q
 				}),
@@ -205,7 +205,7 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			before, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
 			Expect(err).NotTo(HaveOccurred())
 			Eventually(listings.n.Load).WithTimeout(30*time.Second).Should(BeNumerically("==", 1), "the default queue's change listed the unplaced jobs")
-			q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, nil))
+			q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, nil), nil)
 			Expect(err).NotTo(HaveOccurred())
 			Eventually(listings.n.Load).WithTimeout(30*time.Second).Should(BeNumerically("==", 2), "the new queue's change listed the unplaced jobs, before the job is written")
 
@@ -221,10 +221,10 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 
 		It("leaves a job waiting when a queue that doesn't match it changes", func(ctx SpecContext) {
 			upload(ctx, `steps: [{key: a, command: "true", agents: {os: windows}}]`)
-			q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, map[string]string{"os": "macos"}))
+			q, err := svc.CreateQueue(ctx, queueOf(main.ID, "mac", false, map[string]string{"os": "macos"}), nil)
 			Expect(err).NotTo(HaveOccurred())
 			q.Limit = 3
-			_, err = svc.UpdateQueue(ctx, q)
+			_, err = svc.UpdateQueue(ctx, q, nil)
 			Expect(err).NotTo(HaveOccurred())
 			Consistently(func(g Gomega) {
 				g.Expect(jobA(ctx).State).To(Equal(state.JobWaiting))

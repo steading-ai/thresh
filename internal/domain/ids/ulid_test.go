@@ -26,4 +26,15 @@ var _ = Describe("ULIDs", Label(testsupport.Unit, testsupport.Req(12), testsuppo
 		Expect(a < b).To(BeTrue())
 		Expect(ids.ULID(t)).NotTo(Equal(ids.ULID(t)))
 	})
+
+	It("reads back the millisecond a ULID was made for, and nothing from what isn't one", func() {
+		t := time.UnixMilli(1_800_000_000_123).UTC()
+		got, ok := ids.Time(ids.ULID(t))
+		Expect(ok).To(BeTrue())
+		Expect(got).To(Equal(t))
+		for _, bad := range []string{"", "web", "8ZZZZZZZZZZZZZZZZZZZZZZZZZ", "01ARZ3NDEKTSV4RRFFQ69G5FAU"} {
+			_, ok := ids.Time(bad)
+			Expect(ok).To(BeFalse(), bad)
+		}
+	})
 })

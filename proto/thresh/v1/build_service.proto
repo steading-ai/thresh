@@ -130,7 +130,7 @@ message SubmitBuildRequest {
   map<string, string> env = 5;
   string request_id = 6;
   // pipeline_yaml is the pipeline to run; empty runs the pipeline's
-  // upload step, `buildkite-agent pipeline upload`.
+  // steps, or without those the upload step, `buildkite-agent pipeline upload`.
   string pipeline_yaml = 7;
   // meta_data is the build's meta-data, by key, which its jobs read with
   // `buildkite-agent meta-data get`.

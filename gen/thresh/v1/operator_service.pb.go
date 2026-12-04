@@ -24,6 +24,63 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// OperatorErrorReason is why an operator or capacity call was refused.
+type OperatorErrorReason int32
+
+const (
+	// No reason.
+	OperatorErrorReason_OPERATOR_ERROR_REASON_UNSPECIFIED OperatorErrorReason = 0
+	// The configuration breaks a rule; metadata lists each problem.
+	OperatorErrorReason_OPERATOR_ERROR_REASON_CONFIG_INVALID OperatorErrorReason = 1
+	// A cluster name, queue key within its cluster, pipeline slug or cluster default queue is taken.
+	OperatorErrorReason_OPERATOR_ERROR_REASON_NAME_TAKEN OperatorErrorReason = 2
+	// The global limits were never set, so there is no environment limit to keep beside the spending limit.
+	OperatorErrorReason_OPERATOR_ERROR_REASON_GLOBAL_LIMITS_UNSET OperatorErrorReason = 3
+)
+
+// Enum value maps for OperatorErrorReason.
+var (
+	OperatorErrorReason_name = map[int32]string{
+		0: "OPERATOR_ERROR_REASON_UNSPECIFIED",
+		1: "OPERATOR_ERROR_REASON_CONFIG_INVALID",
+		2: "OPERATOR_ERROR_REASON_NAME_TAKEN",
+		3: "OPERATOR_ERROR_REASON_GLOBAL_LIMITS_UNSET",
+	}
+	OperatorErrorReason_value = map[string]int32{
+		"OPERATOR_ERROR_REASON_UNSPECIFIED":         0,
+		"OPERATOR_ERROR_REASON_CONFIG_INVALID":      1,
+		"OPERATOR_ERROR_REASON_NAME_TAKEN":          2,
+		"OPERATOR_ERROR_REASON_GLOBAL_LIMITS_UNSET": 3,
+	}
+)
+
+func (x OperatorErrorReason) Enum() *OperatorErrorReason {
+	p := new(OperatorErrorReason)
+	*p = x
+	return p
+}
+
+func (x OperatorErrorReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (OperatorErrorReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_thresh_v1_operator_service_proto_enumTypes[0].Descriptor()
+}
+
+func (OperatorErrorReason) Type() protoreflect.EnumType {
+	return &file_thresh_v1_operator_service_proto_enumTypes[0]
+}
+
+func (x OperatorErrorReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use OperatorErrorReason.Descriptor instead.
+func (OperatorErrorReason) EnumDescriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{0}
+}
+
 // GetLimitsRequest names the scopes whose limits to return besides the global one.
 type GetLimitsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3521,7 +3578,15 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"=\n" +
 	"\x13RevokeTokenResponse\x12&\n" +
-	"\x05token\x18\x01 \x01(\v2\x10.thresh.v1.TokenR\x05token2\x9f\x02\n" +
+	"\x05token\x18\x01 \x01(\v2\x10.thresh.v1.TokenR\x05token*\x80\x03\n" +
+	"\x13OperatorErrorReason\x12%\n" +
+	"!OPERATOR_ERROR_REASON_UNSPECIFIED\x10\x00\x12m\n" +
+	"$OPERATOR_ERROR_REASON_CONFIG_INVALID\x10\x01\x1aC\xa2\xe7\x18?\n" +
+	";correct each problem in metadata and send the request again\x10\x03\x12e\n" +
+	" OPERATOR_ERROR_REASON_NAME_TAKEN\x10\x02\x1a?\xa2\xe7\x18;\n" +
+	"7choose another name, or update the existing one instead\x10\x06\x12l\n" +
+	")OPERATOR_ERROR_REASON_GLOBAL_LIMITS_UNSET\x10\x03\x1a=\xa2\xe7\x189\n" +
+	"5set the global environment limit with SetLimits first\x10\t2\x9f\x02\n" +
 	"\x0fCapacityService\x12O\n" +
 	"\tGetLimits\x12\x1b.thresh.v1.GetLimitsRequest\x1a\x1c.thresh.v1.GetLimitsResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12L\n" +
 	"\bGetUsage\x12\x1a.thresh.v1.GetUsageRequest\x1a\x1b.thresh.v1.GetUsageResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12m\n" +
@@ -3580,192 +3645,194 @@ func file_thresh_v1_operator_service_proto_rawDescGZIP() []byte {
 	return file_thresh_v1_operator_service_proto_rawDescData
 }
 
+var file_thresh_v1_operator_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
 var file_thresh_v1_operator_service_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
 var file_thresh_v1_operator_service_proto_goTypes = []any{
-	(*GetLimitsRequest)(nil),             // 0: thresh.v1.GetLimitsRequest
-	(*GetLimitsResponse)(nil),            // 1: thresh.v1.GetLimitsResponse
-	(*GetUsageRequest)(nil),              // 2: thresh.v1.GetUsageRequest
-	(*GetUsageResponse)(nil),             // 3: thresh.v1.GetUsageResponse
-	(*GetSpendingEstimateRequest)(nil),   // 4: thresh.v1.GetSpendingEstimateRequest
-	(*GetSpendingEstimateResponse)(nil),  // 5: thresh.v1.GetSpendingEstimateResponse
-	(*GetPipelineRequest)(nil),           // 6: thresh.v1.GetPipelineRequest
-	(*GetPipelineResponse)(nil),          // 7: thresh.v1.GetPipelineResponse
-	(*ListPipelinesRequest)(nil),         // 8: thresh.v1.ListPipelinesRequest
-	(*ListPipelinesResponse)(nil),        // 9: thresh.v1.ListPipelinesResponse
-	(*CreatePipelineRequest)(nil),        // 10: thresh.v1.CreatePipelineRequest
-	(*CreatePipelineResponse)(nil),       // 11: thresh.v1.CreatePipelineResponse
-	(*UpdatePipelineRequest)(nil),        // 12: thresh.v1.UpdatePipelineRequest
-	(*UpdatePipelineResponse)(nil),       // 13: thresh.v1.UpdatePipelineResponse
-	(*DeletePipelineRequest)(nil),        // 14: thresh.v1.DeletePipelineRequest
-	(*DeletePipelineResponse)(nil),       // 15: thresh.v1.DeletePipelineResponse
-	(*GetClusterRequest)(nil),            // 16: thresh.v1.GetClusterRequest
-	(*GetClusterResponse)(nil),           // 17: thresh.v1.GetClusterResponse
-	(*ListClustersRequest)(nil),          // 18: thresh.v1.ListClustersRequest
-	(*ListClustersResponse)(nil),         // 19: thresh.v1.ListClustersResponse
-	(*CreateClusterRequest)(nil),         // 20: thresh.v1.CreateClusterRequest
-	(*CreateClusterResponse)(nil),        // 21: thresh.v1.CreateClusterResponse
-	(*UpdateClusterRequest)(nil),         // 22: thresh.v1.UpdateClusterRequest
-	(*UpdateClusterResponse)(nil),        // 23: thresh.v1.UpdateClusterResponse
-	(*DeleteClusterRequest)(nil),         // 24: thresh.v1.DeleteClusterRequest
-	(*DeleteClusterResponse)(nil),        // 25: thresh.v1.DeleteClusterResponse
-	(*GetQueueRequest)(nil),              // 26: thresh.v1.GetQueueRequest
-	(*GetQueueResponse)(nil),             // 27: thresh.v1.GetQueueResponse
-	(*ListQueuesRequest)(nil),            // 28: thresh.v1.ListQueuesRequest
-	(*ListQueuesResponse)(nil),           // 29: thresh.v1.ListQueuesResponse
-	(*CreateQueueRequest)(nil),           // 30: thresh.v1.CreateQueueRequest
-	(*CreateQueueResponse)(nil),          // 31: thresh.v1.CreateQueueResponse
-	(*UpdateQueueRequest)(nil),           // 32: thresh.v1.UpdateQueueRequest
-	(*UpdateQueueResponse)(nil),          // 33: thresh.v1.UpdateQueueResponse
-	(*DeleteQueueRequest)(nil),           // 34: thresh.v1.DeleteQueueRequest
-	(*DeleteQueueResponse)(nil),          // 35: thresh.v1.DeleteQueueResponse
-	(*SetLimitsRequest)(nil),             // 36: thresh.v1.SetLimitsRequest
-	(*SetLimitsResponse)(nil),            // 37: thresh.v1.SetLimitsResponse
-	(*SetSpendingLimitRequest)(nil),      // 38: thresh.v1.SetSpendingLimitRequest
-	(*SetSpendingLimitResponse)(nil),     // 39: thresh.v1.SetSpendingLimitResponse
-	(*SetPricesRequest)(nil),             // 40: thresh.v1.SetPricesRequest
-	(*SetPricesResponse)(nil),            // 41: thresh.v1.SetPricesResponse
-	(*GetEnvironmentRequest)(nil),        // 42: thresh.v1.GetEnvironmentRequest
-	(*GetEnvironmentResponse)(nil),       // 43: thresh.v1.GetEnvironmentResponse
-	(*ListEnvironmentsRequest)(nil),      // 44: thresh.v1.ListEnvironmentsRequest
-	(*ListEnvironmentsResponse)(nil),     // 45: thresh.v1.ListEnvironmentsResponse
-	(*TerminateEnvironmentRequest)(nil),  // 46: thresh.v1.TerminateEnvironmentRequest
-	(*TerminateEnvironmentResponse)(nil), // 47: thresh.v1.TerminateEnvironmentResponse
-	(*GetSecretRequest)(nil),             // 48: thresh.v1.GetSecretRequest
-	(*GetSecretResponse)(nil),            // 49: thresh.v1.GetSecretResponse
-	(*ListSecretsRequest)(nil),           // 50: thresh.v1.ListSecretsRequest
-	(*ListSecretsResponse)(nil),          // 51: thresh.v1.ListSecretsResponse
-	(*CreateSecretRequest)(nil),          // 52: thresh.v1.CreateSecretRequest
-	(*CreateSecretResponse)(nil),         // 53: thresh.v1.CreateSecretResponse
-	(*UpdateSecretRequest)(nil),          // 54: thresh.v1.UpdateSecretRequest
-	(*UpdateSecretResponse)(nil),         // 55: thresh.v1.UpdateSecretResponse
-	(*DeleteSecretRequest)(nil),          // 56: thresh.v1.DeleteSecretRequest
-	(*DeleteSecretResponse)(nil),         // 57: thresh.v1.DeleteSecretResponse
-	(*CreateTokenRequest)(nil),           // 58: thresh.v1.CreateTokenRequest
-	(*CreateTokenResponse)(nil),          // 59: thresh.v1.CreateTokenResponse
-	(*ListTokensRequest)(nil),            // 60: thresh.v1.ListTokensRequest
-	(*ListTokensResponse)(nil),           // 61: thresh.v1.ListTokensResponse
-	(*RevokeTokenRequest)(nil),           // 62: thresh.v1.RevokeTokenRequest
-	(*RevokeTokenResponse)(nil),          // 63: thresh.v1.RevokeTokenResponse
-	(*Limit)(nil),                        // 64: thresh.v1.Limit
-	(*Usage)(nil),                        // 65: thresh.v1.Usage
-	(*SpendingEstimate)(nil),             // 66: thresh.v1.SpendingEstimate
-	(*Pipeline)(nil),                     // 67: thresh.v1.Pipeline
-	(*fieldmaskpb.FieldMask)(nil),        // 68: google.protobuf.FieldMask
-	(*Cluster)(nil),                      // 69: thresh.v1.Cluster
-	(*Queue)(nil),                        // 70: thresh.v1.Queue
-	(*QueuePrice)(nil),                   // 71: thresh.v1.QueuePrice
-	(*Environment)(nil),                  // 72: thresh.v1.Environment
-	(*Secret)(nil),                       // 73: thresh.v1.Secret
-	(*Token)(nil),                        // 74: thresh.v1.Token
+	(OperatorErrorReason)(0),             // 0: thresh.v1.OperatorErrorReason
+	(*GetLimitsRequest)(nil),             // 1: thresh.v1.GetLimitsRequest
+	(*GetLimitsResponse)(nil),            // 2: thresh.v1.GetLimitsResponse
+	(*GetUsageRequest)(nil),              // 3: thresh.v1.GetUsageRequest
+	(*GetUsageResponse)(nil),             // 4: thresh.v1.GetUsageResponse
+	(*GetSpendingEstimateRequest)(nil),   // 5: thresh.v1.GetSpendingEstimateRequest
+	(*GetSpendingEstimateResponse)(nil),  // 6: thresh.v1.GetSpendingEstimateResponse
+	(*GetPipelineRequest)(nil),           // 7: thresh.v1.GetPipelineRequest
+	(*GetPipelineResponse)(nil),          // 8: thresh.v1.GetPipelineResponse
+	(*ListPipelinesRequest)(nil),         // 9: thresh.v1.ListPipelinesRequest
+	(*ListPipelinesResponse)(nil),        // 10: thresh.v1.ListPipelinesResponse
+	(*CreatePipelineRequest)(nil),        // 11: thresh.v1.CreatePipelineRequest
+	(*CreatePipelineResponse)(nil),       // 12: thresh.v1.CreatePipelineResponse
+	(*UpdatePipelineRequest)(nil),        // 13: thresh.v1.UpdatePipelineRequest
+	(*UpdatePipelineResponse)(nil),       // 14: thresh.v1.UpdatePipelineResponse
+	(*DeletePipelineRequest)(nil),        // 15: thresh.v1.DeletePipelineRequest
+	(*DeletePipelineResponse)(nil),       // 16: thresh.v1.DeletePipelineResponse
+	(*GetClusterRequest)(nil),            // 17: thresh.v1.GetClusterRequest
+	(*GetClusterResponse)(nil),           // 18: thresh.v1.GetClusterResponse
+	(*ListClustersRequest)(nil),          // 19: thresh.v1.ListClustersRequest
+	(*ListClustersResponse)(nil),         // 20: thresh.v1.ListClustersResponse
+	(*CreateClusterRequest)(nil),         // 21: thresh.v1.CreateClusterRequest
+	(*CreateClusterResponse)(nil),        // 22: thresh.v1.CreateClusterResponse
+	(*UpdateClusterRequest)(nil),         // 23: thresh.v1.UpdateClusterRequest
+	(*UpdateClusterResponse)(nil),        // 24: thresh.v1.UpdateClusterResponse
+	(*DeleteClusterRequest)(nil),         // 25: thresh.v1.DeleteClusterRequest
+	(*DeleteClusterResponse)(nil),        // 26: thresh.v1.DeleteClusterResponse
+	(*GetQueueRequest)(nil),              // 27: thresh.v1.GetQueueRequest
+	(*GetQueueResponse)(nil),             // 28: thresh.v1.GetQueueResponse
+	(*ListQueuesRequest)(nil),            // 29: thresh.v1.ListQueuesRequest
+	(*ListQueuesResponse)(nil),           // 30: thresh.v1.ListQueuesResponse
+	(*CreateQueueRequest)(nil),           // 31: thresh.v1.CreateQueueRequest
+	(*CreateQueueResponse)(nil),          // 32: thresh.v1.CreateQueueResponse
+	(*UpdateQueueRequest)(nil),           // 33: thresh.v1.UpdateQueueRequest
+	(*UpdateQueueResponse)(nil),          // 34: thresh.v1.UpdateQueueResponse
+	(*DeleteQueueRequest)(nil),           // 35: thresh.v1.DeleteQueueRequest
+	(*DeleteQueueResponse)(nil),          // 36: thresh.v1.DeleteQueueResponse
+	(*SetLimitsRequest)(nil),             // 37: thresh.v1.SetLimitsRequest
+	(*SetLimitsResponse)(nil),            // 38: thresh.v1.SetLimitsResponse
+	(*SetSpendingLimitRequest)(nil),      // 39: thresh.v1.SetSpendingLimitRequest
+	(*SetSpendingLimitResponse)(nil),     // 40: thresh.v1.SetSpendingLimitResponse
+	(*SetPricesRequest)(nil),             // 41: thresh.v1.SetPricesRequest
+	(*SetPricesResponse)(nil),            // 42: thresh.v1.SetPricesResponse
+	(*GetEnvironmentRequest)(nil),        // 43: thresh.v1.GetEnvironmentRequest
+	(*GetEnvironmentResponse)(nil),       // 44: thresh.v1.GetEnvironmentResponse
+	(*ListEnvironmentsRequest)(nil),      // 45: thresh.v1.ListEnvironmentsRequest
+	(*ListEnvironmentsResponse)(nil),     // 46: thresh.v1.ListEnvironmentsResponse
+	(*TerminateEnvironmentRequest)(nil),  // 47: thresh.v1.TerminateEnvironmentRequest
+	(*TerminateEnvironmentResponse)(nil), // 48: thresh.v1.TerminateEnvironmentResponse
+	(*GetSecretRequest)(nil),             // 49: thresh.v1.GetSecretRequest
+	(*GetSecretResponse)(nil),            // 50: thresh.v1.GetSecretResponse
+	(*ListSecretsRequest)(nil),           // 51: thresh.v1.ListSecretsRequest
+	(*ListSecretsResponse)(nil),          // 52: thresh.v1.ListSecretsResponse
+	(*CreateSecretRequest)(nil),          // 53: thresh.v1.CreateSecretRequest
+	(*CreateSecretResponse)(nil),         // 54: thresh.v1.CreateSecretResponse
+	(*UpdateSecretRequest)(nil),          // 55: thresh.v1.UpdateSecretRequest
+	(*UpdateSecretResponse)(nil),         // 56: thresh.v1.UpdateSecretResponse
+	(*DeleteSecretRequest)(nil),          // 57: thresh.v1.DeleteSecretRequest
+	(*DeleteSecretResponse)(nil),         // 58: thresh.v1.DeleteSecretResponse
+	(*CreateTokenRequest)(nil),           // 59: thresh.v1.CreateTokenRequest
+	(*CreateTokenResponse)(nil),          // 60: thresh.v1.CreateTokenResponse
+	(*ListTokensRequest)(nil),            // 61: thresh.v1.ListTokensRequest
+	(*ListTokensResponse)(nil),           // 62: thresh.v1.ListTokensResponse
+	(*RevokeTokenRequest)(nil),           // 63: thresh.v1.RevokeTokenRequest
+	(*RevokeTokenResponse)(nil),          // 64: thresh.v1.RevokeTokenResponse
+	(*Limit)(nil),                        // 65: thresh.v1.Limit
+	(*Usage)(nil),                        // 66: thresh.v1.Usage
+	(*SpendingEstimate)(nil),             // 67: thresh.v1.SpendingEstimate
+	(*Pipeline)(nil),                     // 68: thresh.v1.Pipeline
+	(*fieldmaskpb.FieldMask)(nil),        // 69: google.protobuf.FieldMask
+	(*Cluster)(nil),                      // 70: thresh.v1.Cluster
+	(*Queue)(nil),                        // 71: thresh.v1.Queue
+	(*QueuePrice)(nil),                   // 72: thresh.v1.QueuePrice
+	(*Environment)(nil),                  // 73: thresh.v1.Environment
+	(*Secret)(nil),                       // 74: thresh.v1.Secret
+	(*Token)(nil),                        // 75: thresh.v1.Token
 }
 var file_thresh_v1_operator_service_proto_depIdxs = []int32{
-	64, // 0: thresh.v1.GetLimitsResponse.limits:type_name -> thresh.v1.Limit
-	65, // 1: thresh.v1.GetUsageResponse.usages:type_name -> thresh.v1.Usage
-	66, // 2: thresh.v1.GetSpendingEstimateResponse.estimate:type_name -> thresh.v1.SpendingEstimate
-	67, // 3: thresh.v1.GetPipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
-	67, // 4: thresh.v1.ListPipelinesResponse.pipelines:type_name -> thresh.v1.Pipeline
-	67, // 5: thresh.v1.CreatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
-	67, // 6: thresh.v1.CreatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
-	67, // 7: thresh.v1.UpdatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
-	68, // 8: thresh.v1.UpdatePipelineRequest.update_mask:type_name -> google.protobuf.FieldMask
-	67, // 9: thresh.v1.UpdatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
-	69, // 10: thresh.v1.GetClusterResponse.cluster:type_name -> thresh.v1.Cluster
-	69, // 11: thresh.v1.ListClustersResponse.clusters:type_name -> thresh.v1.Cluster
-	69, // 12: thresh.v1.CreateClusterRequest.cluster:type_name -> thresh.v1.Cluster
-	69, // 13: thresh.v1.CreateClusterResponse.cluster:type_name -> thresh.v1.Cluster
-	69, // 14: thresh.v1.UpdateClusterRequest.cluster:type_name -> thresh.v1.Cluster
-	68, // 15: thresh.v1.UpdateClusterRequest.update_mask:type_name -> google.protobuf.FieldMask
-	69, // 16: thresh.v1.UpdateClusterResponse.cluster:type_name -> thresh.v1.Cluster
-	70, // 17: thresh.v1.GetQueueResponse.queue:type_name -> thresh.v1.Queue
-	70, // 18: thresh.v1.ListQueuesResponse.queues:type_name -> thresh.v1.Queue
-	70, // 19: thresh.v1.CreateQueueRequest.queue:type_name -> thresh.v1.Queue
-	70, // 20: thresh.v1.CreateQueueResponse.queue:type_name -> thresh.v1.Queue
-	70, // 21: thresh.v1.UpdateQueueRequest.queue:type_name -> thresh.v1.Queue
-	68, // 22: thresh.v1.UpdateQueueRequest.update_mask:type_name -> google.protobuf.FieldMask
-	70, // 23: thresh.v1.UpdateQueueResponse.queue:type_name -> thresh.v1.Queue
-	64, // 24: thresh.v1.SetLimitsRequest.limits:type_name -> thresh.v1.Limit
-	64, // 25: thresh.v1.SetLimitsResponse.limits:type_name -> thresh.v1.Limit
-	66, // 26: thresh.v1.SetSpendingLimitResponse.estimate:type_name -> thresh.v1.SpendingEstimate
-	71, // 27: thresh.v1.SetPricesRequest.prices:type_name -> thresh.v1.QueuePrice
-	71, // 28: thresh.v1.SetPricesResponse.prices:type_name -> thresh.v1.QueuePrice
-	72, // 29: thresh.v1.GetEnvironmentResponse.environment:type_name -> thresh.v1.Environment
-	72, // 30: thresh.v1.ListEnvironmentsResponse.environments:type_name -> thresh.v1.Environment
-	72, // 31: thresh.v1.TerminateEnvironmentResponse.environment:type_name -> thresh.v1.Environment
-	73, // 32: thresh.v1.GetSecretResponse.secret:type_name -> thresh.v1.Secret
-	73, // 33: thresh.v1.ListSecretsResponse.secrets:type_name -> thresh.v1.Secret
-	73, // 34: thresh.v1.CreateSecretRequest.secret:type_name -> thresh.v1.Secret
-	73, // 35: thresh.v1.CreateSecretResponse.secret:type_name -> thresh.v1.Secret
-	73, // 36: thresh.v1.UpdateSecretRequest.secret:type_name -> thresh.v1.Secret
-	68, // 37: thresh.v1.UpdateSecretRequest.update_mask:type_name -> google.protobuf.FieldMask
-	73, // 38: thresh.v1.UpdateSecretResponse.secret:type_name -> thresh.v1.Secret
-	74, // 39: thresh.v1.CreateTokenRequest.token:type_name -> thresh.v1.Token
-	74, // 40: thresh.v1.CreateTokenResponse.token:type_name -> thresh.v1.Token
-	74, // 41: thresh.v1.ListTokensResponse.tokens:type_name -> thresh.v1.Token
-	74, // 42: thresh.v1.RevokeTokenResponse.token:type_name -> thresh.v1.Token
-	0,  // 43: thresh.v1.CapacityService.GetLimits:input_type -> thresh.v1.GetLimitsRequest
-	2,  // 44: thresh.v1.CapacityService.GetUsage:input_type -> thresh.v1.GetUsageRequest
-	4,  // 45: thresh.v1.CapacityService.GetSpendingEstimate:input_type -> thresh.v1.GetSpendingEstimateRequest
-	6,  // 46: thresh.v1.OperatorService.GetPipeline:input_type -> thresh.v1.GetPipelineRequest
-	8,  // 47: thresh.v1.OperatorService.ListPipelines:input_type -> thresh.v1.ListPipelinesRequest
-	10, // 48: thresh.v1.OperatorService.CreatePipeline:input_type -> thresh.v1.CreatePipelineRequest
-	12, // 49: thresh.v1.OperatorService.UpdatePipeline:input_type -> thresh.v1.UpdatePipelineRequest
-	14, // 50: thresh.v1.OperatorService.DeletePipeline:input_type -> thresh.v1.DeletePipelineRequest
-	16, // 51: thresh.v1.OperatorService.GetCluster:input_type -> thresh.v1.GetClusterRequest
-	18, // 52: thresh.v1.OperatorService.ListClusters:input_type -> thresh.v1.ListClustersRequest
-	20, // 53: thresh.v1.OperatorService.CreateCluster:input_type -> thresh.v1.CreateClusterRequest
-	22, // 54: thresh.v1.OperatorService.UpdateCluster:input_type -> thresh.v1.UpdateClusterRequest
-	24, // 55: thresh.v1.OperatorService.DeleteCluster:input_type -> thresh.v1.DeleteClusterRequest
-	26, // 56: thresh.v1.OperatorService.GetQueue:input_type -> thresh.v1.GetQueueRequest
-	28, // 57: thresh.v1.OperatorService.ListQueues:input_type -> thresh.v1.ListQueuesRequest
-	30, // 58: thresh.v1.OperatorService.CreateQueue:input_type -> thresh.v1.CreateQueueRequest
-	32, // 59: thresh.v1.OperatorService.UpdateQueue:input_type -> thresh.v1.UpdateQueueRequest
-	34, // 60: thresh.v1.OperatorService.DeleteQueue:input_type -> thresh.v1.DeleteQueueRequest
-	36, // 61: thresh.v1.OperatorService.SetLimits:input_type -> thresh.v1.SetLimitsRequest
-	38, // 62: thresh.v1.OperatorService.SetSpendingLimit:input_type -> thresh.v1.SetSpendingLimitRequest
-	40, // 63: thresh.v1.OperatorService.SetPrices:input_type -> thresh.v1.SetPricesRequest
-	42, // 64: thresh.v1.OperatorService.GetEnvironment:input_type -> thresh.v1.GetEnvironmentRequest
-	44, // 65: thresh.v1.OperatorService.ListEnvironments:input_type -> thresh.v1.ListEnvironmentsRequest
-	46, // 66: thresh.v1.OperatorService.TerminateEnvironment:input_type -> thresh.v1.TerminateEnvironmentRequest
-	48, // 67: thresh.v1.OperatorService.GetSecret:input_type -> thresh.v1.GetSecretRequest
-	50, // 68: thresh.v1.OperatorService.ListSecrets:input_type -> thresh.v1.ListSecretsRequest
-	52, // 69: thresh.v1.OperatorService.CreateSecret:input_type -> thresh.v1.CreateSecretRequest
-	54, // 70: thresh.v1.OperatorService.UpdateSecret:input_type -> thresh.v1.UpdateSecretRequest
-	56, // 71: thresh.v1.OperatorService.DeleteSecret:input_type -> thresh.v1.DeleteSecretRequest
-	58, // 72: thresh.v1.OperatorService.CreateToken:input_type -> thresh.v1.CreateTokenRequest
-	60, // 73: thresh.v1.OperatorService.ListTokens:input_type -> thresh.v1.ListTokensRequest
-	62, // 74: thresh.v1.OperatorService.RevokeToken:input_type -> thresh.v1.RevokeTokenRequest
-	1,  // 75: thresh.v1.CapacityService.GetLimits:output_type -> thresh.v1.GetLimitsResponse
-	3,  // 76: thresh.v1.CapacityService.GetUsage:output_type -> thresh.v1.GetUsageResponse
-	5,  // 77: thresh.v1.CapacityService.GetSpendingEstimate:output_type -> thresh.v1.GetSpendingEstimateResponse
-	7,  // 78: thresh.v1.OperatorService.GetPipeline:output_type -> thresh.v1.GetPipelineResponse
-	9,  // 79: thresh.v1.OperatorService.ListPipelines:output_type -> thresh.v1.ListPipelinesResponse
-	11, // 80: thresh.v1.OperatorService.CreatePipeline:output_type -> thresh.v1.CreatePipelineResponse
-	13, // 81: thresh.v1.OperatorService.UpdatePipeline:output_type -> thresh.v1.UpdatePipelineResponse
-	15, // 82: thresh.v1.OperatorService.DeletePipeline:output_type -> thresh.v1.DeletePipelineResponse
-	17, // 83: thresh.v1.OperatorService.GetCluster:output_type -> thresh.v1.GetClusterResponse
-	19, // 84: thresh.v1.OperatorService.ListClusters:output_type -> thresh.v1.ListClustersResponse
-	21, // 85: thresh.v1.OperatorService.CreateCluster:output_type -> thresh.v1.CreateClusterResponse
-	23, // 86: thresh.v1.OperatorService.UpdateCluster:output_type -> thresh.v1.UpdateClusterResponse
-	25, // 87: thresh.v1.OperatorService.DeleteCluster:output_type -> thresh.v1.DeleteClusterResponse
-	27, // 88: thresh.v1.OperatorService.GetQueue:output_type -> thresh.v1.GetQueueResponse
-	29, // 89: thresh.v1.OperatorService.ListQueues:output_type -> thresh.v1.ListQueuesResponse
-	31, // 90: thresh.v1.OperatorService.CreateQueue:output_type -> thresh.v1.CreateQueueResponse
-	33, // 91: thresh.v1.OperatorService.UpdateQueue:output_type -> thresh.v1.UpdateQueueResponse
-	35, // 92: thresh.v1.OperatorService.DeleteQueue:output_type -> thresh.v1.DeleteQueueResponse
-	37, // 93: thresh.v1.OperatorService.SetLimits:output_type -> thresh.v1.SetLimitsResponse
-	39, // 94: thresh.v1.OperatorService.SetSpendingLimit:output_type -> thresh.v1.SetSpendingLimitResponse
-	41, // 95: thresh.v1.OperatorService.SetPrices:output_type -> thresh.v1.SetPricesResponse
-	43, // 96: thresh.v1.OperatorService.GetEnvironment:output_type -> thresh.v1.GetEnvironmentResponse
-	45, // 97: thresh.v1.OperatorService.ListEnvironments:output_type -> thresh.v1.ListEnvironmentsResponse
-	47, // 98: thresh.v1.OperatorService.TerminateEnvironment:output_type -> thresh.v1.TerminateEnvironmentResponse
-	49, // 99: thresh.v1.OperatorService.GetSecret:output_type -> thresh.v1.GetSecretResponse
-	51, // 100: thresh.v1.OperatorService.ListSecrets:output_type -> thresh.v1.ListSecretsResponse
-	53, // 101: thresh.v1.OperatorService.CreateSecret:output_type -> thresh.v1.CreateSecretResponse
-	55, // 102: thresh.v1.OperatorService.UpdateSecret:output_type -> thresh.v1.UpdateSecretResponse
-	57, // 103: thresh.v1.OperatorService.DeleteSecret:output_type -> thresh.v1.DeleteSecretResponse
-	59, // 104: thresh.v1.OperatorService.CreateToken:output_type -> thresh.v1.CreateTokenResponse
-	61, // 105: thresh.v1.OperatorService.ListTokens:output_type -> thresh.v1.ListTokensResponse
-	63, // 106: thresh.v1.OperatorService.RevokeToken:output_type -> thresh.v1.RevokeTokenResponse
+	65, // 0: thresh.v1.GetLimitsResponse.limits:type_name -> thresh.v1.Limit
+	66, // 1: thresh.v1.GetUsageResponse.usages:type_name -> thresh.v1.Usage
+	67, // 2: thresh.v1.GetSpendingEstimateResponse.estimate:type_name -> thresh.v1.SpendingEstimate
+	68, // 3: thresh.v1.GetPipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
+	68, // 4: thresh.v1.ListPipelinesResponse.pipelines:type_name -> thresh.v1.Pipeline
+	68, // 5: thresh.v1.CreatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
+	68, // 6: thresh.v1.CreatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
+	68, // 7: thresh.v1.UpdatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
+	69, // 8: thresh.v1.UpdatePipelineRequest.update_mask:type_name -> google.protobuf.FieldMask
+	68, // 9: thresh.v1.UpdatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
+	70, // 10: thresh.v1.GetClusterResponse.cluster:type_name -> thresh.v1.Cluster
+	70, // 11: thresh.v1.ListClustersResponse.clusters:type_name -> thresh.v1.Cluster
+	70, // 12: thresh.v1.CreateClusterRequest.cluster:type_name -> thresh.v1.Cluster
+	70, // 13: thresh.v1.CreateClusterResponse.cluster:type_name -> thresh.v1.Cluster
+	70, // 14: thresh.v1.UpdateClusterRequest.cluster:type_name -> thresh.v1.Cluster
+	69, // 15: thresh.v1.UpdateClusterRequest.update_mask:type_name -> google.protobuf.FieldMask
+	70, // 16: thresh.v1.UpdateClusterResponse.cluster:type_name -> thresh.v1.Cluster
+	71, // 17: thresh.v1.GetQueueResponse.queue:type_name -> thresh.v1.Queue
+	71, // 18: thresh.v1.ListQueuesResponse.queues:type_name -> thresh.v1.Queue
+	71, // 19: thresh.v1.CreateQueueRequest.queue:type_name -> thresh.v1.Queue
+	71, // 20: thresh.v1.CreateQueueResponse.queue:type_name -> thresh.v1.Queue
+	71, // 21: thresh.v1.UpdateQueueRequest.queue:type_name -> thresh.v1.Queue
+	69, // 22: thresh.v1.UpdateQueueRequest.update_mask:type_name -> google.protobuf.FieldMask
+	71, // 23: thresh.v1.UpdateQueueResponse.queue:type_name -> thresh.v1.Queue
+	65, // 24: thresh.v1.SetLimitsRequest.limits:type_name -> thresh.v1.Limit
+	65, // 25: thresh.v1.SetLimitsResponse.limits:type_name -> thresh.v1.Limit
+	67, // 26: thresh.v1.SetSpendingLimitResponse.estimate:type_name -> thresh.v1.SpendingEstimate
+	72, // 27: thresh.v1.SetPricesRequest.prices:type_name -> thresh.v1.QueuePrice
+	72, // 28: thresh.v1.SetPricesResponse.prices:type_name -> thresh.v1.QueuePrice
+	73, // 29: thresh.v1.GetEnvironmentResponse.environment:type_name -> thresh.v1.Environment
+	73, // 30: thresh.v1.ListEnvironmentsResponse.environments:type_name -> thresh.v1.Environment
+	73, // 31: thresh.v1.TerminateEnvironmentResponse.environment:type_name -> thresh.v1.Environment
+	74, // 32: thresh.v1.GetSecretResponse.secret:type_name -> thresh.v1.Secret
+	74, // 33: thresh.v1.ListSecretsResponse.secrets:type_name -> thresh.v1.Secret
+	74, // 34: thresh.v1.CreateSecretRequest.secret:type_name -> thresh.v1.Secret
+	74, // 35: thresh.v1.CreateSecretResponse.secret:type_name -> thresh.v1.Secret
+	74, // 36: thresh.v1.UpdateSecretRequest.secret:type_name -> thresh.v1.Secret
+	69, // 37: thresh.v1.UpdateSecretRequest.update_mask:type_name -> google.protobuf.FieldMask
+	74, // 38: thresh.v1.UpdateSecretResponse.secret:type_name -> thresh.v1.Secret
+	75, // 39: thresh.v1.CreateTokenRequest.token:type_name -> thresh.v1.Token
+	75, // 40: thresh.v1.CreateTokenResponse.token:type_name -> thresh.v1.Token
+	75, // 41: thresh.v1.ListTokensResponse.tokens:type_name -> thresh.v1.Token
+	75, // 42: thresh.v1.RevokeTokenResponse.token:type_name -> thresh.v1.Token
+	1,  // 43: thresh.v1.CapacityService.GetLimits:input_type -> thresh.v1.GetLimitsRequest
+	3,  // 44: thresh.v1.CapacityService.GetUsage:input_type -> thresh.v1.GetUsageRequest
+	5,  // 45: thresh.v1.CapacityService.GetSpendingEstimate:input_type -> thresh.v1.GetSpendingEstimateRequest
+	7,  // 46: thresh.v1.OperatorService.GetPipeline:input_type -> thresh.v1.GetPipelineRequest
+	9,  // 47: thresh.v1.OperatorService.ListPipelines:input_type -> thresh.v1.ListPipelinesRequest
+	11, // 48: thresh.v1.OperatorService.CreatePipeline:input_type -> thresh.v1.CreatePipelineRequest
+	13, // 49: thresh.v1.OperatorService.UpdatePipeline:input_type -> thresh.v1.UpdatePipelineRequest
+	15, // 50: thresh.v1.OperatorService.DeletePipeline:input_type -> thresh.v1.DeletePipelineRequest
+	17, // 51: thresh.v1.OperatorService.GetCluster:input_type -> thresh.v1.GetClusterRequest
+	19, // 52: thresh.v1.OperatorService.ListClusters:input_type -> thresh.v1.ListClustersRequest
+	21, // 53: thresh.v1.OperatorService.CreateCluster:input_type -> thresh.v1.CreateClusterRequest
+	23, // 54: thresh.v1.OperatorService.UpdateCluster:input_type -> thresh.v1.UpdateClusterRequest
+	25, // 55: thresh.v1.OperatorService.DeleteCluster:input_type -> thresh.v1.DeleteClusterRequest
+	27, // 56: thresh.v1.OperatorService.GetQueue:input_type -> thresh.v1.GetQueueRequest
+	29, // 57: thresh.v1.OperatorService.ListQueues:input_type -> thresh.v1.ListQueuesRequest
+	31, // 58: thresh.v1.OperatorService.CreateQueue:input_type -> thresh.v1.CreateQueueRequest
+	33, // 59: thresh.v1.OperatorService.UpdateQueue:input_type -> thresh.v1.UpdateQueueRequest
+	35, // 60: thresh.v1.OperatorService.DeleteQueue:input_type -> thresh.v1.DeleteQueueRequest
+	37, // 61: thresh.v1.OperatorService.SetLimits:input_type -> thresh.v1.SetLimitsRequest
+	39, // 62: thresh.v1.OperatorService.SetSpendingLimit:input_type -> thresh.v1.SetSpendingLimitRequest
+	41, // 63: thresh.v1.OperatorService.SetPrices:input_type -> thresh.v1.SetPricesRequest
+	43, // 64: thresh.v1.OperatorService.GetEnvironment:input_type -> thresh.v1.GetEnvironmentRequest
+	45, // 65: thresh.v1.OperatorService.ListEnvironments:input_type -> thresh.v1.ListEnvironmentsRequest
+	47, // 66: thresh.v1.OperatorService.TerminateEnvironment:input_type -> thresh.v1.TerminateEnvironmentRequest
+	49, // 67: thresh.v1.OperatorService.GetSecret:input_type -> thresh.v1.GetSecretRequest
+	51, // 68: thresh.v1.OperatorService.ListSecrets:input_type -> thresh.v1.ListSecretsRequest
+	53, // 69: thresh.v1.OperatorService.CreateSecret:input_type -> thresh.v1.CreateSecretRequest
+	55, // 70: thresh.v1.OperatorService.UpdateSecret:input_type -> thresh.v1.UpdateSecretRequest
+	57, // 71: thresh.v1.OperatorService.DeleteSecret:input_type -> thresh.v1.DeleteSecretRequest
+	59, // 72: thresh.v1.OperatorService.CreateToken:input_type -> thresh.v1.CreateTokenRequest
+	61, // 73: thresh.v1.OperatorService.ListTokens:input_type -> thresh.v1.ListTokensRequest
+	63, // 74: thresh.v1.OperatorService.RevokeToken:input_type -> thresh.v1.RevokeTokenRequest
+	2,  // 75: thresh.v1.CapacityService.GetLimits:output_type -> thresh.v1.GetLimitsResponse
+	4,  // 76: thresh.v1.CapacityService.GetUsage:output_type -> thresh.v1.GetUsageResponse
+	6,  // 77: thresh.v1.CapacityService.GetSpendingEstimate:output_type -> thresh.v1.GetSpendingEstimateResponse
+	8,  // 78: thresh.v1.OperatorService.GetPipeline:output_type -> thresh.v1.GetPipelineResponse
+	10, // 79: thresh.v1.OperatorService.ListPipelines:output_type -> thresh.v1.ListPipelinesResponse
+	12, // 80: thresh.v1.OperatorService.CreatePipeline:output_type -> thresh.v1.CreatePipelineResponse
+	14, // 81: thresh.v1.OperatorService.UpdatePipeline:output_type -> thresh.v1.UpdatePipelineResponse
+	16, // 82: thresh.v1.OperatorService.DeletePipeline:output_type -> thresh.v1.DeletePipelineResponse
+	18, // 83: thresh.v1.OperatorService.GetCluster:output_type -> thresh.v1.GetClusterResponse
+	20, // 84: thresh.v1.OperatorService.ListClusters:output_type -> thresh.v1.ListClustersResponse
+	22, // 85: thresh.v1.OperatorService.CreateCluster:output_type -> thresh.v1.CreateClusterResponse
+	24, // 86: thresh.v1.OperatorService.UpdateCluster:output_type -> thresh.v1.UpdateClusterResponse
+	26, // 87: thresh.v1.OperatorService.DeleteCluster:output_type -> thresh.v1.DeleteClusterResponse
+	28, // 88: thresh.v1.OperatorService.GetQueue:output_type -> thresh.v1.GetQueueResponse
+	30, // 89: thresh.v1.OperatorService.ListQueues:output_type -> thresh.v1.ListQueuesResponse
+	32, // 90: thresh.v1.OperatorService.CreateQueue:output_type -> thresh.v1.CreateQueueResponse
+	34, // 91: thresh.v1.OperatorService.UpdateQueue:output_type -> thresh.v1.UpdateQueueResponse
+	36, // 92: thresh.v1.OperatorService.DeleteQueue:output_type -> thresh.v1.DeleteQueueResponse
+	38, // 93: thresh.v1.OperatorService.SetLimits:output_type -> thresh.v1.SetLimitsResponse
+	40, // 94: thresh.v1.OperatorService.SetSpendingLimit:output_type -> thresh.v1.SetSpendingLimitResponse
+	42, // 95: thresh.v1.OperatorService.SetPrices:output_type -> thresh.v1.SetPricesResponse
+	44, // 96: thresh.v1.OperatorService.GetEnvironment:output_type -> thresh.v1.GetEnvironmentResponse
+	46, // 97: thresh.v1.OperatorService.ListEnvironments:output_type -> thresh.v1.ListEnvironmentsResponse
+	48, // 98: thresh.v1.OperatorService.TerminateEnvironment:output_type -> thresh.v1.TerminateEnvironmentResponse
+	50, // 99: thresh.v1.OperatorService.GetSecret:output_type -> thresh.v1.GetSecretResponse
+	52, // 100: thresh.v1.OperatorService.ListSecrets:output_type -> thresh.v1.ListSecretsResponse
+	54, // 101: thresh.v1.OperatorService.CreateSecret:output_type -> thresh.v1.CreateSecretResponse
+	56, // 102: thresh.v1.OperatorService.UpdateSecret:output_type -> thresh.v1.UpdateSecretResponse
+	58, // 103: thresh.v1.OperatorService.DeleteSecret:output_type -> thresh.v1.DeleteSecretResponse
+	60, // 104: thresh.v1.OperatorService.CreateToken:output_type -> thresh.v1.CreateTokenResponse
+	62, // 105: thresh.v1.OperatorService.ListTokens:output_type -> thresh.v1.ListTokensResponse
+	64, // 106: thresh.v1.OperatorService.RevokeToken:output_type -> thresh.v1.RevokeTokenResponse
 	75, // [75:107] is the sub-list for method output_type
 	43, // [43:75] is the sub-list for method input_type
 	43, // [43:43] is the sub-list for extension type_name
@@ -3793,13 +3860,14 @@ func file_thresh_v1_operator_service_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thresh_v1_operator_service_proto_rawDesc), len(file_thresh_v1_operator_service_proto_rawDesc)),
-			NumEnums:      0,
+			NumEnums:      1,
 			NumMessages:   64,
 			NumExtensions: 0,
 			NumServices:   2,
 		},
 		GoTypes:           file_thresh_v1_operator_service_proto_goTypes,
 		DependencyIndexes: file_thresh_v1_operator_service_proto_depIdxs,
+		EnumInfos:         file_thresh_v1_operator_service_proto_enumTypes,
 		MessageInfos:      file_thresh_v1_operator_service_proto_msgTypes,
 	}.Build()
 	File_thresh_v1_operator_service_proto = out.File

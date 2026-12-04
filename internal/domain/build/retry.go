@@ -8,6 +8,7 @@ import (
 	"maps"
 	"slices"
 
+	"github.com/steading-ai/thresh/internal/domain/receipt"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
@@ -122,7 +123,7 @@ func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string, rcpt R
 		}
 		rt.ID, rt.Reason, rt.Actor = newID(r.NewID), reason, actor
 		p.Retries = []Retry{rt}
-		if p.Receipt, err = receipt(rcpt, rt.ID); err != nil {
+		if p.Receipt, err = receipt.For(rcpt, rt.ID); err != nil {
 			return "", err
 		}
 		err = r.Store.Write(ctx, p)

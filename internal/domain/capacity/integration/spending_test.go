@@ -68,14 +68,14 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 
 		By("pricing the queue at $1 an hour, expected to run an hour, with a limit of 2 environments' estimate")
 		svc := &config.Service{Store: items.Config{Table: table}}
-		limits, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: 2 * dollar})
+		limits, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: 2 * dollar}, nil)
 		Expect(err).NotTo(HaveOccurred())
-		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Template: config.Template{
 			Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"},
 			HourlyPriceMicros: dollar, ExpectedMinutes: 60,
-		}})
+		}}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		n := 0
 		p := &domain.Provisioner{Store: prov, Prices: spending.Config{}, NewID: func() string { n++; return fmt.Sprintf("env-%d", n) }}
@@ -122,7 +122,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 			envs[i] = env
 		}
 		limits.SpendingMicros = dollar / 2
-		_, err = svc.SetGlobalLimits(ctx, limits)
+		_, err = svc.SetGlobalLimits(ctx, limits, nil)
 		Expect(err).NotTo(HaveOccurred())
 		for _, env := range envs {
 			after, err := prov.Env(ctx, env.ID)
@@ -151,7 +151,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 		// in has a ledger until a reservation creates it.
 		november := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
 		svc := &config.Service{Store: items.Config{Table: table, Now: func() time.Time { return november }}}
-		_, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: 5 * dollar})
+		_, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: 5 * dollar}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(status(ctx, "2026-12")).To(BeZero())
 		january := december.Add(2 * time.Hour)

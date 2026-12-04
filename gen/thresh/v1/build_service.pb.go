@@ -463,7 +463,7 @@ type SubmitBuildRequest struct {
 	Env       map[string]string `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	RequestId string            `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// pipeline_yaml is the pipeline to run; empty runs the pipeline's
-	// upload step, `buildkite-agent pipeline upload`.
+	// steps, or without those the upload step, `buildkite-agent pipeline upload`.
 	PipelineYaml string `protobuf:"bytes,7,opt,name=pipeline_yaml,json=pipelineYaml,proto3" json:"pipeline_yaml,omitempty"`
 	// meta_data is the build's meta-data, by key, which its jobs read with
 	// `buildkite-agent meta-data get`.

@@ -51,15 +51,15 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 	limits := func(ctx context.Context, global, queue, pipeline int) (queueID, pipelineID string) {
 		GinkgoHelper()
 		svc := &config.Service{Store: items.Config{Table: table}}
-		_, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: global})
+		_, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: global}, nil)
 		Expect(err).NotTo(HaveOccurred())
-		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"})
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Limit: config.Limit(queue), Template: config.Template{
 			Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"},
-		}})
+		}}, nil)
 		Expect(err).NotTo(HaveOccurred())
-		p, err := svc.CreatePipeline(ctx, config.Pipeline{ClusterID: c.ID, Slug: "web", Repository: "r", DefaultBranch: "main", Limit: config.Limit(pipeline)})
+		p, err := svc.CreatePipeline(ctx, config.Pipeline{ClusterID: c.ID, Slug: "web", Repository: "r", DefaultBranch: "main", Limit: config.Limit(pipeline)}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		return q.ID, p.ID
 	}

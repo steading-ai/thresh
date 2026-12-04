@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sync"
 
+	"github.com/steading-ai/workshop/idempotency"
+
 	"github.com/steading-ai/thresh/internal/domain/config"
 )
 
@@ -25,7 +27,7 @@ func newMemory() *memory {
 	return &memory{clusters: map[string]config.Cluster{}, queues: map[string]config.Queue{}, pipelines: map[string]config.Pipeline{}}
 }
 
-func (m *memory) CreateCluster(_ context.Context, c config.Cluster) error {
+func (m *memory) CreateCluster(_ context.Context, c config.Cluster, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, o := range m.clusters {
@@ -38,7 +40,7 @@ func (m *memory) CreateCluster(_ context.Context, c config.Cluster) error {
 	return nil
 }
 
-func (m *memory) UpdateCluster(_ context.Context, c config.Cluster) error {
+func (m *memory) UpdateCluster(_ context.Context, c config.Cluster, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	was, ok := m.clusters[c.ID]
@@ -90,7 +92,7 @@ func (m *memory) defaultTaken(q config.Queue) bool {
 	return false
 }
 
-func (m *memory) CreateQueue(_ context.Context, q config.Queue) error {
+func (m *memory) CreateQueue(_ context.Context, q config.Queue, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.clusters[q.ClusterID]; !ok {
@@ -109,7 +111,7 @@ func (m *memory) CreateQueue(_ context.Context, q config.Queue) error {
 	return nil
 }
 
-func (m *memory) UpdateQueue(_ context.Context, _, q config.Queue) error {
+func (m *memory) UpdateQueue(_ context.Context, _, q config.Queue, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.queues[q.ID].Version != q.Version {
@@ -157,7 +159,7 @@ func (m *memory) Queues(_ context.Context, clusterID string) ([]config.Queue, er
 	return out, nil
 }
 
-func (m *memory) CreatePipeline(_ context.Context, p config.Pipeline) error {
+func (m *memory) CreatePipeline(_ context.Context, p config.Pipeline, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if _, ok := m.clusters[p.ClusterID]; !ok {
@@ -173,7 +175,7 @@ func (m *memory) CreatePipeline(_ context.Context, p config.Pipeline) error {
 	return nil
 }
 
-func (m *memory) UpdatePipeline(_ context.Context, _, p config.Pipeline) error {
+func (m *memory) UpdatePipeline(_ context.Context, _, p config.Pipeline, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.pipelines[p.ID].Version != p.Version {
@@ -212,7 +214,7 @@ func (m *memory) Pipelines(context.Context) ([]config.Pipeline, error) {
 	return slices.Collect(maps.Values(m.pipelines)), nil
 }
 
-func (m *memory) SetGlobalLimits(_ context.Context, g config.GlobalLimits) error {
+func (m *memory) SetGlobalLimits(_ context.Context, g config.GlobalLimits, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var at config.GlobalLimits

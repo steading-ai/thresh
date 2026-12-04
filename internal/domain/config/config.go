@@ -71,11 +71,19 @@ var key = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}$`)
 
 const maxName = 100
 
+// maxDescription is the longest description a cluster or queue may have.
+const maxDescription = 1000
+
+// MaxSteps is the most bytes a pipeline's steps take, well under
+// DynamoDB's item size limit.
+const MaxSteps = 64 << 10
+
 // Cluster groups queues and the pipelines that target them.
 type Cluster struct {
-	ID      string
-	Name    string
-	Version state.Version
+	ID          string
+	Name        string
+	Description string
+	Version     state.Version
 }
 
 // Validate reports the rules c breaks.
@@ -88,6 +96,14 @@ func (c Cluster) Validate() error {
 func (c Cluster) validate(p *problems) {
 	if n := strings.TrimSpace(c.Name); n == "" || n != c.Name || len(n) > maxName {
 		p.addf("cluster name must be 1 to %d characters with no surrounding space, not %q", maxName, c.Name)
+	}
+	describe(p, fmt.Sprintf("cluster %q", c.Name), c.Description)
+}
+
+// describe checks the description of what.
+func describe(p *problems, what, d string) {
+	if len(d) > maxDescription {
+		p.addf("%s's description must be at most %d bytes, not %d", what, maxDescription, len(d))
 	}
 }
 
@@ -201,13 +217,14 @@ func TagVariable(name string) string {
 // `agents: {queue: <Key>}`, or, with no queue rule, targets its cluster's
 // Default queue.
 type Queue struct {
-	ID        string
-	ClusterID string
-	Key       string
-	Default   bool
-	Template  Template
-	Limit     Limit
-	Version   state.Version
+	ID          string
+	ClusterID   string
+	Key         string
+	Description string
+	Default     bool
+	Template    Template
+	Limit       Limit
+	Version     state.Version
 }
 
 // Validate reports the rules q breaks. That its key is unique within its
@@ -228,13 +245,19 @@ func (q Queue) validate(p *problems) {
 	}
 	q.Template.validate(p, what)
 	q.Limit.check(p, what+" limit")
+	describe(p, what, q.Description)
 }
 
 // Pipeline is a pipeline of a cluster.
 type Pipeline struct {
-	ID            string
-	ClusterID     string
-	Slug          string
+	ID        string
+	ClusterID string
+	Slug      string
+	// Name is its display name; empty names it by its slug.
+	Name string
+	// Steps is its steps in Buildkite's YAML, which a build submitted
+	// without its own runs; empty runs the default upload step.
+	Steps         string
 	Repository    string
 	DefaultBranch string
 	Limit         Limit
@@ -274,6 +297,12 @@ func (pl Pipeline) validate(p *problems) {
 		p.addf("%s needs a default branch", what)
 	}
 	pl.Limit.check(p, what+" limit")
+	if n := strings.TrimSpace(pl.Name); n != pl.Name || len(n) > maxName {
+		p.addf("%s name must be at most %d characters with no surrounding space, not %q", what, maxName, pl.Name)
+	}
+	if len(pl.Steps) > MaxSteps {
+		p.addf("%s steps must be at most %d bytes, not %d", what, MaxSteps, len(pl.Steps))
+	}
 	// The job payload's priority is a JSON integer the agent decodes into
 	// an int (docs/adr/0005-capacity-and-scheduling.md), and the runnable
 	// sort key holds 2147483647 minus it.

@@ -200,6 +200,10 @@ type Status struct {
 	Reservations []Reservation
 }
 
+// Disclaimer says what every estimate is, wherever one is shown (R18).
+const Disclaimer = "An estimate from the operator's own hourly prices and expected durations, not a bill: " +
+	"it counts only execution environments, at the prices set for their queues, and nothing reads a provider's bill."
+
 // Ledger is the month's ledger as stored.
 type Ledger struct {
 	EstimateMicros int64

@@ -23,7 +23,7 @@
           "type": "string"
         },
         "name": {
-          "description": "name is the pipeline's display name. Required to create.",
+          "description": "name is the pipeline's display name; empty names it by its slug.",
           "type": "string"
         },
         "cluster_id": {
@@ -35,17 +35,36 @@
           "type": "string"
         },
         "default_branch": {
-          "description": "default_branch is the branch a build runs for when it names none.",
+          "description": "default_branch is the branch a build runs for when it names none. Required to create.",
           "type": "string"
         },
         "steps": {
-          "description": "steps is the pipeline's initial steps, in Buildkite's YAML. Required to create.",
+          "description": "steps is the pipeline's steps, in Buildkite's YAML, which a build submitted without its own runs; empty runs `buildkite-agent pipeline upload`.",
           "type": "string"
         },
         "created_at": {
           "description": "created_at is when the pipeline was created.",
           "type": "string",
           "format": "date-time"
+        },
+        "priority": {
+          "description": "priority is the priority its jobs take when their step sets none; higher runs first.",
+          "type": "integer"
+        },
+        "default_timeout_minutes": {
+          "description": "default_timeout_minutes is the timeout of its command steps that set none; 0 for none.",
+          "type": "integer"
+        },
+        "maximum_timeout_minutes": {
+          "description": "maximum_timeout_minutes is the longest any of its command steps may take; 0 for none.",
+          "type": "integer"
+        },
+        "oidc_audiences": {
+          "description": "oidc_audiences are the audiences its jobs' OIDC tokens may name besides the deployment's default.",
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       }
     }

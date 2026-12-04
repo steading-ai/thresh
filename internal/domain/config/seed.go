@@ -30,14 +30,16 @@ type FileGlobal struct {
 
 // FileCluster is a file's cluster and its queues.
 type FileCluster struct {
-	Name   string      `yaml:"name"`
-	Queues []FileQueue `yaml:"queues"`
+	Name        string      `yaml:"name"`
+	Description string      `yaml:"description"`
+	Queues      []FileQueue `yaml:"queues"`
 }
 
 // FileQueue is a file's queue.
 type FileQueue struct {
-	Key     string `yaml:"key"`
-	Default bool   `yaml:"default"`
+	Key         string `yaml:"key"`
+	Description string `yaml:"description"`
+	Default     bool   `yaml:"default"`
 	// Backend names the execution backend; empty for the deployment's
 	// default.
 	Backend   string `yaml:"backend"`
@@ -57,8 +59,11 @@ type FileQueue struct {
 
 // FilePipeline is a file's pipeline, naming its cluster.
 type FilePipeline struct {
-	Slug          string `yaml:"slug"`
-	Cluster       string `yaml:"cluster"`
+	Slug    string `yaml:"slug"`
+	Name    string `yaml:"name"`
+	Cluster string `yaml:"cluster"`
+	// Steps is the pipeline's steps, in Buildkite's YAML.
+	Steps         string `yaml:"steps"`
 	Repository    string `yaml:"repository"`
 	DefaultBranch string `yaml:"default_branch"`
 	Limit         int    `yaml:"limit"`
@@ -120,7 +125,7 @@ func (g FileGlobal) limits() GlobalLimits {
 
 func (q FileQueue) queue(clusterID string) Queue {
 	return Queue{
-		ClusterID: clusterID, Key: q.Key, Default: q.Default, Limit: Limit(q.Limit),
+		ClusterID: clusterID, Key: q.Key, Description: q.Description, Default: q.Default, Limit: Limit(q.Limit),
 		Template: Template{
 			Backend: q.Backend, Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}, Tags: q.Tags,
 			HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes,
@@ -134,7 +139,7 @@ func (p FilePipeline) pipeline(clusterID string) Pipeline {
 		branch = "main"
 	}
 	return Pipeline{
-		ClusterID: clusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: branch,
+		ClusterID: clusterID, Slug: p.Slug, Name: p.Name, Steps: p.Steps, Repository: p.Repository, DefaultBranch: branch,
 		Limit: Limit(p.Limit), Priority: p.Priority,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
 		OIDCAudiences: p.OIDCAudiences,
@@ -150,7 +155,7 @@ func (f File) Validate() error {
 	f.Global.limits().validate(&p)
 	clusters := map[string]bool{}
 	for _, c := range f.Clusters {
-		Cluster{Name: c.Name}.validate(&p)
+		Cluster{Name: c.Name, Description: c.Description}.validate(&p)
 		if clusters[c.Name] {
 			p.addf("cluster %q appears twice", c.Name)
 		}
@@ -198,8 +203,12 @@ func (s *Service) Seed(ctx context.Context, f File) error {
 	clusters := map[string]string{}
 	for _, fc := range f.Clusters {
 		c, err := s.Store.ClusterNamed(ctx, fc.Name)
-		if errors.Is(err, ErrNotFound) {
-			c, err = s.CreateCluster(ctx, Cluster{Name: fc.Name})
+		switch {
+		case errors.Is(err, ErrNotFound):
+			c, err = s.CreateCluster(ctx, Cluster{Name: fc.Name, Description: fc.Description}, nil)
+		case err == nil && c.Description != fc.Description:
+			c.Description = fc.Description
+			c, err = s.UpdateCluster(ctx, c, nil)
 		}
 		if err != nil {
 			return err
@@ -237,14 +246,14 @@ func (s *Service) seedGlobal(ctx context.Context, want GlobalLimits) error {
 			return nil
 		}
 	}
-	_, err = s.SetGlobalLimits(ctx, want)
+	_, err = s.SetGlobalLimits(ctx, want, nil)
 	return err
 }
 
 func (s *Service) seedQueue(ctx context.Context, want Queue) error {
 	have, err := s.Store.QueueKeyed(ctx, want.ClusterID, want.Key)
 	if errors.Is(err, ErrNotFound) {
-		_, err = s.CreateQueue(ctx, want)
+		_, err = s.CreateQueue(ctx, want, nil)
 		return err
 	}
 	if err != nil {
@@ -254,14 +263,14 @@ func (s *Service) seedQueue(ctx context.Context, want Queue) error {
 	if sameQueue(have, want) {
 		return nil
 	}
-	_, err = s.UpdateQueue(ctx, want)
+	_, err = s.UpdateQueue(ctx, want, nil)
 	return err
 }
 
 func (s *Service) seedPipeline(ctx context.Context, want Pipeline) error {
 	have, err := s.Store.PipelineSlugged(ctx, want.Slug)
 	if errors.Is(err, ErrNotFound) {
-		_, err = s.CreatePipeline(ctx, want)
+		_, err = s.CreatePipeline(ctx, want, nil)
 		return err
 	}
 	if err != nil {
@@ -271,14 +280,14 @@ func (s *Service) seedPipeline(ctx context.Context, want Pipeline) error {
 	if samePipeline(have, want) {
 		return nil
 	}
-	_, err = s.UpdatePipeline(ctx, want)
+	_, err = s.UpdatePipeline(ctx, want, nil)
 	return err
 }
 
 // samePipeline reports whether a and b are equal, audiences compared by
 // content.
 func samePipeline(a, b Pipeline) bool {
-	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Slug == b.Slug && a.Repository == b.Repository &&
+	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Slug == b.Slug && a.Name == b.Name && a.Steps == b.Steps && a.Repository == b.Repository &&
 		a.DefaultBranch == b.DefaultBranch && a.Limit == b.Limit && a.Priority == b.Priority &&
 		a.DefaultTimeout == b.DefaultTimeout && a.MaximumTimeout == b.MaximumTimeout && a.Version == b.Version &&
 		slices.Equal(a.OIDCAudiences, b.OIDCAudiences)
@@ -286,7 +295,7 @@ func samePipeline(a, b Pipeline) bool {
 
 // sameQueue reports whether a and b are equal, tags compared by content.
 func sameQueue(a, b Queue) bool {
-	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Key == b.Key && a.Default == b.Default &&
+	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Key == b.Key && a.Description == b.Description && a.Default == b.Default &&
 		a.Limit == b.Limit && a.Version == b.Version && a.Template.Image == b.Template.Image && a.Template.Backend == b.Template.Backend &&
 		a.Template.Resources == b.Template.Resources && maps.Equal(a.Template.Tags, b.Template.Tags) &&
 		a.Template.HourlyPriceMicros == b.Template.HourlyPriceMicros && a.Template.ExpectedMinutes == b.Template.ExpectedMinutes

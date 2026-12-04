@@ -28,18 +28,26 @@ type Pipeline struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// slug identifies the pipeline, such as "web-app".
 	Slug string `protobuf:"bytes,1,opt,name=slug,proto3" json:"slug,omitempty"`
-	// name is the pipeline's display name. Required to create.
+	// name is the pipeline's display name; empty names it by its slug.
 	Name string `protobuf:"bytes,2,opt,name=name,proto3" json:"name,omitempty"`
 	// cluster_id identifies the cluster whose queues the pipeline's jobs run in. Required to create.
 	ClusterId string `protobuf:"bytes,3,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
 	// repository is the URL the pipeline's jobs clone. Required to create.
 	Repository string `protobuf:"bytes,4,opt,name=repository,proto3" json:"repository,omitempty"`
-	// default_branch is the branch a build runs for when it names none.
+	// default_branch is the branch a build runs for when it names none. Required to create.
 	DefaultBranch string `protobuf:"bytes,5,opt,name=default_branch,json=defaultBranch,proto3" json:"default_branch,omitempty"`
-	// steps is the pipeline's initial steps, in Buildkite's YAML. Required to create.
+	// steps is the pipeline's steps, in Buildkite's YAML, which a build submitted without its own runs; empty runs `buildkite-agent pipeline upload`.
 	Steps string `protobuf:"bytes,6,opt,name=steps,proto3" json:"steps,omitempty"`
 	// created_at is when the pipeline was created.
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// priority is the priority its jobs take when their step sets none; higher runs first.
+	Priority int32 `protobuf:"varint,8,opt,name=priority,proto3" json:"priority,omitempty"`
+	// default_timeout_minutes is the timeout of its command steps that set none; 0 for none.
+	DefaultTimeoutMinutes int32 `protobuf:"varint,9,opt,name=default_timeout_minutes,json=defaultTimeoutMinutes,proto3" json:"default_timeout_minutes,omitempty"`
+	// maximum_timeout_minutes is the longest any of its command steps may take; 0 for none.
+	MaximumTimeoutMinutes int32 `protobuf:"varint,10,opt,name=maximum_timeout_minutes,json=maximumTimeoutMinutes,proto3" json:"maximum_timeout_minutes,omitempty"`
+	// oidc_audiences are the audiences its jobs' OIDC tokens may name besides the deployment's default.
+	OidcAudiences []string `protobuf:"bytes,11,rep,name=oidc_audiences,json=oidcAudiences,proto3" json:"oidc_audiences,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -123,23 +131,56 @@ func (x *Pipeline) GetCreatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Pipeline) GetPriority() int32 {
+	if x != nil {
+		return x.Priority
+	}
+	return 0
+}
+
+func (x *Pipeline) GetDefaultTimeoutMinutes() int32 {
+	if x != nil {
+		return x.DefaultTimeoutMinutes
+	}
+	return 0
+}
+
+func (x *Pipeline) GetMaximumTimeoutMinutes() int32 {
+	if x != nil {
+		return x.MaximumTimeoutMinutes
+	}
+	return 0
+}
+
+func (x *Pipeline) GetOidcAudiences() []string {
+	if x != nil {
+		return x.OidcAudiences
+	}
+	return nil
+}
+
 var File_thresh_v1_pipeline_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf6\x01\n" +
+	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xaf\x03\n" +
 	"\bPipeline\x12\x19\n" +
 	"\x04slug\x18\x01 \x01(\tB\x05\xe2A\x02\x02\x05R\x04slug\x12\x12\n" +
-	"\x04name\x18\x02 \x01(\tR\x04name\x12\x1d\n" +
+	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
 	"\n" +
-	"cluster_id\x18\x03 \x01(\tR\tclusterId\x12\x1e\n" +
+	"cluster_id\x18\x03 \x01(\tB\x04\xe2A\x01\x05R\tclusterId\x12\x1e\n" +
 	"\n" +
 	"repository\x18\x04 \x01(\tR\n" +
 	"repository\x12%\n" +
 	"\x0edefault_branch\x18\x05 \x01(\tR\rdefaultBranch\x12\x14\n" +
 	"\x05steps\x18\x06 \x01(\tR\x05steps\x12?\n" +
 	"\n" +
-	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAtB\x99\x01\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt\x12\x1a\n" +
+	"\bpriority\x18\b \x01(\x05R\bpriority\x126\n" +
+	"\x17default_timeout_minutes\x18\t \x01(\x05R\x15defaultTimeoutMinutes\x126\n" +
+	"\x17maximum_timeout_minutes\x18\n" +
+	" \x01(\x05R\x15maximumTimeoutMinutes\x12%\n" +
+	"\x0eoidc_audiences\x18\v \x03(\tR\roidcAudiencesB\x99\x01\n" +
 	"\rcom.thresh.v1B\rPipelineProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +
 	"Thresh::V1b\x06proto3"
 

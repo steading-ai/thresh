@@ -8,6 +8,7 @@ import (
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/spending"
@@ -18,9 +19,10 @@ import (
 // Cluster is a cluster: `CLUSTER#<clusterID>` / `CLUSTER`, listed under
 // `ORG#CLUSTERS` by name.
 type Cluster struct {
-	ID      string        `dynamodbav:"id"`
-	Name    string        `dynamodbav:"name"`
-	Version state.Version `dynamodbav:"version"`
+	ID          string        `dynamodbav:"id"`
+	Name        string        `dynamodbav:"name"`
+	Description string        `dynamodbav:"description,omitempty"`
+	Version     state.Version `dynamodbav:"version"`
 	// DefaultQueue is the ID of the queue a job with no queue rule
 	// targets, when the cluster has one.
 	DefaultQueue string `dynamodbav:"default_queue,omitempty"`
@@ -38,10 +40,11 @@ func (c Cluster) Parent() store.Key { return store.Key{PK: orgClusters, SK: c.Na
 // Queue is a queue: `QUEUE#<queueID>` / `QUEUE`, listed under its cluster
 // by key.
 type Queue struct {
-	ID        string `dynamodbav:"id"`
-	ClusterID string `dynamodbav:"cluster_id"`
-	QueueKey  string `dynamodbav:"key"`
-	Default   bool   `dynamodbav:"default"`
+	ID          string `dynamodbav:"id"`
+	ClusterID   string `dynamodbav:"cluster_id"`
+	QueueKey    string `dynamodbav:"key"`
+	Description string `dynamodbav:"description,omitempty"`
+	Default     bool   `dynamodbav:"default"`
 	// Backend names its template's execution backend; absent for the
 	// deployment's default.
 	Backend   string `dynamodbav:"backend,omitempty"`
@@ -244,14 +247,15 @@ func children[T any](ctx context.Context, t *store.Table, pk string) ([]T, error
 }
 
 // CreateCluster implements config.Store.
-func (c Config) CreateCluster(ctx context.Context, cl config.Cluster) error {
-	it, err := Encode(Cluster{ID: cl.ID, Name: cl.Name, Version: cl.Version})
+func (c Config) CreateCluster(ctx context.Context, cl config.Cluster, receipt idempotency.Write) error {
+	it, err := Encode(Cluster{ID: cl.ID, Name: cl.Name, Description: cl.Description, Version: cl.Version})
 	if err != nil {
 		return err
 	}
 	err = c.Table.Write(ctx, new(store.Tx).
 		Put(it, missing).
-		Put(guard(clusterNameKey(cl.Name), cl.ID), missing))
+		Put(guard(clusterNameKey(cl.Name), cl.ID), missing).
+		Receipt(receipt))
 	switch i, _ := cancelled(err); i {
 	case 0:
 		return fmt.Errorf("id %s: %w", cl.ID, config.ErrExists)
@@ -263,21 +267,21 @@ func (c Config) CreateCluster(ctx context.Context, cl config.Cluster) error {
 
 // UpdateCluster implements config.Store. A rename moves the name's guard
 // in the same transaction.
-func (c Config) UpdateCluster(ctx context.Context, cl config.Cluster) error {
+func (c Config) UpdateCluster(ctx context.Context, cl config.Cluster, receipt idempotency.Write) error {
 	was, err := configGet[Cluster](ctx, c.Table, ClusterKey(cl.ID))
 	if err != nil {
 		return err
 	}
 	tx := new(store.Tx).Update(ClusterKey(cl.ID),
-		expression.Set(expression.Name("name"), expression.Value(cl.Name)).
+		optional(expression.Set(expression.Name("name"), expression.Value(cl.Name)).
 			Set(expression.Name(parentSK), expression.Value(cl.Name)).
-			Set(versioned, expression.Value(cl.Version.Next())),
+			Set(versioned, expression.Value(cl.Version.Next())), "description", cl.Description),
 		versioned.Equal(expression.Value(cl.Version)))
 	if was.Name != cl.Name {
 		tx.Delete(clusterNameKey(was.Name), expression.Name("id").Equal(expression.Value(cl.ID))).
 			Put(guard(clusterNameKey(cl.Name), cl.ID), missing)
 	}
-	err = c.Table.Write(ctx, tx)
+	err = c.Table.Write(ctx, tx.Receipt(receipt))
 	if conflicted(err) {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}
@@ -292,8 +296,17 @@ func (c Config) UpdateCluster(ctx context.Context, cl config.Cluster) error {
 	return err
 }
 
+// optional sets attribute name to v, or removes it when v is empty, as
+// omitempty leaves it out of an item.
+func optional(u expression.UpdateBuilder, name, v string) expression.UpdateBuilder {
+	if v == "" {
+		return u.Remove(expression.Name(name))
+	}
+	return u.Set(expression.Name(name), expression.Value(v))
+}
+
 func (c Cluster) domain() config.Cluster {
-	return config.Cluster{ID: c.ID, Name: c.Name, Version: c.Version}
+	return config.Cluster{ID: c.ID, Name: c.Name, Description: c.Description, Version: c.Version}
 }
 
 // Cluster implements config.Store.
@@ -321,7 +334,7 @@ func (c Config) Clusters(ctx context.Context) ([]config.Cluster, error) {
 func queueItem(q config.Queue) Queue {
 	r := q.Template.Resources
 	return Queue{
-		ID: q.ID, ClusterID: q.ClusterID, QueueKey: q.Key, Default: q.Default, Backend: q.Template.Backend, Image: q.Template.Image,
+		ID: q.ID, ClusterID: q.ClusterID, QueueKey: q.Key, Description: q.Description, Default: q.Default, Backend: q.Template.Backend, Image: q.Template.Image,
 		MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch, Tags: q.Template.Tags,
 		HourlyPriceMicros: q.Template.HourlyPriceMicros, ExpectedMinutes: q.Template.ExpectedMinutes,
 		Limit: int(q.Limit), Version: q.Version,
@@ -330,7 +343,7 @@ func queueItem(q config.Queue) Queue {
 
 func (q Queue) domain() config.Queue {
 	return config.Queue{
-		ID: q.ID, ClusterID: q.ClusterID, Key: q.QueueKey, Default: q.Default, Limit: config.Limit(q.Limit),
+		ID: q.ID, ClusterID: q.ClusterID, Key: q.QueueKey, Description: q.Description, Default: q.Default, Limit: config.Limit(q.Limit),
 		Template: config.Template{Backend: q.Backend, Image: q.Image, Resources: config.Resources{
 			MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch,
 		}, Tags: q.Tags, HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes},
@@ -342,7 +355,7 @@ var defaultQueue = expression.Name("default_queue")
 
 // CreateQueue implements config.Store. The cluster is checked, or for a
 // default queue claimed, in the same transaction.
-func (c Config) CreateQueue(ctx context.Context, q config.Queue) error {
+func (c Config) CreateQueue(ctx context.Context, q config.Queue, receipt idempotency.Write) error {
 	it, err := Encode(queueItem(q))
 	if err != nil {
 		return err
@@ -357,7 +370,7 @@ func (c Config) CreateQueue(ctx context.Context, q config.Queue) error {
 	} else {
 		tx.ConditionCheck(ClusterKey(q.ClusterID), present)
 	}
-	err = c.Table.Write(ctx, tx)
+	err = c.Table.Write(ctx, tx.Receipt(receipt))
 	switch i, current := cancelled(err); i {
 	case 0, 2:
 		return fmt.Errorf("id %s: %w", q.ID, config.ErrExists)
@@ -375,7 +388,7 @@ func (c Config) CreateQueue(ctx context.Context, q config.Queue) error {
 // UpdateQueue implements config.Store. The capacity counter, which every
 // reservation in the queue writes, joins the transaction only when the
 // limit changes.
-func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
+func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue, receipt idempotency.Write) error {
 	r := q.Template.Resources
 	upd := expression.Set(expression.Name("default"), expression.Value(q.Default)).
 		Set(expression.Name("image"), expression.Value(q.Template.Image)).
@@ -396,6 +409,7 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 	} else {
 		upd = upd.Remove(expression.Name("tags"))
 	}
+	upd = optional(upd, "description", q.Description)
 	tx := new(store.Tx).
 		Update(QueueKey(q.ID), limitUpdate(upd, q.Limit), versioned.Equal(expression.Value(q.Version)))
 	if q.Limit != was.Limit {
@@ -410,7 +424,7 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue) error {
 		tx.Update(ClusterKey(q.ClusterID), expression.Remove(defaultQueue),
 			defaultQueue.Equal(expression.Value(q.ID)))
 	}
-	err := c.Table.Write(ctx, tx)
+	err := c.Table.Write(ctx, tx.Receipt(receipt))
 	if conflicted(err) {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}
@@ -450,7 +464,7 @@ func (c Config) Queues(ctx context.Context, clusterID string) ([]config.Queue, e
 
 func (p Pipeline) domain() config.Pipeline {
 	return config.Pipeline{
-		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
+		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Name: p.Name, Steps: p.Steps, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: config.Limit(p.Limit), Priority: p.Priority, Version: p.Version,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
 		OIDCAudiences: p.OIDCAudiences,
@@ -458,9 +472,9 @@ func (p Pipeline) domain() config.Pipeline {
 }
 
 // CreatePipeline implements config.Store. Its first build is number 1.
-func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline) error {
+func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline, receipt idempotency.Write) error {
 	it, err := Encode(Pipeline{
-		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
+		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Name: p.Name, Steps: p.Steps, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: int(p.Limit), Priority: p.Priority, Version: p.Version, NextBuildNumber: 1,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
 		OIDCAudiences: p.OIDCAudiences,
@@ -472,7 +486,8 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline) error {
 		Put(it, missing).
 		Put(guard(pipelineSlugKey(p.Slug), p.ID), missing).
 		Put(counter(PipelineCapacityKey(p.ID), p.Limit), missing).
-		ConditionCheck(ClusterKey(p.ClusterID), present))
+		ConditionCheck(ClusterKey(p.ClusterID), present).
+		Receipt(receipt))
 	switch i, _ := cancelled(err); i {
 	case 0, 2:
 		return fmt.Errorf("id %s: %w", p.ID, config.ErrExists)
@@ -486,7 +501,7 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline) error {
 
 // UpdatePipeline implements config.Store. It leaves the build number
 // alone, and writes the capacity counter only when the limit changes.
-func (c Config) UpdatePipeline(ctx context.Context, was, p config.Pipeline) error {
+func (c Config) UpdatePipeline(ctx context.Context, was, p config.Pipeline, receipt idempotency.Write) error {
 	upd := expression.Set(expression.Name("repository"), expression.Value(p.Repository)).
 		Set(expression.Name("default_branch"), expression.Value(p.DefaultBranch)).
 		Set(versioned, expression.Value(p.Version.Next()))
@@ -502,12 +517,13 @@ func (c Config) UpdatePipeline(ctx context.Context, was, p config.Pipeline) erro
 	} else {
 		upd = upd.Remove(expression.Name("oidc_audiences"))
 	}
+	upd = optional(optional(upd, "name", p.Name), "steps", p.Steps)
 	tx := new(store.Tx).
 		Update(PipelineKey(p.ID), limitUpdate(upd, p.Limit), versioned.Equal(expression.Value(p.Version)))
 	if p.Limit != was.Limit {
 		tx.Update(PipelineCapacityKey(p.ID), limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))), p.Limit), expression.ConditionBuilder{})
 	}
-	err := c.Table.Write(ctx, tx)
+	err := c.Table.Write(ctx, tx.Receipt(receipt))
 	if conflicted(err) {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}
@@ -544,7 +560,7 @@ func (c Config) Pipelines(ctx context.Context) ([]config.Pipeline, error) {
 // limit on the global capacity counter, written together with the
 // current month's spending ledger, whose limit a reservation checks; a
 // later month's ledger takes the limit when it is created.
-func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits) error {
+func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits, receipt idempotency.Write) error {
 	cond := versioned.Equal(expression.Value(g.Version))
 	if g.Version == 0 {
 		cond = expression.AttributeNotExists(versioned)
@@ -559,7 +575,8 @@ func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits) erro
 		Update(OrgConfigKey, org, cond).
 		Update(GlobalCapacityKey, limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))).
 			Set(expression.Name(operatorSet), expression.Value(true)), config.Limit(g.Environments)), expression.ConditionBuilder{}).
-		Update(SpendingLedgerKey(spending.Month(c.now())), ledgerLimit(g.SpendingMicros), expression.ConditionBuilder{}))
+		Update(SpendingLedgerKey(spending.Month(c.now())), ledgerLimit(g.SpendingMicros), expression.ConditionBuilder{}).
+		Receipt(receipt))
 	if conflicted(err) {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}

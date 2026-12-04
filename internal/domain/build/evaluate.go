@@ -10,6 +10,7 @@ import (
 	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/receipt"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
@@ -119,16 +120,8 @@ type Plan struct {
 }
 
 // Receipt returns the idempotency receipt to commit with a write whose
-// outcome is T, or nil for none (Workshop's idempotency.ReceiptFor).
-type Receipt[T any] func(T) (idempotency.Write, error)
-
-// receipt calls r with v, or returns nil when r is nil.
-func receipt[T any](r Receipt[T], v T) (idempotency.Write, error) {
-	if r == nil {
-		return nil, nil
-	}
-	return r(v)
-}
+// outcome is T.
+type Receipt[T any] = receipt.Func[T]
 
 // Cancel is who canceled and why.
 type Cancel struct {

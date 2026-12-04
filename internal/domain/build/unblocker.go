@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/steading-ai/thresh/internal/domain/receipt"
 	"github.com/steading-ai/thresh/internal/domain/state"
 )
 
@@ -44,7 +45,7 @@ func (u *Unblocker) Unblock(ctx context.Context, jobID string, values map[string
 		if err != nil {
 			return err
 		}
-		if p.Receipt, err = receipt(rcpt, jobID); err != nil {
+		if p.Receipt, err = receipt.For(rcpt, jobID); err != nil {
 			return err
 		}
 		err = u.Store.Write(ctx, p)

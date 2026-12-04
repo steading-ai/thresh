@@ -12,16 +12,24 @@ message Pipeline {
     (google.api.field_behavior) = REQUIRED,
     (google.api.field_behavior) = IMMUTABLE
   ];
-  // name is the pipeline's display name. Required to create.
+  // name is the pipeline's display name; empty names it by its slug.
   string name = 2;
   // cluster_id identifies the cluster whose queues the pipeline's jobs run in. Required to create.
-  string cluster_id = 3;
+  string cluster_id = 3 [(google.api.field_behavior) = IMMUTABLE];
   // repository is the URL the pipeline's jobs clone. Required to create.
   string repository = 4;
-  // default_branch is the branch a build runs for when it names none.
+  // default_branch is the branch a build runs for when it names none. Required to create.
   string default_branch = 5;
-  // steps is the pipeline's initial steps, in Buildkite's YAML. Required to create.
+  // steps is the pipeline's steps, in Buildkite's YAML, which a build submitted without its own runs; empty runs `buildkite-agent pipeline upload`.
   string steps = 6;
   // created_at is when the pipeline was created.
   google.protobuf.Timestamp created_at = 7 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // priority is the priority its jobs take when their step sets none; higher runs first.
+  int32 priority = 8;
+  // default_timeout_minutes is the timeout of its command steps that set none; 0 for none.
+  int32 default_timeout_minutes = 9;
+  // maximum_timeout_minutes is the longest any of its command steps may take; 0 for none.
+  int32 maximum_timeout_minutes = 10;
+  // oidc_audiences are the audiences its jobs' OIDC tokens may name besides the deployment's default.
+  repeated string oidc_audiences = 11;
 }

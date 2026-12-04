@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/steading-ai/workshop/idempotency"
+
 	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/receipt"
 	"github.com/steading-ai/thresh/internal/domain/state"
 )
 
@@ -16,10 +19,12 @@ import (
 // slug is taken, and with ErrNotFound when the cluster it names doesn't
 // exist, writing nothing either way; an update applies only at the
 // version it was computed from, and refuses with ErrStale otherwise.
+// Each write commits the idempotency receipt it is given, if any, in its
+// transaction.
 type Store interface {
-	CreateCluster(ctx context.Context, c Cluster) error
+	CreateCluster(ctx context.Context, c Cluster, receipt idempotency.Write) error
 	// UpdateCluster writes c at c.Version's next version.
-	UpdateCluster(ctx context.Context, c Cluster) error
+	UpdateCluster(ctx context.Context, c Cluster, receipt idempotency.Write) error
 	Cluster(ctx context.Context, id string) (Cluster, error)
 	ClusterNamed(ctx context.Context, name string) (Cluster, error)
 	Clusters(ctx context.Context) ([]Cluster, error)
@@ -27,27 +32,27 @@ type Store interface {
 	// CreateQueue creates q with its capacity counter. A default queue
 	// becomes its cluster's default, and is refused with ErrExists when
 	// the cluster has another.
-	CreateQueue(ctx context.Context, q Queue) error
+	CreateQueue(ctx context.Context, q Queue, receipt idempotency.Write) error
 	// UpdateQueue writes q at q.Version's next version, with its counter's
 	// limit. was is q as last read, which says whether the cluster's
 	// default changes.
-	UpdateQueue(ctx context.Context, was, q Queue) error
+	UpdateQueue(ctx context.Context, was, q Queue, receipt idempotency.Write) error
 	Queue(ctx context.Context, id string) (Queue, error)
 	QueueKeyed(ctx context.Context, clusterID, key string) (Queue, error)
 	Queues(ctx context.Context, clusterID string) ([]Queue, error)
 
 	// CreatePipeline creates p with its capacity counter.
-	CreatePipeline(ctx context.Context, p Pipeline) error
+	CreatePipeline(ctx context.Context, p Pipeline, receipt idempotency.Write) error
 	// UpdatePipeline writes p at p.Version's next version, with its
 	// counter's limit. was is p as last read.
-	UpdatePipeline(ctx context.Context, was, p Pipeline) error
+	UpdatePipeline(ctx context.Context, was, p Pipeline, receipt idempotency.Write) error
 	Pipeline(ctx context.Context, id string) (Pipeline, error)
 	PipelineSlugged(ctx context.Context, slug string) (Pipeline, error)
 	Pipelines(ctx context.Context) ([]Pipeline, error)
 
 	// SetGlobalLimits writes g at g.Version's next version, creating it at
 	// version 0.
-	SetGlobalLimits(ctx context.Context, g GlobalLimits) error
+	SetGlobalLimits(ctx context.Context, g GlobalLimits, receipt idempotency.Write) error
 	// GlobalLimits returns ErrNotFound until limits are set.
 	GlobalLimits(ctx context.Context) (GlobalLimits, error)
 }
@@ -73,27 +78,36 @@ func (s *Service) id() string {
 
 // CreateCluster validates c and creates it with a new ID at the first
 // version.
-func (s *Service) CreateCluster(ctx context.Context, c Cluster) (Cluster, error) {
+func (s *Service) CreateCluster(ctx context.Context, c Cluster, rcpt receipt.Func[Cluster]) (Cluster, error) {
 	if err := c.Validate(); err != nil {
 		return Cluster{}, err
 	}
 	c.ID, c.Version = s.id(), state.First
-	if err := s.Store.CreateCluster(ctx, c); err != nil {
+	w, err := receipt.For(rcpt, c)
+	if err != nil {
+		return Cluster{}, err
+	}
+	if err := s.Store.CreateCluster(ctx, c, w); err != nil {
 		return Cluster{}, fmt.Errorf("cluster %q: %w", c.Name, err)
 	}
 	return c, nil
 }
 
 // UpdateCluster renames the cluster c.ID, at c.Version.
-func (s *Service) UpdateCluster(ctx context.Context, c Cluster) (Cluster, error) {
+func (s *Service) UpdateCluster(ctx context.Context, c Cluster, rcpt receipt.Func[Cluster]) (Cluster, error) {
 	if err := c.Validate(); err != nil {
 		return Cluster{}, err
 	}
-	if err := s.Store.UpdateCluster(ctx, c); err != nil {
+	after := c
+	after.Version = c.Version.Next()
+	w, err := receipt.For(rcpt, after)
+	if err != nil {
+		return Cluster{}, err
+	}
+	if err := s.Store.UpdateCluster(ctx, c, w); err != nil {
 		return Cluster{}, fmt.Errorf("cluster %s: %w", c.ID, err)
 	}
-	c.Version = c.Version.Next()
-	return c, nil
+	return after, nil
 }
 
 // Cluster returns the cluster id.
@@ -106,12 +120,16 @@ func (s *Service) Clusters(ctx context.Context) ([]Cluster, error) { return s.St
 
 // CreateQueue validates q and creates it with a new ID at the first
 // version, in the cluster q.ClusterID.
-func (s *Service) CreateQueue(ctx context.Context, q Queue) (Queue, error) {
+func (s *Service) CreateQueue(ctx context.Context, q Queue, rcpt receipt.Func[Queue]) (Queue, error) {
 	if err := q.Validate(); err != nil {
 		return Queue{}, err
 	}
 	q.ID, q.Version = s.id(), state.First
-	if err := s.Store.CreateQueue(ctx, q); err != nil {
+	w, err := receipt.For(rcpt, q)
+	if err != nil {
+		return Queue{}, err
+	}
+	if err := s.Store.CreateQueue(ctx, q, w); err != nil {
 		return Queue{}, fmt.Errorf("queue %q of cluster %s: %w", q.Key, q.ClusterID, err)
 	}
 	return q, nil
@@ -119,7 +137,7 @@ func (s *Service) CreateQueue(ctx context.Context, q Queue) (Queue, error) {
 
 // UpdateQueue changes the queue q.ID's template, limit and default flag,
 // at q.Version. Its cluster and key don't change.
-func (s *Service) UpdateQueue(ctx context.Context, q Queue) (Queue, error) {
+func (s *Service) UpdateQueue(ctx context.Context, q Queue, rcpt receipt.Func[Queue]) (Queue, error) {
 	if err := q.Validate(); err != nil {
 		return Queue{}, err
 	}
@@ -133,11 +151,16 @@ func (s *Service) UpdateQueue(ctx context.Context, q Queue) (Queue, error) {
 	if was.Version != q.Version {
 		return Queue{}, fmt.Errorf("queue %s is at version %d, not %d: %w", q.ID, was.Version, q.Version, ErrStale)
 	}
-	if err := s.Store.UpdateQueue(ctx, was, q); err != nil {
+	after := q
+	after.Version = q.Version.Next()
+	w, err := receipt.For(rcpt, after)
+	if err != nil {
+		return Queue{}, err
+	}
+	if err := s.Store.UpdateQueue(ctx, was, q, w); err != nil {
 		return Queue{}, fmt.Errorf("queue %s: %w", q.ID, err)
 	}
-	q.Version = q.Version.Next()
-	return q, nil
+	return after, nil
 }
 
 // Queue returns the queue id.
@@ -150,12 +173,16 @@ func (s *Service) Queues(ctx context.Context, clusterID string) ([]Queue, error)
 
 // CreatePipeline validates p and creates it with a new ID at the first
 // version, in the cluster p.ClusterID.
-func (s *Service) CreatePipeline(ctx context.Context, p Pipeline) (Pipeline, error) {
+func (s *Service) CreatePipeline(ctx context.Context, p Pipeline, rcpt receipt.Func[Pipeline]) (Pipeline, error) {
 	if err := p.Validate(); err != nil {
 		return Pipeline{}, err
 	}
 	p.ID, p.Version = s.id(), state.First
-	if err := s.Store.CreatePipeline(ctx, p); err != nil {
+	w, err := receipt.For(rcpt, p)
+	if err != nil {
+		return Pipeline{}, err
+	}
+	if err := s.Store.CreatePipeline(ctx, p, w); err != nil {
 		return Pipeline{}, fmt.Errorf("pipeline %q: %w", p.Slug, err)
 	}
 	return p, nil
@@ -163,7 +190,7 @@ func (s *Service) CreatePipeline(ctx context.Context, p Pipeline) (Pipeline, err
 
 // UpdatePipeline changes the pipeline p.ID's repository, default branch,
 // limit and priority, at p.Version. Its cluster and slug don't change.
-func (s *Service) UpdatePipeline(ctx context.Context, p Pipeline) (Pipeline, error) {
+func (s *Service) UpdatePipeline(ctx context.Context, p Pipeline, rcpt receipt.Func[Pipeline]) (Pipeline, error) {
 	if err := p.Validate(); err != nil {
 		return Pipeline{}, err
 	}
@@ -174,11 +201,16 @@ func (s *Service) UpdatePipeline(ctx context.Context, p Pipeline) (Pipeline, err
 	if err := immutable("pipeline", p.ID, [][2]string{{"cluster", was.ClusterID}, {"slug", was.Slug}}, [][2]string{{"cluster", p.ClusterID}, {"slug", p.Slug}}); err != nil {
 		return Pipeline{}, err
 	}
-	if err := s.Store.UpdatePipeline(ctx, was, p); err != nil {
+	after := p
+	after.Version = p.Version.Next()
+	w, err := receipt.For(rcpt, after)
+	if err != nil {
+		return Pipeline{}, err
+	}
+	if err := s.Store.UpdatePipeline(ctx, was, p, w); err != nil {
 		return Pipeline{}, fmt.Errorf("pipeline %s: %w", p.ID, err)
 	}
-	p.Version = p.Version.Next()
-	return p, nil
+	return after, nil
 }
 
 // Pipeline returns the pipeline id.
@@ -191,15 +223,20 @@ func (s *Service) Pipelines(ctx context.Context) ([]Pipeline, error) { return s.
 
 // SetGlobalLimits validates g and writes it at g.Version, which is 0 for
 // the first limits set.
-func (s *Service) SetGlobalLimits(ctx context.Context, g GlobalLimits) (GlobalLimits, error) {
+func (s *Service) SetGlobalLimits(ctx context.Context, g GlobalLimits, rcpt receipt.Func[GlobalLimits]) (GlobalLimits, error) {
 	if err := g.Validate(); err != nil {
 		return GlobalLimits{}, err
 	}
-	if err := s.Store.SetGlobalLimits(ctx, g); err != nil {
+	after := g
+	after.Version = g.Version.Next()
+	w, err := receipt.For(rcpt, after)
+	if err != nil {
+		return GlobalLimits{}, err
+	}
+	if err := s.Store.SetGlobalLimits(ctx, g, w); err != nil {
 		return GlobalLimits{}, fmt.Errorf("global limits: %w", err)
 	}
-	g.Version = g.Version.Next()
-	return g, nil
+	return after, nil
 }
 
 // GlobalLimits returns the global limits.

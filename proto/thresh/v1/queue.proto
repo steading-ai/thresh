@@ -20,12 +20,14 @@ message Queue {
   EnvironmentTemplate template = 5;
   // created_at is when the queue was created.
   google.protobuf.Timestamp created_at = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // cluster_default makes it the queue a job with no queue rule targets; a cluster has at most one.
+  bool cluster_default = 7;
 }
 
 // EnvironmentTemplate describes the execution environment a queue
 // provisions for each job.
 message EnvironmentTemplate {
-  // backend names the execution backend, such as "local" or "ecs".
+  // backend names the execution backend; empty for the deployment's default.
   string backend = 1;
   // image is the container image the environment runs.
   string image = 2;
@@ -33,4 +35,12 @@ message EnvironmentTemplate {
   int32 vcpu_millis = 3;
   // memory_mib is the environment's memory, in MiB.
   int32 memory_mib = 4;
+  // disk_mib is the environment's ephemeral disk, in MiB; 0 for the backend's default.
+  int32 disk_mib = 5;
+  // arch is the environment's CPU architecture, amd64 or arm64.
+  string arch = 6;
+  // tags are the agent tags its environments have besides queue=<key>, which a step's agents rules match.
+  map<string, string> tags = 7;
+  // expected_minutes is how long its environments are expected to run while a step has too few recent durations, for the spending estimate; 0 expects nothing.
+  int32 expected_minutes = 8;
 }

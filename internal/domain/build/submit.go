@@ -12,6 +12,7 @@ import (
 	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/receipt"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/pipeline"
@@ -150,13 +151,18 @@ type Submitter struct {
 }
 
 // Submit creates the build s describes, scheduled, with each step's job
-// waiting for the DAG to release it. A pipeline that doesn't parse, isn't
+// waiting for the DAG to release it. A submission without YAML runs its
+// pipeline's steps, or without those the default upload step. A pipeline that doesn't parse, isn't
 // valid, or uses what Submit doesn't accept is refused with an error that
 // matches pipeline.Errors or ErrUnsupported.
 func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error) {
+	pl, err := u.Store.PipelineSlugged(ctx, s.PipelineSlug)
+	if err != nil {
+		return Submitted{}, fmt.Errorf("pipeline %q: %w", s.PipelineSlug, err)
+	}
 	yaml := s.YAML
 	if strings.TrimSpace(yaml) == "" {
-		yaml = UploadStep
+		yaml = cmp.Or(strings.TrimSpace(pl.Steps), UploadStep)
 	}
 	p, err := pipeline.Parse(strings.NewReader(yaml))
 	if err != nil {
@@ -176,10 +182,6 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 	g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
 	if err != nil {
 		return Submitted{}, err
-	}
-	pl, err := u.Store.PipelineSlugged(ctx, s.PipelineSlug)
-	if err != nil {
-		return Submitted{}, fmt.Errorf("pipeline %q: %w", s.PipelineSlug, err)
 	}
 	cluster, err := u.Store.Cluster(ctx, pl.ClusterID)
 	if err != nil {
@@ -220,7 +222,7 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 		out.JobIDs = append(out.JobIDs, j.ID)
 	}
 	if out.Number, err = u.Store.Create(ctx, b, func(n uint64) (idempotency.Write, error) {
-		return receipt(s.Receipt, Created{Build: b, Number: n})
+		return receipt.For(s.Receipt, Created{Build: b, Number: n})
 	}); err != nil {
 		return Submitted{}, err
 	}

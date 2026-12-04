@@ -26,10 +26,13 @@ type submissions struct {
 }
 
 func (s *submissions) PipelineSlugged(_ context.Context, slug string) (config.Pipeline, error) {
-	if slug != "hello" {
-		return config.Pipeline{}, config.ErrNotFound
+	switch slug {
+	case "hello":
+		return config.Pipeline{ID: "p1", ClusterID: "c1", Slug: slug, Priority: 3, DefaultBranch: "main"}, nil
+	case "stepped":
+		return config.Pipeline{ID: "p2", ClusterID: "c1", Slug: slug, DefaultBranch: "main", Steps: "steps:\n  - command: from the pipeline\n"}, nil
 	}
-	return config.Pipeline{ID: "p1", ClusterID: "c1", Slug: slug, Priority: 3, DefaultBranch: "main"}, nil
+	return config.Pipeline{}, config.ErrNotFound
 }
 
 func (s *submissions) Cluster(_ context.Context, id string) (targeting.Cluster, error) {
@@ -161,6 +164,15 @@ steps:
 		Expect(err).To(MatchError(build.ErrUnsupported))
 		Expect(err.Error()).To(ContainSubstring("env: 16387 bytes; submission takes at most 16384"))
 		Expect(store.created).To(BeEmpty())
+	})
+
+	It("runs the pipeline's own steps when the submission brings none, and the submission's when it does", func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "stepped"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.created[0].Steps[0].Step.Command.Command).To(Equal("from the pipeline"))
+		_, err = u.Submit(ctx, build.Submission{PipelineSlug: "stepped", YAML: "steps:\n  - command: from the submission\n"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.created[1].Steps[0].Step.Command.Command).To(Equal("from the submission"))
 	})
 
 	It("builds the pipeline's default branch when the submission names none", func(ctx SpecContext) {

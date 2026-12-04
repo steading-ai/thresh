@@ -54,8 +54,11 @@ func (m MetaData) Key() store.Key { return MetaDataKey(m.BuildID, m.Name) }
 // Pipeline is a pipeline: `PIPELINE#<pipelineID>` / `PIPELINE`, listed
 // under `ORG#PIPELINES` by slug.
 type Pipeline struct {
-	ID            string `dynamodbav:"id"`
-	Slug          string `dynamodbav:"slug"`
+	ID   string `dynamodbav:"id"`
+	Slug string `dynamodbav:"slug"`
+	// Name is its display name, and Steps its steps' YAML.
+	Name          string `dynamodbav:"name,omitempty"`
+	Steps         string `dynamodbav:"steps,omitempty"`
 	Repository    string `dynamodbav:"repository"`
 	Provider      string `dynamodbav:"provider,omitempty"`
 	DefaultBranch string `dynamodbav:"default_branch,omitempty"`

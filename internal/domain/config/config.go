@@ -15,6 +15,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/steading-ai/thresh/internal/pipeline"
+
 	"github.com/steading-ai/thresh/internal/domain/state"
 )
 
@@ -302,6 +304,14 @@ func (pl Pipeline) validate(p *problems) {
 	}
 	if len(pl.Steps) > MaxSteps {
 		p.addf("%s steps must be at most %d bytes, not %d", what, MaxSteps, len(pl.Steps))
+	} else if strings.TrimSpace(pl.Steps) != "" {
+		parsed, err := pipeline.Parse(strings.NewReader(pl.Steps))
+		if err == nil {
+			err = pipeline.Validate(parsed, pipeline.Build{})
+		}
+		if err != nil {
+			p.addf("%s steps: %v", what, err)
+		}
 	}
 	// The job payload's priority is a JSON integer the agent decodes into
 	// an int (docs/adr/0005-capacity-and-scheduling.md), and the runnable

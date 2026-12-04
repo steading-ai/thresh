@@ -24,7 +24,7 @@ import (
 )
 
 var _ = Describe("scheduling passes driven by events in the stack", Ordered,
-	Label(testsupport.Integration, testsupport.Req(11), testsupport.Req(17), testsupport.Req(34)), func() {
+	Label(testsupport.Integration, testsupport.Req(11), testsupport.Req(17), testsupport.Req(34), testsupport.Op("job.finish")), func() {
 		var (
 			root      string
 			endpoints devstack.Endpoints
@@ -70,9 +70,11 @@ var _ = Describe("scheduling passes driven by events in the stack", Ordered,
 				WithTimeout(60 * time.Second).WithPolling(5 * time.Second).Should(Equal(before))
 		}, SpecTimeout(2*time.Minute))
 
-		It("reserves a job that becomes runnable through a pass, which counts a round of its queue", func(ctx SpecContext) {
-			before := invocations(ctx)
-			queue, pipeline, id := testkit.RunName("queue"), testkit.RunName("pipeline"), testkit.RunName("job")
+		// submit writes a runnable job of queue and its share's count, as
+		// the DAG does, and returns its ID.
+		submit := func(ctx context.Context, queue, pipeline string) string {
+			GinkgoHelper()
+			id := testkit.RunName("job")
 			j := items.Job{
 				ID: id, StepID: "s", Attempt: 1, PipelineID: pipeline, QueueID: queue,
 				State: state.JobRunnable, Version: state.First, ScheduledAt: items.Time(time.Now()),
@@ -84,32 +86,67 @@ var _ = Describe("scheduling passes driven by events in the stack", Ordered,
 			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
 			tx.Update(items.ShareKey(queue, pipeline), expression.Add(expression.Name("runnable"), expression.Value(1)), expression.ConditionBuilder{})
 			Expect(table.Write(ctx, &tx)).To(Succeed())
+			return id
+		}
 
+		environment := func(g Gomega, ctx context.Context, id string) items.Environment {
+			it, err := table.Get(ctx, items.EnvironmentKey(id), true)
+			g.Expect(err).NotTo(HaveOccurred())
+			e, err := items.Decode[items.Environment](it)
+			g.Expect(err).NotTo(HaveOccurred())
+			return e
+		}
+
+		// finish waits for job id's environment to be launched by the fake
+		// backend, which reports the backend's reference for it, then
+		// finishes the job, as the edge would, and waits for its
+		// environment to terminate.
+		finish := func(ctx context.Context, id string) {
+			GinkgoHelper()
+			Eventually(func() state.JobState { return job(ctx, id).State }).WithContext(ctx).WithTimeout(30 * time.Second).
+				Should(Equal(state.JobProvisioning))
+			j := job(ctx, id)
+			envID := j.EnvID
+			Eventually(func(g Gomega) {
+				e := environment(g, ctx, envID)
+				g.Expect(e.State).To(Equal(state.EnvBooting))
+				g.Expect(e.Ref).NotTo(BeEmpty())
+			}).WithContext(ctx).WithTimeout(30*time.Second).Should(Succeed(), "environment %s", envID)
+			_, err := table.Transition(ctx, items.JobKey(id), j.Version, func(m *store.Mutation) {
+				m.Update = expression.Set(expression.Name("state"), expression.Value(state.JobFinished))
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func(g Gomega) state.EnvState { return environment(g, ctx, envID).State }).
+				WithContext(ctx).WithTimeout(30*time.Second).Should(Equal(state.EnvTerminated), "environment %s", envID)
+		}
+
+		It("reserves a job that becomes runnable through a pass, which counts a round of its queue", func(ctx SpecContext) {
+			before := invocations(ctx)
+			queue := testkit.RunName("queue")
+			id := submit(ctx, queue, testkit.RunName("pipeline"))
 			Eventually(func() state.JobState { return job(ctx, id).State }).WithContext(ctx).WithTimeout(30 * time.Second).
 				Should(Equal(state.JobProvisioning))
 			q, err := items.Scheduling{Table: table}.Queue(ctx, queue)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(q.Rounds).To(Equal(uint64(1)), "a pass reserves as a round of the queue; a direct reservation counts none")
 			Expect(invocations(ctx)).To(BeNumerically(">", before))
-
-			By("finishing the job and ending its environment, so it gives back its slot of the stack's global limit")
-			envID := job(ctx, id).EnvID
-			_, err = table.Transition(ctx, items.JobKey(id), job(ctx, id).Version, func(m *store.Mutation) {
-				m.Update = expression.Set(expression.Name("state"), expression.Value(state.JobFinished))
-			})
-			Expect(err).NotTo(HaveOccurred())
-			var e items.Environment
-			Eventually(func(g Gomega) state.EnvState {
-				it, err := table.Get(ctx, items.EnvironmentKey(envID), true)
-				g.Expect(err).NotTo(HaveOccurred())
-				e, err = items.Decode[items.Environment](it)
-				g.Expect(err).NotTo(HaveOccurred())
-				return e.State
-			}).WithContext(ctx).WithTimeout(30 * time.Second).Should(Equal(state.EnvDraining))
-			// The fake backend's report of the termination can be lost to
-			// the reactor function's freeze (docs/development.md, "The
-			// reactor profile"), so the spec reports it, as the provisioner
-			// applies the backend's report.
-			Expect(items.Provisioning{Table: table}.End(ctx, items.ProvisionEnv(e), state.EnvTerminated)).To(Succeed())
+			finish(ctx, id)
 		})
+
+		// The global counter is the stack's: the spec assumes no other
+		// suite holds an environment of the stack while it runs.
+		It("terminates the environment of each of 20 jobs finished one after another, giving back every slot", Label(testsupport.Req(1)), func(ctx SpecContext) {
+			queue, pipeline := testkit.RunName("queue"), testkit.RunName("pipeline")
+			start, err := items.Scheduling{Table: table}.Queue(ctx, queue)
+			Expect(err).NotTo(HaveOccurred())
+			for range 20 {
+				finish(ctx, submit(ctx, queue, pipeline))
+			}
+			Eventually(func(g Gomega) {
+				q, err := items.Scheduling{Table: table}.Queue(ctx, queue)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(q.InUse).To(BeZero())
+				g.Expect(q.GlobalInUse).To(Equal(start.GlobalInUse))
+			}).WithContext(ctx).WithTimeout(30 * time.Second).Should(Succeed())
+		}, SpecTimeout(10*time.Minute))
 	})

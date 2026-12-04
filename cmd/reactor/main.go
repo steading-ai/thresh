@@ -127,7 +127,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 // wire wires the provisioner and the step graph's evaluator to the
 // store, the backend and the credentials, and registers their handlers
 // and the log compaction's.
-func wire(ctx context.Context, args []string, lookup func(string) (string, bool)) (*reactor.Reactor, error) {
+func wire(ctx context.Context, args []string, lookup func(string) (string, bool)) (*function, error) {
+	fn := &function{}
 	s, limit, err := load(args, lookup)
 	if err != nil {
 		return nil, err
@@ -175,7 +176,9 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		}
 		p.Backend = b
 	case "fake":
-		p.Backend = fake.New(sink, fake.Options{})
+		f := fake.New(sink, fake.Options{})
+		p.Backend = stackBackend{Backend: f, observe: p.Observe}
+		fn.flush = f.Flush
 	}
 	compactions, err := compaction.Open(ctx, s.CompactionQueue, defs.EdgeTimeout*time.Second)
 	if err != nil {
@@ -191,5 +194,6 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: t}})
 	handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: t}})
 	handlers.Logs(reg, compactions)
-	return &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}, nil
+	fn.reactor = &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}
+	return fn, nil
 }

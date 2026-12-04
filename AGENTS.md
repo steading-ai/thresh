@@ -36,6 +36,7 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 | `internal/compat` | the protocol compatibility matrix and its completeness check |
 | `internal/tools` | development commands run with `go run` |
 | `internal/devstack` | starting, stopping and locating local Compose stacks |
+| `internal/devroute` | the development submission route under `/dev/v1/` |
 | `internal/shim` | local stand-ins for AWS behaviour with no emulator (ADR 0007) |
 | `cmd/edge`, `cmd/api`, `cmd/reactor`, `cmd/scheduler`, `cmd/timers` | Lambda entry points |
 | `cmd/shim-streams` | the local DynamoDB Streams event-source mapping |
@@ -43,6 +44,7 @@ Acceptance criteria are commands. A node is done when each of its criteria runs 
 | `cmd/shim-gateway` | the local API Gateway front |
 | `cmd/shim-sqs` | the local SQS event-source mapping |
 | `cmd/threshctl` | operator and development command line |
+| `cmd/thresh-dev` | submits builds to the development route and follows them |
 | `cmd/thresh` | the native CLI and MCP server |
 
 ## Tests

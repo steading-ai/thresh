@@ -1,0 +1,3 @@
+steps:
+  - label: hello
+    command: echo hello from thresh

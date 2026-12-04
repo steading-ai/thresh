@@ -74,13 +74,21 @@ var _ = Describe("The gateway shim with the emulator", Ordered, Label(testsuppor
 })
 
 var _ = Describe("The gateway shim in the stack", Label(testsupport.Integration, testsupport.Req(34)), func() {
-	It("serves the local custom domain, answering for a route whose function isn't running", func(ctx SpecContext) {
+	It("serves the local custom domain, answering for the api function's route whether or not its profile runs", func(ctx SpecContext) {
 		endpoints := stack.Use(ctx)
 		Expect(endpoints.Gateway).NotTo(BeEmpty())
+		running := docker(ctx, "ps", "--filter", "label=com.docker.compose.project="+endpoints.Project,
+			"--filter", "label=com.docker.compose.service=api", "--filter", "status=running", "--quiet")
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoints.Gateway+"/thresh.v1.BuildService/GetBuild", strings.NewReader(`{}`))
 		resp, err := http.DefaultClient.Do(req)
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { _ = resp.Body.Close() }()
+		if running != "" {
+			By("the api profile running its function, which serves no native procedure yet")
+			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+			return
+		}
+		By("no api function running, which an integration that fails answers on AWS")
 		Expect(resp.StatusCode).To(Equal(http.StatusInternalServerError))
 		Expect(io.ReadAll(resp.Body)).To(MatchJSON(`{"message":"Internal Server Error"}`))
 	})

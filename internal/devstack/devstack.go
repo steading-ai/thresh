@@ -134,6 +134,7 @@ var (
 	Profiles = map[string][]string{
 		"reactor":   {"reactor", "shim-streams", "scheduler", "shim-sqs"},
 		"edge":      {"edge"},
+		"api":       {"api"},
 		"compactor": {"compactor", "shim-sqs"},
 	}
 )

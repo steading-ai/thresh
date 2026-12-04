@@ -1,0 +1,205 @@
+// Package devroute is the development submission route of
+// docs/adr/0006-ingress-and-native-api.md: a small HTTP interface under
+// /dev/v1/ that submits a build, reports its state and reads a job's log,
+// for development and tests before the native API exists. It is enabled
+// only by configuration, never in an AWS deployment, and every request
+// carries the static development token configuration names.
+package devroute
+
+import (
+	"context"
+	"crypto/subtle"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/pipeline"
+	"github.com/steading-ai/thresh/internal/pipeline/dag"
+)
+
+// Prefix is the path every route is under.
+const Prefix = "/dev/v1/"
+
+// MaxBody is the largest request body a submission takes.
+const MaxBody = 1 << 20
+
+// LogPage is the most log bytes one read returns.
+const LogPage = 1 << 20
+
+// Submitter creates builds: *build.Submitter.
+type Submitter interface {
+	Submit(ctx context.Context, s build.Submission) (build.Submitted, error)
+}
+
+// Builds reads a build's state and its jobs': items.Builds.
+type Builds interface {
+	Snapshot(ctx context.Context, buildID string) (build.Snapshot, error)
+	Job(ctx context.Context, id string) (build.Job, error)
+}
+
+// Logs reads a job's log: *logs.Service.
+type Logs interface {
+	Read(ctx context.Context, jobID string, from, limit uint64) (logs.Page, error)
+}
+
+// Handler serves the route. Token is the development token a request must
+// bear; a Handler with none refuses every request.
+type Handler struct {
+	Token     string
+	Submitter Submitter
+	Builds    Builds
+	Logs      Logs
+}
+
+// SubmitRequest is the body of POST builds.
+type SubmitRequest struct {
+	Pipeline string `json:"pipeline"`
+	Commit   string `json:"commit"`
+	Branch   string `json:"branch"`
+	Message  string `json:"message"`
+	YAML     string `json:"yaml"`
+}
+
+// SubmitResponse answers POST builds.
+type SubmitResponse struct {
+	BuildID string   `json:"build_id"`
+	Number  uint64   `json:"number"`
+	JobIDs  []string `json:"job_ids"`
+}
+
+// BuildResponse answers GET builds/{id}.
+type BuildResponse struct {
+	BuildID string `json:"build_id"`
+	State   string `json:"state"`
+	Jobs    []Job  `json:"jobs"`
+}
+
+// Job is one of a build's jobs, in its steps' order.
+type Job struct {
+	ID         string `json:"id"`
+	State      string `json:"state"`
+	ExitStatus string `json:"exit_status,omitempty"`
+}
+
+// Error is the body of every refusal.
+type Error struct {
+	Error string `json:"error"`
+}
+
+// Header names of a log read's response, whose body is the log's bytes.
+const (
+	HeaderNextOffset = "Thresh-Next-Offset"
+	HeaderLength     = "Thresh-Log-Length"
+)
+
+// Routes returns the route's handler.
+func (h *Handler) Routes() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST "+Prefix+"builds", h.submit)
+	mux.HandleFunc("GET "+Prefix+"builds/{id}", h.build)
+	mux.HandleFunc("GET "+Prefix+"jobs/{id}", h.job)
+	mux.HandleFunc("GET "+Prefix+"jobs/{id}/log", h.log)
+	return h.authorized(mux)
+}
+
+func (h *Handler) authorized(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if h.Token == "" || !ok || subtle.ConstantTimeCompare([]byte(token), []byte(h.Token)) != 1 {
+			refuse(w, http.StatusUnauthorized, "a development token is required")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func (h *Handler) submit(w http.ResponseWriter, r *http.Request) {
+	var req SubmitRequest
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, MaxBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		refuse(w, http.StatusBadRequest, "the body is not a submission: "+err.Error())
+		return
+	}
+	out, err := h.Submitter.Submit(r.Context(), build.Submission{
+		PipelineSlug: req.Pipeline, Commit: req.Commit, Branch: req.Branch, Message: req.Message, YAML: req.YAML,
+	})
+	var perr *pipeline.Error
+	var perrs pipeline.Errors
+	switch {
+	case errors.Is(err, build.ErrUnsupported), errors.As(err, &perr), errors.As(err, &perrs):
+		refuse(w, http.StatusUnprocessableEntity, err.Error())
+	case errors.Is(err, config.ErrNotFound):
+		refuse(w, http.StatusNotFound, err.Error())
+	case err != nil:
+		refuse(w, http.StatusInternalServerError, err.Error())
+	default:
+		reply(w, http.StatusCreated, SubmitResponse{BuildID: out.BuildID, Number: out.Number, JobIDs: out.JobIDs})
+	}
+}
+
+func (h *Handler) build(w http.ResponseWriter, r *http.Request) {
+	s, err := h.Builds.Snapshot(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, build.ErrNotFound):
+		refuse(w, http.StatusNotFound, err.Error())
+		return
+	case err != nil:
+		refuse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	resp := BuildResponse{BuildID: s.BuildID, State: string(s.State), Jobs: []Job{}}
+	for i := range s.Graph.Nodes {
+		for _, j := range s.Jobs[dag.ID(i)] {
+			resp.Jobs = append(resp.Jobs, Job{ID: j.ID, State: string(j.State), ExitStatus: j.ExitStatus})
+		}
+	}
+	reply(w, http.StatusOK, resp)
+}
+
+func (h *Handler) job(w http.ResponseWriter, r *http.Request) {
+	j, err := h.Builds.Job(r.Context(), r.PathValue("id"))
+	switch {
+	case errors.Is(err, build.ErrNotFound):
+		refuse(w, http.StatusNotFound, err.Error())
+	case err != nil:
+		refuse(w, http.StatusInternalServerError, err.Error())
+	default:
+		reply(w, http.StatusOK, Job{ID: j.ID, State: string(j.State), ExitStatus: j.ExitStatus})
+	}
+}
+
+func (h *Handler) log(w http.ResponseWriter, r *http.Request) {
+	var from uint64
+	if o := r.URL.Query().Get("offset"); o != "" {
+		var err error
+		if from, err = strconv.ParseUint(o, 10, 64); err != nil {
+			refuse(w, http.StatusBadRequest, "offset is not a byte offset")
+			return
+		}
+	}
+	p, err := h.Logs.Read(r.Context(), r.PathValue("id"), from, LogPage)
+	if err != nil {
+		refuse(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set(HeaderNextOffset, strconv.FormatUint(p.Next, 10))
+	w.Header().Set(HeaderLength, strconv.FormatUint(p.Length, 10))
+	_, _ = w.Write(p.Data)
+}
+
+func reply(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func refuse(w http.ResponseWriter, status int, msg string) {
+	reply(w, status, Error{Error: msg})
+}

@@ -1,0 +1,291 @@
+// Command thresh-dev submits builds to the development route and follows
+// them (internal/devroute): submit, status, logs and wait. It reaches the
+// gateway at THRESH_GATEWAY_URL, or the checkout's current local stack's,
+// with the token in THRESH_DEV_TOKEN, or the stack's default.
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"os/signal"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/steading-ai/thresh/internal/devroute"
+	"github.com/steading-ai/thresh/internal/devstack"
+)
+
+// DefaultToken is the development token compose.yaml gives the api
+// function.
+const DefaultToken = "thresh-dev"
+
+// poll is how often wait and logs --follow ask again.
+const poll = time.Second
+
+const usage = `usage:
+  thresh-dev submit [-pipeline slug] [-branch b] [-commit c] [-message m] <file.yml>
+  thresh-dev status <build>
+  thresh-dev wait <build>
+  thresh-dev logs [-follow] <job>`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) int {
+	if len(args) == 0 {
+		_, _ = fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	c, err := newClient(getenv)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "thresh-dev:", err)
+		return 1
+	}
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	var (
+		pipelineSlug = fs.String("pipeline", "hello", "the pipeline's slug")
+		branch       = fs.String("branch", "main", "the branch")
+		commit       = fs.String("commit", "HEAD", "the commit")
+		message      = fs.String("message", "", "the build's message")
+		follow       = fs.Bool("follow", false, "keep reading until the job ends")
+	)
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 1 {
+		_, _ = fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	arg := fs.Arg(0)
+	switch args[0] {
+	case "submit":
+		err = c.submit(ctx, stdout, devroute.SubmitRequest{Pipeline: *pipelineSlug, Branch: *branch, Commit: *commit, Message: *message}, arg)
+	case "status":
+		err = c.status(ctx, stdout, arg)
+	case "wait":
+		err = c.wait(ctx, stdout, arg)
+	case "logs":
+		err = c.logs(ctx, stdout, arg, *follow)
+	default:
+		_, _ = fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "thresh-dev:", err)
+		return 1
+	}
+	return 0
+}
+
+type client struct {
+	base  string
+	token string
+	http  *http.Client
+}
+
+func newClient(getenv func(string) string) (*client, error) {
+	c := &client{base: getenv("THRESH_GATEWAY_URL"), token: getenv("THRESH_DEV_TOKEN"), http: &http.Client{Timeout: 30 * time.Second}}
+	if c.token == "" {
+		c.token = DefaultToken
+	}
+	if c.base == "" {
+		root, err := devstack.Root()
+		if err != nil {
+			return nil, err
+		}
+		project := getenv("THRESH_PROJECT")
+		if project == "" {
+			if project, err = devstack.Current(root); err != nil {
+				return nil, fmt.Errorf("no THRESH_GATEWAY_URL, THRESH_PROJECT or current stack: %w", err)
+			}
+		}
+		e, err := devstack.Load(root, project)
+		if err != nil {
+			return nil, err
+		}
+		c.base = e.Gateway
+	}
+	c.base = strings.TrimSuffix(c.base, "/")
+	return c, nil
+}
+
+// do sends a request to the route and returns its body and headers,
+// refusing any status but want.
+func (c *client) do(ctx context.Context, method, path string, body any, want int) ([]byte, http.Header, error) {
+	var rd io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, nil, err
+		}
+		rd = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+devroute.Prefix+path, rd)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	res, err := c.http.Do(req)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		return nil, nil, err
+	}
+	if res.StatusCode != want {
+		var e devroute.Error
+		if json.Unmarshal(b, &e) == nil && e.Error != "" {
+			return nil, nil, fmt.Errorf("%s %s: %s: %s", method, path, res.Status, e.Error)
+		}
+		return nil, nil, fmt.Errorf("%s %s: %s", method, path, res.Status)
+	}
+	return b, res.Header, nil
+}
+
+func (c *client) submit(ctx context.Context, w io.Writer, req devroute.SubmitRequest, file string) error {
+	yaml, err := os.ReadFile(file)
+	if err != nil {
+		return err
+	}
+	req.YAML = string(yaml)
+	b, _, err := c.do(ctx, http.MethodPost, "builds", req, http.StatusCreated)
+	if err != nil {
+		return err
+	}
+	var out devroute.SubmitResponse
+	if err := json.Unmarshal(b, &out); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(w, out.BuildID)
+	return err
+}
+
+func (c *client) build(ctx context.Context, id string) (devroute.BuildResponse, error) {
+	var out devroute.BuildResponse
+	b, _, err := c.do(ctx, http.MethodGet, "builds/"+id, nil, http.StatusOK)
+	if err != nil {
+		return out, err
+	}
+	return out, json.Unmarshal(b, &out)
+}
+
+func (c *client) status(ctx context.Context, w io.Writer, id string) error {
+	b, err := c.build(ctx, id)
+	if err != nil {
+		return err
+	}
+	return printBuild(w, b)
+}
+
+func printBuild(w io.Writer, b devroute.BuildResponse) error {
+	if _, err := fmt.Fprintf(w, "build %s %s\n", b.BuildID, b.State); err != nil {
+		return err
+	}
+	for _, j := range b.Jobs {
+		line := fmt.Sprintf("  job %s %s", j.ID, j.State)
+		if j.ExitStatus != "" {
+			line += " exit " + j.ExitStatus
+		}
+		if _, err := fmt.Fprintln(w, line); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// ended is the build states that are final.
+var ended = map[string]bool{"passed": true, "failed": true, "canceled": true, "skipped": true, "not_run": true}
+
+// wait polls the build until it ends, prints it, and fails unless it
+// passed.
+func (c *client) wait(ctx context.Context, w io.Writer, id string) error {
+	for {
+		b, err := c.build(ctx, id)
+		if err != nil {
+			return err
+		}
+		if ended[b.State] {
+			if err := printBuild(w, b); err != nil {
+				return err
+			}
+			if b.State != "passed" {
+				return fmt.Errorf("build %s %s", id, b.State)
+			}
+			return nil
+		}
+		if err := sleep(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+// jobEnded is the job states that are final.
+var jobEnded = map[string]bool{
+	"finished": true, "canceled": true, "timed_out": true, "skipped": true, "broken": true, "expired": true, "lost": true,
+}
+
+// logs prints the job's log; with follow, it keeps reading until the job
+// has ended and its log is read through.
+func (c *client) logs(ctx context.Context, w io.Writer, id string, follow bool) error {
+	var (
+		offset uint64
+		// ended is set once the job has ended: one more read through
+		// takes what it uploaded before its finish.
+		ended bool
+	)
+	for {
+		b, h, err := c.do(ctx, http.MethodGet, "jobs/"+id+"/log?offset="+strconv.FormatUint(offset, 10), nil, http.StatusOK)
+		if err != nil {
+			return err
+		}
+		if _, err := w.Write(b); err != nil {
+			return err
+		}
+		if next, err := strconv.ParseUint(h.Get(devroute.HeaderNextOffset), 10, 64); err == nil {
+			offset = next
+		}
+		if len(b) > 0 {
+			continue
+		}
+		if !follow || ended {
+			return nil
+		}
+		jb, _, err := c.do(ctx, http.MethodGet, "jobs/"+id, nil, http.StatusOK)
+		if err != nil {
+			return err
+		}
+		var j devroute.Job
+		if err := json.Unmarshal(jb, &j); err != nil {
+			return err
+		}
+		if ended = jobEnded[j.State]; ended {
+			continue
+		}
+		if err := sleep(ctx); err != nil {
+			return err
+		}
+	}
+}
+
+func sleep(ctx context.Context) error {
+	t := time.NewTimer(poll)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return errors.New("interrupted")
+	case <-t.C:
+		return nil
+	}
+}

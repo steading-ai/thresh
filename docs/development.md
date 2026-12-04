@@ -48,7 +48,7 @@ Two runs of `ginkgo` in the same checkout at once collide: it builds each suite'
 
 Every stack runs `shim-timers`, the stand-in for EventBridge Scheduler (`docs/adr/0007-local-emulation.md`), and `endpoints.env` points `AWS_ENDPOINT_URL_SCHEDULER` at it, so the Scheduler SDK client reaches it with no code of its own. `dev:up` builds it into `.thresh/bin` with the profiles' commands. It keeps its schedules in the stack's `timers` volume, so they survive a restart of its container, and fires each to its SQS target. `THRESH_SCHEDULER_FIRING_DELAY=60s mise run dev:up` makes every schedule fire a minute late, Scheduler's worst case. What it doesn't model is in `docs/local-limitations.md`.
 
-Every stack also runs `shim-gateway`, the stand-in for API Gateway (`docs/adr/0007-local-emulation.md`), and `endpoints.env` gives its address as `THRESH_GATEWAY_URL`, the local custom domain: `/v3` for agents, `/` for unary Connect calls and `/stream` for streaming ones, as `internal/infra/defs/routes` lists. `mise run dev:up -- -profile edge` adds the agent edge, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, which the shim invokes; without the profile, edge routes answer `500`.
+Every stack also runs `shim-gateway`, the stand-in for API Gateway (`docs/adr/0007-local-emulation.md`), and `endpoints.env` gives its address as `THRESH_GATEWAY_URL`, the local custom domain: `/v3` for agents, `/` for unary Connect calls and `/stream` for streaming ones, as `internal/infra/defs/routes` lists. `mise run dev:up -- -profile edge` adds the agent edge, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, which the shim invokes; without the profile, edge routes answer `500`. `-profile api` adds the `api` function the same way.
 
 ### The reactor profile
 
@@ -119,6 +119,10 @@ Workshop's `go tool devtool release-local` tags a release and publishes it into 
 4. `mise run fetch` (or just `go mod download`) while online, then `mise run build`.
 
 If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.golang.org`, which never has it: online, `go get` and `go mod download` end at the final `off` entry with `module lookup disabled by GOPROXY=off`, and offline they fail with `lookup proxy.golang.org: no such host`. A `go.mod` edited by hand to an unreleased version fails `mise run build` with a missing `go.sum` entry for `github.com/steading-ai/workshop`. Either way the fix is in Workshop: release the change with `go tool devtool release-local` there (Workshop's `docs/consuming.md`), then retry. Never add a `replace` or a `go.work`.
+
+### The development submission route
+
+The api profile's function serves the development submission route under `/dev/v1/` (`internal/devroute`, `docs/adr/0006-ingress-and-native-api.md`), which `THRESH_DEV_ROUTES=true` enables, with the token `THRESH_DEV_TOKEN` names: `thresh-dev` in `compose.yaml`. `cmd/api` refuses to start with the route where `THRESH_ENV` is `aws`. A submission takes a pipeline of independent command steps, one job each; anything else is refused with `422` naming the step. `go run ./cmd/thresh-dev submit testdata/one-step.yml` submits a build of the seeded `hello` pipeline (`mise run dev:seed`) and prints its ID, and `status`, `wait` and `logs [-follow]` follow it. thresh-dev reaches `THRESH_GATEWAY_URL`, or the current stack's, with `THRESH_DEV_TOKEN` or the stack's default. With the reactor profile running too, the build's jobs are released and reserved as any build's are.
 
 ## The native API
 

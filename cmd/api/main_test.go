@@ -1,0 +1,45 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+func getenv(vars map[string]string) func(string) string {
+	return func(k string) string { return vars[k] }
+}
+
+var _ = Describe("the api function's configuration", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("job.acquire")), func() {
+	BeforeEach(func() { testsupport.ForbidNetwork() })
+
+	It("refuses to start with the development route where THRESH_ENV is aws", func() {
+		_, err := load(nil, getenv(map[string]string{"THRESH_DEV_ROUTES": "true", "THRESH_DEV_TOKEN": "t", "THRESH_ENV": "aws"}))
+		Expect(err).To(MatchError(ContainSubstring("refused where THRESH_ENV is aws")))
+	})
+
+	It("refuses the development route without its token", func() {
+		_, err := load(nil, getenv(map[string]string{"THRESH_DEV_ROUTES": "true"}))
+		Expect(err).To(MatchError(ContainSubstring("needs THRESH_DEV_TOKEN")))
+	})
+
+	It("starts in a deployment without the development route", func() {
+		s, err := load(nil, getenv(map[string]string{"THRESH_ENV": "aws"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.DevRoutes).To(BeFalse())
+	})
+
+	It("answers 404 on the development route when it isn't enabled", func(ctx SpecContext) {
+		s, err := load(nil, getenv(nil))
+		Expect(err).NotTo(HaveOccurred())
+		h, err := wire(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/dev/v1/builds", nil))
+		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+})

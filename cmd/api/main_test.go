@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -41,5 +42,18 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/dev/v1/builds", nil))
 		Expect(rec.Code).To(Equal(http.StatusNotFound))
+	})
+
+	It("answers a native API call without a token unauthenticated, before reading any state", Label(testsupport.Req(31)), func(ctx SpecContext) {
+		s, err := load(nil, getenv(nil))
+		Expect(err).NotTo(HaveOccurred())
+		h, err := wire(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/thresh.v1.OperatorService/ListTokens", strings.NewReader("{}"))
+		req.Header.Set("Content-Type", "application/json")
+		h.ServeHTTP(rec, req)
+		Expect(rec.Code).To(Equal(http.StatusUnauthorized))
+		Expect(rec.Body.String()).To(ContainSubstring(`"code":"unauthenticated"`))
 	})
 })

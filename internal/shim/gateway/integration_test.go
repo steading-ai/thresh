@@ -80,12 +80,14 @@ var _ = Describe("The gateway shim in the stack", Label(testsupport.Integration,
 		running := docker(ctx, "ps", "--filter", "label=com.docker.compose.project="+endpoints.Project,
 			"--filter", "label=com.docker.compose.service=api", "--filter", "status=running", "--quiet")
 		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, endpoints.Gateway+"/thresh.v1.BuildService/GetBuild", strings.NewReader(`{}`))
+		req.Header.Set("Content-Type", "application/json")
 		resp, err := http.DefaultClient.Do(req)
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { _ = resp.Body.Close() }()
 		if running != "" {
-			By("the api profile running its function, which serves no native procedure yet")
-			Expect(resp.StatusCode).To(Equal(http.StatusNotFound))
+			By("the api profile running its function, which refuses a call without a token")
+			Expect(resp.StatusCode).To(Equal(http.StatusUnauthorized))
+			Expect(io.ReadAll(resp.Body)).To(ContainSubstring(`"code":"unauthenticated"`))
 			return
 		}
 		By("no api function running, which an integration that fails answers on AWS")

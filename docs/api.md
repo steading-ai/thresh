@@ -2,6 +2,10 @@
 
 Thresh's native interface is a protobuf Connect API in `proto/thresh/v1`, and it is the authoritative contract (R29): the `thresh` CLI and MCP server are generated from it. `docs/adr/0006-ingress-and-native-api.md` decides its services, its scopes and how it is served. Every RPC follows Workshop's API conventions (`docs/api-conventions.md` in Workshop): `Get`, `List` and `Watch` read; every `List` pages with `page_size`, `page_token` and `next_page_token` and declares its maximum page size, 100 throughout; every mutation takes a `request_id` idempotency key; and every `Watch` resumes from a cursor with `after`. Every RPC declares the scope a token needs with `(thresh.v1.required_scope)` from `proto/thresh/v1/options.proto`.
 
+## Authentication
+
+Every call presents a native API token as `Authorization: Bearer <token>`, and every procedure declares the scope it needs with `(thresh.v1.required_scope)`, as the table below lists. A call without an accepted token fails `unauthenticated`, and one whose token's scope is narrower than the procedure's fails `permission_denied`, both before the handler runs (`docs/security.md`, "Native API token"). A procedure without a handler yet answers `unimplemented` once the call is admitted.
+
 ## Services
 
 **BuildService** submits builds of a pipeline, reads them and their graph of jobs, and acts on their work: `CancelBuild` stops a build's jobs, `RetryJob` runs a finished job's step again as a new attempt, and `UnblockJob` releases a block step with its fields. `GetBuildGraph` returns the latest attempt of each step in one response, at most 4,000, the most a build's pipeline uploads may give it; `ListJobs` pages through every attempt.

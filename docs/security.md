@@ -44,7 +44,7 @@ Every opaque token is its prefix followed by 32 random bytes in unpadded base64u
 | Acquisition token | `bkjat_` then a compact JWS, ES256, signed through the key port; claims `sub` (environment), `job`, `jti`, `exp` | one environment and one job | from `Provision` until the environment's boot deadline (the acquire window) | hash of the whole token; the plaintext only in the delivery parameter below, deleted at registration | the environment's agent acquires the job; the environment is `terminated` or `failed` | `agent.register` only |
 | Agent access token | `bkaa_`, opaque | one environment, through its one registered agent | from registration until the environment is `terminated` or `failed` | hash | the environment is `terminated` or `failed`; a repeated registration replaces it | connect, disconnect, heartbeat, ping, acquire, the graceful-stop report; job lifecycle calls only for the environment's own job (ADR 0002) |
 | Job token | `bkaj_`, opaque | one job attempt | from acquire until the job's outcome; then `finish` only, until the environment is `terminated` | hash | the job reaches an outcome (`finish` excepted); the environment is `terminated` | the job-scoped operations in [Isolation](#isolation), and the workload-identity endpoint |
-| Native API token | `thr_`, opaque | one of `read`, `submit`, `operate` | explicit expiry set by the operator at issue | hash | the operator revokes it; it expires | the native API procedures its scope allows (ADR 0006) |
+| Native API token | `thr_`, opaque | one of `read`, `submit`, `operate`, and for `read` and `submit` optionally named pipelines | from issue until it is revoked, or reaches the expiry the operator may set at issue | hash | the operator revokes it; it expires | the native API procedures its scope allows (ADR 0006) |
 
 ### Acquisition token
 
@@ -82,7 +82,13 @@ Every other job-token call after the outcome answers `401`. For `pipeline.upload
 
 ### Native API token
 
-The operator issues it with `threshctl` or `OperatorService` (ADR 0006), with one scope and an explicit expiry. A token carries exactly one scope, and each scope implies the ones before it: `read`, then `submit`, then `operate` (ADR 0006, R31). A call outside the scope fails with Connect `permission_denied` before any state is read. There is no RBAC.
+The operator issues it with `OperatorService.CreateToken` (ADR 0006), with one scope, optionally an expiry, and, for a `read` or `submit` token, optionally the pipelines it is restricted to; an `operate` token is never restricted. A token carries exactly one scope, and each scope implies the ones before it: `read`, then `submit`, then `operate` (ADR 0006, R31). There is no RBAC.
+
+Every call presents it as `Authorization: Bearer <token>`. `internal/api.Authenticate` reads the token's credential item with a strongly consistent read on every call, and nothing caches it, so a revocation applies to the next request. A call with no token, or one that is unknown, expired, revoked or of another kind, fails with Connect `unauthenticated`; a call outside the token's scope fails with `permission_denied`, naming the scope it needs. Both fail before any other state is read, and both carry the reason and next step of Workshop's `rpcerror`. The kinds never cross: an agent, acquisition or job token is refused by the native API, and a native API token is refused by the edge with `401`, by prefix and by its credential item's kind. A pipeline restriction narrows `read` and `submit` to those pipelines' builds; each handler that reaches a build applies it from the token `api.PrincipalOf` returns.
+
+`CreateToken` returns the token once. Its idempotency receipt holds the response without the token, so a repeat of the request answers with the token's description alone, and the receipt store never holds a token. Neither the token nor its hash is logged: the access log records the caller as `token:<tokenID>`.
+
+**The first operator token.** No token can issue the first one, so it is written out of band, straight into the table, by someone who can already write to it. Locally, `go run ./cmd/thresh-dev bootstrap-token --scopes operate` writes it into the local stack's table, through the stack's DynamoDB endpoint only, and prints it once. In AWS, the deployer does the same with their AWS credentials, which IAM on the table already trusts: a `threshctl` command, not yet built, writes the token's `TOKEN#` and `CRED#` items in one transaction, as `items.APITokens.Create` does, and prints the token once. Every later token is issued through `CreateToken` with an `operate` token.
 
 ## Isolation
 

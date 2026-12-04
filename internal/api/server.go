@@ -1,0 +1,48 @@
+package api
+
+import (
+	"connectrpc.com/connect/v2"
+	"github.com/steading-ai/workshop/idempotency"
+	"github.com/steading-ai/workshop/log"
+	"github.com/steading-ai/workshop/log/rpclog"
+
+	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/creds/apitoken"
+)
+
+// Options are what the native API's server is built from.
+type Options struct {
+	Tokens *apitoken.Service
+	// Receipts keeps the idempotency receipts of calls with a request_id.
+	Receipts idempotency.Store
+	// Logger receives the access log; Workshop's default when nil.
+	Logger *log.Logger
+}
+
+// NewServer returns the native API's server: every service of
+// thresh.v1, behind the access log, panic recovery, Authenticate and the
+// idempotency interceptor, in that order, so every call is authenticated
+// before anything else reads state, and a request_id is scoped to the
+// token that sent it. A procedure without a handler answers
+// unimplemented, once its caller is authenticated and in scope.
+func NewServer(o Options) *connect.Server {
+	var access []rpclog.Option
+	if o.Logger != nil {
+		access = append(access, rpclog.WithLogger(o.Logger))
+	}
+	srv := connect.NewServer(
+		rpclog.Access(access...),
+		rpclog.Recover(access...),
+		Authenticate(o.Tokens),
+		idempotency.Interceptor(o.Receipts, Principal),
+	)
+	threshv1connect.RegisterBuildServiceHandler(srv, threshv1connect.UnimplementedBuildServiceHandler{})
+	threshv1connect.RegisterJobServiceHandler(srv, threshv1connect.UnimplementedJobServiceHandler{})
+	threshv1connect.RegisterLogServiceHandler(srv, threshv1connect.UnimplementedLogServiceHandler{})
+	threshv1connect.RegisterEventServiceHandler(srv, threshv1connect.UnimplementedEventServiceHandler{})
+	threshv1connect.RegisterArtifactServiceHandler(srv, threshv1connect.UnimplementedArtifactServiceHandler{})
+	threshv1connect.RegisterReportServiceHandler(srv, threshv1connect.UnimplementedReportServiceHandler{})
+	threshv1connect.RegisterCapacityServiceHandler(srv, threshv1connect.UnimplementedCapacityServiceHandler{})
+	threshv1connect.RegisterOperatorServiceHandler(srv, &Operator{Tokens: o.Tokens})
+	return srv
+}

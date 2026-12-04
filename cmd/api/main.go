@@ -1,8 +1,8 @@
 // Command api is the Lambda serving the native API
-// (docs/adr/0006-ingress-and-native-api.md). It serves the development
-// submission route under /dev/v1/ when configuration enables it, and
-// answers 404 to everything else until the native API exists. With --addr
-// it serves the same handler over plain HTTP instead, for specs.
+// (docs/adr/0006-ingress-and-native-api.md): every procedure, behind
+// native API token authentication, and the development submission route
+// under /dev/v1/ when configuration enables it. With --addr it serves the
+// same handler over plain HTTP instead, for specs.
 package main
 
 import (
@@ -12,6 +12,7 @@ import (
 	"os"
 	"time"
 
+	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
@@ -19,6 +20,8 @@ import (
 	"github.com/steading-ai/workshop/log"
 
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
+	"github.com/steading-ai/thresh/internal/api"
+	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/ids"
@@ -104,17 +107,23 @@ func check(s settings) error {
 	return nil
 }
 
-// wire builds the function's handler: the development route when
-// enabled, and 404 for every other request.
+// wire builds the function's handler: the native API, the development
+// route when enabled, and 404 for every other request.
 func wire(ctx context.Context, s settings) (http.Handler, error) {
-	mux := http.NewServeMux()
-	mux.Handle("/", http.NotFoundHandler())
-	if !s.DevRoutes {
-		return mux, nil
-	}
 	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint})
 	if err != nil {
 		return nil, err
+	}
+	newID := func() string { return ids.ULID(time.Now()) }
+	mux := http.NewServeMux()
+	mux.Handle("/", http.NotFoundHandler())
+	connecthttp.Mount(mux, api.NewServer(api.Options{
+		Tokens:   &apitoken.Service{Store: items.APITokens{Table: t}, NewID: newID},
+		Receipts: items.Receipts{Table: t},
+		Logger:   log.New("api"),
+	}))
+	if !s.DevRoutes {
+		return mux, nil
 	}
 	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, defs.LogChunks.Tagging())
 	if err != nil {
@@ -122,7 +131,7 @@ func wire(ctx context.Context, s settings) (http.Handler, error) {
 	}
 	dev := &devroute.Handler{
 		Token:     s.DevToken,
-		Submitter: &build.Submitter{Store: items.Submissions{Table: t}, NewID: func() string { return ids.ULID(time.Now()) }},
+		Submitter: &build.Submitter{Store: items.Submissions{Table: t}, NewID: newID},
 		Builds:    items.Builds{Table: t},
 		Logs:      &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour},
 	}

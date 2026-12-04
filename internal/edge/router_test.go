@@ -21,6 +21,8 @@ import (
 	"github.com/steading-ai/workshop/log"
 
 	"github.com/steading-ai/thresh/internal/creds"
+	"github.com/steading-ai/thresh/internal/creds/apitoken"
+	"github.com/steading-ai/thresh/internal/creds/apitoken/apitokentest"
 	"github.com/steading-ai/thresh/internal/creds/keys"
 	"github.com/steading-ai/thresh/internal/edge"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -159,6 +161,18 @@ var _ = Describe("The edge router", Label(testsupport.Unit), func() {
 			Expect(h.logs.String()).NotTo(ContainSubstring(token))
 			Expect(h.logs.String()).NotTo(ContainSubstring(creds.Hash(token)))
 		}
+	})
+
+	It("refuses a native API token, even one whose credential exists, without calling the handler", Label(testsupport.Req(24), testsupport.Req(31), testsupport.Op("agent.register"), testsupport.Op("job.start")), func() {
+		tokens := &apitoken.Service{Store: &apitokentest.Memory{}, NewID: func() string { return "tok" }}
+		_, operate, err := tokens.Issue(ctx, apitoken.Token{Description: "d", Scope: apitoken.Operate}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(h.svc.Records.Create(ctx, creds.Record{Hash: creds.Hash(operate), Kind: apitoken.Kind})).To(Succeed())
+		for _, scheme := range []string{"Token", "Bearer"} {
+			Expect(h.do(http.MethodPost, "/v3/register", "", nil, "Authorization", scheme+" "+operate).Code).To(Equal(http.StatusUnauthorized))
+			Expect(h.do(http.MethodPut, "/v3/jobs/job.1/start", "", nil, "Authorization", scheme+" "+operate).Code).To(Equal(http.StatusUnauthorized))
+		}
+		Expect(h.calls).To(BeEmpty())
 	})
 
 	It("refuses a request with no Authorization header, or another scheme", Label(testsupport.Req(24), testsupport.Op("job.start")), func() {

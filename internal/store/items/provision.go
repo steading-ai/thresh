@@ -28,19 +28,28 @@ const (
 	inUse         = "in_use"
 )
 
-// EnsureGlobalCapacity gives the global capacity counter limit, creating
-// it with nothing in use, while the operator hasn't set the global limits
-// (config.Service.SetGlobalLimits). Once they are set, the counter keeps
-// the operator's limit and EnsureGlobalCapacity changes nothing, so a
+// operatorSet marks the global capacity counter whose limit the operator
+// set (config.Service.SetGlobalLimits).
+const operatorSet = "operator_set"
+
+// EnsureGlobalCapacity creates the global capacity counter with limit, or
+// sets the limit of the one there, until the operator sets the global
+// limits. After that the counter keeps the operator's limit, so a
 // starting function's default never overrides it.
 func EnsureGlobalCapacity(ctx context.Context, t *store.Table, limit int) error {
-	err := t.Write(ctx, new(store.Tx).
-		ConditionCheck(OrgConfigKey, expression.AttributeNotExists(expression.Name(store.VersionAttribute))).
-		Update(GlobalCapacityKey,
-			expression.Set(expression.Name("limit"), expression.Value(limit)).
-				Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))),
-			expression.ConditionBuilder{}))
-	if i, _ := cancelled(err); i == 0 {
+	err := t.Create(ctx, store.Item{
+		"pk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.PK},
+		"sk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.SK},
+		inUse:   &types.AttributeValueMemberN{Value: "0"},
+		"limit": &types.AttributeValueMemberN{Value: fmt.Sprint(limit)},
+	})
+	if !errors.Is(err, store.ErrExists) {
+		return err
+	}
+	_, err = t.Update(ctx, GlobalCapacityKey, expression.Set(expression.Name("limit"), expression.Value(limit)),
+		expression.AttributeNotExists(expression.Name(operatorSet)))
+	var cond *store.ConditionError
+	if errors.As(err, &cond) {
 		return nil
 	}
 	return err

@@ -507,7 +507,8 @@ func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits) erro
 	}
 	err := c.Table.Write(ctx, new(store.Tx).
 		Update(OrgConfigKey, spending, cond).
-		Update(GlobalCapacityKey, limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))), config.Limit(g.Environments)), expression.ConditionBuilder{}))
+		Update(GlobalCapacityKey, limitUpdate(expression.Set(expression.Name(inUse), expression.IfNotExists(expression.Name(inUse), expression.Value(0))).
+			Set(expression.Name(operatorSet), expression.Value(true)), config.Limit(g.Environments)), expression.ConditionBuilder{}))
 	if conflicted(err) {
 		return fmt.Errorf("written concurrently: %w", config.ErrStale)
 	}

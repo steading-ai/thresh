@@ -38,7 +38,7 @@ A second table would need a second stream and a second event-source mapping.
 
 | Item | pk | sk | Notes |
 |---|---|---|---|
-| organization config | `ORG` | `CONFIG` | singleton: interval knobs (ADR 0006), default timeouts, the monthly spending limit (`spending_limit`) and the global limits' `version`; written with the global counter's limit in one transaction. Until it has a `version`, a starting reactor sets the global counter's limit from its configuration; after that, only the operator's write changes it |
+| organization config | `ORG` | `CONFIG` | singleton: interval knobs (ADR 0006), default timeouts, the monthly spending limit (`spending_limit`) and the global limits' `version`; written with the global counter's limit in one transaction. The same transaction sets `operator_set` on the global counter; until then a starting reactor sets the counter's limit from its own configuration, and after that only the operator's write changes it |
 | cluster | `CLUSTER#<clusterID>` | `CLUSTER` | carries its name and `default_queue`, the ID of the queue a job with no queue rule targets, set and removed in that queue's own transaction on the condition that no other queue holds it |
 | cluster name | `ORG` | `CLUSTERNAME#<name>` | holds the cluster's ID; created with the cluster on the condition that it doesn't exist, so names are unique, and moved in the transaction that renames the cluster |
 | queue | `QUEUE#<queueID>` | `QUEUE` | carries its cluster ID, key, default flag, environment template and a copy of its limit |

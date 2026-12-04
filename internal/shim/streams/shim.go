@@ -236,14 +236,17 @@ func (s *Shim) laneOf(r types.Record) int {
 
 // passes reports whether r gets through the mapping's filter.
 func (s *Shim) passes(r types.Record) bool {
-	if len(s.cfg.FilterSortKeys) == 0 {
+	if len(s.cfg.FilterSortKeys) == 0 && len(s.cfg.FilterPartitionKeys) == 0 {
 		return true
 	}
 	if r.Dynamodb == nil {
 		return false
 	}
-	sk, ok := r.Dynamodb.Keys["sk"].(*types.AttributeValueMemberS)
-	return ok && slices.Contains(s.cfg.FilterSortKeys, sk.Value)
+	if sk, ok := r.Dynamodb.Keys["sk"].(*types.AttributeValueMemberS); ok && slices.Contains(s.cfg.FilterSortKeys, sk.Value) {
+		return true
+	}
+	pk, ok := r.Dynamodb.Keys[s.partitionKey].(*types.AttributeValueMemberS)
+	return ok && slices.Contains(s.cfg.FilterPartitionKeys, pk.Value)
 }
 
 // lane delivers the records it receives in batches, one batch at a time.

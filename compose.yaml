@@ -184,6 +184,7 @@ services:
       MAXIMUM_RECORD_AGE_IN_SECONDS: "-1"
       FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
       FILTER_SORT_KEYS: BUILD,JOB,ENV,AGENT,PIPELINE,QUEUE
+      FILTER_PARTITION_KEYS: CAPACITY#GLOBAL
       DESTINATION_ON_FAILURE: http://sqs:9324/000000000000/thresh-stream-recovery
     depends_on:
       reactor: {condition: service_started}

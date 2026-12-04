@@ -24,23 +24,33 @@ type EventSourceMapping struct {
 	// OnFailure is the name of the SQS queue a discarded batch's shard and
 	// sequence-number range goes to.
 	OnFailure string
-	// FilterSortKeys, when set, are the only sort keys whose records reach
-	// the function; the mapping drops the rest (FilterCriteria).
-	FilterSortKeys []string
+	// FilterSortKeys, when set, are the sort keys whose records reach the
+	// function, and FilterPartitionKeys the partition keys whose records
+	// also do; the mapping drops the rest (FilterCriteria).
+	FilterSortKeys      []string
+	FilterPartitionKeys []string
 }
 
-// FilterCriteria returns the mapping's filter as the one pattern of
-// CreateEventSourceMapping's FilterCriteria: a record passes when its sort
-// key is one of FilterSortKeys
+// FilterCriteria returns the mapping's filter as the patterns of
+// CreateEventSourceMapping's FilterCriteria, any of which a record passes
+// by matching: one for a sort key in FilterSortKeys and one for a
+// partition key in FilterPartitionKeys
 // (https://docs.aws.amazon.com/lambda/latest/dg/with-ddb-filtering.html,
 // "Filtering with table keys"). It is empty when there is no filter.
-func (m EventSourceMapping) FilterCriteria() string {
-	if len(m.FilterSortKeys) == 0 {
-		return ""
+func (m EventSourceMapping) FilterCriteria() []string {
+	var out []string
+	for _, f := range []struct {
+		key    string
+		values []string
+	}{{"sk", m.FilterSortKeys}, {"pk", m.FilterPartitionKeys}} {
+		if len(f.values) == 0 {
+			continue
+		}
+		pattern := map[string]any{"dynamodb": map[string]any{"Keys": map[string]any{f.key: map[string]any{"S": f.values}}}}
+		b, _ := json.Marshal(pattern)
+		out = append(out, string(b))
 	}
-	pattern := map[string]any{"dynamodb": map[string]any{"Keys": map[string]any{"sk": map[string]any{"S": m.FilterSortKeys}}}}
-	b, _ := json.Marshal(pattern)
-	return string(b)
+	return out
 }
 
 // ReactorStream feeds the table's stream to the reactor, with the settings
@@ -60,6 +70,9 @@ var ReactorStream = EventSourceMapping{
 	// The sort keys of the entities the reactor handles; the rest, chunks
 	// of job logs above all, never invoke it (docs/adr/0008-log-storage.md).
 	FilterSortKeys: []string{"BUILD", "JOB", "ENV", "AGENT", "PIPELINE", "QUEUE"},
+	// The global environment counter, whose crossing of zero arms and
+	// disarms the reconciler; the other counters share its sort key.
+	FilterPartitionKeys: []string{"CAPACITY#GLOBAL"},
 }
 
 // QueueMapping is a Lambda event-source mapping from an SQS queue to a

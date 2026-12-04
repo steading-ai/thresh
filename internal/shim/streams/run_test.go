@@ -118,10 +118,11 @@ var _ = Describe("the mapping's settings", Label(testsupport.Unit, testsupport.R
 		Expect(c.FunctionURLs).To(Equal([]string{"http://f"}))
 	})
 
-	It("read the filter's sort keys from a comma-separated list", func() {
-		c, err := streams.FromEnv(env(map[string]string{"EVENT_SOURCE_TABLE": "t", "FUNCTION_URL": "http://f", "FILTER_SORT_KEYS": "JOB, ENV,"}))
+	It("read the filter's sort and partition keys from comma-separated lists", func() {
+		c, err := streams.FromEnv(env(map[string]string{"EVENT_SOURCE_TABLE": "t", "FUNCTION_URL": "http://f", "FILTER_SORT_KEYS": "JOB, ENV,", "FILTER_PARTITION_KEYS": "CAPACITY#GLOBAL"}))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(c.FilterSortKeys).To(Equal([]string{"JOB", "ENV"}))
+		Expect(c.FilterPartitionKeys).To(Equal([]string{"CAPACITY#GLOBAL"}))
 	})
 
 	It("expand a replica template into one URL per replica", func() {

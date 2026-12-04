@@ -41,9 +41,12 @@ var _ = Describe("the queue, bucket and function definitions", Label(testsupport
 		}
 	})
 
-	It("give a mapping's filter as Lambda's pattern over the sort key, and none when it has none", func() {
-		m := defs.EventSourceMapping{FilterSortKeys: []string{"JOB", "ENV"}}
-		Expect(m.FilterCriteria()).To(MatchJSON(`{"dynamodb":{"Keys":{"sk":{"S":["JOB","ENV"]}}}}`))
+	It("give a mapping's filter as Lambda's patterns over the sort key and the partition key, and none when it has none", func() {
+		m := defs.EventSourceMapping{FilterSortKeys: []string{"JOB", "ENV"}, FilterPartitionKeys: []string{"CAPACITY#GLOBAL"}}
+		got := m.FilterCriteria()
+		Expect(got).To(HaveLen(2))
+		Expect(got[0]).To(MatchJSON(`{"dynamodb":{"Keys":{"sk":{"S":["JOB","ENV"]}}}}`))
+		Expect(got[1]).To(MatchJSON(`{"dynamodb":{"Keys":{"pk":{"S":["CAPACITY#GLOBAL"]}}}}`))
 		Expect(defs.EventSourceMapping{}.FilterCriteria()).To(BeEmpty())
 	})
 

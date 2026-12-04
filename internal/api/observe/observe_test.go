@@ -220,6 +220,24 @@ var _ = Describe("Reading builds through the native API", func() {
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
 	})
 
+	It("ends a watch at its limit while it reads another build's events, sending nothing else", Label(testsupport.Unit, testsupport.Req(33)), func(ctx SpecContext) {
+		w.store.Builds["B9"] = observe.Build{ID: "B9", PipelineID: "P1", State: state.BuildRunning}
+		for v := range 250 {
+			Expect(w.events.Record(ctx, event.Event{PipelineID: "P1", BuildID: "B9", Kind: event.KindBuild, SubjectID: "B9", State: "running", Version: state.Version(v + 1), OccurredAt: t0})).To(Succeed())
+		}
+		// Each reading of the clock is a minute after the last, so the
+		// stream's time is up after its first read.
+		now := t0
+		w.handlers.Now = func() time.Time { now = now.Add(time.Minute); return now }
+		w.handlers.MaxStream = time.Minute
+		sent, err := w.call(ctx, threshv1connect.EventServiceWatchEventsProcedure, w.bearer(ctx), &threshv1.WatchEventsRequest{BuildId: "B1"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sent).To(HaveLen(1), "only the cursor it ends with")
+		last := sent[0].(*threshv1.WatchEventsResponse)
+		Expect(last.GetEvent()).To(BeNil())
+		Expect(last.GetCursor()).To(Equal(event.Encode("P1", 100)), "past the one page it read")
+	})
+
 	It("bounds a log read, and pages artifacts", Label(testsupport.Unit, testsupport.Req(32)), func(ctx SpecContext) {
 		w.logs.Write("J1", 0, bytes.Repeat([]byte("x"), 3<<20))
 		resp, err := w.call(ctx, threshv1connect.LogServiceGetLogProcedure, w.bearer(ctx), &threshv1.GetLogRequest{JobId: "J1", MaxBytes: 8 << 20})

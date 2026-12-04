@@ -124,11 +124,9 @@ func (h *Handlers) WatchLog(ctx context.Context, req *threshv1.WatchLogRequest, 
 		if t.Complete {
 			return nil
 		}
-		if len(t.Pieces) == 0 {
-			done, err := w.wait(func() error { return stream.Send(&threshv1.WatchLogResponse{Cursor: cursor}) })
-			if done || err != nil {
-				return err
-			}
+		done, err := w.wait(len(t.Pieces) == 0, func() error { return stream.Send(&threshv1.WatchLogResponse{Cursor: cursor}) })
+		if done || err != nil {
+			return err
 		}
 		if t, err = h.Service.TailLog(ctx, v, req.GetJobId(), cursor, MaxLogBytes); err != nil {
 			return fail(err, "job_id")
@@ -158,13 +156,11 @@ func (h *Handlers) WatchEvents(ctx context.Context, req *threshv1.WatchEventsReq
 			}
 			w.sent()
 		}
-		read := p.Cursor != cursor
+		idle := p.Cursor == cursor
 		cursor = p.Cursor
-		if !read {
-			done, err := w.wait(func() error { return stream.Send(&threshv1.WatchEventsResponse{Cursor: cursor}) })
-			if done || err != nil {
-				return err
-			}
+		done, err := w.wait(idle, func() error { return stream.Send(&threshv1.WatchEventsResponse{Cursor: cursor}) })
+		if done || err != nil {
+			return err
 		}
 	}
 }
@@ -184,11 +180,13 @@ func (h *Handlers) watch(ctx context.Context) *watch {
 
 func (w *watch) sent() { w.lastSent = w.h.now() }
 
-// wait waits one poll interval, sending a heartbeat when the stream has
-// been quiet for the heartbeat interval. It reports done, after sending
-// the heartbeat, once the stream's time is up, so the stream ends with
-// its cursor.
-func (w *watch) wait(heartbeat func() error) (bool, error) {
+// wait runs between reads. It sends a heartbeat when the stream has sent
+// nothing for the heartbeat interval, which a read that only moved the
+// cursor past what the watch filters out also counts as, and waits one
+// poll interval when the last read found nothing. It reports done, after
+// sending the heartbeat, once the stream's time is up, so the stream ends
+// with its cursor however busy it is.
+func (w *watch) wait(idle bool, heartbeat func() error) (bool, error) {
 	now := w.h.now()
 	if !now.Before(w.end) {
 		return true, heartbeat()
@@ -198,6 +196,9 @@ func (w *watch) wait(heartbeat func() error) (bool, error) {
 			return true, err
 		}
 		w.lastSent = now
+	}
+	if !idle {
+		return false, nil
 	}
 	t := time.NewTimer(min(or(w.h.Poll, DefaultPoll), w.end.Sub(now)))
 	defer t.Stop()

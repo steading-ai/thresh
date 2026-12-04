@@ -27,9 +27,12 @@ type Options struct {
 }
 
 // Viewer is what the token of ctx's call may read: the pipelines it is
-// restricted to, or all of them.
+// restricted to, or all of them; nothing for a call with no token.
 func Viewer(ctx context.Context) domainobserve.Viewer {
-	t, _ := PrincipalOf(ctx)
+	t, ok := PrincipalOf(ctx)
+	if !ok {
+		return domainobserve.Viewer{Nobody: true}
+	}
 	return domainobserve.Viewer{Pipelines: t.Pipelines}
 }
 

@@ -19,7 +19,6 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/creds"
-	"github.com/steading-ai/thresh/internal/creds/keys"
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/edge"
@@ -97,23 +96,14 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	if err != nil {
 		return nil, err
 	}
-	svc := &creds.Service{Records: items.Credentials{Table: t}}
-	switch {
-	case len(s.KMSKeys) > 0:
-		port, err := kms.Open(ctx, s.KMSKeys...)
-		if err != nil {
-			return nil, err
-		}
-		svc.Keys, svc.SigningKey = port, s.KMSKeys[0]
-	case s.KeyFile != "":
-		local, err := keys.OpenLocal(s.KeyFile)
-		if err != nil {
-			return nil, err
-		}
-		svc.Keys, svc.SigningKey = local, local.ID()
-	default:
+	signing, signingKey, err := kms.Signing(ctx, s.KMSKeys, s.KeyFile)
+	if errors.Is(err, kms.ErrNoSigningKey) {
 		return nil, errors.New("edge: set THRESH_KMS_KEYS or THRESH_KEY_FILE")
 	}
+	if err != nil {
+		return nil, err
+	}
+	svc := &creds.Service{Records: items.Credentials{Table: t}, Keys: signing, SigningKey: signingKey}
 	rt := edge.New(edge.Options{Credentials: svc, MaxBody: s.MaxBody})
 	err = lifecycle.Register(rt, lifecycle.Options{
 		Agents:       &agent.Service{Store: items.Agents{Table: t}, Tokens: svc},

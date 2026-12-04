@@ -1,6 +1,7 @@
 package logs_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"fmt"
@@ -108,17 +109,41 @@ var _ = Describe("Compacting a job's log", Label(testsupport.Unit, testsupport.R
 		Expect(peak-base[0].Value.Uint64()).To(BeNumerically("<", 32<<20), "peak heap growth while writing 512 MiB")
 	})
 
-	It("reads the inline chunks a page at a time, about twice over", func() {
+	It("reads chunks in offset order once, a page at a time", func() {
 		_, ups := split(60)
 		for _, u := range ups {
 			Expect(mem.PutChunk(ctx, "J", logs.Chunk{Sequence: u.seq, Offset: u.offset, Size: uint64(len(u.data)), Body: gz(u.data)}, t0)).To(Succeed())
 		}
 		Expect(svc.Compact(ctx, "J")).To(Succeed())
-		pages := (len(ups) + pageSize - 1) / pageSize
-		Expect(mem.pages).To(BeNumerically("<=", 2*pages+1))
+		Expect(mem.pages).To(Equal((len(ups) + pageSize - 1) / pageSize))
 		p, err := svc.Read(ctx, "J", 0, 1<<30)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Length).To(Equal(ups[len(ups)-1].offset + uint64(len(ups[len(ups)-1].data))))
+	})
+
+	It("lays chunks out again when one starts before an earlier one ends, keeping the earlier sequence's bytes", func() {
+		original, ups := split(20)
+		for _, u := range ups {
+			Expect(mem.PutChunk(ctx, "J", logs.Chunk{Sequence: u.seq, Offset: u.offset, Size: uint64(len(u.data)), Body: gz(u.data)}, t0)).To(Succeed())
+		}
+		// Sequence 21 repeats bytes of the log's middle with other bytes.
+		other := bytes.Repeat([]byte("X"), 50)
+		Expect(mem.PutChunk(ctx, "J", logs.Chunk{Sequence: 21, Offset: ups[5].offset, Size: uint64(len(other)), Body: gz(other)}, t0)).To(Succeed())
+		Expect(svc.Compact(ctx, "J")).To(Succeed())
+		p, err := svc.Read(ctx, "J", 0, 1<<30)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bytes.Equal(p.Data, original)).To(BeTrue())
+		Expect(p.Gaps).To(BeEmpty())
+		Expect(mem.pages).To(BeNumerically(">", (len(ups)+1+pageSize-1)/pageSize), "read again to lay the chunks out")
+	})
+
+	It("records gaps, and the gap before a log's first chunk, from one pass", func() {
+		for i, off := range []uint64{10, 20, 40} {
+			Expect(mem.PutChunk(ctx, "J", logs.Chunk{Sequence: uint64(i + 1), Offset: off, Size: 5, Body: gz([]byte("abcde"))}, t0)).To(Succeed())
+		}
+		Expect(svc.Compact(ctx, "J")).To(Succeed())
+		Expect(mem.logs["J"].Gaps).To(Equal([]logs.Gap{{Offset: 0, End: 10}, {Offset: 15, End: 20}, {Offset: 25, End: 40}}))
+		Expect(mem.logs["J"].Length).To(Equal(uint64(45)))
 	})
 
 	It("writes nothing while another compaction's claim lasts, and takes the log over once the claim lapses", func() {

@@ -6,6 +6,10 @@ type Bucket struct {
 	Name string
 	// Expiry lists the bucket's lifecycle rules that expire objects.
 	Expiry []Expiry
+	// AbortUploadsAfter is the days after which a lifecycle rule aborts a
+	// multipart upload never completed, and removes its parts; 0 for no
+	// such rule.
+	AbortUploadsAfter int
 }
 
 // Expiry is a lifecycle rule expiring the objects that carry a tag, a
@@ -42,7 +46,10 @@ var LogChunks = Expiry{
 
 // Store holds job logs, artifacts and caches, under the per-job prefixes
 // docs/security.md scopes credentials to.
-var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks}}
+// A compactor killed by its timeout leaves its multipart upload's parts,
+// which S3 bills until they are aborted; the rule aborts them once no
+// compaction could still complete them.
+var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks}, AbortUploadsAfter: 2}
 
 // Buckets lists every bucket.
 var Buckets = []Bucket{Store}

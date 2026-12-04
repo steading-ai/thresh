@@ -5,4 +5,7 @@ package provision
 var (
 	Table = table
 	Queue = queue
+	// Expire and Lifecycle expose the bucket's lifecycle step and rules.
+	Expire    = expire
+	Lifecycle = lifecycle
 )

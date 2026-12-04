@@ -373,75 +373,160 @@ type member struct {
 // compacted, with its length and gaps. A log already compacted is left
 // as it is. Chunks aren't removed: they expire.
 //
-// It holds the log's layout and offset table, which grow with its number
-// of chunks, but never the log itself: it reads the chunks a page at a
-// time, once for the layout and again for their bodies, and streams the
-// object. A claim on the log keeps a second compaction from writing the
-// objects or the record while one runs.
+// It holds the log's offset table, which grows with its number of
+// chunks, but never the log itself: it reads the chunks a page at a time
+// and streams the object. Chunks in sequence order whose offsets only
+// rise, as the agent's do, are read once; otherwise the compaction reads
+// them again, once for their layout and once for their bodies. A claim on
+// the log keeps a second compaction from writing the objects or the
+// record while one runs.
 func (s *Service) Compact(ctx context.Context, jobID string) error {
 	if _, err := s.Store.Log(ctx, jobID); !errors.Is(err, ErrNotFound) {
 		return err
 	}
+	c := &compaction{s: s, jobID: jobID}
+	err := c.inOrder(ctx)
+	switch {
+	case errors.Is(err, errUnordered):
+		err = c.laidOut(ctx)
+	case errors.Is(err, errNoChunks), errors.Is(err, ErrExists):
+		// A job that wrote nothing, or never ran, has an empty log, which
+		// reads the same live; a log compacted meanwhile is left as it is.
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	table, err := json.Marshal(c.index)
+	if err != nil {
+		return err
+	}
+	if err := s.Blobs.Put(ctx, IndexKey(jobID), table); err != nil {
+		return err
+	}
+	return s.Store.PutLog(ctx, jobID, c.token, Log{Object: LogKey(jobID), Index: IndexKey(jobID), Length: c.length, Gaps: c.gaps})
+}
+
+var (
+	// errUnordered: a chunk's bytes start before the end of an earlier
+	// sequence's, so the chunks need laying out.
+	errUnordered = errors.New("logs: chunks out of offset order")
+	// errNoChunks: the log has no chunks.
+	errNoChunks = errors.New("logs: no chunks")
+)
+
+// compaction is one compaction of a log: its claim, and the offset
+// table, length and gaps of the object it writes.
+type compaction struct {
+	s      *Service
+	jobID  string
+	token  string
+	index  []member
+	length uint64
+	gaps   []Gap
+}
+
+// claim takes the log for this compaction, once.
+func (c *compaction) claim(ctx context.Context) error {
+	if c.token != "" {
+		return nil
+	}
+	token, now := c.s.token(), c.s.now()
+	claimFor := c.s.ClaimFor
+	if claimFor == 0 {
+		claimFor = DefaultClaimFor
+	}
+	if err := c.s.Store.Claim(ctx, c.jobID, token, now.Add(claimFor), now); err != nil {
+		return err
+	}
+	c.token = token
+	return nil
+}
+
+// add appends a member holding [offset, offset+size) of the log, size
+// bytes of which are gz, written at the object's end.
+func (c *compaction) add(w io.Writer, offset, size uint64, gz []byte) error {
+	if _, err := w.Write(gz); err != nil {
+		return err
+	}
+	var at uint64
+	if n := len(c.index); n > 0 {
+		at = c.index[n-1].End
+	}
+	if offset > c.length {
+		c.gaps = append(c.gaps, Gap{Offset: c.length, End: offset})
+	}
+	c.index = append(c.index, member{Offset: offset, Size: size, Start: at, End: at + uint64(len(gz))})
+	c.length = offset + size
+	return nil
+}
+
+// inOrder writes the log in one pass over its chunks, each one whole, and
+// fails with errUnordered at the first chunk that starts before the end
+// of the one before it, abandoning the upload.
+func (c *compaction) inOrder(ctx context.Context) error {
+	return c.s.Blobs.Upload(ctx, LogKey(c.jobID), func(w io.Writer) error {
+		err := c.s.Store.ChunkPages(ctx, c.jobID, 0, func(page []Chunk) (bool, error) {
+			for _, ch := range page {
+				if ch.Size == 0 {
+					continue
+				}
+				if err := c.claim(ctx); err != nil {
+					return false, err
+				}
+				if len(c.index) > 0 && ch.Offset < c.length {
+					return false, errUnordered
+				}
+				gz := ch.Body
+				if ch.Key != "" {
+					var err error
+					if gz, err = c.s.Blobs.Get(ctx, ch.Key); err != nil {
+						return false, err
+					}
+				}
+				if err := c.add(w, ch.Offset, ch.Size, gz); err != nil {
+					return false, err
+				}
+			}
+			return true, nil
+		})
+		if err == nil && c.token == "" {
+			err = errNoChunks
+		}
+		return err
+	})
+}
+
+// laidOut writes the log from its layout: it reads the chunks' offsets
+// and sizes, then their bodies a page at a time in offset order, where an
+// earlier sequence keeps bytes two chunks claim.
+func (c *compaction) laidOut(ctx context.Context) error {
+	c.index, c.length, c.gaps = nil, 0, nil
 	var heads []Chunk
-	err := s.Store.ChunkPages(ctx, jobID, 0, func(page []Chunk) (bool, error) {
-		for _, c := range page {
-			c.Body, c.Sum = nil, ""
-			heads = append(heads, c)
+	err := c.s.Store.ChunkPages(ctx, c.jobID, 0, func(page []Chunk) (bool, error) {
+		for _, ch := range page {
+			ch.Body, ch.Sum = nil, ""
+			heads = append(heads, ch)
 		}
 		return true, nil
 	})
 	if err != nil {
 		return err
 	}
-	if len(heads) == 0 {
-		// A job that wrote nothing, or never ran, has an empty log, which
-		// reads the same live.
-		return nil
-	}
-	token, now := s.token(), s.now()
-	claimFor := s.ClaimFor
-	if claimFor == 0 {
-		claimFor = DefaultClaimFor
-	}
-	switch err := s.Store.Claim(ctx, jobID, token, now.Add(claimFor), now); {
-	case errors.Is(err, ErrExists):
-		return nil
-	case err != nil:
-		return err
-	}
 	segs := layout(heads)
-	index := make([]member, 0, len(segs))
-	bodies := &inline{store: s.Store, jobID: jobID}
-	err = s.Blobs.Upload(ctx, LogKey(jobID), func(w io.Writer) error {
-		var at uint64
+	bodies := &inline{store: c.s.Store, jobID: c.jobID}
+	return c.s.Blobs.Upload(ctx, LogKey(c.jobID), func(w io.Writer) error {
 		for _, sg := range segs {
-			gz, err := s.member(ctx, sg, bodies)
+			gz, err := c.s.member(ctx, sg, bodies)
 			if err != nil {
 				return err
 			}
-			if _, err := w.Write(gz); err != nil {
+			if err := c.add(w, sg.offset, sg.size, gz); err != nil {
 				return err
 			}
-			index = append(index, member{Offset: sg.offset, Size: sg.size, Start: at, End: at + uint64(len(gz))})
-			at += uint64(len(gz))
 		}
 		return nil
 	})
-	if err != nil {
-		return err
-	}
-	table, err := json.Marshal(index)
-	if err != nil {
-		return err
-	}
-	l := Log{Object: LogKey(jobID), Index: IndexKey(jobID), Gaps: gaps(segs)}
-	if n := len(segs); n > 0 {
-		l.Length = segs[n-1].end()
-	}
-	if err := s.Blobs.Put(ctx, l.Index, table); err != nil {
-		return err
-	}
-	return s.Store.PutLog(ctx, jobID, token, l)
 }
 
 // inline reads the bodies of a log's inline chunks a page at a time,

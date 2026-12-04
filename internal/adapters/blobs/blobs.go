@@ -182,10 +182,15 @@ func (u *upload) Write(p []byte) (int, error) {
 }
 
 // send uploads the part held, starting the multipart upload first if
-// this is its first part.
+// this is its first part. The upload names CRC32, the checksum the SDK
+// sends with each part, so S3 holds each part to the checksum Complete
+// names for it
+// (https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html).
 func (u *upload) send() error {
 	if u.id == nil {
-		out, err := u.b.API.CreateMultipartUpload(u.ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(u.b.Name), Key: aws.String(u.key)})
+		out, err := u.b.API.CreateMultipartUpload(u.ctx, &s3.CreateMultipartUploadInput{
+			Bucket: aws.String(u.b.Name), Key: aws.String(u.key), ChecksumAlgorithm: types.ChecksumAlgorithmCrc32,
+		})
 		if err != nil {
 			return err
 		}
@@ -194,11 +199,12 @@ func (u *upload) send() error {
 	number := int32(len(u.parts) + 1)
 	out, err := u.b.API.UploadPart(u.ctx, &s3.UploadPartInput{
 		Bucket: aws.String(u.b.Name), Key: aws.String(u.key), UploadId: u.id, PartNumber: aws.Int32(number), Body: bytes.NewReader(u.buf),
+		ChecksumAlgorithm: types.ChecksumAlgorithmCrc32,
 	})
 	if err != nil {
 		return err
 	}
-	u.parts = append(u.parts, types.CompletedPart{ETag: out.ETag, PartNumber: aws.Int32(number)})
+	u.parts = append(u.parts, types.CompletedPart{ETag: out.ETag, PartNumber: aws.Int32(number), ChecksumCRC32: out.ChecksumCRC32})
 	u.buf = u.buf[:0]
 	return nil
 }

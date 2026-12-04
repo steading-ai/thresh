@@ -312,20 +312,18 @@ func bucket(ctx context.Context, c *s3.Client, b defs.Bucket) (bool, error) {
 	return made, expire(ctx, c, b)
 }
 
+// LifecycleAPI is what provisioning calls to set a bucket's lifecycle.
+type LifecycleAPI interface {
+	PutBucketLifecycleConfiguration(ctx context.Context, in *s3.PutBucketLifecycleConfigurationInput, opts ...func(*s3.Options)) (*s3.PutBucketLifecycleConfigurationOutput, error)
+}
+
 // expire sets b's lifecycle rules, replacing any. An S3 that doesn't
 // implement lifecycle configuration, as the local stack's versitygw
 // doesn't, keeps every object.
-func expire(ctx context.Context, c *s3.Client, b defs.Bucket) error {
-	if len(b.Expiry) == 0 {
+func expire(ctx context.Context, c LifecycleAPI, b defs.Bucket) error {
+	rules := lifecycle(b)
+	if len(rules) == 0 {
 		return nil
-	}
-	rules := make([]s3types.LifecycleRule, 0, len(b.Expiry))
-	for _, e := range b.Expiry {
-		rules = append(rules, s3types.LifecycleRule{
-			ID: aws.String(e.ID), Status: s3types.ExpirationStatusEnabled,
-			Filter:     &s3types.LifecycleRuleFilter{Tag: &s3types.Tag{Key: aws.String(e.TagKey), Value: aws.String(e.TagValue)}},
-			Expiration: &s3types.LifecycleExpiration{Days: aws.Int32(int32(e.Days))},
-		})
 	}
 	_, err := c.PutBucketLifecycleConfiguration(ctx, &s3.PutBucketLifecycleConfigurationInput{
 		Bucket: &b.Name, LifecycleConfiguration: &s3types.BucketLifecycleConfiguration{Rules: rules},
@@ -335,4 +333,24 @@ func expire(ctx context.Context, c *s3.Client, b defs.Bucket) error {
 		return nil
 	}
 	return err
+}
+
+// lifecycle returns b's lifecycle rules as S3 takes them.
+func lifecycle(b defs.Bucket) []s3types.LifecycleRule {
+	var rules []s3types.LifecycleRule
+	for _, e := range b.Expiry {
+		rules = append(rules, s3types.LifecycleRule{
+			ID: aws.String(e.ID), Status: s3types.ExpirationStatusEnabled,
+			Filter:     &s3types.LifecycleRuleFilter{Tag: &s3types.Tag{Key: aws.String(e.TagKey), Value: aws.String(e.TagValue)}},
+			Expiration: &s3types.LifecycleExpiration{Days: aws.Int32(int32(e.Days))},
+		})
+	}
+	if b.AbortUploadsAfter > 0 {
+		rules = append(rules, s3types.LifecycleRule{
+			ID: aws.String("abort-incomplete-uploads"), Status: s3types.ExpirationStatusEnabled,
+			Filter:                         &s3types.LifecycleRuleFilter{Prefix: aws.String("")},
+			AbortIncompleteMultipartUpload: &s3types.AbortIncompleteMultipartUpload{DaysAfterInitiation: aws.Int32(int32(b.AbortUploadsAfter))},
+		})
+	}
+	return rules
 }

@@ -21,9 +21,11 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/compaction"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
+	timeradapters "github.com/steading-ai/thresh/internal/adapters/timers"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
@@ -54,6 +56,9 @@ type settings struct {
 	EnvSSMRegion     string   `config:"env_ssm_region"`
 	CompactionQueue  string   `config:"compaction_queue_url"`
 	SchedulingQueue  string   `config:"scheduling_queue_url"`
+	TimersQueue      string   `config:"timers_queue_url"`
+	TimersQueueARN   string   `config:"timers_queue_arn"`
+	TimersRole       string   `config:"timers_role_arn"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -71,6 +76,9 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "env_ssm_region", Usage: "the SSM region the local backend's environments use"},
 	{Name: "compaction_queue_url", Usage: "the URL of the log compaction queue, thresh-log-compaction; required"},
 	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo; required"},
+	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, which deadlines are delayed messages to; required"},
+	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which deadline schedules target; required"},
+	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
 }}
 
 func main() {
@@ -118,6 +126,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, errors.New("reactor: THRESH_COMPACTION_QUEUE_URL is required")
 	case s.SchedulingQueue == "":
 		return settings{}, 0, errors.New("reactor: THRESH_SCHEDULING_QUEUE_URL is required")
+	case s.TimersQueue == "" || s.TimersQueueARN == "" || s.TimersRole == "":
+		return settings{}, 0, errors.New("reactor: THRESH_TIMERS_QUEUE_URL, THRESH_TIMERS_QUEUE_ARN and THRESH_TIMERS_ROLE_ARN are required")
 	case s.TokenTTL <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: acquisition_token_ttl_seconds must be positive, got %d", s.TokenTTL)
 	}
@@ -134,7 +144,11 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		return nil, err
 	}
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, nil))
-	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint})
+	after, err := config.Deadlines(lookup)
+	if err != nil {
+		return nil, err
+	}
+	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})
 	if err != nil {
 		return nil, err
 	}
@@ -188,7 +202,12 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	if err != nil {
 		return nil, err
 	}
+	deadlines, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole})
+	if err != nil {
+		return nil, fmt.Errorf("reactor: %w", err)
+	}
 	reg := &reactor.Registry{}
+	handlers.Deadlines(reg, deadlines)
 	handlers.Provision(reg, p)
 	handlers.Scheduling(reg, passes, items.Provisioning{Table: t})
 	handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: t}})

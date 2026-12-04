@@ -1,0 +1,35 @@
+package timers
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/scheduler"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
+
+	"github.com/steading-ai/thresh/internal/timers"
+)
+
+// Target is where fired deadlines go: the timers queue, by URL for SQS
+// delays and by ARN for Scheduler, and the role Scheduler assumes to send
+// to it.
+type Target struct {
+	QueueURL, QueueARN, Role string
+}
+
+// Open returns a Router over Scheduler and SQS delays that both deliver to
+// t, with the AWS SDK's default configuration.
+func Open(ctx context.Context, t Target) (*timers.Router, error) {
+	if t.QueueURL == "" || t.QueueARN == "" || t.Role == "" {
+		return nil, fmt.Errorf("timers: the timers queue's URL and ARN and Scheduler's role are required, got %+v", t)
+	}
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("timers: AWS configuration: %w", err)
+	}
+	return &timers.Router{
+		Scheduler: Scheduler{API: scheduler.NewFromConfig(cfg), Queue: t.QueueARN, Role: t.Role},
+		Delay:     Delay{API: sqs.NewFromConfig(cfg), QueueURL: t.QueueURL},
+	}, nil
+}

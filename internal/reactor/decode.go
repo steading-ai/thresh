@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 
@@ -50,6 +51,10 @@ type Change struct {
 	// is absent (an insert has no Old, a removal no New) or the entity is
 	// unknown.
 	Old, New any
+	// OldDeadlines and NewDeadlines are each image's deadlines, by kind
+	// (docs/adr/0003-events-and-deadlines.md "Deadlines are data"); nil
+	// for an absent image or one with none.
+	OldDeadlines, NewDeadlines map[state.TimerKind]state.Deadline
 }
 
 // Codec decodes an item's image into its typed form. internal/store
@@ -77,13 +82,20 @@ func Decode(r events.DynamoDBEventRecord, codec Codec) (Change, error) {
 		return c, fmt.Errorf("%s/%s: record has no image; the stream view must be NEW_AND_OLD_IMAGES", pk, sk)
 	}
 	for _, side := range []struct {
-		image   map[string]events.DynamoDBAttributeValue
-		into    *any
-		version *state.Version
-		name    string
-	}{{sr.OldImage, &c.Old, &c.OldVersion, "old"}, {sr.NewImage, &c.New, &c.NewVersion, "new"}} {
+		image     map[string]events.DynamoDBAttributeValue
+		into      *any
+		version   *state.Version
+		deadlines *map[state.TimerKind]state.Deadline
+		name      string
+	}{
+		{sr.OldImage, &c.Old, &c.OldVersion, &c.OldDeadlines, "old"},
+		{sr.NewImage, &c.New, &c.NewVersion, &c.NewDeadlines, "new"},
+	} {
 		if len(side.image) == 0 {
 			continue
+		}
+		if *side.deadlines, err = deadlines(side.image); err != nil {
+			return c, fmt.Errorf("%s/%s %s image: %w", pk, sk, side.name, err)
 		}
 		entity, v, err := codec.Decode(c.Key, side.image)
 		if err != nil {
@@ -123,4 +135,40 @@ func version(image map[string]events.DynamoDBAttributeValue) (state.Version, err
 		return 0, fmt.Errorf("version %q: %w", v.Number(), err)
 	}
 	return state.Version(n), nil
+}
+
+// deadlines reads an image's deadline.<kind>.epoch and .due attributes.
+func deadlines(image map[string]events.DynamoDBAttributeValue) (map[state.TimerKind]state.Deadline, error) {
+	var out map[state.TimerKind]state.Deadline
+	for _, k := range state.TimerKinds() {
+		var d state.Deadline
+		if v, ok := image[k.EpochAttribute()]; ok {
+			if v.DataType() != events.DataTypeNumber {
+				return nil, fmt.Errorf("%s is not a number", k.EpochAttribute())
+			}
+			n, err := strconv.ParseInt(v.Number(), 10, 64)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k.EpochAttribute(), err)
+			}
+			d.Epoch = n
+		}
+		if v, ok := image[k.DueAttribute()]; ok {
+			if v.DataType() != events.DataTypeString {
+				return nil, fmt.Errorf("%s is not a string", k.DueAttribute())
+			}
+			t, err := time.Parse(state.DueLayout, v.String())
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", k.DueAttribute(), err)
+			}
+			d.Due = t
+		}
+		if d == (state.Deadline{}) {
+			continue
+		}
+		if out == nil {
+			out = map[state.TimerKind]state.Deadline{}
+		}
+		out[k] = d
+	}
+	return out, nil
 }

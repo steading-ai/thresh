@@ -22,6 +22,21 @@ x-aws: &aws
   AWS_ENDPOINT_URL_S3: http://s3:7070
   AWS_ENDPOINT_URL_STS: http://moto:5000
   AWS_ENDPOINT_URL_SSM: http://moto:5000
+  AWS_ENDPOINT_URL_SCHEDULER: http://shim-timers:9090
+
+# How far ahead each deadline falls, for every function that writes the
+# transitions that arm them (internal/domain/config.DeadlineVar). A kind
+# left unset is never armed. Set one for a stack, as
+# `THRESH_DEADLINE_TERMINATION_GRACE_SECONDS=30 mise run dev:up`.
+x-deadlines: &deadlines
+  THRESH_DEADLINE_HEARTBEAT_LOSS_SECONDS: ${THRESH_DEADLINE_HEARTBEAT_LOSS_SECONDS:-}
+  THRESH_DEADLINE_ACQUIRE_WINDOW_SECONDS: ${THRESH_DEADLINE_ACQUIRE_WINDOW_SECONDS:-}
+  THRESH_DEADLINE_ACCEPTED_NOT_STARTED_SECONDS: ${THRESH_DEADLINE_ACCEPTED_NOT_STARTED_SECONDS:-}
+  THRESH_DEADLINE_TERMINATION_GRACE_SECONDS: ${THRESH_DEADLINE_TERMINATION_GRACE_SECONDS:-}
+  THRESH_DEADLINE_TEARDOWN_GRACE_SECONDS: ${THRESH_DEADLINE_TEARDOWN_GRACE_SECONDS:-}
+  THRESH_DEADLINE_JOB_EXPIRY_SECONDS: ${THRESH_DEADLINE_JOB_EXPIRY_SECONDS:-}
+  THRESH_DEADLINE_ENV_LIFETIME_SECONDS: ${THRESH_DEADLINE_ENV_LIFETIME_SECONDS:-}
+  THRESH_DEADLINE_BUILD_LIFETIME_SECONDS: ${THRESH_DEADLINE_BUILD_LIFETIME_SECONDS:-}
 
 services:
   dynamodb:
@@ -111,7 +126,7 @@ services:
       - ./.thresh/bin/reactor:/var/runtime/bootstrap:ro
       - edge-keys:/keys
     environment:
-      <<: *aws
+      <<: [*aws, *deadlines]
       # The edge's signing key: the reactor signs the acquisition tokens
       # the edge verifies.
       THRESH_KEY_FILE: /keys/signing.pem
@@ -127,10 +142,17 @@ services:
       # Where the reactor sends "schedule queue Q"; the scheduler consumes
       # it.
       THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
+      # Where the reactor arms deadlines: delayed messages to the timers
+      # queue, and schedules on the scheduler shim that send to it. The
+      # timers profile consumes it.
+      THRESH_TIMERS_QUEUE_URL: http://sqs:9324/000000000000/thresh-timers
+      THRESH_TIMERS_QUEUE_ARN: arn:aws:sqs:us-east-1:000000000000:thresh-timers
+      THRESH_TIMERS_ROLE_ARN: arn:aws:iam::000000000000:role/thresh-timers
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
       moto: {condition: service_healthy}
+      shim-timers: {condition: service_healthy}
 
   shim-streams:
     # The same al2023 image, for its base system; the shim is not a Lambda.
@@ -178,7 +200,7 @@ services:
     volumes:
       - ./.thresh/bin/scheduler:/var/runtime/bootstrap:ro
     environment:
-      <<: *aws
+      <<: [*aws, *deadlines]
       THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
     depends_on:
       dynamodb: {condition: service_healthy}
@@ -284,6 +306,52 @@ services:
     depends_on:
       sqs: {condition: service_healthy}
 
+  # The timers profile (`mise run dev:up -- -profile timers`): the timers
+  # function under the Lambda Runtime Interface Emulator, and the SQS shim
+  # that stands in for its event-source mapping from the timers queue,
+  # where the reactor's delayed messages and the scheduler shim's
+  # schedules deliver fired deadlines. The replica count is LocalReplicas
+  # in internal/infra/defs, and the shim's settings are defs.TimersQueue;
+  # a unit spec in internal/shim/sqs holds this file to both.
+  timers:
+    # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [timers]
+    command: ["handler"]
+    deploy:
+      replicas: 2
+    volumes:
+      - ./.thresh/bin/timers:/var/runtime/bootstrap:ro
+    environment:
+      <<: [*aws, *deadlines]
+    depends_on:
+      dynamodb: {condition: service_healthy}
+
+  shim-sqs-timers:
+    # The same al2023 image, for its base system; the shim is not a Lambda.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [timers]
+    entrypoint: ["/opt/thresh/bin/shim-sqs"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin:/opt/thresh/bin:ro
+    environment:
+      <<: *aws
+      EVENT_SOURCE_QUEUE: thresh-timers
+      FUNCTION_NAME: timers
+      FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-timers-{n}:8080/2015-03-31/functions/function/invocations
+      FUNCTION_REPLICAS: "2"
+      BATCH_SIZE: "10"
+      FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
+    healthcheck:
+      test: ["CMD", "/opt/thresh/bin/shim-sqs", "-healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      timers: {condition: service_started}
+      sqs: {condition: service_healthy}
+
   # The edge profile (`mise run dev:up -- -profile edge`): the agent edge
   # under the Lambda Runtime Interface Emulator, invoked by the gateway
   # shim. The replica count is LocalReplicas in internal/infra/defs; a unit
@@ -299,7 +367,7 @@ services:
       - ./.thresh/bin/edge:/var/runtime/bootstrap:ro
       - edge-keys:/keys
     environment:
-      <<: *aws
+      <<: [*aws, *deadlines]
       # The file-backed signing key (docs/security.md "Keys"), on a volume
       # every replica shares; the first to start generates it.
       THRESH_KEY_FILE: /keys/signing.pem
@@ -321,7 +389,7 @@ services:
     volumes:
       - ./.thresh/bin/api:/var/runtime/bootstrap:ro
     environment:
-      <<: *aws
+      <<: [*aws, *deadlines]
       THRESH_DEV_ROUTES: "true"
       # The development route's token; thresh-dev sends it by default.
       THRESH_DEV_TOKEN: thresh-dev

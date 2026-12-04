@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -15,7 +16,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/devstack"
-	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/shim/timers"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
@@ -113,26 +114,21 @@ var _ = Describe("The scheduler shim in the stack", Ordered, Label(testsupport.I
 		Expect(errorCode(err)).To(Equal("ConflictException"))
 	})
 
-	It("fires a job-timeout deadline on the timers queue, carrying its epoch", func(ctx SpecContext) {
-		url, err := queues.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: aws.String(defs.Timers.Name)})
-		Expect(err).NotTo(HaveOccurred())
+	// compose.yaml gives the reactor the timers queue's ARN written out,
+	// not read from the queue, so the shim must resolve that form. A
+	// throwaway queue stands in for thresh-timers, which the timers
+	// profile's function consumes when it runs.
+	It("fires a job-timeout deadline to a queue named by an ARN written as compose.yaml writes it, carrying its epoch", func(ctx SpecContext) {
+		url, _ := queue(ctx)
+		queueName := url[strings.LastIndex(url, "/")+1:]
+		arn := "arn:aws:sqs:" + devstack.Region + ":" + timers.AccountID + ":" + queueName
 		name := unique("job-timeout")
 		body := `{"kind":"job_timeout","entity":"` + name + `","epoch":2}`
-		_, err = api.CreateSchedule(ctx, oneTime(name, arnOf(ctx, queues, aws.ToString(url.QueueUrl)), body, time.Now()))
+		_, err := api.CreateSchedule(ctx, oneTime(name, arn, body, time.Now()))
 		Expect(err).NotTo(HaveOccurred())
-		// Other suites may share the queue, so only this spec's message
-		// is taken.
-		Eventually(func(ctx context.Context) bool {
-			out, err := queues.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: url.QueueUrl, WaitTimeSeconds: 1, MaxNumberOfMessages: 10, VisibilityTimeout: 1})
-			Expect(err).NotTo(HaveOccurred())
-			for _, m := range out.Messages {
-				if aws.ToString(m.Body) == body {
-					_, _ = queues.DeleteMessage(ctx, &sqs.DeleteMessageInput{QueueUrl: url.QueueUrl, ReceiptHandle: m.ReceiptHandle})
-					return true
-				}
-			}
-			return false
-		}).WithContext(ctx).WithTimeout(5 * time.Second).Should(BeTrue())
+		var got []string
+		Eventually(func() []string { got = append(got, receive(ctx, url, 1)...); return got }).
+			WithTimeout(5 * time.Second).Should(Equal([]string{body}))
 		// The shim deletes a schedule after its send succeeds, so the
 		// message can arrive first.
 		Eventually(func(ctx context.Context) string {

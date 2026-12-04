@@ -96,3 +96,14 @@ var SchedulingQueue = QueueMapping{
 	BatchSize:               10,
 	ReportBatchItemFailures: true,
 }
+
+// TimersQueue feeds fired deadlines to the timers function, up to 10 at a
+// time, the most one ReceiveMessage returns; each is applied on its own,
+// and one that fails is the only one delivered again
+// (docs/adr/0003-events-and-deadlines.md, "Timers").
+var TimersQueue = QueueMapping{
+	Function:                "timers",
+	Queue:                   Timers.Name,
+	BatchSize:               10,
+	ReportBatchItemFailures: true,
+}

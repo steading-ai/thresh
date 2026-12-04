@@ -152,6 +152,7 @@ var (
 		"edge":      {"edge"},
 		"api":       {"api"},
 		"compactor": {"compactor", "shim-sqs"},
+		"timers":    {"timers", "shim-sqs"},
 	}
 )
 

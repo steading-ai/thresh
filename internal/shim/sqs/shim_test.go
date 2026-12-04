@@ -224,6 +224,7 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 			},
 			Entry("the compactor's", "compactor", "shim-sqs-compactor", defs.LogCompactionQueue),
 			Entry("the scheduler's", "scheduler", "shim-sqs-scheduler", defs.SchedulingQueue),
+			Entry("the timers function's", "timers", "shim-sqs-timers", defs.TimersQueue),
 		)
 	})
 })

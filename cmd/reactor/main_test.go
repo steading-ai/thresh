@@ -22,6 +22,9 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 			"THRESH_EDGE_ENDPOINT":        "http://edge/v3",
 			"THRESH_COMPACTION_QUEUE_URL": "http://sqs/q",
 			"THRESH_SCHEDULING_QUEUE_URL": "http://sqs/s.fifo",
+			"THRESH_TIMERS_QUEUE_URL":     "http://sqs/000000000000/thresh-timers",
+			"THRESH_TIMERS_QUEUE_ARN":     "arn:aws:sqs:us-east-1:000000000000:thresh-timers",
+			"THRESH_TIMERS_ROLE_ARN":      "arn:aws:iam::000000000000:role/thresh-timers",
 		}
 	}
 
@@ -60,5 +63,8 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Entry("a lifetime past the longest a job may run", "THRESH_ENV_LIFETIME_SECONDS", "14401", "over the longest a job may run, 14400"),
 		Entry("no compaction queue", "THRESH_COMPACTION_QUEUE_URL", "", "THRESH_COMPACTION_QUEUE_URL is required"),
 		Entry("no scheduling queue", "THRESH_SCHEDULING_QUEUE_URL", "", "THRESH_SCHEDULING_QUEUE_URL is required"),
+		Entry("no timers queue", "THRESH_TIMERS_QUEUE_URL", "", "THRESH_TIMERS_QUEUE_URL"),
+		Entry("no timers queue ARN", "THRESH_TIMERS_QUEUE_ARN", "", "THRESH_TIMERS_QUEUE_ARN"),
+		Entry("no role for Scheduler", "THRESH_TIMERS_ROLE_ARN", "", "THRESH_TIMERS_ROLE_ARN"),
 	)
 })

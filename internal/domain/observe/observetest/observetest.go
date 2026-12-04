@@ -58,7 +58,7 @@ func (l *Lister) Builds(_ context.Context, pipelineID, cursor string, limit int)
 	if cursor != "" {
 		i = slices.IndexFunc(all, func(b observe.Build) bool { return b.ID == cursor }) + 1
 		if i == 0 {
-			return nil, false, fmt.Errorf("%w: a build cursor", observe.ErrInvalid)
+			return nil, false, fmt.Errorf("%w: a build cursor", observe.ErrBadCursor)
 		}
 	}
 	n := l.limit(limit)
@@ -84,7 +84,7 @@ func (l *Lister) Jobs(_ context.Context, buildID, cursor string, limit int) ([]o
 	if cursor != "" {
 		i = slices.IndexFunc(all, func(j observe.Job) bool { return j.ID == cursor }) + 1
 		if i == 0 {
-			return nil, false, fmt.Errorf("%w: a job cursor", observe.ErrInvalid)
+			return nil, false, fmt.Errorf("%w: a job cursor", observe.ErrBadCursor)
 		}
 	}
 	n := l.limit(limit)

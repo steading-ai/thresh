@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -28,7 +29,7 @@ func (s *submissions) PipelineSlugged(_ context.Context, slug string) (config.Pi
 	if slug != "hello" {
 		return config.Pipeline{}, config.ErrNotFound
 	}
-	return config.Pipeline{ID: "p1", ClusterID: "c1", Slug: slug, Priority: 3}, nil
+	return config.Pipeline{ID: "p1", ClusterID: "c1", Slug: slug, Priority: 3, DefaultBranch: "main"}, nil
 }
 
 func (s *submissions) Cluster(_ context.Context, id string) (targeting.Cluster, error) {
@@ -145,14 +146,27 @@ steps:
 
 	It("refuses more meta-data than the build's transaction has room for", func(ctx SpecContext) {
 		meta := map[string]string{}
-		for i := range 95 {
+		for i := range 94 {
 			meta[fmt.Sprint("k", i)] = "v"
 		}
 		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: "steps:\n  - command: a\n"})
 		Expect(err).To(MatchError(build.ErrUnsupported))
-		Expect(err.Error()).To(ContainSubstring("meta_data: 95 entries; a build of 1 steps with a job takes at most 94"))
+		Expect(err.Error()).To(ContainSubstring("meta_data: 94 entries; a build of 1 steps with a job takes at most 93"))
 		delete(meta, "k0")
 		Expect(u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: "steps:\n  - command: a\n"})).Error().NotTo(HaveOccurred())
+	})
+
+	It("refuses an environment past its size bound", func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Env: map[string]string{"BIG": strings.Repeat("x", build.MaxEnvBytes)}, YAML: "steps:\n  - command: a\n"})
+		Expect(err).To(MatchError(build.ErrUnsupported))
+		Expect(err.Error()).To(ContainSubstring("env: 16387 bytes; submission takes at most 16384"))
+		Expect(store.created).To(BeEmpty())
+	})
+
+	It("builds the pipeline's default branch when the submission names none", func(ctx SpecContext) {
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.created[0].Branch).To(Equal("main"))
 	})
 
 	DescribeTable("refuses what submission doesn't take, naming it, and creates nothing",

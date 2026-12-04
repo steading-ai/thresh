@@ -27,6 +27,9 @@ var (
 	ErrNotFound = errors.New("observe: not found")
 	// ErrInvalid: a request that can't be served as it is.
 	ErrInvalid = errors.New("observe: invalid request")
+	// ErrBadCursor: a page cursor the store didn't return, which wraps
+	// ErrInvalid too.
+	ErrBadCursor = fmt.Errorf("%w: a cursor this list didn't return", ErrInvalid)
 	// ErrNotDownloadable: an artifact whose upload didn't finish, or that
 	// the job stored somewhere of its own.
 	ErrNotDownloadable = errors.New("observe: the artifact has no download")

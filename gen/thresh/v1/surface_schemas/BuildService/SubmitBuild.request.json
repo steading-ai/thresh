@@ -13,7 +13,7 @@
       "type": "string"
     },
     "branch": {
-      "description": "branch is the branch to build; empty builds the pipeline's default branch.",
+      "description": "branch is the branch to build; empty builds, and records, the pipeline's default branch.",
       "type": "string"
     },
     "message": {
@@ -21,7 +21,7 @@
       "type": "string"
     },
     "env": {
-      "description": "env holds environment variables every job of the build receives, under those its pipeline and steps set.",
+      "description": "env holds environment variables every job of the build receives: they override the pipeline's top-level env, and a step's own env overrides them.",
       "type": "object",
       "additionalProperties": {
         "type": "string"

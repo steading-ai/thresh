@@ -2,10 +2,13 @@ package items_test
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	. "github.com/onsi/ginkgo/v2"
@@ -239,6 +242,54 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		all, err := shares.Shares(ctx, queue)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(all).To(BeEmpty())
+	})
+
+	It("commits a plan's receipt in its last transaction at every size around a transaction's bound, and alone for a plan that changes nothing", Label(testsupport.Req(8)), func(ctx SpecContext) {
+		setup(ctx, 0)
+		receipts := store.Receipts{Table: table}
+		write := func(v items.Keyed) {
+			GinkgoHelper()
+			it, err := items.Encode(v)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
+		receipt := func(id string) (idempotency.Key, idempotency.Write) {
+			GinkgoHelper()
+			k := idempotency.Key{Principal: "token:t", Procedure: "/thresh.v1.BuildService/CancelBuild", RequestID: id}
+			w, err := receipts.ReceiptWrite(k, sha256.Sum256([]byte(id)), []byte("response"), time.Now().Add(time.Hour))
+			Expect(err).NotTo(HaveOccurred())
+			return k, w
+		}
+		committed := func(k idempotency.Key) bool {
+			GinkgoHelper()
+			_, ok, err := receipts.Lookup(ctx, k)
+			Expect(err).NotTo(HaveOccurred())
+			return ok
+		}
+		for n := 95; n <= 100; n++ {
+			id := fmt.Sprintf("r%d", n)
+			write(items.Build{ID: id, State: state.BuildRunning, Version: state.First})
+			write(items.BuildGraph{BuildID: id, Version: state.First, Graph: "{}"})
+			p := build.Plan{BuildID: id, Build: state.Versioned[state.BuildState]{State: state.BuildRunning, Version: state.First}, GraphVersion: state.First, State: state.BuildRunning}
+			for i := range n {
+				job := fmt.Sprintf("%s-%03d", id, i)
+				write(items.Job{ID: job, BuildID: id, StepID: job, Attempt: 1, State: state.JobPending, Version: state.First})
+				p.Jobs = append(p.Jobs, build.JobChange{ID: job, From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobRunnable, BecameReady: true})
+			}
+			var k idempotency.Key
+			k, p.Receipt = receipt(id)
+			Expect(items.Builds{Table: table}.Write(ctx, p)).To(Succeed(), "%d jobs", n)
+			Expect(committed(k)).To(BeTrue(), "%d jobs", n)
+		}
+
+		write(items.Build{ID: "noop", State: state.BuildCanceled, Version: state.First})
+		k, w := receipt("noop")
+		noop := build.Plan{BuildID: "noop", Build: state.Versioned[state.BuildState]{State: state.BuildCanceled, Version: state.First.Next()}, State: state.BuildCanceled, Receipt: w}
+		Expect(items.Builds{Table: table}.Write(ctx, noop)).To(MatchError(build.ErrStale), "conditioned on the build's version")
+		Expect(committed(k)).To(BeFalse())
+		noop.Build.Version = state.First
+		Expect(items.Builds{Table: table}.Write(ctx, noop)).To(Succeed())
+		Expect(committed(k)).To(BeTrue())
 	})
 
 	It("counts jobs into and out of their share items across a plan larger than one transaction, and none for a job with no pipeline", func(ctx SpecContext) {

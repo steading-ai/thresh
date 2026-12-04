@@ -171,7 +171,7 @@ var BuildServiceSurface = surface.Table{
 					Name:  "branch",
 					Field: "branch",
 					Type:  surface.FlagString,
-					Help:  "branch is the branch to build; empty builds the pipeline's default branch.",
+					Help:  "branch is the branch to build; empty builds, and records, the pipeline's default branch.",
 				},
 				{
 					Name:  "message",
@@ -183,7 +183,7 @@ var BuildServiceSurface = surface.Table{
 					Name:  "env",
 					Field: "env",
 					Type:  surface.FlagJSON,
-					Help:  "env holds environment variables every job of the build receives, under those its pipeline and steps set.",
+					Help:  "env holds environment variables every job of the build receives: they override the pipeline's top-level env, and a step's own env overrides them.",
 				},
 				{
 					Name:  "request-id",

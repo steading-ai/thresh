@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"slices"
@@ -97,6 +98,21 @@ var _ = Describe("BuildService and JobService through the gateway", Ordered, Lab
 		Expect(again.GetBuild()).To(Equal(first.GetBuild()), "one build, answered alike")
 		_, err = builds.SubmitBuild(as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: "hello", Message: "another", PipelineYaml: gate, RequestId: rid})
 		Expect(reason(err)).To(Equal("key_reused"), "%v", err)
+
+		By("committing the receipt with a submission that fills its transaction")
+		meta := map[string]string{}
+		for i := range 93 {
+			meta[fmt.Sprint("k", i)] = "v"
+		}
+		full := &threshv1.SubmitBuildRequest{PipelineSlug: "hello", PipelineYaml: gate, MetaData: meta, RequestId: ids.ULID(time.Now())}
+		f1, err := builds.SubmitBuild(as(ctx), full)
+		Expect(err).NotTo(HaveOccurred())
+		f2, err := builds.SubmitBuild(as(ctx), full)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f2.GetBuild()).To(Equal(f1.GetBuild()))
+		meta["k93"] = "v"
+		_, err = builds.SubmitBuild(as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: "hello", PipelineYaml: gate, MetaData: meta, RequestId: ids.ULID(time.Now())})
+		Expect(reason(err)).To(Equal("pipeline_unsupported"), "%v", err)
 
 		job := blocked(ctx, first.GetBuild().GetBuildId()).GetJobs()[0]
 		unblock := &threshv1.UnblockJobRequest{JobId: job.GetJobId(), Fields: map[string]string{"version": "v1"}, RequestId: ids.ULID(time.Now())}

@@ -119,12 +119,14 @@ message SubmitBuildRequest {
   string pipeline_slug = 1 [(google.api.field_behavior) = REQUIRED];
   // commit is the commit to build; empty builds "HEAD".
   string commit = 2;
-  // branch is the branch to build; empty builds the pipeline's default branch.
+  // branch is the branch to build; empty builds, and records, the
+  // pipeline's default branch.
   string branch = 3;
   // message describes the build.
   string message = 4;
-  // env holds environment variables every job of the build receives,
-  // under those its pipeline and steps set.
+  // env holds environment variables every job of the build receives: they
+  // override the pipeline's top-level env, and a step's own env overrides
+  // them.
   map<string, string> env = 5;
   string request_id = 6;
   // pipeline_yaml is the pipeline to run; empty runs the pipeline's

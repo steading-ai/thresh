@@ -148,7 +148,7 @@ func (s Observe) Builds(ctx context.Context, pipelineID, cursor string, limit in
 	if cursor != "" {
 		n, id, ok := strings.Cut(cursor, ".")
 		if !ok || len(n) != 10 || id == "" {
-			return nil, false, fmt.Errorf("%w: a build cursor", observe.ErrInvalid)
+			return nil, false, fmt.Errorf("%w: a build cursor", observe.ErrBadCursor)
 		}
 		start = store.Item{
 			"pk": &types.AttributeValueMemberS{Value: BuildKey(id).PK}, "sk": &types.AttributeValueMemberS{Value: BuildKey(id).SK},
@@ -183,7 +183,7 @@ func (s Observe) Jobs(ctx context.Context, buildID, cursor string, limit int) ([
 	if cursor != "" {
 		id, sk, ok := strings.Cut(cursor, " ")
 		if !ok || id == "" || !strings.HasPrefix(sk, "JOB#") {
-			return nil, false, fmt.Errorf("%w: a job cursor", observe.ErrInvalid)
+			return nil, false, fmt.Errorf("%w: a job cursor", observe.ErrBadCursor)
 		}
 		start = store.Item{
 			"pk": &types.AttributeValueMemberS{Value: JobKey(id).PK}, "sk": &types.AttributeValueMemberS{Value: JobKey(id).SK},

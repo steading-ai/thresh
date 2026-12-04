@@ -226,10 +226,13 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 					upd = runnableSet(upd, j)
 				}
 			}
-			// The last transaction also holds the meta-data entries, and
-			// each retry's items: its job, its job's unplaced marker and
-			// the job it retries.
+			// The last transaction also holds the meta-data entries, each
+			// retry's items (its job, its job's unplaced marker and the
+			// job it retries) and the receipt.
 			actions := tx.Len() + 1 + len(shares.order) + 2 + len(p.MetaData) + 3*len(p.Retries)
+			if p.Receipt != nil {
+				actions++
+			}
 			if share != (store.Key{}) && !shares.has(share) {
 				actions++
 			}

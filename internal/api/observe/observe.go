@@ -317,6 +317,8 @@ func eventOf(c observe.Change, slug string) *threshv1.Event {
 	switch {
 	case c.Build != nil:
 		pb := resource.Build(*c.Build, slug)
+		// An event reports a change, and a build's env never changes.
+		pb.Env = nil
 		if c.Event.Kind == event.KindBuild && state.Build.Terminal(c.Build.State) {
 			pb.FinishedAt = ts(c.Event.OccurredAt)
 		}

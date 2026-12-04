@@ -354,11 +354,10 @@ func fail(err error, field string) error {
 	case errors.Is(err, observe.ErrNotFound), errors.Is(err, build.ErrNotFound):
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_NOT_FOUND, "no such "+strings.TrimSuffix(field, "_id")+" that this token can read",
 			rpcerror.WithMetadata("field", field), rpcerror.WithCause(err))
+	case errors.Is(err, observe.ErrBadCursor):
+		return invalid("page_token", "page_token is not one this procedure returned")
 	case errors.Is(err, observe.ErrInvalid):
 		msg := strings.TrimPrefix(err.Error(), observe.ErrInvalid.Error()+": ")
-		if strings.Contains(msg, "cursor") {
-			return invalid("page_token", "page_token is not one this procedure returned")
-		}
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, msg, rpcerror.WithCause(err))
 	case errors.Is(err, build.ErrBuildEnded):
 		return rpcerror.New(threshv1.BuildErrorReason_BUILD_ERROR_REASON_BUILD_ENDED, build.ErrBuildEnded.Error(), rpcerror.WithCause(err))

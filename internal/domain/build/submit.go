@@ -1,6 +1,7 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,11 +19,17 @@ import (
 )
 
 // MaxSubmittedSteps is the most steps with a job a submission holds: its
-// build, its graph and its pipeline's build number take three of a
-// transaction's 100 actions, and each such step its step item, its job
-// and, when no queue matches it, the job's unplaced marker. Its meta-data
-// entries take one action each, from what the steps leave.
+// build, its graph, its pipeline's build number and its idempotency
+// receipt take four of a transaction's 100 actions, and each such step its
+// step item, its job and, when no queue matches it, the job's unplaced
+// marker. Its meta-data entries take one action each, from what the steps
+// leave.
 const MaxSubmittedSteps = 32
+
+// MaxEnvBytes bounds a submission's environment, its keys' and values'
+// bytes together: each step's item holds a copy, under DynamoDB's item
+// size limit.
+const MaxEnvBytes = 16 << 10
 
 // maxSubmitActions is the most actions a submission's transaction takes.
 const maxSubmitActions = 100
@@ -158,6 +165,9 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 	if err := supported(p, len(s.MetaData)); err != nil {
 		return Submitted{}, err
 	}
+	if n := envBytes(s.Env); n > MaxEnvBytes {
+		return Submitted{}, &Unsupported{Path: "env", Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxEnvBytes)}
+	}
 	if err := pipeline.Validate(p, pipeline.Build{}); err != nil {
 		return Submitted{}, err
 	}
@@ -185,7 +195,7 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 		return Submitted{}, err
 	}
 	b := NewBuild{
-		ID: u.NewID(), PipelineID: pl.ID, Commit: s.Commit, Branch: s.Branch, Message: s.Message,
+		ID: u.NewID(), PipelineID: pl.ID, Commit: s.Commit, Branch: cmp.Or(s.Branch, pl.DefaultBranch), Message: s.Message,
 		CreatedAt: u.now(), State: scheduled, Graph: g, Env: s.Env, MetaData: s.MetaData,
 	}
 	initial, _ := state.Job.Create()
@@ -239,8 +249,8 @@ func supported(p *pipeline.Pipeline, metaData int) error {
 		return &Unsupported{Path: "steps", Reason: "a build needs at least one step with a job"}
 	case jobs > MaxSubmittedSteps:
 		return &Unsupported{Path: "steps", Reason: fmt.Sprintf("%d steps with a job; submission takes at most %d", jobs, MaxSubmittedSteps)}
-	case metaData > maxSubmitActions-3-3*jobs:
-		return &Unsupported{Path: "meta_data", Reason: fmt.Sprintf("%d entries; a build of %d steps with a job takes at most %d", metaData, jobs, maxSubmitActions-3-3*jobs)}
+	case metaData > maxSubmitActions-4-3*jobs:
+		return &Unsupported{Path: "meta_data", Reason: fmt.Sprintf("%d entries; a build of %d steps with a job takes at most %d", metaData, jobs, maxSubmitActions-4-3*jobs)}
 	}
 	for i, st := range p.Steps {
 		path := fmt.Sprintf("steps[%d]", i)
@@ -258,6 +268,15 @@ func supported(p *pipeline.Pipeline, metaData int) error {
 		}
 	}
 	return nil
+}
+
+// envBytes is the bytes of env's keys and values.
+func envBytes(env map[string]string) int {
+	n := 0
+	for k, v := range env {
+		n += len(k) + len(v)
+	}
+	return n
 }
 
 // inheritEnv gives each step of p p's top-level env and the build's

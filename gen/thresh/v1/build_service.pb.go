@@ -452,12 +452,14 @@ type SubmitBuildRequest struct {
 	PipelineSlug string `protobuf:"bytes,1,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
 	// commit is the commit to build; empty builds "HEAD".
 	Commit string `protobuf:"bytes,2,opt,name=commit,proto3" json:"commit,omitempty"`
-	// branch is the branch to build; empty builds the pipeline's default branch.
+	// branch is the branch to build; empty builds, and records, the
+	// pipeline's default branch.
 	Branch string `protobuf:"bytes,3,opt,name=branch,proto3" json:"branch,omitempty"`
 	// message describes the build.
 	Message string `protobuf:"bytes,4,opt,name=message,proto3" json:"message,omitempty"`
-	// env holds environment variables every job of the build receives,
-	// under those its pipeline and steps set.
+	// env holds environment variables every job of the build receives: they
+	// override the pipeline's top-level env, and a step's own env overrides
+	// them.
 	Env       map[string]string `protobuf:"bytes,5,rep,name=env,proto3" json:"env,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	RequestId string            `protobuf:"bytes,6,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	// pipeline_yaml is the pipeline to run; empty runs the pipeline's

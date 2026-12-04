@@ -24,3 +24,15 @@ Every meta-data operation answers `403` when its path names a job or build the c
 ## Q-011-05
 
 Thresh doesn't set `BUILDKITE_METADATA_BUILD_ID`. Without it, the agent's meta-data reads name the job's own build by its job ID. A triggered build's jobs could be given it to read the build that triggered them, which `docs/security.md` "Isolation" allows; that is for the node that implements triggers to decide.
+
+## Q-012-01
+
+A secret key is matched without regard to case: `internal/domain/secret` stores and looks up every key in upper case, so `buildkite-agent secret get deploy_key` reads `DEPLOY_KEY`, as the agent's help promises. A key has Buildkite's documented form, letters, digits and underscores, at most 255 of them, not starting with `buildkite` or `bk` in any case, and a value is non-empty UTF-8 of at most 4,096 bytes. That is what a standard Parameter Store parameter holds (<https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html>), the tier `docs/security.md` chooses because it costs nothing; Buildkite documents 32 KB, so a larger secret that Buildkite would take is refused here. A write that breaks either is refused; a read of a key of any other form is answered as a missing key. Specs: `internal/domain/secret/secret_test.go`.
+
+## Q-012-02
+
+`secrets.get` answers a key the job may not read exactly as it answers a key that doesn't exist: `404` with the message `Secret not found or access denied`, the answer upstream's test servers give. Another job's ID, an unknown job and a malformed key get the same answer, so a job can't learn which keys exist outside its pipeline and cluster. The `404` is non-retryable, so the bootstrap fails the job at once with its setup failure, which the agent reports as exit status `-1`. A failure to read Parameter Store answers `500`, which the agent retries. Specs: `internal/edge/secrets/secrets_test.go` "negative authorization" and `test/e2e/secrets_test.go`.
+
+## Q-012-03
+
+The response's `key` is the key as the job asked for it, and `uuid` is the RFC 9562 name-based (version 5) UUID of the secret's Parameter Store name, so it is the same on every read of one secret and needs no storage. The agent reads neither. Specs: `internal/domain/secret/secret_test.go` "reads a job's cluster's secret by any spelling of its key".

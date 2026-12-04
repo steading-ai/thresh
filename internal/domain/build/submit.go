@@ -124,6 +124,7 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 	if err := pipeline.Validate(p, pipeline.Build{}); err != nil {
 		return Submitted{}, err
 	}
+	pipeline.InheritSecrets(p)
 	g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
 	if err != nil {
 		return Submitted{}, err

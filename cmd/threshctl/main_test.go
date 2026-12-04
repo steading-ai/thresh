@@ -27,18 +27,23 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 	DescribeTable("refuses with status 2 and its usage",
 		func(args ...string) {
 			var stderr bytes.Buffer
-			Expect(run(context.Background(), args, &bytes.Buffer{}, &stderr)).To(Equal(2))
+			Expect(run(context.Background(), args, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(2))
 			Expect(stderr.String()).To(ContainSubstring("usage: threshctl seed"))
 		},
 		Entry("no command"),
 		Entry("an unknown command", "frobnicate"),
 		Entry("seed without a file", "seed"),
 		Entry("seed with two files", "seed", "a.yaml", "b.yaml"),
+		Entry("secret without an action", "secret"),
+		Entry("secret with an unknown action", "secret", "show", "-cluster", "c", "K"),
+		Entry("secret put without a scope", "secret", "put", "K"),
+		Entry("secret put with both scopes", "secret", "put", "-cluster", "c", "-pipeline", "p", "K"),
+		Entry("secret delete without a key", "secret", "delete", "-pipeline", "p"),
 	)
 
 	It("fails a file it can't read before reaching any table", func() {
 		var stderr bytes.Buffer
-		Expect(run(context.Background(), []string{"seed", "-table", "none", "testdata/missing.yaml"}, &bytes.Buffer{}, &stderr)).To(Equal(1))
+		Expect(run(context.Background(), []string{"seed", "-table", "none", "testdata/missing.yaml"}, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(1))
 		Expect(stderr.String()).To(ContainSubstring("missing.yaml"))
 	})
 })
@@ -60,7 +65,7 @@ var _ = Describe("threshctl seed against the stack", Label(testsupport.Integrati
 		})
 
 		var stdout, stderr bytes.Buffer
-		Expect(run(ctx, []string{"seed", "-table", def.Name, "-image", "thresh-agent:built", devFile}, &stdout, &stderr)).To(Equal(0), stderr.String())
+		Expect(run(ctx, []string{"seed", "-table", def.Name, "-image", "thresh-agent:built", devFile}, strings.NewReader(""), &stdout, &stderr)).To(Equal(0), stderr.String())
 		Expect(stdout.String()).To(ContainSubstring("matches"))
 
 		cfg := items.Config{Table: store.New(db, def.Name)}

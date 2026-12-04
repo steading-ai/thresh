@@ -1,12 +1,22 @@
 // Command threshctl is the operator and development command line.
 //
 //	threshctl seed [-image ref] [-table name] file
+//	threshctl secret put (-cluster name | -pipeline slug) [-table name] key < value
+//	threshctl secret delete (-cluster name | -pipeline slug) [-table name] key
 //
 // seed brings the operator configuration in the table into line with a
 // YAML file (internal/domain/config, File), creating and updating but
-// never removing. It reaches the table the AWS SDK's environment names;
-// with no AWS_ENDPOINT_URL_DYNAMODB set, it uses the checkout's current
-// local stack.
+// never removing.
+//
+// secret put stores standard input as the secret key of a cluster or a
+// pipeline, without one trailing newline or CRLF, replacing any value it had;
+// secret delete removes it (internal/domain/secret). A cluster is named by
+// its name and a pipeline by its slug, as the configuration file names
+// them.
+//
+// Each reaches the table and Parameter Store the AWS SDK's environment
+// names; with no AWS_ENDPOINT_URL_DYNAMODB set, it uses the checkout's
+// current local stack.
 package main
 
 import (
@@ -31,13 +41,18 @@ func main() { os.Exit(interruptible()) }
 func interruptible() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-	return run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	return run(ctx, os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
 }
 
 // errUsage is a command line threshctl can't act on.
-var errUsage = errors.New("usage: threshctl seed [-image ref] [-table name] file")
+var errUsage = errors.New("usage: threshctl seed [-image ref] [-table name] file\n" +
+	"       threshctl secret put (-cluster name | -pipeline slug) [-table name] key < value\n" +
+	"       threshctl secret delete (-cluster name | -pipeline slug) [-table name] key")
 
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) > 0 && args[0] == "secret" {
+		return runSecret(ctx, args[1:], stdin, stdout, stderr)
+	}
 	if len(args) == 0 || args[0] != "seed" {
 		_, _ = fmt.Fprintln(stderr, errUsage)
 		return 2
@@ -83,16 +98,22 @@ func seed(ctx context.Context, o seedOptions) error {
 	if o.image = strings.TrimSpace(o.image); o.image != "" {
 		f = f.WithImage(o.image)
 	}
-	if os.Getenv("AWS_ENDPOINT_URL_DYNAMODB") == "" {
-		if err := useLocalStack(); err != nil {
-			return err
-		}
-	}
-	table, err := store.Open(ctx, store.Options{Table: o.table})
+	table, err := openTable(ctx, o.table)
 	if err != nil {
 		return err
 	}
 	return (&config.Service{Store: items.Config{Table: table}}).Seed(ctx, f)
+}
+
+// openTable opens table, through the checkout's current local stack when
+// the environment names no DynamoDB endpoint.
+func openTable(ctx context.Context, table string) (*store.Table, error) {
+	if os.Getenv("AWS_ENDPOINT_URL_DYNAMODB") == "" {
+		if err := useLocalStack(); err != nil {
+			return nil, err
+		}
+	}
+	return store.Open(ctx, store.Options{Table: table})
 }
 
 // useLocalStack points the AWS SDK's environment at the checkout's current

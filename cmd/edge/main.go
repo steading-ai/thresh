@@ -20,6 +20,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/artifacts"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
+	"github.com/steading-ai/thresh/internal/adapters/secrets"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
@@ -27,6 +28,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/metadata"
+	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/edge"
 	edgeartifacts "github.com/steading-ai/thresh/internal/edge/artifacts"
@@ -34,6 +36,7 @@ import (
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
 	edgelogs "github.com/steading-ai/thresh/internal/edge/logs"
 	edgemetadata "github.com/steading-ai/thresh/internal/edge/metadata"
+	edgesecrets "github.com/steading-ai/thresh/internal/edge/secrets"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -227,5 +230,10 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		PartSize:  s.ArtifactPartSize,
 	}})
 	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})
+	values, err := secrets.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
+	edgesecrets.Register(rt, edgesecrets.Options{Secrets: &secret.Service{Values: values, Jobs: items.Secrets{Table: t}}})
 	return rt, nil
 }

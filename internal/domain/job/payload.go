@@ -129,8 +129,11 @@ func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 }
 
 // commandStep is the step as a go-pipeline CommandStep decodes it
-// (docs/specs/006-job-acquisition.md "step"). It never carries secrets,
-// whose null fails the decode.
+// (docs/specs/006-job-acquisition.md "step"). It carries secrets only
+// when the step has some, since a null fails the decode, and in the
+// object-array form, which the agent passes on to its bootstrap as it is
+// (docs/specs/012-secrets-oidc-repository-credentials.md "Step secrets in
+// the job payload").
 func commandStep(s pipeline.Step) map[string]any {
 	out := map[string]any{}
 	if s.Key != "" {
@@ -153,6 +156,9 @@ func commandStep(s pipeline.Step) map[string]any {
 	}
 	if len(s.ArtifactPaths) > 0 {
 		out["artifact_paths"] = s.ArtifactPaths
+	}
+	if secrets, _ := s.Raw["secrets"].([]any); len(secrets) > 0 {
+		out["secrets"] = secrets
 	}
 	return out
 }

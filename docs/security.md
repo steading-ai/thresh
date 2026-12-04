@@ -107,6 +107,7 @@ This deliberately narrows Buildkite's default, which lets a job token create, re
 
 - `metadata.get` on a key its own build never set (`docs/specs/011-build-metadata-annotations-steps.md`);
 - a cache miss on peek or retrieve, which must be a `404` with the exact message `Cache entry not found`. A cache policy denial is reported the same way, as a miss (`docs/specs/013-cache.md`).
+- `secrets.get`, which answers every refusal, a key the job may not read or one that doesn't exist, another job's ID or an unknown one, with the same `404` and the message `Secret not found or access denied`, as upstream's servers do (`docs/specs/012-secrets-oidc-repository-credentials.md` "Status codes and error semantics"). That leaks nothing either, because a denial and a miss can't be told apart.
 
 One consequence is documented, not avoided: `metadata.set_batch` retries every status except `401` and `404` for about 233 s, so a denied cross-build batch fails only after that budget (`docs/specs/011-build-metadata-annotations-steps.md`, retry table).
 
@@ -144,7 +145,7 @@ The edge serves `GET /.well-known/openid-configuration` and `GET /.well-known/jw
 
 Secrets live in SSM Parameter Store as `SecureString` standard parameters, which carry no charge (<https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html>), encrypted with the account's AWS-managed `aws/ssm` key. Locally they live in Moto's SSM (ADR 0007).
 
-A secret belongs to a cluster, `/thresh/secrets/cluster/<clusterID>/<key>`, or to a pipeline, `/thresh/secrets/pipeline/<pipelineID>/<key>`. A job may read a key from its own pipeline, or from the cluster of its queue; a pipeline key shadows a cluster key of the same name. That is the policy Q-012-11 asks for: `secrets.get` may request any key at runtime, so a step's declared `secrets` decide what the agent fetches automatically, never what the job may read. Any key outside the policy answers `403`, whether or not it exists.
+A secret belongs to a cluster, `/thresh/secrets/cluster/<clusterID>/<key>`, or to a pipeline, `/thresh/secrets/pipeline/<pipelineID>/<key>`. A job may read a key from its own pipeline, or from the cluster of its queue; a pipeline key shadows a cluster key of the same name. Parameter Store limits how fast an account may read parameters (<https://docs.aws.amazon.com/general/latest/gr/ssm.html#parameter-store>); a throttled read answers `500`, which the agent retries up to three times per key before it fails the job. That is the policy Q-012-11 asks for: `secrets.get` may request any key at runtime, so a step's declared `secrets` decide what the agent fetches automatically, never what the job may read. Any key outside the policy answers as a missing key does, with `404` and the same message, whether or not it exists ("Isolation").
 
 ### Redaction
 

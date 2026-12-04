@@ -155,6 +155,9 @@ func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f jo
 	}
 	u := s.Table.DeadlinesAt(expression.Set(expression.Name("state"), expression.Value(to)).
 		Set(version, expression.Value(j.Version.Next())), state.EntityJob, timers, at)
+	if state.Job.Terminal(to) {
+		u = u.Set(expression.Name("ended_at"), expression.Value(Time(time.Now())))
+	}
 	if f.StartedAt != "" {
 		u = u.Set(expression.Name("started_at"), expression.Value(f.StartedAt)).
 			Set(expression.Name("start_received_at"), expression.Value(Time(f.StartReceivedAt)))

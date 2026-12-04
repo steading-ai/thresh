@@ -92,6 +92,8 @@ var _ = Describe("What a token may read", Label(testsupport.Unit, testsupport.Re
 		Expect(err).To(MatchError(observe.ErrNotFound), "a build named with another pipeline")
 		_, err = w.svc.Watch(ctx, all, observe.EventFilter{})
 		Expect(err).To(MatchError(observe.ErrInvalid), "a watch of everything")
+		_, _, err = w.svc.Job(ctx, observe.Viewer{Nobody: true}, "J1")
+		Expect(err).To(MatchError(observe.ErrNotFound), "a call with no token sees nothing")
 	})
 })
 
@@ -164,6 +166,26 @@ var _ = Describe("Following a job's log", Label(testsupport.Unit, testsupport.Re
 		Expect(tl.Complete).To(BeTrue())
 	})
 
+	It("waits out the chunks in flight from when a job ended without a finish, and for a job whose end isn't known yet", func(ctx SpecContext) {
+		w.logs.Write("J1", 0, []byte("abc"))
+		w.logs.Write("J1", 6, []byte("ghi"))
+		j := w.store.Jobs["J1"]
+		j.State = state.JobTimedOut
+		w.store.SetJob(j)
+		got, _, t := follow(ctx, "")
+		Expect(got).To(Equal("abc"))
+		Expect(t.Complete).To(BeFalse(), "a job whose end time isn't recorded may still have a chunk in flight")
+
+		j.EndedAt = w.now
+		w.store.SetJob(j)
+		_, _, t = follow(ctx, t.Cursor)
+		Expect(t.Complete).To(BeFalse(), "a chunk the edge accepted before the end may still land")
+		w.now = w.now.Add(time.Minute)
+		rest, _, t := follow(ctx, t.Cursor)
+		Expect(rest).To(Equal("ghi"))
+		Expect(t.Complete).To(BeTrue())
+	})
+
 	It("reports a read complete only when the job has ended and the read reached the end", func(ctx SpecContext) {
 		w.logs.Write("J1", 0, []byte("0123456789"))
 		p, err := w.svc.ReadLog(ctx, all, "J1", 2, "", 3)
@@ -225,6 +247,12 @@ var _ = Describe("Watching events", Label(testsupport.Unit, testsupport.Req(33))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(p.Changes).To(HaveLen(3))
 		Expect(p.Changes[1].Build.State).To(Equal(state.BuildScheduled))
+
+		By("showing a subject that no longer exists as its event records it")
+		delete(w.store.Builds, "B3")
+		p, err = w.svc.ReadEvents(ctx, ps, "", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(*p.Changes[1].Build).To(Equal(observe.Build{ID: "B3", PipelineID: "P1", State: state.BuildScheduled}))
 
 		w.events.Store.Expire("P1", 2)
 		_, err = w.svc.ReadEvents(ctx, ps, event.Encode("P1", 1), 100)

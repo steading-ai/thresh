@@ -59,6 +59,9 @@ func (s Observe) Job(ctx context.Context, id string) (observe.Job, error) {
 	if out.FinishReceivedAt, err = parseTime(j.FinishReceivedAt); err != nil {
 		return observe.Job{}, err
 	}
+	if out.EndedAt, err = parseTime(j.EndedAt); err != nil {
+		return observe.Job{}, err
+	}
 	if f := j.Finish; f != nil {
 		if out.FinishedAt, err = agentTime(f.FinishedAt); err != nil {
 			return observe.Job{}, err

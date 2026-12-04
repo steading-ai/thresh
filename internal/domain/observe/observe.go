@@ -33,13 +33,14 @@ var (
 )
 
 // Viewer is who reads: the pipelines, by slug, a token is restricted to,
-// or none for a token that sees them all.
+// or none for a token that sees them all. Nobody sees nothing.
 type Viewer struct {
 	Pipelines []string
+	Nobody    bool
 }
 
 func (v Viewer) sees(slug string) bool {
-	return len(v.Pipelines) == 0 || slices.Contains(v.Pipelines, slug)
+	return !v.Nobody && (len(v.Pipelines) == 0 || slices.Contains(v.Pipelines, slug))
 }
 
 // Pipeline is a pipeline as a reader names it.
@@ -83,6 +84,8 @@ type Job struct {
 	// when the finish was accepted; both zero before then.
 	FinishedAt       time.Time
 	FinishReceivedAt time.Time
+	// EndedAt is when the job became terminal; zero before then.
+	EndedAt time.Time
 }
 
 // Store reads builds, jobs and pipelines: items.Observe. Each returns an
@@ -178,14 +181,19 @@ func (s *Service) Build(ctx context.Context, v Viewer, id string) (Build, Pipeli
 	return b, p, err
 }
 
-// settled reports whether a job is terminal, and every chunk of its log
+// settled reports whether a job is terminal and every chunk of its log
 // that will ever be stored is: the edge takes no chunk once a job ends,
-// and one it accepted before is stored within Settle of the finish.
+// and one it accepted before is stored within Settle of the end. A job
+// whose end time isn't known yet is taken to be still settling.
 func (s *Service) settled(j Job) bool {
 	if !state.Job.Terminal(j.State) {
 		return false
 	}
-	return j.FinishReceivedAt.IsZero() || !s.now().Before(j.FinishReceivedAt.Add(s.Settle))
+	end := j.EndedAt
+	if end.IsZero() {
+		end = j.FinishReceivedAt
+	}
+	return !end.IsZero() && !s.now().Before(end.Add(s.Settle))
 }
 
 // LogPage is a read of a job's log.
@@ -355,8 +363,9 @@ type EventPage struct {
 }
 
 // ReadEvents reads at most limit events of a watch's log after cursor.
-// Subjects are read as they are now, and their times kept only where the
-// event's state has reached them.
+// Subjects are read as they are now, once a page, and their times kept
+// only where the event's state has reached them; a subject that no longer
+// exists is shown as the event records it.
 func (s *Service) ReadEvents(ctx context.Context, w Stream, cursor string, limit int) (EventPage, error) {
 	p, err := s.Events.Read(ctx, w.Pipeline.ID, cursor, limit)
 	switch {
@@ -366,6 +375,7 @@ func (s *Service) ReadEvents(ctx context.Context, w Stream, cursor string, limit
 		return EventPage{}, err
 	}
 	out := EventPage{Cursor: p.Cursor}
+	builds, jobs := map[string]*Build{}, map[string]*Job{}
 	for _, e := range p.Events {
 		if w.BuildID != "" && e.BuildID != w.BuildID {
 			continue
@@ -373,17 +383,31 @@ func (s *Service) ReadEvents(ctx context.Context, w Stream, cursor string, limit
 		c := Change{Event: e, Cursor: event.Encode(w.Pipeline.ID, e.Sequence)}
 		switch e.Kind {
 		case event.KindBuild:
-			b, err := s.Store.Build(ctx, e.SubjectID)
-			if err != nil {
-				return EventPage{}, err
+			if _, ok := builds[e.SubjectID]; !ok {
+				b, err := s.Store.Build(ctx, e.SubjectID)
+				switch {
+				case errors.Is(err, ErrNotFound):
+					b = Build{ID: e.SubjectID, PipelineID: e.PipelineID}
+				case err != nil:
+					return EventPage{}, err
+				}
+				builds[e.SubjectID] = &b
 			}
+			b := *builds[e.SubjectID]
 			b.State = state.BuildState(e.State)
 			c.Build = &b
 		case event.KindJob:
-			j, err := s.Store.Job(ctx, e.SubjectID)
-			if err != nil {
-				return EventPage{}, err
+			if _, ok := jobs[e.SubjectID]; !ok {
+				j, err := s.Store.Job(ctx, e.SubjectID)
+				switch {
+				case errors.Is(err, ErrNotFound):
+					j = Job{ID: e.SubjectID, BuildID: e.BuildID, PipelineID: e.PipelineID}
+				case err != nil:
+					return EventPage{}, err
+				}
+				jobs[e.SubjectID] = &j
 			}
+			j := *jobs[e.SubjectID]
 			j.State = state.JobState(e.State)
 			asOf(&j)
 			c.Job = &j
@@ -396,7 +420,7 @@ func (s *Service) ReadEvents(ctx context.Context, w Stream, cursor string, limit
 // asOf clears what a job as read now holds that its state hadn't reached.
 func asOf(j *Job) {
 	if !state.Job.Terminal(j.State) {
-		j.ExitStatus, j.FinishedAt, j.FinishReceivedAt = nil, time.Time{}, time.Time{}
+		j.ExitStatus, j.FinishedAt, j.FinishReceivedAt, j.EndedAt = nil, time.Time{}, time.Time{}, time.Time{}
 	}
 	switch j.State {
 	case state.JobRunning, state.JobCanceling, state.JobTimingOut:

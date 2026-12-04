@@ -150,6 +150,9 @@ type Job struct {
 	FinishReceivedAt string `dynamodbav:"finish_received_at,omitempty"`
 	// StartedAt is the started_at the agent reported.
 	StartedAt string `dynamodbav:"started_at,omitempty"`
+	// EndedAt is the server's time of the write that made the job
+	// terminal.
+	EndedAt string `dynamodbav:"ended_at,omitempty"`
 	// Finish is the accepted finish, as the agent reported it.
 	Finish *JobFinish `dynamodbav:"finish,omitempty"`
 	Canceled

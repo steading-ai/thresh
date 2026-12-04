@@ -189,6 +189,9 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			upd := s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(c.To)).
 				Set(expression.Name("version"), expression.Value(c.From.Version.Next())),
 				state.EntityJob, state.Job.Timers(c.From.State, c.To))
+			if state.Job.Terminal(c.To) {
+				upd = upd.Set(expression.Name("ended_at"), expression.Value(Time(now)))
+			}
 			// A job entering or leaving runnable enters or leaves the
 			// runnable indexes and its pipeline's runnable count in its
 			// queue.

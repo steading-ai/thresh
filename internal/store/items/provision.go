@@ -471,7 +471,8 @@ func (s Provisioning) lostJob(j Job, from state.JobState, f job.Finish) expressi
 		Set(expression.Name("state"), expression.Value(state.JobLost)).
 		Set(expression.Name("version"), expression.Value(j.Version.Next())).
 		Set(expression.Name("finish"), expression.Value(JobFinish{ExitStatus: f.ExitStatus, SignalReason: f.SignalReason})).
-		Set(expression.Name("finish_received_at"), expression.Value(Time(s.now()))),
+		Set(expression.Name("finish_received_at"), expression.Value(Time(s.now()))).
+		Set(expression.Name("ended_at"), expression.Value(Time(s.now()))),
 		state.EntityJob, state.Job.Timers(from, state.JobLost))
 }
 

@@ -56,7 +56,13 @@ Every stack also runs `shim-gateway`, the stand-in for API Gateway (`docs/adr/00
 
 The reactor runs the provisioner with the in-process fake backend (`THRESH_BACKEND=fake`), since the emulator's containers have no container runtime for the local backend, a global environment limit of 10, and the edge's signing key from the volume the edge profile shares, so the edge verifies the acquisition tokens the reactor signs. The backend reports its events to the reactor's process, which applies them as they come and only logs one it fails to apply, so an event the function's freeze between invocations strands is lost: the profile suits development, not a deployment. `cmd/reactor` refuses to start without `THRESH_GLOBAL_ENV_LIMIT`, `THRESH_BACKEND`, `THRESH_EDGE_ENDPOINT` and `THRESH_COMPACTION_QUEUE_URL`, and its `table` in `cmd/reactor/main.go` lists every setting.
 
-The reactor sends each ended job's log compaction to `thresh-log-compaction`, but the stack has no stand-in for an SQS event-source mapping, so nothing runs `cmd/compactor` locally and a job's log stays live. `internal/reactor/handlers/integration` runs the compaction by handing the queue's message to the compactor's handler in process. The edge profile stores large chunks in the `s3` service's bucket, addressed by path (`THRESH_S3_PATH_STYLE=true`). versitygw doesn't implement lifecycle configuration, so provisioning skips the log-chunk expiry there and chunk objects stay until the stack is removed.
+The reactor sends each ended job's log compaction to `thresh-log-compaction`, delayed `defs.EdgeTimeout`. Without the compactor profile nothing consumes it, and a job's log stays live. The edge profile stores large chunks in the `s3` service's bucket, addressed by path (`THRESH_S3_PATH_STYLE=true`). versitygw doesn't implement lifecycle configuration, so provisioning skips the log-chunk expiry there and chunk objects stay until the stack is removed.
+
+### The compactor profile
+
+`mise run dev:up -- -profile compactor` adds the log compactor, as `LocalReplicas` containers under the Lambda Runtime Interface Emulator, and `shim-sqs`, the stand-in for its event-source mapping from `thresh-log-compaction` (`docs/adr/0007-local-emulation.md`). The shim long-polls the queue, invokes a replica with each batch as Lambda's SQS event, deletes the messages the function handled and leaves those its response names in `batchItemFailures`, or the whole batch when the function errs, for the queue to deliver again once their visibility timeout passes. Its settings are `defs.LogCompactionQueue`. The compactor reads and writes the same table and bucket as the edge. Run it with the reactor profile, which queues the compactions: a job's log is compacted `defs.EdgeTimeout` after the job ends.
+
+An integration suite that needs a profile's services names the profile to `stack.Use`, which starts any of them the stack it reuses isn't running, building only their commands.
 
 ### Offline
 

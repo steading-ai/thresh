@@ -1,0 +1,164 @@
+package sqs_test
+
+import (
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/aws/aws-lambda-go/events"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"go.yaml.in/yaml/v3"
+
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	shim "github.com/steading-ai/thresh/internal/shim/sqs"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	BeforeEach(func() { testsupport.ForbidNetwork() })
+
+	newShim := func(q *queue, f *function, reportFailures bool) *shim.Shim {
+		cfg := shim.Defaults()
+		cfg.Queue, cfg.FunctionName, cfg.FunctionURLs = q.name, "fn", []string{"http://fn"}
+		cfg.BatchSize, cfg.ReportBatchItemFailures, cfg.WaitTime = 10, reportFailures, 0
+		return shim.New(cfg, q, f, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	}
+
+	It("deletes the messages the function handled, and leaves one it names in BatchItemFailures for the queue to deliver again", func(ctx SpecContext) {
+		q := newQueue("a", "b", "c")
+		f := &function{respond: failing("b")}
+		s := newShim(q, f, true)
+		n, err := s.Once(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(Equal(3))
+		Expect(q.remaining()).To(Equal([]string{"m2"}))
+
+		q.expire()
+		f.respond = failing()
+		n, err = s.Once(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(Equal(1))
+		Expect(f.events[1].Records).To(HaveLen(1))
+		Expect(f.events[1].Records[0].MessageId).To(Equal("m2"))
+		Expect(q.received["m2"]).To(Equal(2))
+		Expect(q.remaining()).To(BeEmpty())
+		Expect(s.Invocations()).To(Equal(int64(2)))
+	})
+
+	It("deletes the whole batch when the mapping doesn't report batch item failures", func(ctx SpecContext) {
+		q := newQueue("a", "b")
+		_, err := newShim(q, &function{respond: failing("b")}, false).Once(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(q.remaining()).To(BeEmpty())
+	})
+
+	DescribeTable("leaves the whole batch on the queue",
+		func(ctx SpecContext, respond func(events.SQSEvent) ([]byte, error)) {
+			q := newQueue("a", "b")
+			_, err := newShim(q, &function{respond: respond}, true).Once(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(q.remaining()).To(ConsistOf("m1", "m2"))
+		},
+		Entry("when the function errs", func(events.SQSEvent) ([]byte, error) {
+			return []byte(`{"errorType":"Boom","errorMessage":"no"}`), nil
+		}),
+		Entry("when the invocation fails", func(events.SQSEvent) ([]byte, error) {
+			return nil, errors.New("connection refused")
+		}),
+		Entry("when a failure names no message in the batch", func(events.SQSEvent) ([]byte, error) {
+			return []byte(`{"batchItemFailures":[{"itemIdentifier":"nope"}]}`), nil
+		}),
+	)
+
+	It("sends the event Lambda sends, and doesn't invoke the function for an empty receive", func(ctx SpecContext) {
+		q := newQueue(`{"job_id":"j"}`)
+		f := &function{respond: failing()}
+		s := newShim(q, f, true)
+		_, err := s.Once(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		r := f.events[0].Records[0]
+		Expect(r.EventSource).To(Equal("aws:sqs"))
+		Expect(r.EventSourceARN).To(Equal("arn:aws:sqs:us-east-1:000000000000:work"))
+		Expect(r.Body).To(Equal(`{"job_id":"j"}`))
+		Expect(r.ReceiptHandle).NotTo(BeEmpty())
+		Expect(r.Attributes).To(HaveKeyWithValue("ApproximateReceiveCount", "1"))
+
+		n, err := s.Once(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(BeZero())
+		Expect(s.Invocations()).To(Equal(int64(1)))
+	})
+
+	It("waits for a queue the stack hasn't created yet, until it is stopped", func(ctx SpecContext) {
+		q := newQueue()
+		s := newShim(q, &function{respond: failing()}, true)
+		q.name = "created-later"
+		stop, cancel := context.WithTimeout(ctx, 1500*time.Millisecond)
+		defer cancel()
+		Expect(s.Run(stop)).To(MatchError(context.DeadlineExceeded))
+	})
+
+	Describe("settings", func() {
+		It("reads the environment, and refuses what it can't honour", func() {
+			env := map[string]string{
+				"EVENT_SOURCE_QUEUE": "q", "FUNCTION_NAME": "fn", "FUNCTION_URL": "http://p-fn-{n}:8080/x", "FUNCTION_REPLICAS": "2",
+				"BATCH_SIZE": "3", "FUNCTION_RESPONSE_TYPES": "ReportBatchItemFailures", "SHIM_WAIT_TIME_SECONDS": "1", "AWS_REGION": "eu-west-1",
+			}
+			cfg, err := shim.FromEnv(func(k string) string { return env[k] })
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg).To(Equal(shim.Config{
+				Queue: "q", FunctionName: "fn", FunctionURLs: []string{"http://p-fn-1:8080/x", "http://p-fn-2:8080/x"},
+				BatchSize: 3, ReportBatchItemFailures: true, Region: "eu-west-1", WaitTime: time.Second,
+			}))
+			env["BATCH_SIZE"] = "11"
+			_, err = shim.FromEnv(func(k string) string { return env[k] })
+			Expect(err).To(MatchError(ContainSubstring("batch size 11")))
+		})
+
+		It("gives compose.yaml's shim-sqs defs.LogCompactionQueue's settings, one URL per compactor replica, on the emulator image", func() {
+			data, err := os.ReadFile("../../../compose.yaml")
+			Expect(err).NotTo(HaveOccurred())
+			var doc struct {
+				Services map[string]struct {
+					Image       string            `yaml:"image"`
+					Environment map[string]string `yaml:"environment"`
+					Deploy      struct {
+						Replicas int `yaml:"replicas"`
+					} `yaml:"deploy"`
+				} `yaml:"services"`
+			}
+			Expect(yaml.Unmarshal(data, &doc)).To(Succeed())
+			Expect(doc.Services).To(HaveKey("compactor"))
+			Expect(doc.Services).To(HaveKey("shim-sqs"))
+			Expect(doc.Services["compactor"].Image).To(Equal(devstack.RIEImage))
+			Expect(doc.Services["shim-sqs"].Image).To(Equal(devstack.RIEImage))
+			var replicas int
+			for _, f := range defs.Functions {
+				if f.Name == defs.LogCompactionQueue.Function {
+					replicas = f.LocalReplicas
+				}
+			}
+			Expect(max(doc.Services["compactor"].Deploy.Replicas, 1)).To(Equal(replicas))
+
+			env := doc.Services["shim-sqs"].Environment
+			got, err := shim.FromEnv(func(k string) string {
+				if k == "AWS_REGION" {
+					return env[k]
+				}
+				return strings.ReplaceAll(env[k], "${COMPOSE_PROJECT_NAME}", "p")
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got.FunctionURLs).To(HaveLen(replicas))
+			Expect(got.FunctionURLs[0]).To(HavePrefix("http://p-compactor-1:8080/"))
+			want := shim.FromMapping(defs.LogCompactionQueue)
+			got.FunctionURLs = nil
+			Expect(got).To(Equal(want))
+		})
+	})
+})

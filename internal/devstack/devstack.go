@@ -131,8 +131,9 @@ func Root() (string, error) {
 var (
 	Base     = []string{"shim-timers", "shim-gateway"}
 	Profiles = map[string][]string{
-		"reactor": {"reactor", "shim-streams"},
-		"edge":    {"edge"},
+		"reactor":   {"reactor", "shim-streams"},
+		"edge":      {"edge"},
+		"compactor": {"compactor", "shim-sqs"},
 	}
 )
 
@@ -180,6 +181,48 @@ func up(ctx context.Context, root, project string, offline bool, profiles []stri
 		return e, fmt.Errorf("provision: %w", err)
 	}
 	return e, nil
+}
+
+// Ensure starts each of profiles' services that project isn't running,
+// building only their commands, and leaves the rest of the stack as it
+// is.
+func Ensure(ctx context.Context, root, project string, offline bool, profiles ...string) error {
+	if err := validate(project); err != nil || len(profiles) == 0 {
+		return err
+	}
+	out, err := compose(ctx, root, project, offline, "--profile", "*", "ps", "--services", "--status", "running")
+	if err != nil {
+		return err
+	}
+	running := strings.Fields(out)
+	var missing, cmds []string
+	for _, p := range profiles {
+		pc, ok := Profiles[p]
+		if !ok {
+			return fmt.Errorf("devstack: unknown profile %q", p)
+		}
+		for _, c := range pc {
+			if !slices.Contains(running, c) {
+				missing = append(missing, p)
+				cmds = append(cmds, pc...)
+				break
+			}
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	if err := build(ctx, root, cmds); err != nil {
+		return err
+	}
+	args := []string{"up", "--detach", "--wait", "--quiet-pull", "--no-recreate"}
+	for _, p := range missing {
+		args = append([]string{"--profile", p}, args...)
+	}
+	if _, err := compose(ctx, root, project, offline, args...); err != nil {
+		return fmt.Errorf("devstack: stack %s: %w", project, err)
+	}
+	return nil
 }
 
 // Restart restarts one of project's services and records the stack's

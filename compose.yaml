@@ -119,8 +119,8 @@ services:
       # have.
       THRESH_BACKEND: fake
       THRESH_EDGE_ENDPOINT: http://shim-gateway:8080/v3
-      # Where a job's ended log is sent to be compacted; no compactor
-      # consumes it locally (docs/development.md).
+      # Where a job's ended log is sent to be compacted; the compactor
+      # profile consumes it (docs/development.md).
       THRESH_COMPACTION_QUEUE_URL: http://sqs:9324/000000000000/thresh-log-compaction
     depends_on:
       dynamodb: {condition: service_healthy}
@@ -158,6 +158,50 @@ services:
     depends_on:
       reactor: {condition: service_started}
       dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
+
+  # The compactor profile (`mise run dev:up -- -profile compactor`): the
+  # log compactor under the Lambda Runtime Interface Emulator, and the SQS
+  # shim that stands in for its event-source mapping from the log
+  # compaction queue. The replica count is LocalReplicas in
+  # internal/infra/defs, and the shim's settings are defs.LogCompactionQueue;
+  # a unit spec in internal/shim/sqs holds this file to both.
+  compactor:
+    # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [compactor]
+    command: ["handler"]
+    deploy:
+      replicas: 1
+    volumes:
+      - ./.thresh/bin/compactor:/var/runtime/bootstrap:ro
+    environment:
+      <<: *aws
+      # versitygw takes requests by path, not by bucket host name.
+      THRESH_S3_PATH_STYLE: "true"
+    depends_on:
+      dynamodb: {condition: service_healthy}
+      s3: {condition: service_healthy}
+
+  shim-sqs:
+    # The same al2023 image, for its base system; the shim is not a Lambda.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [compactor]
+    entrypoint: ["/usr/local/bin/shim-sqs"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin/shim-sqs:/usr/local/bin/shim-sqs:ro
+    environment:
+      <<: *aws
+      EVENT_SOURCE_QUEUE: thresh-log-compaction
+      FUNCTION_NAME: compactor
+      # Each replica by its container name, as shim-streams does.
+      FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-compactor-{n}:8080/2015-03-31/functions/function/invocations
+      FUNCTION_REPLICAS: "1"
+      BATCH_SIZE: "1"
+      FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
+    depends_on:
+      compactor: {condition: service_started}
       sqs: {condition: service_healthy}
 
   shim-timers:

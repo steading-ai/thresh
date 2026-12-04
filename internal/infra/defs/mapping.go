@@ -61,3 +61,27 @@ var ReactorStream = EventSourceMapping{
 	// of job logs above all, never invoke it (docs/adr/0008-log-storage.md).
 	FilterSortKeys: []string{"BUILD", "JOB", "ENV", "AGENT", "PIPELINE", "QUEUE"},
 }
+
+// QueueMapping is a Lambda event-source mapping from an SQS queue to a
+// function, with the parameters
+// https://docs.aws.amazon.com/lambda/latest/api/API_CreateEventSourceMapping.html
+// names for an SQS source.
+type QueueMapping struct {
+	// Function is the name of the function the mapping invokes.
+	Function string
+	// Queue is the name of the queue the mapping reads.
+	Queue                   string
+	BatchSize               int
+	ReportBatchItemFailures bool
+}
+
+// LogCompactionQueue feeds ended jobs' log compactions to the compactor,
+// one per invocation: a compaction streams a whole log, so one at a time
+// keeps each within the function's timeout
+// (docs/adr/0008-log-storage.md "Compaction").
+var LogCompactionQueue = QueueMapping{
+	Function:                "compactor",
+	Queue:                   LogCompaction.Name,
+	BatchSize:               1,
+	ReportBatchItemFailures: true,
+}

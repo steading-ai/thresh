@@ -182,7 +182,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 		}
 	}
 	if url := getenv(EnvFunctionURL); url != "" {
-		urls, err := expand(url, replicas)
+		urls, err := FunctionURLs(url, replicas)
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -194,7 +194,10 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	return c, c.Validate()
 }
 
-func expand(url string, replicas int) ([]string, error) {
+// FunctionURLs expands url, the value of FUNCTION_URL, to the invoke URLs
+// of replicas replicas: each replica's number replaces {n}, and a url with
+// no {n} names the one replica.
+func FunctionURLs(url string, replicas int) ([]string, error) {
 	if replicas < 1 {
 		return nil, fmt.Errorf("%s=%d: want at least 1", EnvFunctionReplicas, replicas)
 	}

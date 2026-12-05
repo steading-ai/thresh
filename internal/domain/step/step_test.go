@@ -2,6 +2,7 @@ package step_test
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -184,6 +185,17 @@ var _ = Describe("A job's steps", Label(testsupport.Unit, testsupport.Req(25)), 
 			Entry("an appended priority", step.Update{Attribute: "priority", Value: "1", Append: true}, "--append"),
 			Entry("notify that isn't a JSON list", step.Update{Attribute: "notify", Value: `{"slack":"#a"}`}, "notify is a JSON list"),
 		)
+
+		It("refuses a label or notify list past its limit, writing nothing", func() {
+			err := update(step.Update{Attribute: "label", Value: strings.Repeat("x", step.MaxLabel+1)})
+			Expect(err).To(MatchError(step.ErrInvalid))
+			Expect(err.Error()).To(ContainSubstring("at most 4096"))
+			Expect(update(step.Update{Attribute: "label", Value: strings.Repeat("x", step.MaxLabel-len("Build")), Append: true})).To(Succeed())
+			Expect(update(step.Update{Attribute: "label", Value: "y", Append: true})).To(MatchError(step.ErrInvalid))
+			big := `[{"slack":"` + strings.Repeat("x", step.MaxNotify) + `"}]`
+			Expect(update(step.Update{Attribute: "notify", Value: big})).To(MatchError(step.ErrInvalid))
+			Expect(store.Updates).To(Equal(1))
+		})
 
 		It("applies an idempotency_uuid at most once, so a retried append appends once", func() {
 			u := step.Update{Attribute: "label", Value: "+", Append: true, UUID: "u1"}

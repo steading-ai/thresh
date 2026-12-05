@@ -51,6 +51,14 @@ var (
 	ErrReused = errors.New("step: idempotency_uuid reused for another change")
 )
 
+// The most an update may make a step's label, in bytes, and its notify
+// list, in bytes of JSON (Q-011-11), so a step stays far inside the
+// table's item size.
+const (
+	MaxLabel  = 4 << 10
+	MaxNotify = 64 << 10
+)
+
 // ReceiptTTL is how long an update's idempotency_uuid is remembered
 // (Q-011-12): longer than the agent's ten attempts five seconds apart.
 const ReceiptTTL = 24 * time.Hour
@@ -322,8 +330,8 @@ func render(v any) (string, error) {
 var unstarted = []state.JobState{state.JobPending, state.JobWaiting, state.JobLimiting, state.JobLimited, state.JobRunnable}
 
 // stateOf is a step's state from its jobs (Q-011-10): finished once every
-// job has ended, blocked while one waits to be unblocked, running once
-// an environment was reserved for one, and waiting before.
+// job has ended, blocked while one waits to be unblocked, running once an
+// environment was reserved for one or one has ended, and waiting before.
 func stateOf(jobs []build.Job) string {
 	if len(jobs) == 0 {
 		return "waiting"
@@ -499,6 +507,12 @@ func apply(st Step, u Update) (Change, error) {
 			list = append(slices.Clone(notifyOf(def)), list...)
 		}
 		setNotify(&def, list)
+	}
+	if len(def.Label) > MaxLabel {
+		return Change{}, fmt.Errorf("%w: the label would be %d bytes; at most %d", ErrInvalid, len(def.Label), MaxLabel)
+	}
+	if b, _ := json.Marshal(notifyOf(def)); len(b) > MaxNotify {
+		return Change{}, fmt.Errorf("%w: notify would be %d bytes of JSON; at most %d", ErrInvalid, len(b), MaxNotify)
 	}
 	ch.Def = def
 	return ch, nil

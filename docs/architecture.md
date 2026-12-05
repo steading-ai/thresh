@@ -73,6 +73,7 @@ flowchart LR
   api["API Lambda<br/>internal/api"]
   domain["domain<br/>internal/domain"]
   store["store<br/>internal/store"]
+  adapters["adapters<br/>internal/adapters"]
   ddb[("DynamoDB")]
   streams["DynamoDB Streams"]
   reactor["reactor<br/>internal/reactor"]
@@ -93,7 +94,7 @@ flowchart LR
   prov --> backend --> env
   env --> agent
   reactor --> timers --> reactor
-  domain --> s3
+  domain -- ports --> adapters --> s3
   agent -. presigned .-> s3
 ```
 
@@ -106,7 +107,7 @@ The domain declares the ports it needs as interfaces, such as `job.Store` or `st
 ```mermaid
 sequenceDiagram
   participant U as thresh CLI
-  participant D as domain + DynamoDB
+  participant D as domain, through the store
   participant R as reactor
   participant S as scheduler
   participant P as provisioner

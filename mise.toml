@@ -47,7 +47,7 @@ description = "Run golangci-lint over the module: the foundation's base, then .g
 run = "golangci-lint run --config .golangci.base.yml ./... && golangci-lint run ./..."
 
 [tasks."lint:probe"]
-description = "Prove depguard refuses the AWS SDK in the domain"
+description = "Prove depguard refuses the store and the AWS SDK in the domain"
 run = "go run ./internal/tools/depguardprobe"
 
 [tasks."test:unit"]

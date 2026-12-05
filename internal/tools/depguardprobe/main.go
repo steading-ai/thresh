@@ -1,7 +1,7 @@
-// Command depguardprobe proves that golangci-lint refuses the AWS SDK in
-// internal/domain. It copies the module to a temporary directory, adds the
-// import there, and expects depguard to name its rule. The working tree is
-// never touched.
+// Command depguardprobe proves that golangci-lint refuses the store and
+// the AWS SDK in internal/domain. It copies the module to a temporary
+// directory, adds each import there in turn, and expects depguard to name
+// the rule that refuses it. The working tree is never touched.
 //
 //	go run ./internal/tools/depguardprobe
 //
@@ -20,21 +20,31 @@ import (
 	"strings"
 )
 
-// pkg is the package the probe imports, at a fixed version so the module
-// cache can hold it for offline runs.
-const pkg = "github.com/aws/aws-sdk-go-v2/aws@v1.49.0"
+// probe is one import the domain may not make, the module version that
+// provides it, if it comes from another module, and the rule that refuses
+// it.
+type probe struct {
+	what   string
+	path   string
+	module string
+	rule   string
+}
 
-const rule = "aws-only-in-store-and-adapters"
+// probes are the imports checked. The AWS SDK's is at a fixed version so
+// the module cache can hold it for offline runs.
+var probes = []probe{
+	{what: "the store", path: "github.com/steading-ai/thresh/internal/store", rule: "store-only-from-cmd"},
+	{what: "the AWS SDK", path: "github.com/aws/aws-sdk-go-v2/aws", module: "github.com/aws/aws-sdk-go-v2/aws@v1.49.0", rule: "aws-only-in-store-and-adapters"},
+}
 
 func main() {
-	if err := probe(); err != nil {
+	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, "depguardprobe: "+err.Error())
 		os.Exit(1)
 	}
-	fmt.Println("depguardprobe: ok, depguard refuses the AWS SDK in internal/domain (" + rule + ")")
 }
 
-func probe() (err error) {
+func run() (err error) {
 	dir, err := os.MkdirTemp("", "depguardprobe-")
 	if err != nil {
 		return err
@@ -49,23 +59,37 @@ func probe() (err error) {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(doc, append(src, "\nimport _ \"github.com/aws/aws-sdk-go-v2/aws\"\n"...), 0o600); err != nil {
-		return err
+	for _, p := range probes {
+		if err := p.check(dir, doc, src); err != nil {
+			return err
+		}
+		fmt.Println("depguardprobe: ok, depguard refuses " + p.what + " in internal/domain (" + p.rule + ")")
 	}
-	if err := run(dir, "go", "get", pkg); err != nil {
-		return err
-	}
+	return nil
+}
 
+// check adds p's import to doc, whose content is src, expects depguard to
+// refuse it with p's rule, and puts doc back.
+func (p probe) check(dir, doc string, src []byte) error {
+	if err := os.WriteFile(doc, append(append([]byte{}, src...), "\nimport _ \""+p.path+"\"\n"...), 0o600); err != nil {
+		return err
+	}
+	defer func() { _ = os.WriteFile(doc, src, 0o600) }()
+	if p.module != "" {
+		if err := command(dir, "go", "get", p.module); err != nil {
+			return err
+		}
+	}
 	var out bytes.Buffer
 	cmd := exec.Command("golangci-lint", "run", "./internal/domain/...")
 	cmd.Dir = dir
 	cmd.Stdout = &out
 	cmd.Stderr = &out
 	if cmd.Run() == nil {
-		return errors.New("golangci-lint accepted the AWS SDK in internal/domain")
+		return errors.New("golangci-lint accepted " + p.what + " in internal/domain")
 	}
-	if !strings.Contains(out.String(), "depguard") || !strings.Contains(out.String(), rule) {
-		return errors.New("golangci-lint failed, but not with depguard's " + rule + ":\n" + out.String())
+	if !strings.Contains(out.String(), "depguard") || !strings.Contains(out.String(), p.rule) {
+		return errors.New("golangci-lint refused " + p.what + ", but not with depguard's " + p.rule + ":\n" + out.String())
 	}
 	return nil
 }
@@ -99,7 +123,7 @@ func copyModule(src, dst string) error {
 	})
 }
 
-func run(dir, name string, args ...string) error {
+func command(dir, name string, args ...string) error {
 	cmd := exec.Command(name, args...)
 	cmd.Dir = dir
 	cmd.Stdout = os.Stderr

@@ -170,15 +170,16 @@ The api profile's function serves every procedure through the gateway, behind na
 
 `.golangci.yml` enforces the boundaries in `docs/architecture.md` with depguard:
 
-- only `internal/domain` and `cmd/` import `internal/store`;
+- only `cmd/` imports `internal/store`, which it wires into the ports the domain declares (`docs/architecture.md` "Layering");
 - only `internal/store` and `internal/adapters` import the AWS SDK;
 - the shims, `internal/shim` and `cmd/shim-*`, import the AWS SDK too, since they model AWS infrastructure;
 - the spec files of `internal/reactor/integration` and `internal/reactor/handlers/integration` import both the store and the AWS SDK, since they test the reactor and its handlers against the real stream, which only the store writes and only the SDK reads; a file there that isn't a spec is held to the rules above;
+- the spec files under `internal/domain/*/integration` import the store, since they run the use cases against real items;
 - the spec files of `internal/timers/integration` import the AWS SDK, since they read back the schedules and queue messages the timers adapters write;
 - only `_test.go` files import `testing`;
 - nothing imports testify; assertions are Gomega.
 - only `internal/pipeline` imports `github.com/buildkite/go-pipeline`; everything else uses its model.
 
-A new package that needs DynamoDB goes behind `internal/store`; one that needs another AWS service goes in `internal/adapters`. Domain code takes them as interfaces. If a rule refuses an import, move the code rather than widening the rule; the exceptions above are for code that stands in for AWS or tests against it. `mise run lint:probe` proves the AWS rule still fires.
+A new package that needs DynamoDB goes behind `internal/store`; one that needs another AWS service goes in `internal/adapters`. Domain code takes them as interfaces. If a rule refuses an import, move the code rather than widening the rule; the exceptions above are for code that stands in for AWS or tests against it. `mise run lint:probe` proves the store rule and the AWS rule still fire.
 
 Add a row for the package to the layout table in `AGENTS.md`.

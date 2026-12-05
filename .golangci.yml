@@ -27,21 +27,22 @@ linters:
     # says how to add a package without breaking them.
     depguard:
       rules:
-        # Only the domain reaches the store; the commands wire them together.
-        # The specs in internal/reactor/integration and
-        # internal/reactor/handlers/integration write real items through the
-        # store and read them back through the streams shim.
-        store-only-from-domain:
+        # The domain declares the ports it needs and cmd/ wires the store into
+        # them, so no package but the store and the commands imports it. The
+        # store-backed integration specs under internal/domain/*/integration,
+        # internal/reactor/integration and internal/reactor/handlers/integration
+        # write real items through it.
+        store-only-from-cmd:
           files:
             - $all
-            - "!**/internal/domain/**"
             - "!**/internal/store/**"
             - "!**/cmd/**"
+            - "!**/internal/domain/*/integration/*_test.go"
             - "!**/internal/reactor/integration/*_test.go"
             - "!**/internal/reactor/handlers/integration/*_test.go"
           deny:
             - pkg: github.com/steading-ai/thresh/internal/store
-              desc: only internal/domain and cmd/ may import the store (docs/architecture.md)
+              desc: only cmd/ wires the store into the ports the domain declares; store-backed integration specs may use it (docs/architecture.md "Layering")
         # AWS clients live behind the store and the adapters, so the domain
         # stays testable without AWS (R4, R34). The shims model AWS
         # infrastructure and call AWS APIs as it would

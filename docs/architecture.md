@@ -72,6 +72,7 @@ flowchart LR
   edge["edge Lambda<br/>internal/edge"]
   api["API Lambda<br/>internal/api"]
   domain["domain<br/>internal/domain"]
+  store["store<br/>internal/store"]
   ddb[("DynamoDB")]
   streams["DynamoDB Streams"]
   reactor["reactor<br/>internal/reactor"]
@@ -86,7 +87,7 @@ flowchart LR
   agent --> http --> edge --> domain
   user --> http --> api --> domain
   user --> rest --> api
-  domain --> ddb --> streams --> reactor
+  domain -- ports --> store --> ddb --> streams --> reactor
   reactor --> fifo --> sched -- reservation --> domain
   sched -. reservation event .-> prov
   prov --> backend --> env
@@ -95,6 +96,10 @@ flowchart LR
   domain --> s3
   agent -. presigned .-> s3
 ```
+
+## Layering
+
+The domain declares the ports it needs as interfaces, such as `job.Store` or `step.Store`, and imports neither the store nor the AWS SDK. `internal/store` is the only DynamoDB caller, and `internal/adapters` holds the clients of the other AWS services. Each command in `cmd/` wires the store and the adapters into the domain's ports. depguard enforces this (`docs/development.md` "Adding a package"): its `store-only-from-cmd` rule refuses `internal/store` outside `cmd/`, the store itself and the store-backed integration specs, and `mise run lint:probe` shows it fires.
 
 ## Life of a job
 

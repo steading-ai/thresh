@@ -84,6 +84,8 @@ var Items = []ItemKey{
 	{"meta-data entry", "BUILD#<buildID>", "META#<key>"},
 	{"annotation", "BUILD#<buildID>", "ANNOTATION#<scope>#<context>"},
 	{"annotation body part", "BUILD#<buildID>", "ANNOTATIONPART#<n>#<scope>#<context>"},
+	{"cache entry", "CACHE#<clusterID>#<registry>#<pipelineID>", "ENTRY#<paths hash>#<value hash>/…/"},
+	{"cache upload", "CACHEUPLOAD#<uploadID>", "CACHEUPLOAD"},
 	{"pipeline upload", "UPLOAD#<jobID>#<uuid>", "UPLOAD"},
 	{"idempotency receipt", "RECEIPT#<principal>#<key>", "RECEIPT"},
 	{"spending ledger", "SPEND#<yyyy-mm>", "LEDGER"},

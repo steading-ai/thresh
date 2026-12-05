@@ -95,3 +95,35 @@ Specs: `internal/creds/oidc/oidc_test.go`, and `test/e2e/oidc_test.go`, which ve
 ## Q-012-05
 
 `oidc.token` answers `422` with a message for every request the policy refuses: an audience neither the default nor in the pipeline's `oidc_audiences`, a negative lifetime or one over an hour, a claim or session tag the token can't carry, `agent_tag:NAME` for a tag the job's agent doesn't have, a `subject_claim` outside the immutable identifiers, and a `subject_claim` with no value for the job. A body that isn't JSON answers `400`, a job token naming another job `403`, and a job that doesn't exist `404`. All of these make the CLI exit 77 without retrying. Specs: `internal/creds/oidc/oidc_test.go` "refuses, with a message, a request the policy doesn't allow", `internal/edge/oidc/oidc_test.go`, and `test/e2e/oidc_test.go`.
+
+## Q-013-03
+
+A cluster has one registry, its default, named `default`. `~` and `default` both name the default registry of the cluster of the caller's pipeline, which a job token decides; the request carries nothing else that could. Any other slug answers `404` with `Cache registry not found` on every operation, which peek and retrieve report as a missing registry and the rest as a failure. The registry's `uuid` is `<clusterID>/default`. Specs: `internal/domain/cache`, `internal/edge/cache`.
+
+## Q-013-04
+
+`platform` is recorded with the entry and doesn't address it: peek and retrieve don't send it. The agent puts `GOOS` and `GOARCH` in a cache key with `{ agent: os }` and `{ agent: arch }` when an archive mustn't cross platforms.
+
+## Q-013-05
+
+An entry's scope is its registry and the caller's pipeline, never narrower: a branch reads the entries any branch of its pipeline wrote, so a pull request starts from its base branch's cache. A job reads and writes only its own pipeline's entries (`docs/security.md` "Isolation" item 4), and another pipeline's entry is a miss, never a denial. Retrieve answers `scopes` as `{"pipeline": "<slug>"}`, which the agent echoes on expire and confirm; Thresh derives the scope from the job token again and ignores the echo. No policy rule denies within a pipeline, so no attempt is `denied`. Specs: `internal/domain/cache` ("keeps pipelines apart"), `internal/edge/cache` ("isolation").
+
+## Q-013-06
+
+Retrieve first looks up the full key. On a miss it drops optional parts from the end, one at a time, down to the last mandatory part, and at each length takes the most recently committed unexpired entry whose target paths are the request's and whose key starts with those parts. The first length with an entry is the hit, answered with `fallback: true` and the entry's own key. A key with no mandatory part keeps at least its first part. Each length reads at most 1000 entries; one with more stops the search and answers `budget_exhausted`, and no attempt is `incomplete`. `restore_diagnostics` lists every attempt. Specs: `internal/domain/cache` ("retrieve"), `internal/store/items` (`Caches`).
+
+## Q-013-07
+
+Retrieve doesn't touch retention: only confirm does. An entry lives 7 days past its commit or its last confirm, and retrieve answers that time as `expires_at` and 7 as `retention_days`. The archive's lifetime is the cache bucket's: a lifecycle rule expires an archive 7 days after it was last written, and the agent rewrites one it restores by an exact hit (`internal/infra/defs.CacheBlobs`).
+
+## Q-013-08
+
+Peek matches the full address exactly and doesn't honour `mandatory`, so a save whose optional parts changed still saves. Spec: `internal/domain/cache` ("matches peek exactly, never by fallback").
+
+## Q-013-10
+
+Each create makes a new upload, so a retried create is safe. Commit replaces whatever entry the address holds, last write winning, and marks the upload committed. A repeated commit of a committed upload answers `200` and changes nothing, even after a later save replaced the entry. An upload that is never committed is invisible and expires after 24 hours. A commit naming an unknown upload, another pipeline's, or one past those 24 hours answers `404` with `Cache upload not found`. Commit needs no `e_tags` and accepts any `stats`, which Thresh ignores. Specs: `internal/domain/cache` ("create and commit"), `internal/edge/cache`.
+
+## Q-013-11
+
+An address is its target paths, as a set, and its key's values, in order; expire and confirm compare those and never the `mandatory` flags. Retrieve answers every part's `mandatory` as stored, so the echo is exact anyway. Expire removes the entry when `upload_id` is empty or is the entry's, answering `existed` with whether it did; confirm refreshes retention under the same guard. Both answer `200` for an entry that is gone. Specs: `internal/domain/cache` ("expire", "confirm").

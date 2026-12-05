@@ -14,6 +14,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/timers"
 )
 
 // queues dispatches the Store and Reserver calls to the fake queue they
@@ -86,6 +87,23 @@ func (e *enqueued) Enqueue(_ context.Context, q, dedup string) error {
 	return nil
 }
 
+// armed records each Arm.
+type armed struct {
+	mu   sync.Mutex
+	arms []timers.Fired
+	at   []time.Time
+}
+
+func (a *armed) Arm(_ context.Context, kind timers.Kind, entity string, epoch int64, at time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.arms = append(a.arms, timers.Fired{Kind: kind, Entity: entity, Epoch: epoch})
+	a.at = append(a.at, at)
+	return nil
+}
+
+func (a *armed) Disarm(context.Context, timers.Kind, string) error { return nil }
+
 // readHook calls read before each read of a queue's counters.
 type readHook struct {
 	queues
@@ -106,6 +124,7 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		qs   queues
 		w    *waitingSet
 		enq  *enqueued
+		tm   *armed
 		h    *scheduler.Handler
 		qa   *queue
 		qb   *queue
@@ -119,9 +138,10 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		qs = queues{"a": qa, "b": qb, "c": qc}
 		w = &waitingSet{waiting: map[string]bool{}}
 		enq = &enqueued{}
+		tm = &armed{}
 		h = &scheduler.Handler{
 			Scheduler: &scheduler.Scheduler{Store: qs, Reserver: qs, Sleep: noop},
-			Enqueuer:  enq, Waiting: w, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Enqueuer:  enq, Waiting: w, Timers: tm, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		}
 	})
 
@@ -148,6 +168,75 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		Expect(resp.BatchItemFailures).To(BeEmpty())
 		Expect(qa.served).To(HaveLen(1))
 		Expect(enq.sent).To(Equal([][2]string{{"a", scheduler.Dedup("m1", "capped")}}))
+	})
+
+	It("serves 5 runnable jobs in 3 passes of at most the backend's Burst of 2, each capped pass scheduling the next", Label(testsupport.Req(19)), func(ctx SpecContext) {
+		qa.add("p", 5, 0)
+		h.Scheduler.Burst = 2
+		next := "m1"
+		var passes []int
+		for range 5 {
+			before, sent := len(qa.served), len(enq.sent)
+			resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message(next, "a")}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(BeEmpty())
+			passes = append(passes, len(qa.served)-before)
+			if len(enq.sent) == sent {
+				break
+			}
+			Expect(enq.sent[sent]).To(Equal([2]string{"a", scheduler.Dedup(next, "capped")}))
+			next = enq.sent[sent][1]
+		}
+		Expect(passes).To(Equal([]int{2, 2, 1}))
+		Expect(w.waiting).NotTo(HaveKey("a"), "the last pass served everything")
+	})
+
+	Describe("a queue whose backend refuses", Label(testsupport.Req(19)), func() {
+		var (
+			now  time.Time
+			disp *timers.Dispatcher
+		)
+		BeforeEach(func() {
+			now = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			h.Scheduler.Now = func() time.Time { return now }
+			qa.add("p", 1, 0)
+			qa.backoff = now.Add(30 * time.Second)
+			disp = &timers.Dispatcher{}
+			disp.Register(scheduler.BackoffTimer, scheduler.Backoff(qs, enq))
+		})
+
+		It("reserves nothing before the backoff ends, keeps the queue waiting, and arms a timer for then", func(ctx SpecContext) {
+			_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a")}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(qa.served).To(BeEmpty())
+			Expect(w.waiting).To(HaveKey("a"))
+			Expect(tm.arms).To(Equal([]timers.Fired{{Kind: scheduler.BackoffTimer, Entity: "a", Epoch: qa.backoff.Unix()}}))
+			Expect(tm.at).To(Equal([]time.Time{qa.backoff}))
+		})
+
+		It("schedules one pass for the queue when the timer fires, however often it is delivered, and the pass reserves", Label(testsupport.Req(20)), func(ctx SpecContext) {
+			_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a")}})
+			Expect(err).NotTo(HaveOccurred())
+			fired := tm.arms[0]
+			now = qa.backoff
+			Expect(disp.Dispatch(ctx, fired)).To(Succeed())
+			Expect(disp.Dispatch(ctx, fired)).To(Succeed())
+			Expect(enq.sent).To(HaveLen(2))
+			Expect(enq.sent[0]).To(Equal(enq.sent[1]), "one deduplication ID, so the FIFO queue keeps one pass")
+			Expect(enq.sent[0][0]).To(Equal("a"))
+
+			_, err = h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message(enq.sent[0][1], "a")}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(qa.served).To(HaveLen(1))
+			Expect(tm.arms).To(HaveLen(1), "a pass after the backoff arms nothing")
+		})
+
+		It("drops a firing for a backoff a later refusal replaced", func(ctx SpecContext) {
+			stale := timers.Fired{Kind: scheduler.BackoffTimer, Entity: "a", Epoch: qa.backoff.Unix()}
+			qa.backoff = qa.backoff.Add(time.Minute)
+			Expect(disp.Dispatch(ctx, stale)).To(Succeed())
+			Expect(enq.sent).To(BeEmpty())
+		})
 	})
 
 	It("keeps a queue a limit stopped as waiting, and settles one whose pass served everything", func(ctx SpecContext) {

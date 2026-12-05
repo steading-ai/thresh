@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
@@ -119,6 +120,11 @@ type Store interface {
 	// Wait records that queue has runnable jobs the limit turned away,
 	// so the end of an environment schedules it again.
 	Wait(ctx context.Context, queue string) error
+	// Backoff records that queue's backend refuses new environments
+	// until then, unless a backoff recorded earlier still holds at now,
+	// so a refusal delivered again writes nothing. A queue that no longer
+	// exists records nothing.
+	Backoff(ctx context.Context, queue string, until, now time.Time) error
 }
 
 // Credentials publishes an environment's acquisition token where only the
@@ -179,6 +185,17 @@ type Provisioner struct {
 	Prices spending.PriceTable
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+	// Jitter returns how much later than a refusal's RetryAfter its
+	// queue's backoff ends, so the queues a refusal pauses don't all
+	// resume at once; up to a quarter of it more when nil.
+	Jitter func(retryAfter time.Duration) time.Duration
+}
+
+func (p *Provisioner) jitter(d time.Duration) time.Duration {
+	if p.Jitter != nil {
+		return p.Jitter(d)
+	}
+	return rand.N(d/4 + 1)
 }
 
 func (p *Provisioner) now() time.Time {
@@ -245,8 +262,12 @@ func (p *Provisioner) price(ctx context.Context, j Job) (spending.Reservation, e
 // longer exists fails as one the backend refused does. A backend
 // that refuses outright, with a CapacityError that isn't retryable, fails
 // the environment, which releases its slot and returns its job to
-// runnable. Any other error fails the call, so the record is retried:
-// Provision is idempotent by environment ID (R19). An environment drained
+// runnable. A refusal for now, a retryable CapacityError, also records
+// its queue's backoff, so scheduling passes reserve nothing more for the
+// queue until the backend takes requests again
+// (docs/adr/0005-capacity-and-scheduling.md, "Fairness", check 4). It and
+// any other error fail the call, so the record is retried: Provision is
+// idempotent by environment ID (R19). An environment drained
 // before the backend was asked is left to Teardown, which ends it. When
 // the environment was drained or ended while the backend was creating it,
 // Launch records the backend's ref on a draining one, so Teardown knows
@@ -294,6 +315,13 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	var capacityErr *exec.CapacityError
 	if errors.As(err, &capacityErr) && !capacityErr.Retryable {
 		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
+	}
+	if capacityErr != nil && capacityErr.RetryAfter > 0 {
+		now := p.now()
+		until := now.Add(capacityErr.RetryAfter + p.jitter(capacityErr.RetryAfter))
+		if berr := p.Store.Backoff(ctx, env.QueueID, until, now); berr != nil {
+			return errors.Join(err, berr)
+		}
 	}
 	if err != nil {
 		return err

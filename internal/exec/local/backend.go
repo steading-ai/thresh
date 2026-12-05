@@ -34,6 +34,9 @@ const (
 	LabelRunID = "thresh.run_id"
 )
 
+// DefaultLimits is the rate-limit hint of a Backend configured with none.
+var DefaultLimits = exec.Limits{Rate: 5, Burst: 10}
+
 // Config configures a Backend.
 type Config struct {
 	// Client reaches the container runtime. New builds one from
@@ -63,8 +66,8 @@ type Config struct {
 	// before killing it, rounded up to whole seconds; 10 seconds when
 	// zero.
 	StopGrace time.Duration
-	// Limits is the rate-limit hint Provision enforces; 5 per second with
-	// a burst of 10 when zero.
+	// Limits is the rate-limit hint Provision enforces; DefaultLimits when
+	// zero.
 	Limits exec.Limits
 	// Log receives the backend's own records. They name environments and
 	// containers, never an environment's variables.
@@ -121,7 +124,7 @@ func New(cfg Config, sink exec.Sink) (*Backend, error) {
 		cfg.StopGrace = 10 * time.Second
 	}
 	if cfg.Limits == (exec.Limits{}) {
-		cfg.Limits = exec.Limits{Rate: 5, Burst: 10}
+		cfg.Limits = DefaultLimits
 	}
 	if cfg.Now == nil {
 		cfg.Now = time.Now

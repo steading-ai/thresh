@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,6 +49,7 @@ import (
 	"github.com/steading-ai/thresh/internal/store/items"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
+	"github.com/steading-ai/thresh/internal/timers"
 )
 
 // codec gives the reactor the store's stream decoding, as cmd/reactor does.
@@ -65,6 +67,9 @@ type invoker struct {
 	r     *reactor.Reactor
 	mu    sync.Mutex
 	inUse []int
+	// backoffs counts the writes that changed a queue counter's
+	// backoff_until.
+	backoffs int
 }
 
 func (i *invoker) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
@@ -74,6 +79,10 @@ func (i *invoker) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 	}
 	i.mu.Lock()
 	for _, rec := range ev.Records {
+		if strings.HasPrefix(rec.Change.Keys["pk"].String(), "CAPACITY#QUEUE#") &&
+			rec.Change.NewImage["backoff_until"].String() != rec.Change.OldImage["backoff_until"].String() {
+			i.backoffs++
+		}
 		if rec.Change.Keys["pk"].String() != items.GlobalCapacityKey.PK {
 			continue
 		}
@@ -94,6 +103,13 @@ func (i *invoker) Invoke(ctx context.Context, payload []byte) ([]byte, error) {
 	return json.Marshal(resp)
 }
 
+// backoffWrites returns how many writes changed a queue's backoff_until.
+func (i *invoker) backoffWrites() int {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	return i.backoffs
+}
+
 // observed returns the values in_use has taken, in stream order.
 func (i *invoker) observed() []int {
 	i.mu.Lock()
@@ -111,6 +127,12 @@ type backend struct {
 	provisions map[string]int
 	failOnce   map[string]bool
 	failLaunch map[string]bool
+	// refuse is how many more of a job's Provisions are refused for now,
+	// the nth refusal with RetryAfter n times retryAfter, as a backend
+	// backs off further each time.
+	refuse     map[string]int
+	refused    map[string]int
+	retryAfter time.Duration
 	terminated map[string]int
 	held       chan struct{}
 }
@@ -120,6 +142,13 @@ func (b *backend) Provision(ctx context.Context, spec exec.EnvSpec) (exec.Handle
 	b.provisions[spec.ID]++
 	fail := b.failOnce[spec.JobID]
 	delete(b.failOnce, spec.JobID)
+	if b.refuse[spec.JobID] > 0 {
+		b.refuse[spec.JobID]--
+		b.refused[spec.JobID]++
+		wait := time.Duration(b.refused[spec.JobID]) * b.retryAfter
+		b.mu.Unlock()
+		return exec.Handle{}, &exec.CapacityError{Retryable: true, RetryAfter: wait, Reason: "rate limited"}
+	}
 	if b.failLaunch[spec.JobID] {
 		delete(b.failLaunch, spec.JobID)
 		b.Script(spec.ID, fake.Script{FailReason: "no capacity in zone"})
@@ -184,6 +213,30 @@ type inline struct {
 	mu sync.Map // queue → *sync.Mutex
 }
 
+// armedTimers records the timers a pass arms, which a spec fires itself.
+type armedTimers struct {
+	mu    sync.Mutex
+	fired []timers.Fired
+	at    []time.Time
+}
+
+func (a *armedTimers) Arm(_ context.Context, kind timers.Kind, entity string, epoch int64, at time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.fired = append(a.fired, timers.Fired{Kind: kind, Entity: entity, Epoch: epoch})
+	a.at = append(a.at, at)
+	return nil
+}
+
+func (a *armedTimers) Disarm(context.Context, timers.Kind, string) error { return nil }
+
+// armed returns the timers armed so far and when each is due.
+func (a *armedTimers) armed() ([]timers.Fired, []time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.fired), slices.Clone(a.at)
+}
+
 func (in *inline) Enqueue(ctx context.Context, queue, dedup string) error {
 	m, _ := in.mu.LoadOrStore(queue, &sync.Mutex{})
 	m.(*sync.Mutex).Lock()
@@ -224,6 +277,10 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			table   *store.Table
 			backend *backend
 			invoker *invoker
+			// timers records what passes arm, and fire hands a timer's
+			// firing to the timers function's dispatcher.
+			timers *armedTimers
+			fire   *timers.Dispatcher
 		}
 
 		// newFixture makes the table and starts the shim, redelivering
@@ -248,7 +305,7 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				Store: items.Provisioning{Table: f.table}, Credentials: params{}, Tokens: params{},
 				NewID: newID, Endpoint: "http://edge/v3", Lifetime: time.Hour,
 			}
-			f.backend = &backend{provisions: map[string]int{}, failOnce: map[string]bool{}, failLaunch: map[string]bool{}, terminated: map[string]int{}}
+			f.backend = &backend{provisions: map[string]int{}, failOnce: map[string]bool{}, failLaunch: map[string]bool{}, terminated: map[string]int{}, refuse: map[string]int{}, refused: map[string]int{}}
 			f.backend.Backend = fake.New(exec.SinkFunc(func(ev exec.Event) {
 				if err := p.Observe(context.Background(), ev); err != nil {
 					log.Error("observe", "event", ev, "err", err)
@@ -262,13 +319,16 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 
 			prov := items.Provisioning{Table: f.table}
 			reserver := &provision.Provisioner{Store: prov, NewID: newID}
+			f.timers = &armedTimers{}
 			passes := &inline{h: &scheduler.Handler{
 				Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: f.table}, Reserver: reserver},
-				Waiting:   prov, Log: log,
+				Waiting:   prov, Timers: f.timers, Log: log,
 			}}
 			// With no Burst cap, no pass enqueues another while it holds
 			// its queue.
 			passes.h.Enqueuer = passes
+			f.fire = &timers.Dispatcher{Log: log}
+			f.fire.Register(scheduler.BackoffTimer, scheduler.Backoff(items.Scheduling{Table: f.table}, passes))
 			reg := &reactor.Registry{}
 			handlers.Provision(reg, p)
 			handlers.Scheduling(reg, passes, prov)
@@ -429,6 +489,35 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			Expect(items.Config{Table: f.table}.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 2}, nil)).To(Succeed())
 			Eventually(func() int { return len(reserved(ctx, f, 2)) }).WithTimeout(30*time.Second).Should(Equal(2),
 				"no environment ended: only the raised limit schedules the waiting queue")
+		})
+
+		It("pauses a queue its backend refuses, and reserves its runnable job when the backoff's timer fires, once however often the refusal and the firing are delivered", Label(testsupport.Req(19), testsupport.Req(20)), func(ctx SpecContext) {
+			f := newFixture(ctx, 5, false, func(_ *fixture, p *provision.Provisioner) {
+				p.Jitter = func(time.Duration) time.Duration { return 0 }
+			})
+			f.backend.retryAfter = 2 * time.Second
+			f.backend.refuse["j01"] = 3
+			start := time.Now()
+			submit(ctx, f, 1)
+			Eventually(func() int {
+				provisions, _ := f.backend.counts()
+				return provisions[job(ctx, f, "j01").EnvID]
+			}).WithTimeout(30*time.Second).Should(Equal(4), "three refusals, each record delivered again, then an acceptance")
+			Expect(f.invoker.backoffWrites()).To(Equal(1), "the refusals delivered again found the backoff in force")
+
+			submitIn(ctx, f, "q", 1, 1)
+			Eventually(func() []timers.Fired { fired, _ := f.timers.armed(); return fired }).WithTimeout(30 * time.Second).
+				ShouldNot(BeEmpty())
+			fired, at := f.timers.armed()
+			Expect(fired[0]).To(Equal(timers.Fired{Kind: scheduler.BackoffTimer, Entity: "q", Epoch: at[0].Unix()}))
+			Expect(at[0]).To(BeTemporally("<", start.Add(4*time.Second)), "the first refusal's backoff, not a later one's")
+			Consistently(func() state.JobState { return job(ctx, f, "j02").State }).WithTimeout(time.Until(at[0])+500*time.Millisecond).
+				Should(Equal(state.JobRunnable), "nothing but the timer schedules the queue again")
+
+			Expect(f.fire.Dispatch(ctx, fired[0])).To(Succeed())
+			Expect(f.fire.Dispatch(ctx, fired[0])).To(Succeed())
+			Expect(job(ctx, f, "j02").State).To(Equal(state.JobProvisioning))
+			Expect(inUse(ctx, f)).To(Equal(2), "one reservation for j02 however often the timer fires")
 		})
 
 		It("terminates an environment that failed after the backend accepted it, and runs its job again", func(ctx SpecContext) {

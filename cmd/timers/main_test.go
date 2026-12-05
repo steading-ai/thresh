@@ -47,7 +47,7 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 	}
 
 	It("names the store's table and the deadlines its consequences arm", func() {
-		s, d, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "30"))
+		s, d, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "30", "THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.Table).To(Equal(defs.Thresh.Name))
 		want := maps.Clone(config.DefaultDeadlines)
@@ -62,8 +62,13 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 	})
 
 	It("refuses a deadline it can't read, before reaching anything", func() {
-		_, _, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "soon"))
+		_, _, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "soon", "THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
 		Expect(err).To(MatchError(ContainSubstring("THRESH_DEADLINE_TERMINATION_GRACE_SECONDS")))
+	})
+
+	It("refuses to start without the scheduling queue, where a queue's ended backoff schedules a pass", Label(testsupport.Req(19)), func() {
+		_, _, err := load(nil, env())
+		Expect(err).To(MatchError(ContainSubstring("THRESH_SCHEDULING_QUEUE_URL is required")))
 	})
 
 	It("ends a canceling job its termination grace fires for, with exit -1", Label(testsupport.Req(1), testsupport.Req(22)), func(ctx SpecContext) {

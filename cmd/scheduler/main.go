@@ -18,10 +18,14 @@ import (
 	wsconfig "github.com/steading-ai/workshop/config"
 
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
+	timeradapters "github.com/steading-ai/thresh/internal/adapters/timers"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/spending"
+	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/exec/fake"
+	"github.com/steading-ai/thresh/internal/exec/local"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -33,6 +37,10 @@ type settings struct {
 	DynamoDBEndpoint string `config:"dynamodb_endpoint"`
 	SchedulingQueue  string `config:"scheduling_queue_url"`
 	Aging            int    `config:"aging_rounds"`
+	Backend          string `config:"backend"`
+	TimersQueue      string `config:"timers_queue_url"`
+	TimersQueueARN   string `config:"timers_queue_arn"`
+	TimersRole       string `config:"timers_role_arn"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -40,6 +48,10 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
 	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo; required"},
 	{Name: "aging_rounds", Default: fmt.Sprint(scheduler.DefaultAging), Usage: "the aging threshold, in rounds of a queue a pipeline may wait before it is served next; positive"},
+	{Name: "backend", Usage: "the execution backend the reactor provisions on, local or fake, whose Burst caps the environments one pass reserves; required"},
+	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, where a pass arms the end of its queue's backoff; required"},
+	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which a backoff beyond an SQS delay's reach schedules a message to; required"},
+	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
 }}
 
 func main() {
@@ -70,12 +82,19 @@ func load(args []string, getenv func(string) string) (settings, error) {
 		return settings{}, errors.New("scheduler: THRESH_SCHEDULING_QUEUE_URL is required")
 	case s.Aging <= 0:
 		return settings{}, fmt.Errorf("scheduler: aging_rounds must be positive, got %d", s.Aging)
+	case s.Backend != "local" && s.Backend != "fake":
+		return settings{}, fmt.Errorf("scheduler: THRESH_BACKEND must be local or fake, as the reactor's, not %q", s.Backend)
 	}
 	return s, nil
 }
 
-// wire wires a pass to the store and the provisioner's reservation, and
-// the handler to the scheduling queue it enqueues further passes on.
+// limits are the rate-limit hints of the backends THRESH_BACKEND names.
+var limits = map[string]exec.Limits{"local": local.DefaultLimits, "fake": fake.DefaultLimits}
+
+// wire wires a pass to the store and the provisioner's reservation,
+// capped at the configured backend's Burst, and the handler to the
+// scheduling queue it enqueues further passes on and the timers that end
+// a queue's backoff.
 func wire(ctx context.Context, args []string, getenv func(string) string, logger *slog.Logger) (*scheduler.Handler, error) {
 	s, err := load(args, getenv)
 	if err != nil {
@@ -93,12 +112,17 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 	if err != nil {
 		return nil, err
 	}
+	deadlines, _, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole})
+	if err != nil {
+		return nil, fmt.Errorf("scheduler: %w", err)
+	}
 	prov := items.Provisioning{Table: t}
 	p := &provision.Provisioner{Store: prov, NewID: func() string { return ids.ULID(time.Now()) }, Prices: spending.Config{}}
 	return &scheduler.Handler{
-		Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: t}, Reserver: p, Aging: uint64(s.Aging)},
+		Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: t}, Reserver: p, Aging: uint64(s.Aging), Burst: limits[s.Backend].Burst},
 		Enqueuer:  q,
 		Waiting:   prov,
+		Timers:    deadlines,
 		Log:       logger,
 	}, nil
 }

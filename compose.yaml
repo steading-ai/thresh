@@ -206,9 +206,18 @@ services:
     environment:
       <<: [*aws, *deadlines]
       THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
+      # The reactor's backend, whose Burst caps the environments one pass
+      # reserves.
+      THRESH_BACKEND: fake
+      # Where a pass arms the end of its queue's backoff, as the reactor
+      # arms deadlines; the timers profile consumes it.
+      THRESH_TIMERS_QUEUE_URL: http://sqs:9324/000000000000/thresh-timers
+      THRESH_TIMERS_QUEUE_ARN: arn:aws:sqs:us-east-1:000000000000:thresh-timers
+      THRESH_TIMERS_ROLE_ARN: arn:aws:iam::000000000000:role/thresh-timers
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
+      shim-timers: {condition: service_healthy}
 
   shim-sqs-scheduler:
     # The same al2023 image, for its base system; the shim is not a Lambda.
@@ -334,8 +343,11 @@ services:
       - ./.thresh/bin/timers:/var/runtime/bootstrap:ro
     environment:
       <<: [*aws, *deadlines]
+      # Where a queue's ended backoff schedules a pass.
+      THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
     depends_on:
       dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
 
   shim-sqs-timers:
     # The same al2023 image, for its base system; the shim is not a Lambda.

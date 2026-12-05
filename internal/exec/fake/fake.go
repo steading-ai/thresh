@@ -28,8 +28,8 @@ type Script struct {
 
 // Options configure a Backend.
 type Options struct {
-	// Limits is the rate-limit hint Provision enforces; 2 per second with
-	// a burst of 10 when zero.
+	// Limits is the rate-limit hint Provision enforces; DefaultLimits when
+	// zero.
 	Limits exec.Limits
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
@@ -71,10 +71,13 @@ type Backend struct {
 
 var _ exec.Backend = (*Backend)(nil)
 
+// DefaultLimits is the rate-limit hint of a Backend configured with none.
+var DefaultLimits = exec.Limits{Rate: 2, Burst: 10}
+
 // New returns a Backend that reports events to sink.
 func New(sink exec.Sink, o Options) *Backend {
 	if o.Limits == (exec.Limits{}) {
-		o.Limits = exec.Limits{Rate: 2, Burst: 10}
+		o.Limits = DefaultLimits
 	}
 	if o.Now == nil {
 		o.Now = time.Now

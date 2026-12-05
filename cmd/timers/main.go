@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,12 +16,14 @@ import (
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
 
+	"github.com/steading-ai/thresh/internal/adapters/scheduling"
 	"github.com/steading-ai/thresh/internal/domain/concurrency"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
 	"github.com/steading-ai/thresh/internal/timers"
@@ -32,6 +35,7 @@ type settings struct {
 	DynamoDBEndpoint string `config:"dynamodb_endpoint"`
 	ReconcilePage    int    `config:"reconcile_page_size"`
 	ReconcileLate    int    `config:"reconcile_tolerance_seconds"`
+	SchedulingQueue  string `config:"scheduling_queue_url"`
 }
 
 // reconcileBudget bounds one reconciler pass, well inside the timers
@@ -44,6 +48,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
 	{Name: "reconcile_page_size", Default: "100", Usage: "how many live environments one reconciler pass visits; positive"},
 	{Name: "reconcile_tolerance_seconds", Default: "60", Usage: "how late a deadline's timer may be before the reconciler fires it instead; positive"},
+	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo, where a queue's ended backoff schedules a pass; required"},
 }}
 
 // services are the use cases the consequences apply.
@@ -107,6 +112,9 @@ func load(args []string, lookup func(string) (string, bool)) (settings, store.De
 	if err != nil {
 		return settings{}, store.Deadlines{}, err
 	}
+	if s.SchedulingQueue == "" {
+		return settings{}, store.Deadlines{}, errors.New("timers: THRESH_SCHEDULING_QUEUE_URL is required")
+	}
 	if s.ReconcilePage < 1 || s.ReconcileLate < 1 {
 		return settings{}, store.Deadlines{}, fmt.Errorf("timers: reconcile_page_size and reconcile_tolerance_seconds must be positive, got %d and %d", s.ReconcilePage, s.ReconcileLate)
 	}
@@ -118,7 +126,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, store.De
 }
 
 // wire registers each consequence with the Dispatcher, reading epochs from
-// the store.
+// the store, and the handler of a queue's ended backoff, which schedules a
+// pass for the queue.
 func wire(ctx context.Context, args []string, lookup func(string) (string, bool), logger *slog.Logger) (*timers.Dispatcher, error) {
 	s, deadlines, err := load(args, lookup)
 	if err != nil {
@@ -133,7 +142,12 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	// their effects, so the provisioner here needs no backend.
 	envs := &provision.Provisioner{Store: items.Provisioning{Table: t}}
 	svc := services{Jobs: jobs, Recovery: &recovery.Service{Jobs: jobs, Envs: envs, Store: items.Provisioning{Table: t}}}
+	passes, err := scheduling.Open(ctx, s.SchedulingQueue)
+	if err != nil {
+		return nil, err
+	}
 	d := &timers.Dispatcher{Log: logger}
+	d.Register(scheduler.BackoffTimer, scheduler.Backoff(items.Scheduling{Table: t}, passes))
 	kinds := map[state.TimerKind]bool{}
 	for k, c := range consequences {
 		d.Register(timers.Kind(k), timers.Handler{Epoch: items.Deadlines{Table: t}.Epoch(k), Fire: c(svc)})

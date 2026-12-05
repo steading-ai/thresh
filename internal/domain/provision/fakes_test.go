@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -40,6 +41,23 @@ type store struct {
 	// jobMoved is how many Ends fail with ErrJobMoved first, as when
 	// another writer moves the job between End's read and its write.
 	jobMoved int
+	// backoff is each queue's backoff_until, and backoffWrites counts the
+	// writes of it.
+	backoff       map[string]time.Time
+	backoffWrites int
+}
+
+// Backoff records until for queue unless a backoff still holds at now, as
+// the store's condition does.
+func (s *store) Backoff(_ context.Context, queue string, until, now time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if cur, ok := s.backoff[queue]; ok && cur.After(now) {
+		return nil
+	}
+	s.backoff[queue] = until
+	s.backoffWrites++
+	return nil
 }
 
 // queueNamed is a queue with ID and key id, as addRunnableIn names one.
@@ -58,7 +76,7 @@ func (s *store) Queue(_ context.Context, id string) (config.Queue, error) {
 }
 
 func newStore(limit int) *store {
-	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}, queues: map[string]config.Queue{}}
+	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}, queues: map[string]config.Queue{}, backoff: map[string]time.Time{}}
 }
 
 func (s *store) addRunnable(id string) { s.addRunnableIn(id, "q") }

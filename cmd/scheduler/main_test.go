@@ -4,6 +4,9 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/exec/fake"
+	"github.com/steading-ai/thresh/internal/exec/local"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -21,10 +24,17 @@ var _ = Describe("the scheduler's configuration", Label(testsupport.Unit, testsu
 	}
 
 	It("names the store's table and the default aging threshold", func() {
-		s, err := load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
+		s, err := load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo", "THRESH_BACKEND", "fake"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.Table).To(Equal(defs.Thresh.Name))
 		Expect(s.Aging).To(Equal(int(scheduler.DefaultAging)))
+	})
+
+	It("caps a pass at the Burst of each backend it may be configured with", Label(testsupport.Req(19)), func() {
+		Expect(limits).To(Equal(map[string]exec.Limits{"local": local.DefaultLimits, "fake": fake.DefaultLimits}))
+		for name, l := range limits {
+			Expect(l.Burst).To(BeNumerically(">", 0), name)
+		}
 	})
 
 	DescribeTable("refuses to start",
@@ -32,7 +42,8 @@ var _ = Describe("the scheduler's configuration", Label(testsupport.Unit, testsu
 			_, err := load(nil, getenv)
 			Expect(err).To(MatchError(ContainSubstring(want)))
 		},
-		Entry("without the scheduling queue", env(), "THRESH_SCHEDULING_QUEUE_URL is required"),
-		Entry("with an aging threshold that isn't positive", env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_AGING_ROUNDS", "0"), "aging_rounds must be positive"),
+		Entry("without the scheduling queue", env("THRESH_BACKEND", "fake"), "THRESH_SCHEDULING_QUEUE_URL is required"),
+		Entry("with an aging threshold that isn't positive", env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "fake", "THRESH_AGING_ROUNDS", "0"), "aging_rounds must be positive"),
+		Entry("without a backend, whose Burst caps a pass", Label(testsupport.Req(19)), env("THRESH_SCHEDULING_QUEUE_URL", "q"), "THRESH_BACKEND must be local or fake"),
 	)
 })

@@ -6,6 +6,8 @@ import (
 	"log/slog"
 
 	"github.com/aws/aws-lambda-go/events"
+
+	"github.com/steading-ai/thresh/internal/timers"
 )
 
 // Waiting keeps the set of queues with runnable jobs that a limit turned
@@ -25,7 +27,10 @@ type Handler struct {
 	// the Burst cap.
 	Enqueuer Enqueuer
 	Waiting  Waiting
-	Log      *slog.Logger
+	// Timers arms BackoffTimer for a queue whose pass its backend's
+	// backoff stopped.
+	Timers timers.Timers
+	Log    *slog.Logger
 }
 
 // Handle runs one pass for each queue the batch names, in the order the
@@ -73,7 +78,8 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 // run runs one pass for queue, as message id asked. It marks queue
 // waiting before the pass reads anything, so an environment ending while
 // the pass runs schedules queue again, and settles it only after a pass
-// that left nothing a limit, the backend or the index turned away.
+// that left nothing a limit, the backend or the index turned away. A pass
+// the backend's backoff stopped arms BackoffTimer for when it ends.
 func (h *Handler) run(ctx context.Context, queue, id string) error {
 	if err := h.Waiting.Wait(ctx, queue); err != nil {
 		return err
@@ -83,9 +89,14 @@ func (h *Handler) run(ctx context.Context, queue, id string) error {
 		return err
 	}
 	h.log().InfoContext(ctx, "scheduling pass", "queue", queue, "reserved", res.Reserved, "limit", string(res.Limit),
-		"capped", res.Capped, "blocked", res.Blocked, "lagging", len(res.Lagging))
+		"capped", res.Capped, "blocked", res.Blocked, "backoff_until", res.BackoffUntil, "lagging", len(res.Lagging))
 	if res.Limit == "" && !res.Blocked && res.BackoffUntil.IsZero() && !res.Capped {
 		if err := h.Waiting.Settle(ctx, queue); err != nil {
+			return err
+		}
+	}
+	if !res.BackoffUntil.IsZero() {
+		if err := h.Timers.Arm(ctx, BackoffTimer, queue, res.BackoffUntil.Unix(), res.BackoffUntil); err != nil {
 			return err
 		}
 	}

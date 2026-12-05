@@ -167,16 +167,36 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
 		})
 
-		It("fails a call the backend refuses for now, leaving the environment requested", Label(testsupport.Req(19)), func() {
+		It("fails a call the backend refuses for now, leaving the environment requested and its queue backing off until the refusal's RetryAfter, jittered", Label(testsupport.Req(19), testsupport.Req(20)), func() {
 			setup(1)
 			s.addRunnable("j1")
 			Expect(reserve("j1")).To(Succeed())
 			envID := s.job("j1").EnvID
-			b.err = &exec.CapacityError{Retryable: true, RetryAfter: time.Second, Reason: "rate limited"}
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			p.Now = func() time.Time { return now }
+			var jittered []time.Duration
+			p.Jitter = func(d time.Duration) time.Duration { jittered = append(jittered, d); return 2 * time.Second }
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "rate limited"}
 			var capacityErr *exec.CapacityError
 			Expect(errors.As(p.Launch(ctx, envID), &capacityErr)).To(BeTrue())
 			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
 			Expect(s.used()).To(Equal(1))
+			Expect(jittered).To(Equal([]time.Duration{30 * time.Second}))
+			Expect(s.backoff).To(Equal(map[string]time.Time{"q": now.Add(32 * time.Second)}))
+
+			now = now.Add(10 * time.Second)
+			Expect(errors.As(p.Launch(ctx, envID), &capacityErr)).To(BeTrue(), "the record is delivered again while the backend still refuses")
+			Expect(s.backoffWrites).To(Equal(1), "the backoff already in force holds")
+			Expect(s.backoff["q"]).To(Equal(now.Add(22 * time.Second)))
+		})
+
+		It("records no backoff for a refusal that names no time to wait", Label(testsupport.Req(19)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			b.err = &exec.CapacityError{Retryable: true, Reason: "rate limited"}
+			Expect(p.Launch(ctx, s.job("j1").EnvID)).NotTo(Succeed())
+			Expect(s.backoffWrites).To(BeZero())
 		})
 
 		It("fails an environment the backend refuses outright, releases its slot and returns its job to runnable", Label(testsupport.Req(11)), func() {

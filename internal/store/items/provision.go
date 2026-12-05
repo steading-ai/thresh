@@ -491,6 +491,28 @@ func (s Provisioning) Wait(ctx context.Context, queue string) error {
 	return err
 }
 
+// backoffFormat is backoff_until's format: whole seconds in UTC, so the
+// condition that keeps a backoff still in force can compare the strings.
+const backoffFormat = time.RFC3339
+
+// Backoff implements provision.Store on the queue's capacity counter. It
+// records until rounded up to the second, so a pass never resumes early.
+func (s Provisioning) Backoff(ctx context.Context, queue string, until, now time.Time) error {
+	at := until.UTC()
+	if t := at.Truncate(time.Second); !t.Equal(at) {
+		at = t.Add(time.Second)
+	}
+	attr := expression.Name("backoff_until")
+	_, err := s.Table.Update(ctx, QueueCapacityKey(queue),
+		expression.Set(attr, expression.Value(at.Format(backoffFormat))),
+		expression.AttributeNotExists(attr).Or(attr.LessThanEqual(expression.Value(now.UTC().Format(backoffFormat)))))
+	var held *store.ConditionError
+	if errors.As(err, &held) || errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // Settle forgets queue as waiting: scheduler.Waiting.
 func (s Provisioning) Settle(ctx context.Context, queue string) error {
 	_, err := s.Table.Update(ctx, GlobalCapacityKey,

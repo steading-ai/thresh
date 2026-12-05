@@ -24,6 +24,7 @@ import (
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/oidc"
 	"github.com/steading-ai/thresh/internal/domain/agent"
+	"github.com/steading-ai/thresh/internal/domain/annotation"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	domainbuild "github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -33,6 +34,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/edge"
+	edgeannotations "github.com/steading-ai/thresh/internal/edge/annotations"
 	edgeartifacts "github.com/steading-ai/thresh/internal/edge/artifacts"
 	"github.com/steading-ai/thresh/internal/edge/jobs"
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
@@ -243,6 +245,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		PartSize:  s.ArtifactPartSize,
 	}})
 	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})
+	edgeannotations.Register(rt, edgeannotations.Options{Annotations: &annotation.Service{Store: items.Annotations{Table: t}}})
 	edgepipelines.Register(rt, edgepipelines.Options{Uploads: &domainbuild.Uploads{Store: items.Uploads{Table: t}}})
 	values, err := secrets.Open(ctx)
 	if err != nil {

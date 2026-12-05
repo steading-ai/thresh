@@ -45,6 +45,28 @@ Every meta-data operation answers `403` when its path names a job or build the c
 
 Thresh doesn't set `BUILDKITE_METADATA_BUILD_ID`. Without it, the agent's meta-data reads name the job's own build by its job ID. A triggered build's jobs could be given it to read the build that triggered them, which `docs/security.md` "Isolation" allows; that is for the node that implements triggers to decide.
 
+## Q-011-06
+
+An annotation is keyed by its build, its scope and its context, and a job-scoped one by its job too, so a build annotation and a job annotation with the same context are two annotations. A create without a `context` uses `default`, the context `annotation remove` sends when it is given none, so the two address the same annotation. Thresh validates the rest and refuses a bad value with `422`, which the agent doesn't retry (`internal/domain/annotation`):
+
+- `style` is `success`, `info`, `warning` or `error`, or omitted;
+- `priority` is 1 to 10, or omitted; a new annotation without one takes 3, the agent's default, and a replace without one keeps the annotation's;
+- `scope` is `build` or `job`, and an empty or omitted scope is `build`;
+- a context is at most 100 characters;
+- a body is at most 1 MiB (1,048,576 bytes), the limit the agent applies before sending, and an append that would take the stored body past it is refused too, leaving the body as it was.
+
+A create with a body replaces the annotation's body, or appends to it when `append` is true, and creates the annotation when there is none. A create without a `style` keeps the style the annotation had. A create without a body changes only the style of an annotation that exists; the agent sends `priority` 3 by default, so that create leaves the priority alone. A create without a body for an annotation that doesn't exist is refused with `422`. A create answers `204`. The body is stored as the job sent it; Thresh renders no Markdown.
+
+A job token reaches its own build's build-scoped annotations, through the ID of any job of the build, and its own job's job-scoped annotations, as `docs/security.md` "Isolation" says; any other job, or one that doesn't exist, is answered `403`. Specs: `internal/domain/annotation/annotation_test.go` and `internal/edge/annotations/annotations_test.go`.
+
+## Q-011-07
+
+Thresh doesn't deduplicate `annotations.create`: the request carries no idempotency key, and nothing in it tells a retry from a second append of the same text. A retried `append: true` after a lost response can therefore append its text twice. Every write is conditioned on the version it read, so concurrent appends never lose one another's text, and one that keeps losing that race is answered `503`, without writing, so the agent's retry can't apply it twice. Specs: `internal/domain/annotation/annotation_test.go` "rereads after another write" and `internal/store/items/annotations_test.go`.
+
+## Q-011-08
+
+`annotations.remove` answers `204` whether or not an annotation matched the context and scope, so a remove retried after a lost response reports success and `annotation remove` exits 0. A remove of a context that never existed succeeds the same way. A scope other than `build`, `job` or empty is refused with `422`, and a job the credential may not reach with `403`, as for a create. Specs: `internal/edge/annotations/annotations_test.go` "annotations.remove" and `test/e2e/annotations_test.go`.
+
 ## Q-012-01
 
 A secret key is matched without regard to case: `internal/domain/secret` stores and looks up every key in upper case, so `buildkite-agent secret get deploy_key` reads `DEPLOY_KEY`, as the agent's help promises. A key has Buildkite's documented form, letters, digits and underscores, at most 255 of them, not starting with `buildkite` or `bk` in any case, and a value is non-empty UTF-8 of at most 4,096 bytes. That is what a standard Parameter Store parameter holds (<https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html>), the tier `docs/security.md` chooses because it costs nothing; Buildkite documents 32 KB, so a larger secret that Buildkite would take is refused here. A write that breaks either is refused; a read of a key of any other form is answered as a missing key. Specs: `internal/domain/secret/secret_test.go`.

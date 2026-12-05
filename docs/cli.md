@@ -70,7 +70,7 @@ thresh build cancel [flags]
 
       --build-id string       build_id identifies the build. (required)
       --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -93,16 +93,16 @@ SubmitBuild starts a build of a pipeline.
 ```text
 thresh build submit [flags]
 
-      --branch string                                   branch is the branch to build; empty builds, and records, the pipeline's default branch.
-      --commit string                                   commit is the commit to build; empty builds "HEAD".
-      --env string                                      env holds environment variables every job of the build receives: they override the pipeline's top-level env, and a step's own env overrides them. (a JSON object)
-      --file string                                     read the whole request as a JSON object from this path, or - for stdin
-      --message string                                  message describes the build.
-      --meta-data buildkite-agent meta-data get         meta_data is the build's meta-data, by key, which its jobs read with buildkite-agent meta-data get. (a JSON object)
-      --pipeline-slug string                            pipeline_slug names the pipeline to build. (required)
-      --pipeline-yaml buildkite-agent pipeline upload   pipeline_yaml is the pipeline to run; empty runs the pipeline's steps, or without those the upload step, buildkite-agent pipeline upload.
-      --request-id string                               
-      --schema[=true|false]                             print the request's JSON Schema and send nothing
+      --branch string          branch is the branch to build; empty builds, and records, the pipeline's default branch.
+      --commit string          commit is the commit to build; empty builds "HEAD".
+      --env string             env holds environment variables every job of the build receives: they override the pipeline's top-level env, and a step's own env overrides them. (a JSON object)
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --message string         message describes the build.
+      --meta-data string       meta_data is the build's meta-data, by key, which its jobs read with 'buildkite-agent meta-data get'. (a JSON object)
+      --pipeline-slug string   pipeline_slug names the pipeline to build. (required)
+      --pipeline-yaml string   pipeline_yaml is the pipeline to run; empty runs the pipeline's steps, or without those the upload step, 'buildkite-agent pipeline upload'.
+      --request-id string      the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]    print the request's JSON Schema and send nothing
 ```
 
 ### thresh build-graph get
@@ -144,7 +144,7 @@ thresh cluster create [flags]
 
       --cluster string        cluster is the cluster to create. (a JSON object; required)
       --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -157,7 +157,7 @@ thresh cluster delete [flags]
 
       --cluster-id string     cluster_id identifies the cluster. (required)
       --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -182,7 +182,7 @@ thresh cluster update [flags]
 
       --cluster string            cluster carries the cluster's cluster_id and the new values of the fields update_mask names. (a JSON object; required)
       --file string               read the whole request as a JSON object from this path, or - for stdin
-      --request-id string         
+      --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
       --update-mask stringArray   update_mask names the fields to change; omitted, the fields cluster sets. (field paths, comma-separated) (repeatable)
 ```
@@ -221,7 +221,7 @@ thresh environment terminate [flags]
 
       --environment-id string   environment_id identifies the environment. (required)
       --file string             read the whole request as a JSON object from this path, or - for stdin
-      --request-id string       
+      --request-id string       the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]     print the request's JSON Schema and send nothing
 ```
 
@@ -275,7 +275,7 @@ thresh job retry [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --job-id string         job_id identifies the finished attempt to retry. (required)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -289,7 +289,7 @@ thresh job unblock [flags]
       --fields string         fields answers the block step's fields, by key. (a JSON object)
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --job-id string         job_id identifies the blocked job. (required)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -346,7 +346,7 @@ thresh limits set [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --limits stringArray    limits is each scope's new limit; a queue or pipeline limit without max_environments is cleared. (a JSON object; required) (repeatable)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -404,7 +404,7 @@ thresh pipeline create [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --pipeline string       pipeline is the pipeline to create. (a JSON object; required)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -416,7 +416,7 @@ DeletePipeline deletes a pipeline.
 thresh pipeline delete [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
       --slug string           slug identifies the pipeline. (required)
 ```
@@ -442,7 +442,7 @@ thresh pipeline update [flags]
 
       --file string               read the whole request as a JSON object from this path, or - for stdin
       --pipeline string           pipeline carries the pipeline's slug and the new values of the fields update_mask names. (a JSON object; required)
-      --request-id string         
+      --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
       --update-mask stringArray   update_mask names the fields to change; omitted, the fields pipeline sets. (field paths, comma-separated) (repeatable)
 ```
@@ -470,7 +470,7 @@ thresh prices set [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --prices stringArray    prices is each queue's new hourly price. (a JSON object; required) (repeatable)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -483,7 +483,7 @@ thresh queue create [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --queue string          queue is the queue to create. (a JSON object; required)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -496,7 +496,7 @@ thresh queue delete [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --queue-id string       queue_id identifies the queue. (required)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -521,7 +521,7 @@ thresh queue update [flags]
 
       --file string               read the whole request as a JSON object from this path, or - for stdin
       --queue string              queue carries the queue's queue_id and the new values of the fields update_mask names. (a JSON object; required)
-      --request-id string         
+      --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
       --update-mask stringArray   update_mask names the fields to change; omitted, the fields queue sets. (field paths, comma-separated) (repeatable)
 ```
@@ -548,7 +548,7 @@ CreateSecret creates a secret with its value.
 thresh secret create [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
       --secret string         secret is the secret to create. (a JSON object; required)
       --value string          value is the secret's value. It is stored encrypted, never logged and never returned. (required)
@@ -564,7 +564,7 @@ thresh secret delete [flags]
       --cluster-id string     cluster_id identifies the secret's cluster. (required)
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --key string            key names the secret within its cluster. (required)
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -589,7 +589,7 @@ UpdateSecret changes a secret's policy, as update_mask names, and its value when
 thresh secret update [flags]
 
       --file string               read the whole request as a JSON object from this path, or - for stdin
-      --request-id string         
+      --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
       --secret string             secret carries the secret's cluster_id and key and the new values of the fields update_mask names. (a JSON object; required)
       --update-mask stringArray   update_mask names the fields to change; omitted, the fields secret sets. (field paths, comma-separated) (repeatable)
@@ -630,7 +630,7 @@ thresh spending-limit set [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
       --limit-micros string   limit_micros is the limit in millionths of a US dollar; unset clears it.
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 
@@ -656,7 +656,7 @@ RevokeToken revokes a token; requests presenting it fail from then on.
 thresh token revoke [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
       --token-id string       token_id identifies the token. (required)
 ```

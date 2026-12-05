@@ -116,9 +116,7 @@ func mcpCommand(conn *Connection, version string) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				// cli.Run gives cobra's own output stderr; the protocol goes
-				// to stdout, through the Printer.
-				return s.ServeStdio(ctx, cmd.InOrStdin(), printerWriter{cli.PrinterFrom(cmd)})
+				return s.ServeStdio(ctx, cmd.InOrStdin(), cli.Stdout(cmd))
 			}
 			l, err := net.Listen("tcp", addr)
 			if err != nil {
@@ -190,14 +188,4 @@ func bearer(h http.Header) (string, bool) {
 		return "", false
 	}
 	return credential, true
-}
-
-// printerWriter writes to a Printer's stdout.
-type printerWriter struct{ p *cli.Printer }
-
-func (w printerWriter) Write(data []byte) (int, error) {
-	if err := w.p.Write(data); err != nil {
-		return 0, err
-	}
-	return len(data), nil
 }

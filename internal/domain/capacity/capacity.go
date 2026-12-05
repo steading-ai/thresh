@@ -16,6 +16,10 @@ const (
 	ScopeGlobal   Scope = "global"
 	ScopeQueue    Scope = "queue"
 	ScopePipeline Scope = "pipeline"
+	// ScopeShare is one pipeline's fair share of one queue
+	// (docs/adr/0005-capacity-and-scheduling.md, "Fairness"), counted for
+	// fairness only, never as a limit; ShareKey names one.
+	ScopeShare Scope = "share"
 	// ScopeSpending is the month's spending limit (R18), which a
 	// reservation checks beside the counters
 	// (docs/adr/0005-capacity-and-scheduling.md, "Spending").
@@ -33,6 +37,11 @@ func (k Key) String() string {
 		return string(k.Scope)
 	}
 	return string(k.Scope) + " " + k.ID
+}
+
+// ShareKey names pipelineID's share of queueID.
+func ShareKey(queueID, pipelineID string) Key {
+	return Key{Scope: ScopeShare, ID: queueID + "/" + pipelineID}
 }
 
 // Holds are the environment counters a reservation takes for a job: the
@@ -64,16 +73,21 @@ func (e *LimitReached) Error() string {
 
 // Snapshot is the count at each counter: Environments counts environments
 // from their reservation until they end, and Executing counts jobs from
-// acquired until terminal (R11). A counter at zero may be absent.
+// acquired until terminal (R11). ShareEnvironments and ShareRunnable count,
+// for each share, its pipeline's environments in its queue that haven't
+// ended and its runnable jobs there. A counter at zero may be absent.
 type Snapshot struct {
-	Environments map[Key]int
-	Executing    map[Key]int
+	Environments      map[Key]int
+	Executing         map[Key]int
+	ShareEnvironments map[Key]int
+	ShareRunnable     map[Key]int
 }
 
 // Drift is a counter whose stored count differs from the one its
 // environments and jobs give.
 type Drift struct {
-	// Counter is "environments" or "executing".
+	// Counter is "environments" or "executing" for a capacity counter,
+	// and "environments" or "runnable" for a share.
 	Counter  string
 	Key      Key
 	Stored   int
@@ -105,6 +119,8 @@ func Audit(ctx context.Context, s AuditStore) ([]Drift, error) {
 	}
 	drift := diff("environments", stored.Environments, want.Environments)
 	drift = append(drift, diff("executing", stored.Executing, want.Executing)...)
+	drift = append(drift, diff("environments", stored.ShareEnvironments, want.ShareEnvironments)...)
+	drift = append(drift, diff("runnable", stored.ShareRunnable, want.ShareRunnable)...)
 	return drift, nil
 }
 

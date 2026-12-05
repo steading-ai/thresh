@@ -13,6 +13,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
@@ -44,6 +45,18 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		table = store.New(db, def.Name)
 		prov = items.Provisioning{Table: table}
 		audit = items.Capacity{Table: table}
+		// The build every job belongs to, which makes them runnable.
+		created, _ := state.Build.Create()
+		scheduled, _, err := state.Build.Apply(created, state.BuildSchedule)
+		Expect(err).NotTo(HaveOccurred())
+		for _, v := range []items.Keyed{
+			items.Build{ID: "b", PipelineID: "p", Number: 1, State: scheduled.State, Version: scheduled.Version},
+			items.BuildGraph{BuildID: "b", Version: state.First, Graph: "{}"},
+		} {
+			it, err := items.Encode(v)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
 	})
 
 	// limits sets the global limit, and a queue and a pipeline with theirs,
@@ -64,19 +77,33 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		return q.ID, p.ID
 	}
 
-	// runnable writes a runnable job in queueID and pipelineID.
+	// runnable writes a pending job in queueID and pipelineID and makes it
+	// runnable as its build's evaluation does, which counts it in its
+	// pipeline's share of the queue.
 	runnable := func(ctx context.Context, id, queueID, pipelineID string) domain.Job {
 		GinkgoHelper()
-		j := items.Job{ID: id, BuildID: "b", StepID: id, Attempt: 1, PipelineID: pipelineID, QueueID: queueID, State: state.JobRunnable, Version: state.First}
+		j := items.Job{ID: id, BuildID: "b", StepID: id, Attempt: 1, PipelineID: pipelineID, QueueID: queueID, State: state.JobPending, Version: state.First}
 		it, err := items.Encode(j)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(table.Create(ctx, it)).To(Succeed())
+		bi, err := table.Get(ctx, items.BuildKey("b"), true)
+		Expect(err).NotTo(HaveOccurred())
+		b, err := items.Decode[items.Build](bi)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(items.Builds{Table: table}.Write(ctx, build.Plan{
+			BuildID: "b", Build: state.Versioned[state.BuildState]{State: b.State, Version: b.Version}, GraphVersion: state.First, State: b.State,
+			Jobs: []build.JobChange{{
+				ID: id, Job: build.Job{ID: id, QueueID: queueID, PipelineID: pipelineID},
+				From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobRunnable, BecameReady: true,
+			}},
+		})).To(Succeed())
+		j.State, j.Version = state.JobRunnable, state.First.Next()
 		return items.ProvisionJob(j)
 	}
 
 	envFor := func(j domain.Job) domain.Env {
 		return domain.Env{
-			ID: "env-" + j.ID, JobID: j.ID, QueueID: j.QueueID, State: state.EnvRequested, Version: state.First,
+			ID: "env-" + j.ID, JobID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, State: state.EnvRequested, Version: state.First,
 			Holds: capacity.Holds(j.QueueID, j.PipelineID), Spend: spending.Reserve(time.Now(), 0, spending.Expectation{}),
 		}
 	}
@@ -245,6 +272,42 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(drift(ctx)).To(BeEmpty())
 	})
 
+	It("audits every share item to no drift through reservations, a requeue and a release, and reports one a direct write corrupted", Label(testsupport.Req(16)), func(ctx SpecContext) {
+		q, p := limits(ctx, 10, 10, 10)
+		a, b, d := runnable(ctx, "a", q, p), runnable(ctx, "b", q, p), runnable(ctx, "d", q, "")
+		runnable(ctx, "c", q, p)
+		Expect(drift(ctx)).To(BeEmpty(), "three runnable jobs in the share, one with no pipeline in none")
+
+		envs := map[string]domain.Env{}
+		for _, j := range []domain.Job{a, b, d} {
+			env := envFor(j)
+			Expect(prov.Reserve(ctx, j, env, 0)).To(Succeed())
+			env.State, env.Version = state.EnvProvisioning, env.Version.Next()
+			Expect(prov.Transition(ctx, envFor(j), state.EnvProvisioning, "")).To(Succeed())
+			envs[j.ID] = env
+		}
+		Expect(drift(ctx)).To(BeEmpty(), "two environments and one runnable job in the share")
+
+		Expect(prov.End(ctx, envs["a"], state.EnvTerminated)).To(Succeed())
+		Expect(drift(ctx)).To(BeEmpty(), "a requeue: the job is runnable in the share again, and its environment gone from it")
+
+		bi, err := table.Get(ctx, items.BuildKey("b"), true)
+		Expect(err).NotTo(HaveOccurred())
+		bl, err := items.Decode[items.Build](bi)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(items.Builds{Table: table}.Write(ctx, build.Plan{
+			BuildID: "b", Build: state.Versioned[state.BuildState]{State: bl.State, Version: bl.Version}, GraphVersion: state.First, State: bl.State,
+			Jobs: []build.JobChange{{ID: "b", From: state.Versioned[state.JobState]{State: state.JobProvisioning, Version: b.Version.Next()}, To: state.JobCanceled}},
+		})).To(Succeed())
+		Expect(prov.End(ctx, envs["b"], state.EnvTerminated)).To(Succeed())
+		Expect(drift(ctx)).To(BeEmpty(), "a release: the canceled job's environment gone from the share")
+
+		it, err := items.Encode(shareItem{queue: q, pipeline: "ghost", Runnable: 5})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table.Create(ctx, it)).To(Succeed())
+		Expect(drift(ctx)).To(Equal([]capacity.Drift{{Counter: "runnable", Key: capacity.ShareKey(q, "ghost"), Stored: 5, Expected: 0}}))
+	})
+
 	It("decrements each counter once when the same release is replayed three times", Label(testsupport.Req(20)), func(ctx SpecContext) {
 		q, p := limits(ctx, 10, 5, 5)
 		j := runnable(ctx, "j1", q, p)
@@ -313,3 +376,11 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(drift(ctx)).To(BeEmpty())
 	})
 })
+
+// shareItem is a share item as a direct write would leave it.
+type shareItem struct {
+	queue, pipeline string
+	Runnable        int `dynamodbav:"runnable"`
+}
+
+func (s shareItem) Key() store.Key { return items.ShareKey(s.queue, s.pipeline) }

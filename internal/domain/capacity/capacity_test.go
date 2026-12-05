@@ -61,4 +61,24 @@ var _ = Describe("capacity accounting", Label(testsupport.Unit, testsupport.Req(
 			{Counter: "executing", Key: queueQ, Stored: 1, Expected: 0},
 		}))
 	})
+
+	It("reports a share whose environments or runnable jobs drifted, and one with no stored item at all", func(ctx SpecContext) {
+		drifted, missing, fine := capacity.ShareKey("q", "p1"), capacity.ShareKey("q", "p2"), capacity.ShareKey("q", "p3")
+		stored := capacity.Snapshot{
+			ShareEnvironments: map[capacity.Key]int{drifted: 2, fine: 1},
+			ShareRunnable:     map[capacity.Key]int{drifted: -1, fine: 4},
+		}
+		recount := capacity.Snapshot{
+			ShareEnvironments: map[capacity.Key]int{drifted: 1, fine: 1},
+			ShareRunnable:     map[capacity.Key]int{drifted: 0, missing: 3, fine: 4},
+		}
+		drift, err := capacity.Audit(ctx, counts{stored, recount})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(drift).To(Equal([]capacity.Drift{
+			{Counter: "environments", Key: drifted, Stored: 2, Expected: 1},
+			{Counter: "runnable", Key: drifted, Stored: -1, Expected: 0},
+			{Counter: "runnable", Key: missing, Stored: 0, Expected: 3},
+		}))
+		Expect(drift[1].String()).To(Equal("runnable share q/p1: stored -1, expected 0"))
+	})
 })

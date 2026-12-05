@@ -107,12 +107,22 @@ var _ capacity.AuditStore = Capacity{}
 
 // Stored implements capacity.AuditStore.
 func (c Capacity) Stored(ctx context.Context) (capacity.Snapshot, error) {
-	snap := capacity.Snapshot{Environments: map[capacity.Key]int{}, Executing: map[capacity.Key]int{}}
-	err := c.Table.Scan(ctx, expression.Name("sk").Equal(expression.Value("COUNTER")), func(page []store.Item) error {
+	snap := newSnapshot()
+	cond := expression.Name("sk").Equal(expression.Value("COUNTER")).Or(expression.Name("pk").BeginsWith("SHARE#"))
+	err := c.Table.Scan(ctx, cond, func(page []store.Item) error {
 		for _, it := range page {
 			k, err := store.KeyOf(it)
 			if err != nil {
 				return err
+			}
+			if queue, ok := strings.CutPrefix(k.PK, "SHARE#"); ok {
+				s, err := Decode[Share](it)
+				if err != nil {
+					return err
+				}
+				key := capacity.ShareKey(queue, strings.TrimPrefix(k.SK, sharePrefix))
+				snap.ShareEnvironments[key], snap.ShareRunnable[key] = s.Envs, s.Runnable
+				continue
 			}
 			n, err := number(it[inUse])
 			if err != nil {
@@ -134,10 +144,12 @@ func (c Capacity) Stored(ctx context.Context) (capacity.Snapshot, error) {
 }
 
 // Recount implements capacity.AuditStore: every environment that hasn't
-// ended counts at the counters it holds, and every job from acquired
-// until terminal at its queue's and pipeline's executing counters.
+// ended counts at the counters it holds and at its pipeline's share of
+// its queue, every job from acquired until terminal at its queue's and
+// pipeline's executing counters, and every runnable job at its pipeline's
+// share of its queue. An environment or job with no pipeline has no share.
 func (c Capacity) Recount(ctx context.Context) (capacity.Snapshot, error) {
-	snap := capacity.Snapshot{Environments: map[capacity.Key]int{}, Executing: map[capacity.Key]int{}}
+	snap := newSnapshot()
 	cond := expression.Name("sk").Equal(expression.Value("ENV")).Or(expression.Name("sk").Equal(expression.Value("JOB")))
 	err := c.Table.Scan(ctx, cond, func(page []store.Item) error {
 		for _, it := range page {
@@ -157,10 +169,16 @@ func (c Capacity) Recount(ctx context.Context) (capacity.Snapshot, error) {
 				for _, h := range heldBy(e.Holds) {
 					snap.Environments[h]++
 				}
+				if e.PipelineID != "" {
+					snap.ShareEnvironments[capacity.ShareKey(e.QueueID, e.PipelineID)]++
+				}
 			case "JOB":
 				j, err := Decode[Job](it)
 				if err != nil {
 					return err
+				}
+				if j.State == state.JobRunnable && j.PipelineID != "" {
+					snap.ShareRunnable[capacity.ShareKey(j.QueueID, j.PipelineID)]++
 				}
 				if !executing(j.State) {
 					continue
@@ -178,8 +196,15 @@ func (c Capacity) Recount(ctx context.Context) (capacity.Snapshot, error) {
 // Snapshot is the stored counts, as capacity.Snapshot names them.
 func (c Capacity) Snapshot(ctx context.Context) (capacity.Snapshot, error) { return c.Stored(ctx) }
 
+func newSnapshot() capacity.Snapshot {
+	return capacity.Snapshot{
+		Environments: map[capacity.Key]int{}, Executing: map[capacity.Key]int{},
+		ShareEnvironments: map[capacity.Key]int{}, ShareRunnable: map[capacity.Key]int{},
+	}
+}
+
 func nonzero(s capacity.Snapshot) capacity.Snapshot {
-	for _, m := range []map[capacity.Key]int{s.Environments, s.Executing} {
+	for _, m := range []map[capacity.Key]int{s.Environments, s.Executing, s.ShareEnvironments, s.ShareRunnable} {
 		for k, n := range m {
 			if n == 0 {
 				delete(m, k)

@@ -102,8 +102,13 @@ func (j Job) created() map[state.TimerKind]time.Time {
 func (j *Job) SetRunnable(at time.Time) {
 	j.RunnablePK = RunnablePartition(j.QueueID)
 	j.RunnablePPK = RunnablePipelinePartition(j.QueueID, j.PipelineID)
-	j.RunnableSK = N10(uint64(math.MaxInt32-int64(j.Priority))) + "#" + j.ScheduledAt + "#" + N10(j.UploadOrder) + "#" + j.ID
+	j.RunnableSK = j.runnableSK()
 	j.RunnableAt = Time(at)
+}
+
+// runnableSK is j's place in the runnable indexes.
+func (j Job) runnableSK() string {
+	return N10(uint64(math.MaxInt32-int64(j.Priority))) + "#" + j.ScheduledAt + "#" + N10(j.UploadOrder) + "#" + j.ID
 }
 
 // runnableSet adds to upd the runnable index attributes of j.

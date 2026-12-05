@@ -32,12 +32,14 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	domainbuild "github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/cache"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/metadata"
 	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/domain/step"
 	"github.com/steading-ai/thresh/internal/edge"
 	edgeannotations "github.com/steading-ai/thresh/internal/edge/annotations"
 	edgeartifacts "github.com/steading-ai/thresh/internal/edge/artifacts"
@@ -49,6 +51,7 @@ import (
 	edgeoidc "github.com/steading-ai/thresh/internal/edge/oidc"
 	edgepipelines "github.com/steading-ai/thresh/internal/edge/pipelines"
 	edgesecrets "github.com/steading-ai/thresh/internal/edge/secrets"
+	edgesteps "github.com/steading-ai/thresh/internal/edge/steps"
 	edgeworkload "github.com/steading-ai/thresh/internal/edge/workload"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
@@ -304,6 +307,10 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})
 	edgeannotations.Register(rt, edgeannotations.Options{Annotations: &annotation.Service{Store: items.Annotations{Table: t}}})
 	edgepipelines.Register(rt, edgepipelines.Options{Uploads: &domainbuild.Uploads{Store: items.Uploads{Table: t}}})
+	edgesteps.Register(rt, edgesteps.Options{
+		Steps:    &step.Service{Store: items.Steps{Table: t}, Receipts: store.Receipts{Table: t}},
+		Canceler: &cancel.Service{Store: items.Builds{Table: t}},
+	})
 	values, err := secrets.Open(ctx)
 	if err != nil {
 		return nil, err

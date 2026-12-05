@@ -67,6 +67,34 @@ Thresh doesn't deduplicate `annotations.create`: the request carries no idempote
 
 `annotations.remove` answers `204` whether or not an annotation matched the context and scope, so a remove retried after a lost response reports success and `annotation remove` exits 0. A remove of a context that never existed succeeds the same way. A scope other than `build`, `job` or empty is refused with `422`, and a job the credential may not reach with `403`, as for a create. Specs: `internal/edge/annotations/annotations_test.go` "annotations.remove" and `test/e2e/annotations_test.go`.
 
+## Q-011-09
+
+`{step_id_or_key}` is looked up only within the caller's own build: the build of its job, or of the job its environment holds for an agent access token (`docs/security.md` "Isolation"). It is first a step ID of that build and otherwise a step key of it. A `build_id` that is absent or empty names the caller's build, and one naming any other build is answered `403`, as is a step the build doesn't have, so no answer reveals whether another build's step exists. A key that several of the build's steps share is refused with `422`, asking for the step's ID. `build.cancel` likewise reaches only the caller's own build. Specs: `internal/domain/step/step_test.go` "naming a step" and `internal/edge/steps/steps_test.go` "negative authorization".
+
+## Q-011-10
+
+`step.export` reads `command`, `concurrency_key`, `concurrency_limit`, `if`, `key`, `label`, `outcome`, `parallelism`, `priority`, `state`, `timeout` and `type` as text, and `agents`, `depends_on`, `env` and `notify` only with `format` `json`; `json` is the one format, and renders any attribute as JSON. With no attribute and `format` `json`, the answer is every attribute the step has, with its `id`, as one JSON object. An attribute the step doesn't set reads as empty text. Every refusal is `422` naming what it refused: an attribute outside the list, a list or object without `--format json`, no attribute without it, and any other format.
+
+A step's `state` is read from its jobs' latest attempts: `finished` once every job has ended, `blocked` while one waits to be unblocked, `running` once an environment was reserved for one, and `waiting` before that, a runnable job included. Its `outcome` is empty until it is finished, and then `passed` when every job passed or didn't run, `soft_failed` when the only failures are ones `soft_fail` allows, `errored` when a job ended without finishing, as a canceled or lost job does, and `hard_failed` otherwise. Specs: `internal/domain/step/step_test.go` "step.export".
+
+## Q-011-11
+
+`step.update` changes three attributes, and refuses any other with `422` naming it:
+
+- `label` replaces the step's label, or with `append` adds the value to its end. The API shows it on the step's jobs at once; a notification already sent isn't sent again.
+- `priority` is an integer and takes no `append`. It changes the step and those of its jobs no environment was reserved for yet, a runnable job moving its place in its queue with it; a job already reserved, provisioning or running keeps the priority it was scheduled with (`internal/domain/step`).
+- `notify` is a JSON list, as in `[{"slack": "#ci"}]`, replacing the step's list, or with `append` extending it; an empty value clears it. Thresh stores it and sends no notifications.
+
+An update answers `200` with an empty object. One that keeps losing a race with other writes to the step is answered `503`, without writing, and the agent retries it with the same `idempotency_uuid`. Specs: `internal/domain/step/step_test.go` "step.update", `internal/domain/step/integration/step_test.go` and `test/e2e/steps_test.go`.
+
+## Q-011-12
+
+An update's `idempotency_uuid` is remembered for 24 hours, far longer than the agent's ten attempts five seconds apart, in a receipt written in the same transaction as the change. A receipt belongs to the calling job, or to the environment for an agent access token, so two jobs' identical UUIDs never meet. A repeat of the same change answers `200` and changes nothing, so a retried `--append` appends once; the same UUID with another step, attribute, value or `append` is refused with `422`. An update without a UUID is applied every time. Specs: `internal/domain/step/step_test.go` "applies an idempotency_uuid at most once" and `internal/edge/steps/steps_test.go`.
+
+## Q-011-13
+
+`step.cancel` answers `200` with the step's ID as `uuid`, and `build.cancel` with the build's ID, whether or not anything was left to cancel: a finished step, a finished build and one already canceling all succeed, so a retry after a lost answer succeeds too. Both cancel as the native API's cancel does (`internal/domain/cancel`): a job no agent holds is canceled at once, and one an agent holds moves to canceling, where Thresh's termination grace ends it canceled if the agent doesn't finish it in time. `force` and `force_grace_period` are accepted and change nothing, since that grace already bounds how long a canceling job lasts. The cancellation records `job <id>`, or `environment <id>` for an agent access token, as who canceled. Specs: `internal/edge/steps/steps_test.go` "step.cancel and build.cancel", `internal/domain/step/integration/step_test.go` and `test/e2e/steps_test.go`.
+
 ## Q-012-01
 
 A secret key is matched without regard to case: `internal/domain/secret` stores and looks up every key in upper case, so `buildkite-agent secret get deploy_key` reads `DEPLOY_KEY`, as the agent's help promises. A key has Buildkite's documented form, letters, digits and underscores, at most 255 of them, not starting with `buildkite` or `bk` in any case, and a value is non-empty UTF-8 of at most 4,096 bytes. That is what a standard Parameter Store parameter holds (<https://docs.aws.amazon.com/systems-manager/latest/userguide/parameter-store-advanced-parameters.html>), the tier `docs/security.md` chooses because it costs nothing; Buildkite documents 32 KB, so a larger secret that Buildkite would take is refused here. A write that breaks either is refused; a read of a key of any other form is answered as a missing key. Specs: `internal/domain/secret/secret_test.go`.

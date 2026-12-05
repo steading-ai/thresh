@@ -2,6 +2,26 @@
 
 Where [`open-questions.md`](open-questions.md) classes a question `decided` and no ADR or other document already decides it, the owning node writes the decision here, under a heading that is the question's ID, such as `## Q-011-06`. The section states the semantics Thresh gives the operation and names the spec that tests them. Headings follow the index's order.
 
+## Q-010-05
+
+Uploaded steps go directly after the uploading job's top-level step, or after its group when the step is in one, and after the steps of that step's earlier uploads; `docs/dependencies.md` "Uploads" states how they chain. `replace` removes each top-level step after the uploading step that hasn't started: one whose jobs are all pending, waiting or blocked, a wait step, or a group of such steps. Earlier uploaded steps are removed by the same rule. Specs: `internal/pipeline/dag` (`Insert`), `internal/domain/build` (`Uploads`).
+
+## Q-010-06
+
+`pipeline.upload` answers `422` only for a request it can't store: a body that isn't JSON, a `uuid` that isn't a lower-case UUID, a `pipeline` that isn't an object, the same `uuid` with another body, or a pipeline larger than Thresh stores (4 MiB of JSON, 350 KB compressed). Everything about the pipeline itself, its parse, its steps' attributes, keys, dependencies, cycles, conditions and limits, is checked when the upload is applied, and a problem makes it `rejected`, so the agent shows every problem at once in the status's `message`.
+
+## Q-010-09
+
+Thresh applies one job's uploads in the order it accepted them only as far as the stream delivers their records in that order; the agent sends one invocation's documents one at a time, waiting for each to be applied, so that invocation's order is kept. Two uploads from separate invocations running at once are applied in either order, each after the uploading step and after whichever was applied first.
+
+## Q-010-10
+
+The edge never redirects an upload: `pipeline.upload` answers `202`, a `4xx` or a `5xx`.
+
+## Q-010-11
+
+`message` is empty for `pending` and `applied`, and carries the reason for `rejected` and `failed`.
+
 ## Q-011-01
 
 A meta-data write is refused with `422` when any key or value breaks one of these limits (`internal/domain/metadata`):

@@ -45,6 +45,18 @@ After the decisions are carried out:
 
 Once the build is failing, the unfinished jobs of every step that sets `cancel_on_build_failing` are canceled, in the same evaluation that sees the failure.
 
+## Uploads
+
+A job adds steps to its build with `buildkite-agent pipeline upload` (`docs/specs/010-pipeline-uploads.md`). The edge stores each upload as `pending`, and the reactor applies it or rejects it with one write that the graph's version conditions (`internal/domain/build`, `Uploads.Apply`). Applying it validates the pipeline against the build, decides each step's `if` and `branches` against the build (`docs/conditionals.md`), expands matrix and parallel steps, and inserts the steps that remain (`dag.Insert`):
+
+- **After the uploading step.** The uploaded steps go directly after the uploading job's top-level step, or its group when it is in one, and before the steps after it, as `pipelines/configure/dynamic_pipelines.md` places them. Each upload goes after the steps of the uploading step's earlier uploads, so one job's uploads keep the order the agent sends them in.
+- **Implicit dependencies follow the position.** Uploaded steps before the upload's first wait or block step depend on the wait or block step before the uploading step. An uploaded wait or block step depends on every step since that one, the uploading step included. The next wait or block step after the uploading step also waits for the uploaded steps. A step between the uploading step and that wait keeps its dependencies: it was released with the uploading step.
+- **Keys are the build's.** An uploaded step may depend on any step of the build by key, and may not take a key a step of the build has.
+- **`replace` removes the steps that haven't started.** Each top-level step after the uploading step whose jobs are all pending, waiting or blocked, each wait step there, and each group there whose steps are all such, is marked removed. A removed step has no decision, doesn't count towards the build's state, and counts as passed for any step that depends on it; its jobs are canceled by the next evaluation, and the native API's build graph leaves it out.
+- **Limits.** An upload makes at most 500 jobs, and a build at most 4,000 (`pipeline.MaxUploadJobs`, `pipeline.MaxBuildJobs`), counting the jobs of every step not removed.
+
+A rejected upload changes nothing. Its status carries the reason: the problems validation found with their paths in the uploaded pipeline, a cycle naming the keys of the steps in it, or a limit with the number it breaks.
+
 ## Where Thresh differs from Buildkite
 
 - **A stopped step's job is `skipped`.** Buildkite leaves a step a failed dependency stops in `waiting_failed`. Thresh has no such state; `docs/adr/0002-execution-model.md` sends the job through `dependency_failed` to `skipped`. Dependents still count it as not run, so `allow_failure` lets them run, as `depends_on.md` describes for `waiting_failed`.

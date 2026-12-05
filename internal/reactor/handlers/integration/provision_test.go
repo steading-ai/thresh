@@ -456,8 +456,10 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			Eventually(func() int { return len(reserved(ctx, f, 5)) }).WithTimeout(30 * time.Second).Should(Equal(4))
 			Consistently(func() int { return inUse(ctx, f) }).WithTimeout(3 * time.Second).Should(Equal(3))
 
+			// Each environment is provisioned from its reservation's
+			// stream record, after the reservation is visible.
+			Eventually(func() map[string]int { p, _ := f.backend.counts(); return p }).WithTimeout(30 * time.Second).Should(HaveLen(4))
 			provisions, _ := f.backend.counts()
-			Expect(provisions).To(HaveLen(4))
 			Expect(provisions).To(HaveEach(Equal(1)))
 			var live int
 			for id := range provisions {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 
 	"go.yaml.in/yaml/v3"
 )
@@ -89,8 +90,9 @@ var specCitation = regexp.MustCompile(`docs/specs/[0-9A-Za-z._-]+\.md`)
 // Check reports every way the matrix fails the manifest: an operation
 // either lists that the other lacks, an entry out of the manifest's order or
 // repeated, a disposition outside Dispositions(), a milestone outside M1 to
-// M5, an empty owner, and a non-supported entry whose reason cites no
-// docs/specs/ file that exists under root.
+// M5, an empty owner, a non-supported entry whose reason cites no
+// docs/specs/ file that exists under root, and a tests entry that doesn't
+// name a spec (checkTest).
 func Check(m Matrix, manifest Manifest, root string) error {
 	var errs []error
 	ids := manifest.IDs()
@@ -135,6 +137,11 @@ func checkEntry(e Entry, root string) []error {
 	if e.Owner == "" {
 		fail("has no owner")
 	}
+	for _, t := range e.Tests {
+		if err := checkTest(e.ID, t, root); err != nil {
+			fail("tests entry %q: %v", t, err)
+		}
+	}
 	if e.Disposition == "supported" {
 		return errs
 	}
@@ -152,4 +159,25 @@ func checkEntry(e Entry, root string) []error {
 		}
 	}
 	return errs
+}
+
+// checkTest checks a tests entry, `<spec file>: <spec description>`: the
+// file exists under root, holds the description, and labels a spec with
+// the operation (testsupport.Op), so its label filter runs the spec.
+func checkTest(id, entry, root string) error {
+	file, description, ok := strings.Cut(entry, ": ")
+	if !ok || description == "" {
+		return errors.New("isn't <spec file>: <spec description>")
+	}
+	src, err := os.ReadFile(filepath.Join(root, file))
+	if err != nil {
+		return err
+	}
+	switch {
+	case !strings.Contains(string(src), description):
+		return fmt.Errorf("%s has no spec described so", file)
+	case !strings.Contains(string(src), fmt.Sprintf("Op(%q)", id)):
+		return fmt.Errorf("%s labels no spec op:%s", file, id)
+	}
+	return nil
 }

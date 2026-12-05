@@ -52,15 +52,36 @@ var _ = Describe("The compatibility matrix", Label(testsupport.Unit, testsupport
 		Expect(entry(m, "metadata.exists").Note).To(ContainSubstring("buildkite:git:commit"))
 	})
 
-	It("leaves every tests list for its owner to fill", func() {
+	It("names, in each tests entry, a spec labelled with its operation", func() {
 		m, _ := load()
+		var listed int
 		for _, e := range m.Operations {
-			Expect(e.Tests).To(BeEmpty(), e.ID)
+			listed += len(e.Tests)
 		}
+		Expect(listed).To(BeNumerically(">", 0))
 	})
 })
 
 var _ = Describe("The completeness check", Label(testsupport.Unit, testsupport.Req(6)), func() {
+	It("names a tests entry whose file, description or label is missing", func() {
+		m, manifest := load()
+		for i := range m.Operations {
+			if m.Operations[i].ID == "pipeline.upload" {
+				m.Operations[i].Tests = []string{
+					"internal/edge/pipelines/pipelines_test.go: teleports a pipeline",
+					"internal/edge/nowhere_test.go: does anything",
+					"internal/edge/metadata/metadata_test.go: answers every message without a suffix the agent retries on",
+					"no separator",
+				}
+			}
+		}
+		err := compat.Check(m, manifest, root)
+		Expect(err).To(MatchError(ContainSubstring("has no spec described so")))
+		Expect(err).To(MatchError(ContainSubstring("nowhere_test.go")))
+		Expect(err).To(MatchError(ContainSubstring("labels no spec op:pipeline.upload")))
+		Expect(err).To(MatchError(ContainSubstring("isn't <spec file>: <spec description>")))
+	})
+
 	It("names an operation deleted from the matrix", func() {
 		m, manifest := load()
 		m.Operations = slices.DeleteFunc(m.Operations, func(e compat.Entry) bool { return e.ID == "job.finish" })

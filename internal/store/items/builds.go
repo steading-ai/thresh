@@ -27,8 +27,10 @@ import (
 type BuildGraph struct {
 	BuildID string        `dynamodbav:"build_id"`
 	Version state.Version `dynamodbav:"version"`
-	// Graph is the dag.Graph, as JSON.
-	Graph string `dynamodbav:"graph"`
+	// Graph is the dag.Graph, as JSON, empty when it is past GraphInline
+	// and GraphKey names the object that holds it instead.
+	Graph    string `dynamodbav:"graph"`
+	GraphKey string `dynamodbav:"graph_key,omitempty"`
 	// Nodes holds, for each node of Graph by its ID, the latest attempt of
 	// each of its jobs and whether its step has a concurrency group.
 	Nodes []GraphNode `dynamodbav:"nodes"`
@@ -79,6 +81,8 @@ const maxActions = 100
 // Builds evaluates builds on the table: build.Store.
 type Builds struct {
 	Table *store.Table
+	// Blobs keeps the graphs past GraphInline.
+	Blobs Blobs
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -107,7 +111,10 @@ func (j Job) build() build.Job {
 	bj := build.Job{
 		ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, Attempt: j.Attempt, State: j.State, Version: j.Version,
 		Unplaced: j.WaitReason != "", AutoRetries: j.AutoRetries, UploadOrder: j.UploadOrder,
-		Priority: int(j.Priority),
+		Priority: int(j.Priority), QueueID: j.QueueID, PipelineID: j.PipelineID, ScheduledAt: j.ScheduledAt,
+	}
+	if t, err := parseTime(j.CreatedAt); err == nil {
+		bj.CreatedAt = t
 	}
 	if f := j.Finish; f != nil {
 		bj.ExitStatus, bj.Signal, bj.SignalReason = f.ExitStatus, f.Signal, f.SignalReason
@@ -116,7 +123,7 @@ func (j Job) build() build.Job {
 }
 
 // Snapshot implements build.Store, reading the build, its graph and every
-// job it names strongly consistent.
+// job it names strongly consistent, the jobs in batches.
 func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, error) {
 	b, err := buildGet[Build](ctx, s.Table, BuildKey(buildID))
 	if err != nil {
@@ -126,8 +133,12 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 	if err != nil {
 		return build.Snapshot{}, err
 	}
+	raw, err := gi.graph(ctx, s.Blobs)
+	if err != nil {
+		return build.Snapshot{}, err
+	}
 	var g dag.Graph
-	if err := json.Unmarshal([]byte(gi.Graph), &g); err != nil {
+	if err := json.Unmarshal(raw, &g); err != nil {
 		return build.Snapshot{}, fmt.Errorf("build %s: graph: %w", buildID, err)
 	}
 	if len(gi.Nodes) != len(g.Nodes) {
@@ -136,6 +147,10 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 	snap := build.Snapshot{
 		BuildID: buildID, State: b.State, Version: b.Version, BlockedState: b.BlockedState, Graph: &g, GraphVersion: gi.Version,
 		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{}, Retry: map[dag.ID]*pipeline.Retry{},
+	}
+	jobs, err := s.jobs(ctx, gi.Nodes)
+	if err != nil {
+		return build.Snapshot{}, fmt.Errorf("build %s: %w", buildID, err)
 	}
 	for i, n := range gi.Nodes {
 		id := dag.ID(i)
@@ -150,11 +165,7 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 			snap.Retry[id] = r
 		}
 		for _, gj := range n.Jobs {
-			j, err := buildGet[Job](ctx, s.Table, JobKey(gj.ID))
-			if err != nil {
-				return build.Snapshot{}, err
-			}
-			bj := j.build()
+			bj := jobs[gj.ID]
 			if gj.SoftFail != "" {
 				bj.SoftFail = &pipeline.SoftFail{}
 				if err := json.Unmarshal([]byte(gj.SoftFail), bj.SoftFail); err != nil {
@@ -165,6 +176,36 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 		}
 	}
 	return snap, nil
+}
+
+// jobs reads every job nodes name, strongly consistent, by ID.
+func (s Builds) jobs(ctx context.Context, nodes []GraphNode) (map[string]build.Job, error) {
+	var keys []store.Key
+	for _, n := range nodes {
+		for _, gj := range n.Jobs {
+			keys = append(keys, JobKey(gj.ID))
+		}
+	}
+	its, err := s.Table.GetMany(ctx, keys, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]build.Job, len(its))
+	for _, it := range its {
+		j, err := Decode[Job](it)
+		if err != nil {
+			return nil, err
+		}
+		out[j.ID] = j.build()
+	}
+	for _, n := range nodes {
+		for _, gj := range n.Jobs {
+			if _, ok := out[gj.ID]; !ok {
+				return nil, fmt.Errorf("job %s: %w", gj.ID, build.ErrNotFound)
+			}
+		}
+	}
+	return out, nil
 }
 
 // Write implements build.Store. Each job transition is conditioned on the
@@ -207,10 +248,10 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			leaving := c.From.State == state.JobRunnable && !c.BecameReady
 			var j Job
 			if leaving || c.BecameReady {
-				var err error
-				if j, err = buildGet[Job](ctx, s.Table, JobKey(c.ID)); err != nil {
-					return err
+				if c.Job.ID != c.ID {
+					return fmt.Errorf("build %s: the plan's change of job %s doesn't carry the job it read", p.BuildID, c.ID)
 				}
+				j = placed(c.Job)
 			}
 			upd := s.Table.DeadlinesAt(expression.Set(expression.Name("state"), expression.Value(c.To)).
 				Set(expression.Name("version"), expression.Value(c.From.Version.Next())),
@@ -241,8 +282,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 				actions++
 			}
 			if actions > maxActions {
-				// The job goes in the next transaction, which reads it
-				// again.
+				// The job goes in the next transaction.
 				break
 			}
 			if share != (store.Key{}) {
@@ -303,6 +343,19 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		}
 		jobs = rest
 	}
+}
+
+// placed is the part of j's item a job entering the runnable indexes, or
+// arming its expiry, needs.
+func placed(j build.Job) Job {
+	out := Job{
+		ID: j.ID, QueueID: j.QueueID, PipelineID: j.PipelineID, Priority: int32(j.Priority),
+		ScheduledAt: j.ScheduledAt, UploadOrder: j.UploadOrder,
+	}
+	if !j.CreatedAt.IsZero() {
+		out.CreatedAt = Time(j.CreatedAt)
+	}
+	return out
 }
 
 // jobCanceling and buildCanceling report whether a job or build entering

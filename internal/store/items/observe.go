@@ -20,6 +20,8 @@ import (
 // Observe reads what the native API's read procedures show: observe.Store.
 type Observe struct {
 	Table *store.Table
+	// Blobs keeps the graphs past GraphInline.
+	Blobs Blobs
 }
 
 var _ observe.Store = Observe{}
@@ -217,8 +219,12 @@ func (s Observe) Graph(ctx context.Context, buildID string) (observe.Graph, erro
 	if err != nil {
 		return observe.Graph{}, err
 	}
+	raw, err := gi.graph(ctx, s.Blobs)
+	if err != nil {
+		return observe.Graph{}, err
+	}
 	out := observe.Graph{Graph: &dag.Graph{}, Latest: map[dag.ID][]string{}}
-	if err := json.Unmarshal([]byte(gi.Graph), out.Graph); err != nil {
+	if err := json.Unmarshal(raw, out.Graph); err != nil {
 		return observe.Graph{}, fmt.Errorf("items: graph of build %s: %w", buildID, err)
 	}
 	for i, n := range gi.Nodes {

@@ -57,6 +57,15 @@ type Job struct {
 	UploadOrder uint64
 	// Priority is the job's priority: its step's, or else its pipeline's.
 	Priority int
+	// QueueID and PipelineID are where the job runs, and ScheduledAt is
+	// its scheduled_at as stored, which orders it among its queue's
+	// runnable jobs. CreatedAt is when this attempt was created, from
+	// which its expiry runs. A job entering the runnable indexes needs
+	// them.
+	QueueID     string
+	PipelineID  string
+	ScheduledAt string
+	CreatedAt   time.Time
 }
 
 // View is what the reactor's handlers read of a build's change.
@@ -94,7 +103,9 @@ type Snapshot struct {
 
 // JobChange is one job transition a plan writes.
 type JobChange struct {
-	ID          string
+	ID string
+	// Job is the job as the snapshot read it.
+	Job         Job
 	From        state.Versioned[state.JobState]
 	To          state.JobState
 	BecameReady bool
@@ -332,7 +343,7 @@ func (p *Plan) Add(j Job, event state.JobEvent) error {
 		return fmt.Errorf("build %s: job %s: %w", p.BuildID, j.ID, err)
 	}
 	p.Jobs = append(p.Jobs, JobChange{
-		ID: j.ID, From: from, To: to, BecameReady: to == state.JobRunnable,
+		ID: j.ID, Job: j, From: from, To: to, BecameReady: to == state.JobRunnable,
 	})
 	return nil
 }

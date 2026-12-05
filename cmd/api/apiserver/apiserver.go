@@ -129,7 +129,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	}
 	logService := &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour}
 	reads := &observe.Service{
-		Store:          items.Observe{Table: t},
+		Store:          items.Observe{Table: t, Blobs: bucket},
 		Logs:           logService,
 		Events:         &event.Log{Store: items.Events{Table: t}},
 		Artifacts:      items.Artifacts{Table: t},
@@ -138,9 +138,9 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		DownloadExpiry: time.Duration(s.ArtifactExpiry) * time.Second,
 		Settle:         defs.EdgeTimeout * time.Second,
 	}
-	submitter := &build.Submitter{Store: items.Submissions{Table: t}, NewID: newID}
-	canceler := &cancel.Service{Store: items.Builds{Table: t}}
-	unblocker := &build.Unblocker{Store: items.Builds{Table: t}}
+	submitter := &build.Submitter{Store: items.Submissions{Table: t, Blobs: bucket}, NewID: newID}
+	canceler := &cancel.Service{Store: items.Builds{Table: t, Blobs: bucket}}
+	unblocker := &build.Unblocker{Store: items.Builds{Table: t, Blobs: bucket}}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.NotFoundHandler())
 	connecthttp.Mount(mux, api.NewServer(api.Options{
@@ -149,8 +149,8 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		Logger:   log.New("api"),
 		Observe:  &apiobserve.Handlers{MaxStream: time.Duration(s.StreamMax) * time.Second, Service: reads},
 		Builds: &builds.Handlers{
-			Observe: reads, Lister: items.Observe{Table: t}, Submitter: submitter, Canceler: canceler,
-			Retrier: &build.Retrier{Store: items.Builds{Table: t}, NewID: newID}, Unblocker: unblocker,
+			Observe: reads, Lister: items.Observe{Table: t, Blobs: bucket}, Submitter: submitter, Canceler: canceler,
+			Retrier: &build.Retrier{Store: items.Builds{Table: t, Blobs: bucket}, NewID: newID}, Unblocker: unblocker,
 		},
 		Operator: &operator.Handlers{
 			Config: &config.Service{Store: items.Config{Table: t}, NewID: newID},
@@ -167,7 +167,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	dev := &devroute.Handler{
 		Token:     s.DevToken,
 		Submitter: submitter,
-		Builds:    items.Builds{Table: t},
+		Builds:    items.Builds{Table: t, Blobs: bucket},
 		Logs:      logService,
 		Canceler:  canceler,
 		Unblocker: unblocker,

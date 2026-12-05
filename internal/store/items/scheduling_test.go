@@ -274,7 +274,7 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 			for i := range n {
 				job := fmt.Sprintf("%s-%03d", id, i)
 				write(items.Job{ID: job, BuildID: id, StepID: job, Attempt: 1, State: state.JobPending, Version: state.First})
-				p.Jobs = append(p.Jobs, build.JobChange{ID: job, From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobRunnable, BecameReady: true})
+				p.Jobs = append(p.Jobs, build.JobChange{ID: job, Job: build.Job{ID: job}, From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobRunnable, BecameReady: true})
 			}
 			var k idempotency.Key
 			k, p.Receipt = receipt(id)
@@ -315,7 +315,7 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 			}
 			id := fmt.Sprintf("plan-%03d", i)
 			write(items.Job{ID: id, BuildID: "b", StepID: id, Attempt: 1, PipelineID: p, QueueID: q, State: state.JobPending, Version: state.First})
-			ready.Jobs = append(ready.Jobs, build.JobChange{ID: id, From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobRunnable, BecameReady: true})
+			ready.Jobs = append(ready.Jobs, build.JobChange{ID: id, Job: build.Job{ID: id, QueueID: q, PipelineID: p}, From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobRunnable, BecameReady: true})
 		}
 		Expect(items.Builds{Table: table}.Write(ctx, ready)).To(Succeed())
 
@@ -339,7 +339,12 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 
 		cancel := build.Plan{BuildID: "b", Build: state.Versioned[state.BuildState]{State: state.BuildRunning, Version: bi.Version}, GraphVersion: state.First, State: state.BuildRunning}
 		for i := range n - 10 {
-			cancel.Jobs = append(cancel.Jobs, build.JobChange{ID: fmt.Sprintf("plan-%03d", i), From: state.Versioned[state.JobState]{State: state.JobRunnable, Version: state.First.Next()}, To: state.JobCanceled})
+			q := "q1"
+			if i%2 == 1 {
+				q = "q2"
+			}
+			id := fmt.Sprintf("plan-%03d", i)
+			cancel.Jobs = append(cancel.Jobs, build.JobChange{ID: id, Job: build.Job{ID: id, QueueID: q, PipelineID: pipeA}, From: state.Versioned[state.JobState]{State: state.JobRunnable, Version: state.First.Next()}, To: state.JobCanceled})
 		}
 		Expect(items.Builds{Table: table}.Write(ctx, cancel)).To(Succeed())
 		for _, q := range []string{"q1", "q2"} {

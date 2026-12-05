@@ -23,6 +23,8 @@ import (
 // Submissions creates submitted builds on the table: build.SubmitStore.
 type Submissions struct {
 	Table *store.Table
+	// Blobs keeps the graphs past GraphInline.
+	Blobs Blobs
 }
 
 var _ build.SubmitStore = Submissions{}
@@ -34,7 +36,7 @@ func (s Submissions) PipelineSlugged(ctx context.Context, slug string) (config.P
 
 // Cluster implements build.SubmitStore.
 func (s Submissions) Cluster(ctx context.Context, id string) (targeting.Cluster, error) {
-	return Targeting(s).Cluster(ctx, id)
+	return Targeting{Table: s.Table}.Cluster(ctx, id)
 }
 
 // submitAttempts bounds how often Create takes its pipeline's next build
@@ -51,7 +53,7 @@ func (s Submissions) Create(ctx context.Context, b build.NewBuild, receipt func(
 // create is Create, with also's actions added to the transaction after
 // the build's, when also isn't nil.
 func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(number uint64) (idempotency.Write, error), also func(*store.Tx)) (uint64, error) {
-	items, err := newBuildItems(b)
+	items, err := newBuildItems(ctx, s.Blobs, b)
 	if err != nil {
 		return 0, err
 	}
@@ -97,8 +99,9 @@ func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(
 	return 0, fmt.Errorf("pipeline %s: another build took its next number %d times", b.PipelineID, submitAttempts)
 }
 
-// newBuildItems encodes b, returning the items for build number n.
-func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), error) {
+// newBuildItems encodes b, returning the items for build number n. A
+// graph past GraphInline goes in blobs first.
+func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n uint64) ([]store.Item, error), error) {
 	graph, err := json.Marshal(b.Graph)
 	if err != nil {
 		return nil, err
@@ -106,7 +109,10 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 	if len(b.Jobs) > len(b.Graph.Nodes) {
 		return nil, fmt.Errorf("build %s: %d jobs for a graph of %d nodes", b.ID, len(b.Jobs), len(b.Graph.Nodes))
 	}
-	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Graph: string(graph), Nodes: make([]GraphNode, len(b.Graph.Nodes))}
+	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Nodes: make([]GraphNode, len(b.Graph.Nodes))}
+	if err := gi.setGraph(ctx, blobs, graph); err != nil {
+		return nil, err
+	}
 	fixed, err := jobItems(b.ID, b.PipelineID, b.CreatedAt, b.CreatedAt, b.Steps, b.Jobs, gi.Nodes)
 	if err != nil {
 		return nil, err

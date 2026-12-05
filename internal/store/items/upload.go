@@ -67,6 +67,8 @@ const maxGraphItem = 380 << 10
 // Uploads keeps pipeline uploads on the table: build.UploadStore.
 type Uploads struct {
 	Table *store.Table
+	// Blobs keeps the graphs past GraphInline.
+	Blobs Blobs
 	// beforeCommit, when set, runs in ApplyUpload after it writes the
 	// jobs and before it commits them, as a concurrent write would.
 	beforeCommit func(context.Context) error
@@ -159,7 +161,7 @@ func (u Upload) domain() (build.Upload, error) {
 
 // UploadTarget implements build.UploadStore.
 func (s Uploads) UploadTarget(ctx context.Context, buildID string) (build.UploadTarget, error) {
-	snap, err := Builds{Table: s.Table}.Snapshot(ctx, buildID)
+	snap, err := Builds{Table: s.Table, Blobs: s.Blobs}.Snapshot(ctx, buildID)
 	if err != nil {
 		return build.UploadTarget{}, err
 	}
@@ -240,7 +242,11 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 		}
 	}
 	next := gi.Version + 1
-	graphItem, err := Encode(BuildGraph{BuildID: gi.BuildID, Version: next, Graph: string(graph), Nodes: nodes})
+	ng := BuildGraph{BuildID: gi.BuildID, Version: next, Nodes: nodes}
+	if err := ng.setGraph(ctx, s.Blobs, graph); err != nil {
+		return err
+	}
+	graphItem, err := Encode(ng)
 	if err != nil {
 		return err
 	}

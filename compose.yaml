@@ -151,8 +151,12 @@ services:
       # The load driver, for queues whose template names the synthetic
       # backend; the synthetic profile runs it.
       THRESH_SYNTHETIC_ENDPOINT: http://thresh-load:8090
+      # The bucket holding graphs too large for their items; versitygw
+      # takes requests by path, not by bucket host name.
+      THRESH_S3_PATH_STYLE: "true"
     depends_on:
       dynamodb: {condition: service_healthy}
+      s3: {condition: service_healthy}
       sqs: {condition: service_healthy}
       moto: {condition: service_healthy}
       shim-timers: {condition: service_healthy}

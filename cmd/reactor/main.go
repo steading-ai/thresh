@@ -18,6 +18,7 @@ import (
 	"github.com/steading-ai/workshop/log"
 
 	"github.com/steading-ai/thresh/internal/adapters/acquisition"
+	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/compaction"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
@@ -71,6 +72,8 @@ type settings struct {
 	ReconcileEvery   int      `config:"reconcile_interval_seconds"`
 	SyntheticURL     string   `config:"synthetic_endpoint"`
 	TriggerDepth     int      `config:"trigger_depth_limit"`
+	Bucket           string   `config:"bucket"`
+	S3PathStyle      bool     `config:"s3_path_style"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -95,6 +98,8 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
 	{Name: "reconcile_interval_seconds", Default: "300", Usage: "how often the reconciler runs while any environment is live; at least 60, in whole minutes"},
 	{Name: "trigger_depth_limit", Default: fmt.Sprint(build.DefaultTriggerDepth), Usage: "how many triggered builds deep a chain of trigger steps may go; positive"},
+	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding the build graphs too large for their items"},
+	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
 	{Name: "synthetic_endpoint", Usage: "the load driver's control API (cmd/thresh-load), for queues whose template names the synthetic backend; none when empty"},
 }}
 
@@ -249,12 +254,16 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	}, time.Duration(s.ReconcileEvery)*time.Second)
 	handlers.Recovery(reg, &recovery.Service{Jobs: &job.Service{Store: items.Jobs{Table: t}}, Envs: p, Store: items.Provisioning{Table: t}}, p)
 	handlers.Scheduling(reg, passes, items.Provisioning{Table: t})
-	evaluator := &build.Evaluator{Store: items.Builds{Table: t}}
+	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, "")
+	if err != nil {
+		return nil, fmt.Errorf("reactor: %w", err)
+	}
+	evaluator := &build.Evaluator{Store: items.Builds{Table: t, Blobs: bucket}}
 	handlers.DAG(reg, evaluator)
-	handlers.Upload(reg, &build.Uploads{Store: items.Uploads{Table: t}}, evaluator)
-	canceler := &cancel.Service{Store: items.Builds{Table: t}}
+	handlers.Upload(reg, &build.Uploads{Store: items.Uploads{Table: t, Blobs: bucket}}, evaluator)
+	canceler := &cancel.Service{Store: items.Builds{Table: t, Blobs: bucket}}
 	handlers.Cancel(reg, canceler, evaluator)
-	submissions := items.Submissions{Table: t}
+	submissions := items.Submissions{Table: t, Blobs: bucket}
 	handlers.Trigger(reg, &build.Triggerer{
 		Store:     items.Triggers{Submissions: submissions},
 		Submitter: &build.Submitter{Store: submissions, NewID: func() string { return ids.ULID(time.Now()) }},

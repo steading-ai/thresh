@@ -70,7 +70,7 @@ func unblockPlan(s Snapshot, jobID string, values map[string]string) (Plan, erro
 			return Plan{
 				BuildID: s.BuildID, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version},
 				GraphVersion: s.GraphVersion, State: s.State, BlockedState: s.BlockedState, WasBlockedState: s.BlockedState,
-				Jobs:     []JobChange{{ID: j.ID, From: state.Versioned[state.JobState]{State: j.State, Version: j.Version}, To: ub.Job.State}},
+				Jobs:     []JobChange{{ID: j.ID, Job: j, From: state.Versioned[state.JobState]{State: j.State, Version: j.Version}, To: ub.Job.State}},
 				MetaData: ub.MetaData,
 			}, nil
 		}

@@ -24,3 +24,9 @@ func (g NameGuard) Key() store.Key { return g.K }
 func UploadsBeforeCommit(t *store.Table, f func(context.Context) error) Uploads {
 	return Uploads{Table: t, beforeCommit: f}
 }
+
+// SetGraph sets g's graph as Submissions and Uploads do: in g, or in
+// blobs past GraphInline.
+func (g *BuildGraph) SetGraph(ctx context.Context, blobs Blobs, graph []byte) error {
+	return g.setGraph(ctx, blobs, graph)
+}

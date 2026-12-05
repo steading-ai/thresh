@@ -57,7 +57,7 @@ var _ = Describe("Unblocking a job on the store", Label(testsupport.Unit, testsu
 		u := &build.Unblocker{Store: b}
 		Expect(u.Unblock(ctx, "blk", map[string]string{"release": "v1"}, nil)).To(Succeed())
 		Expect(b.plans).To(HaveLen(1))
-		Expect(b.plans[0].Jobs).To(Equal([]build.JobChange{{ID: "blk", From: state.Versioned[state.JobState]{State: state.JobBlocked, Version: 3}, To: state.JobUnblocked}}))
+		Expect(b.plans[0].Jobs).To(Equal([]build.JobChange{{ID: "blk", Job: build.Job{ID: "blk", BuildID: "B", State: state.JobBlocked, Version: 3}, From: state.Versioned[state.JobState]{State: state.JobBlocked, Version: 3}, To: state.JobUnblocked}}))
 		Expect(b.plans[0].MetaData).To(Equal(map[string]string{"release": "v1"}))
 		Expect(b.plans[0].State).To(Equal(state.BuildBlocked), "the job's end re-evaluates the build")
 	})

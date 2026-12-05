@@ -19,6 +19,8 @@ import (
 // Steps reads and changes a build's steps on the table: step.Store.
 type Steps struct {
 	Table *store.Table
+	// Blobs keeps the graphs past GraphInline.
+	Blobs Blobs
 }
 
 var _ step.Store = Steps{}
@@ -91,7 +93,7 @@ func (s Steps) Steps(ctx context.Context, buildID, idOrKey string) ([]step.Step,
 	if len(found) == 0 {
 		return nil, nil
 	}
-	snap, err := Builds{Table: s.Table}.Snapshot(ctx, buildID)
+	snap, err := Builds{Table: s.Table, Blobs: s.Blobs}.Snapshot(ctx, buildID)
 	if err != nil {
 		return nil, err
 	}

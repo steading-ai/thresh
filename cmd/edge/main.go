@@ -306,10 +306,10 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	edgecache.Register(rt, edgecache.Options{Cache: &cache.Service{Store: items.Caches{Table: t}, Retention: cache.DefaultRetention}})
 	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})
 	edgeannotations.Register(rt, edgeannotations.Options{Annotations: &annotation.Service{Store: items.Annotations{Table: t}}})
-	edgepipelines.Register(rt, edgepipelines.Options{Uploads: &domainbuild.Uploads{Store: items.Uploads{Table: t}}})
+	edgepipelines.Register(rt, edgepipelines.Options{Uploads: &domainbuild.Uploads{Store: items.Uploads{Table: t, Blobs: bucket}}})
 	edgesteps.Register(rt, edgesteps.Options{
-		Steps:    &step.Service{Store: items.Steps{Table: t}, Receipts: store.Receipts{Table: t}},
-		Canceler: &cancel.Service{Store: items.Builds{Table: t}},
+		Steps:    &step.Service{Store: items.Steps{Table: t, Blobs: bucket}, Receipts: store.Receipts{Table: t}},
+		Canceler: &cancel.Service{Store: items.Builds{Table: t, Blobs: bucket}},
 	})
 	values, err := secrets.Open(ctx)
 	if err != nil {

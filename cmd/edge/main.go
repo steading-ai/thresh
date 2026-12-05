@@ -106,7 +106,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns and the edge takes no more chunks, in bytes"},
 	{Name: "job_timeout_default_minutes", Default: "0", Usage: "the timeout, in minutes, of a command step that neither it nor its pipeline sets; 0 for none"},
 	{Name: "job_timeout_maximum_minutes", Default: "0", Usage: "the longest timeout, in minutes, any command step takes, whatever it or its pipeline sets; 0 for none, and at most the longest job timeout an environment's lifetime leaves room for"},
-	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks and artifacts"},
+	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks, artifacts and the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact URLs it presigns name, when environments reach S3 at another address than the edge does"},
 	{Name: "artifact_url_expiry_seconds", Default: fmt.Sprint(int(artifacts.MaxExpiry / time.Second)), Usage: "how long each presigned artifact URL lasts, in seconds; positive and at most an hour"},

@@ -65,7 +65,7 @@ var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "dev_token", Usage: "the token the development route requires; required with dev_routes"},
 	{Name: "table", Default: "thresh", Usage: "the DynamoDB table"},
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
-	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding job logs"},
+	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding job logs, artifacts and the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact download URLs it presigns name, when callers reach S3 at another address than the function does"},
 	{Name: "artifact_url_expiry_seconds", Default: "600", Usage: "how long an artifact download URL works"},

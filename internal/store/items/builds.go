@@ -231,6 +231,14 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		}
 		return err
 	}
+	// Every change entering or leaving runnable carries the job it read,
+	// checked before the first transaction commits.
+	for _, c := range p.Jobs {
+		moves := c.BecameReady || (c.From.State == state.JobRunnable && !c.BecameReady)
+		if moves && c.Job.ID != c.ID {
+			return fmt.Errorf("build %s: the plan's change of job %s doesn't carry the job it read", p.BuildID, c.ID)
+		}
+	}
 	jobs := p.Jobs
 	for {
 		// A transaction holds the chunk's jobs, one update for each share
@@ -248,9 +256,6 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			leaving := c.From.State == state.JobRunnable && !c.BecameReady
 			var j Job
 			if leaving || c.BecameReady {
-				if c.Job.ID != c.ID {
-					return fmt.Errorf("build %s: the plan's change of job %s doesn't carry the job it read", p.BuildID, c.ID)
-				}
 				j = placed(c.Job)
 			}
 			upd := s.Table.DeadlinesAt(expression.Set(expression.Name("state"), expression.Value(c.To)).

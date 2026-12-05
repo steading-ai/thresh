@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -14,6 +15,7 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/testkit"
 
+	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/build"
@@ -175,6 +177,38 @@ pipelines:
 			_, err := table.Get(ctx, key, true)
 			Expect(errors.Is(err, store.ErrNotFound)).To(BeTrue(), "%s", key)
 		}
+	})
+
+	It("keeps a new build's graph in the bucket when its item can't hold it, and reads it back", func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		bucket := blobs.Bucket{API: provision.NewClients(e.Provision(), devstack.Credentials()).S3, Name: defs.Store.Name}
+		p, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+		Expect(err).NotTo(HaveOccurred())
+		steps := make([]dag.Step, 250)
+		for i := range steps {
+			steps[i] = dag.Step{Kind: dag.Command, Path: fmt.Sprintf("steps[%d]%s", i, strings.Repeat(".", 2<<10))}
+		}
+		g, err := dag.New(steps, nil)
+		Expect(err).NotTo(HaveOccurred())
+		created, _ := state.Build.Create()
+		scheduled, _, err := state.Build.Apply(created, state.BuildSchedule)
+		Expect(err).NotTo(HaveOccurred())
+		nb := build.NewBuild{ID: ids.ULID(time.Now()), PipelineID: p.ID, CreatedAt: time.Now(), State: scheduled, Graph: g}
+
+		_, err = items.Submissions{Table: table}.Create(ctx, nb, nil)
+		Expect(err).To(MatchError(items.ErrNoBlobs), "a store with no bucket refuses it before writing anything")
+		_, err = table.Get(ctx, items.BuildKey(nb.ID), true)
+		Expect(errors.Is(err, store.ErrNotFound)).To(BeTrue())
+
+		_, err = items.Submissions{Table: table, Blobs: bucket}.Create(ctx, nb, nil)
+		Expect(err).NotTo(HaveOccurred())
+		gi, err := items.Decode[items.BuildGraph](get(ctx, items.BuildGraphKey(nb.ID)))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gi.Graph).To(BeEmpty())
+		Expect(gi.GraphKey).To(HavePrefix("graphs/" + nb.ID + "/"))
+		snap, err := items.Builds{Table: table, Blobs: bucket}.Snapshot(ctx, nb.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Graph.Nodes).To(HaveLen(250))
 	})
 
 	It("releases the build's steps when the DAG first evaluates it", func(ctx SpecContext) {

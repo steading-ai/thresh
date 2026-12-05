@@ -296,7 +296,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(drift(ctx)).To(BeEmpty())
 	})
 
-	It("audits every share item to no drift through reservations, a requeue, a cancel and a release, and reports one a direct write corrupted", Label(testsupport.Req(16)), func(ctx SpecContext) {
+	It("audits every share item to no drift through reservations, a requeue, an expiry, a cancel and a release, and reports one a direct write corrupted", Label(testsupport.Req(16)), func(ctx SpecContext) {
 		q, p := limits(ctx, 10, 10, 10)
 		a, b, d := runnable(ctx, "a", q, p), runnable(ctx, "b", q, p), runnable(ctx, "d", q, "")
 		c := runnable(ctx, "c", q, p)
@@ -315,7 +315,15 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(prov.End(ctx, envs["a"], state.EnvTerminated)).To(Succeed())
 		Expect(drift(ctx)).To(BeEmpty(), "a requeue: the job is runnable in the share again, and its environment gone from it")
 
+		requeued, err := items.Jobs{Table: table}.Job(ctx, "a")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(requeued.State).To(Equal(state.JobRunnable))
 		before := share(ctx, q, p)
+		Expect(items.Jobs{Table: table}.Transition(ctx, requeued, state.JobExpired, job.Fields{})).To(Succeed())
+		Expect(share(ctx, q, p).Runnable).To(Equal(before.Runnable-1), "a runnable job's expiry leaves its share")
+		Expect(drift(ctx)).To(BeEmpty(), "an expiry of a runnable job")
+
+		before = share(ctx, q, p)
 		cancel(ctx, build.JobChange{
 			ID: "c", Job: build.Job{ID: "c", QueueID: q, PipelineID: p},
 			From: state.Versioned[state.JobState]{State: state.JobRunnable, Version: c.Version}, To: state.JobCanceled,

@@ -121,6 +121,22 @@ var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport
 			"a configured duration doesn't arm it")
 	})
 
+	It("arms a job's expiry its duration after the job's creation, not after becoming runnable", Label(testsupport.Req(15)), func() {
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.JobExpiryTimer: 2 * time.Minute}, Now: func() time.Time { return now }})
+		ready := state.Job.Timers(state.JobWaiting, state.JobRunnable)
+		created := now.Add(-90 * time.Second)
+		Expect(actionsOf(t.DeadlinesAt(setState("runnable"), state.EntityJob, ready,
+			map[state.TimerKind]time.Time{state.JobExpiryTimer: created}))).To(ContainElements(
+			"ADD deadline.job_expiry.epoch=1", "SET deadline.job_expiry.due=2026-12-04T09:00:30.000Z",
+		))
+		Expect(actionsOf(t.DeadlinesAt(setState("runnable"), state.EntityJob, ready, nil))).To(ContainElement(
+			"SET deadline.job_expiry.due=2026-12-04T09:02:00.000Z"), "with no creation time it counts from the transition")
+		Expect(actionsOf(t.DeadlinesAt(setState("running"), state.EntityJob, state.Job.Timers(state.JobAcquired, state.JobRunning),
+			map[state.TimerKind]time.Time{state.JobTimeoutTimer: now}))).To(ContainElement("SET deadline.job_timeout.due=2026-12-04T09:00:00.000Z"),
+			"a creation time is no due time")
+	})
+
 	It("arms nothing, and only removes the due time it disarms, for a kind with no configured duration", func(ctx SpecContext) {
 		// Acquired to running arms the job timeout and disarms
 		// accepted-not-started, neither of them configured.

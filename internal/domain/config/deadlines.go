@@ -39,13 +39,25 @@ func ConfigurableDeadlines() []state.TimerKind {
 // abandoned job or a stuck environment (R21): heartbeat loss after three
 // of the edge's default 60-second heartbeat intervals, the acquire window
 // after the acquisition token's default lifetime, accepted-not-started
-// after two minutes, and teardown grace after five.
+// after two minutes, and teardown grace after five. A job no environment
+// ever acquires expires 30 days after its creation, Buildkite's default
+// scheduled job expiration (pipelines/configure/build_timeouts.md
+// "Scheduled job expiration"), so work waiting on capacity is bounded
+// (R14, R15).
 var DefaultDeadlines = map[state.TimerKind]time.Duration{
+	state.JobExpiryTimer:          30 * 24 * time.Hour,
 	state.TerminationGraceTimer:   time.Minute,
 	state.HeartbeatLossTimer:      3 * time.Minute,
 	state.AcquireWindowTimer:      10 * time.Minute,
 	state.AcceptedNotStartedTimer: 2 * time.Minute,
 	state.TeardownGraceTimer:      5 * time.Minute,
+}
+
+// DeadlineBounds are the least and greatest durations of the kinds that
+// have them: a job's expiry is from 1 minute to Buildkite's 30 days, since
+// an organization may only shorten it.
+var DeadlineBounds = map[state.TimerKind][2]time.Duration{
+	state.JobExpiryTimer: {time.Minute, 30 * 24 * time.Hour},
 }
 
 // Deadlines reads each configurable kind's DeadlineVar through lookup,
@@ -71,7 +83,12 @@ func Deadlines(lookup func(string) (string, bool)) (map[state.TimerKind]time.Dur
 			p.addf("%s must be a whole number of seconds of at least 1, not %q", DeadlineVar(k), v)
 			continue
 		}
-		out[k] = time.Duration(n) * time.Second
+		d := time.Duration(n) * time.Second
+		if b, ok := DeadlineBounds[k]; ok && (d < b[0] || d > b[1]) {
+			p.addf("%s must be from %d to %d seconds, not %d", DeadlineVar(k), int(b[0]/time.Second), int(b[1]/time.Second), n)
+			continue
+		}
+		out[k] = d
 	}
 	if err := p.err(); err != nil {
 		return nil, fmt.Errorf("deadlines: %w", err)

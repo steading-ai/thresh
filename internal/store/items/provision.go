@@ -85,6 +85,17 @@ func RunnablePipelinePartition(queue, pipeline string) string {
 	return RunnablePartition(queue) + "#" + pipeline
 }
 
+// created is the creation time the deadlines counted from creation add
+// their duration to (state.TimerKind.FromCreation), or nil when the job
+// has none, and they count from the transition.
+func (j Job) created() map[state.TimerKind]time.Time {
+	t, err := parseTime(j.CreatedAt)
+	if err != nil || t.IsZero() {
+		return nil
+	}
+	return map[state.TimerKind]time.Time{state.JobExpiryTimer: t}
+}
+
 // SetRunnable puts j in the runnable indexes, as runnable since at, in
 // Buildkite's dispatch order: priority descending, then scheduled_at, then
 // upload order, then job ID (docs/data-model.md, "runnable").

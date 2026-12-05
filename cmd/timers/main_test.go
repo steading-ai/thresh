@@ -78,6 +78,31 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 		Expect(st.moves).To(Equal([]string{"canceling -> canceled exit -1"}))
 	})
 
+	It("expires a runnable job its expiry fires for, and leaves one being provisioned or gone", Label(testsupport.Req(15)), func(ctx SpecContext) {
+		f := timers.Fired{Kind: timers.Kind(state.JobExpiryTimer), Entity: "j", Epoch: 1}
+		st := &oneJob{j: job.Job{ID: "j", State: state.JobRunnable, Version: 3}}
+		Expect(consequences[state.JobExpiryTimer](services{Jobs: &job.Service{Store: st}})(ctx, f)).To(Succeed())
+		Expect(st.moves).To(Equal([]string{"runnable -> expired"}))
+		for _, s := range []state.JobState{state.JobProvisioning, state.JobAcquired, state.JobRunning, state.JobExpired, state.JobCanceled} {
+			st := &oneJob{j: job.Job{ID: "j", State: s, Version: 3}}
+			Expect(consequences[state.JobExpiryTimer](services{Jobs: &job.Service{Store: st}})(ctx, f)).To(Succeed())
+			Expect(st.moves).To(BeEmpty(), string(s))
+		}
+	})
+
+	It("ignores a job's expiry fired at an epoch it has moved past", Label(testsupport.Req(15), testsupport.Req(20)), func(ctx SpecContext) {
+		st := &oneJob{j: job.Job{ID: "j", State: state.JobRunnable, Version: 3}}
+		d := &timers.Dispatcher{}
+		d.Register(timers.Kind(state.JobExpiryTimer), timers.Handler{
+			Epoch: func(context.Context, string) (int64, error) { return 2, nil },
+			Fire:  consequences[state.JobExpiryTimer](services{Jobs: &job.Service{Store: st}}),
+		})
+		Expect(d.Dispatch(ctx, timers.Fired{Kind: timers.Kind(state.JobExpiryTimer), Entity: "j", Epoch: 1})).To(Succeed())
+		Expect(st.moves).To(BeEmpty())
+		Expect(d.Dispatch(ctx, timers.Fired{Kind: timers.Kind(state.JobExpiryTimer), Entity: "j", Epoch: 2})).To(Succeed())
+		Expect(st.moves).To(Equal([]string{"runnable -> expired"}))
+	})
+
 	It("moves a running job its timeout fires for to timing_out", Label(testsupport.Req(2)), func(ctx SpecContext) {
 		st := &oneJob{j: job.Job{ID: "j", State: state.JobRunning, Version: 3}}
 		fire := consequences[state.JobTimeoutTimer](services{Jobs: &job.Service{Store: st}})

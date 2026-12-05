@@ -145,7 +145,9 @@ func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 
 // Transition implements job.Store. A move from acquired, running,
 // canceling or timing out into a terminal state decrements the job's
-// queue's and pipeline's executing counters in the same transaction.
+// queue's and pipeline's executing counters in the same transaction, and
+// a move out of runnable takes the job out of the runnable indexes and
+// its pipeline's runnable count in its queue.
 func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f job.Fields) error {
 	version := expression.Name(store.VersionAttribute)
 	timers := state.Job.Timers(j.State, to)
@@ -157,6 +159,10 @@ func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f jo
 		Set(version, expression.Value(j.Version.Next())), state.EntityJob, timers, at)
 	if state.Job.Terminal(to) {
 		u = u.Set(expression.Name("ended_at"), expression.Value(Time(time.Now())))
+	}
+	leaving := j.State == state.JobRunnable && to != state.JobRunnable
+	if leaving {
+		u = runnableRemove(u)
 	}
 	if f.StartedAt != "" {
 		u = u.Set(expression.Name("started_at"), expression.Value(f.StartedAt)).
@@ -170,6 +176,9 @@ func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f jo
 	}
 	tx := new(store.Tx).Update(JobKey(j.ID), u,
 		expression.AttributeExists(expression.Name("pk")).And(version.Equal(expression.Value(j.Version))))
+	if leaving && j.PipelineID != "" {
+		tx.Update(ShareKey(j.QueueID, j.PipelineID), shareRunnable(-1), expression.ConditionBuilder{})
+	}
 	if executing(j.State) && state.Job.Terminal(to) {
 		for _, k := range executingScopes(j.QueueID, j.PipelineID) {
 			// Unconditional: the counter limits nothing, so a count off by

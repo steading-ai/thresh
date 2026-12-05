@@ -163,7 +163,7 @@ func jobItems(buildID, pipelineID string, scheduledAt time.Time, steps []build.N
 		}
 		job := Job{
 			ID: j.ID, BuildID: buildID, StepID: j.StepID, Attempt: 1, State: j.State.State, Version: j.State.Version,
-			PipelineID: pipelineID, Priority: int32(j.Priority), ScheduledAt: Time(scheduledAt), UploadOrder: j.UploadOrder,
+			PipelineID: pipelineID, Priority: int32(j.Priority), ScheduledAt: Time(scheduledAt), CreatedAt: Time(scheduledAt), UploadOrder: j.UploadOrder,
 		}
 		if st := byID[j.StepID].Step; Grouped(st) {
 			job.SetGroup(st)

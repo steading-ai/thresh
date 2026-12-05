@@ -73,6 +73,9 @@ var consequences = map[state.TimerKind]consequence{
 	state.JobTimeoutTimer: func(s services) func(context.Context, timers.Fired) error {
 		return func(ctx context.Context, f timers.Fired) error { return s.Jobs.Timeout(ctx, f.Entity) }
 	},
+	state.JobExpiryTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Jobs.Expire(ctx, f.Entity) }
+	},
 	state.AcceptedNotStartedTimer: func(s services) func(context.Context, timers.Fired) error {
 		return func(ctx context.Context, f timers.Fired) error { return s.Recovery.AcceptedNotStarted(ctx, f.Entity) }
 	},

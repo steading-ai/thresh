@@ -23,7 +23,7 @@ var _ = Describe("the configured deadlines", Label(testsupport.Unit, testsupport
 		defaults := map[state.TimerKind]time.Duration{
 			state.TerminationGraceTimer: time.Minute, state.HeartbeatLossTimer: 3 * time.Minute,
 			state.AcquireWindowTimer: 10 * time.Minute, state.AcceptedNotStartedTimer: 2 * time.Minute,
-			state.TeardownGraceTimer: 5 * time.Minute,
+			state.TeardownGraceTimer: 5 * time.Minute, state.JobExpiryTimer: 30 * 24 * time.Hour,
 		}
 		d, err := config.Deadlines(env(nil))
 		Expect(err).NotTo(HaveOccurred())
@@ -48,6 +48,20 @@ var _ = Describe("the configured deadlines", Label(testsupport.Unit, testsupport
 		Expect(err).To(MatchError(config.ErrInvalid))
 		Expect(err.Error()).To(ContainSubstring("THRESH_DEADLINE_TERMINATION_GRACE_SECONDS"))
 		Expect(err.Error()).To(ContainSubstring("THRESH_DEADLINE_ENV_LIFETIME_SECONDS"))
+	})
+
+	It("takes a job expiry from a minute to 30 days, and refuses one outside that", Label(testsupport.Req(15)), func() {
+		v := config.DeadlineVar(state.JobExpiryTimer)
+		for _, ok := range []string{"60", "2592000"} {
+			d, err := config.Deadlines(env(map[string]string{v: ok}))
+			Expect(err).NotTo(HaveOccurred(), ok)
+			Expect(d).To(HaveKey(state.JobExpiryTimer))
+		}
+		for _, bad := range []string{"0", "59", "2592001"} {
+			_, err := config.Deadlines(env(map[string]string{v: bad}))
+			Expect(err).To(MatchError(config.ErrInvalid), bad)
+			Expect(err.Error()).To(ContainSubstring(v))
+		}
 	})
 
 	It("doesn't configure the job timeout, which comes from the step", func() {

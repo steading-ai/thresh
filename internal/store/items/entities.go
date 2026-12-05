@@ -144,6 +144,10 @@ type Job struct {
 	RetryReason string `dynamodbav:"retry_reason,omitempty"`
 	RetryActor  string `dynamodbav:"retry_actor,omitempty"`
 	ScheduledAt string `dynamodbav:"scheduled_at,omitempty"`
+	// CreatedAt is when this attempt's item was written. A retry keeps
+	// its job's ScheduledAt but has its own CreatedAt, which its expiry
+	// counts from.
+	CreatedAt string `dynamodbav:"created_at,omitempty"`
 	// TimeoutMinutes is its effective timeout, and TimeoutCapMinutes the
 	// lower of its pipeline's and the organization's maximums, set by the
 	// accepted acquire; absent for none.

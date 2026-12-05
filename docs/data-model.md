@@ -189,7 +189,7 @@ The reactor decides which jobs try it (`internal/reactor/handlers`, `Concurrency
 
 A slot is held until the job reaches a terminal state, matching Buildkite's active states. The `ReleaseConcurrency` effect is the reactor's, on the stream record of that transition: `DELETE holders {jobID}` on the group, and removing the job's `limited` keys if it was still queued, then an offer of what that freed. Deleting a set element that is absent changes nothing, so a record delivered twice releases once; a counter would count it twice. A release the stream never delivers can't hold a slot for good: every offer reads each holder's job strongly and releases one that has ended or is gone, and the reconciler offers every group's slots, listing the groups through `by_parent` (`parent_pk = CONCURRENCY`, `parent_sk = <group>`, set by the slot transaction). An offer still losing races after three reads fails, so its trigger is retried. A group's holders are one item, so its limit is bounded by the 400 KB item size, some ten thousand job IDs.
 
-A job's `scheduled_at` is its build's creation time, and a job a pipeline upload creates takes the uploading job's, as Buildkite gives such a job the upload job's creation time.
+A job's `scheduled_at` is its build's creation time, and a job a pipeline upload creates takes the uploading job's, as Buildkite gives such a job the upload job's creation time. Its `created_at` is the same for a job a build or an upload creates, and a retry's own creation time for a retry, which keeps its job's `scheduled_at`: the job's expiry counts from `created_at` (ADR 0003, the deadline table).
 
 ## Hot keys
 

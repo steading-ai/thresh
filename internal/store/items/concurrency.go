@@ -214,11 +214,11 @@ func (s Concurrency) Acquire(ctx context.Context, group string, m concurrency.Me
 		return fmt.Errorf("job %s is %s at version %d: %w", j.ID, j.State, j.Version, concurrency.ErrLost)
 	}
 	j.SetRunnable(s.now())
-	upd := s.Table.Deadlines(runnableSet(expression.Set(expression.Name("state"), expression.Value(state.JobRunnable)).
+	upd := s.Table.DeadlinesAt(runnableSet(expression.Set(expression.Name("state"), expression.Value(state.JobRunnable)).
 		Set(expression.Name("version"), expression.Value(j.Version.Next())).
 		Remove(expression.Name("limited_pk")).
 		Remove(expression.Name("limited_sk")), j),
-		state.EntityJob, state.Job.Timers(j.State, state.JobRunnable))
+		state.EntityJob, state.Job.Timers(j.State, state.JobRunnable), j.created())
 	holders := expression.Name("holders")
 	tx := new(store.Tx).
 		Update(ConcurrencyGroupKey(group),

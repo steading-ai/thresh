@@ -198,23 +198,26 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		n := 0
 		for ; n < len(jobs); n++ {
 			c := jobs[n]
-			upd := s.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(c.To)).
-				Set(expression.Name("version"), expression.Value(c.From.Version.Next())),
-				state.EntityJob, state.Job.Timers(c.From.State, c.To))
-			if state.Job.Terminal(c.To) {
-				upd = upd.Set(expression.Name("ended_at"), expression.Value(Time(now)))
-			}
 			// A job entering or leaving runnable enters or leaves the
 			// runnable indexes and its pipeline's runnable count in its
 			// queue.
 			var share store.Key
 			delta := 1
 			leaving := c.From.State == state.JobRunnable && !c.BecameReady
+			var j Job
 			if leaving || c.BecameReady {
-				j, err := buildGet[Job](ctx, s.Table, JobKey(c.ID))
-				if err != nil {
+				var err error
+				if j, err = buildGet[Job](ctx, s.Table, JobKey(c.ID)); err != nil {
 					return err
 				}
+			}
+			upd := s.Table.DeadlinesAt(expression.Set(expression.Name("state"), expression.Value(c.To)).
+				Set(expression.Name("version"), expression.Value(c.From.Version.Next())),
+				state.EntityJob, state.Job.Timers(c.From.State, c.To), j.created())
+			if state.Job.Terminal(c.To) {
+				upd = upd.Set(expression.Name("ended_at"), expression.Value(Time(now)))
+			}
+			if leaving || c.BecameReady {
 				// A job with no pipeline has no share item.
 				if j.PipelineID != "" {
 					share = ShareKey(j.QueueID, j.PipelineID)
@@ -349,7 +352,7 @@ func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expres
 			RetryOf: old.ID, AutoRetries: used, RetryReason: r.Reason, RetryActor: r.Actor,
 			// A retry keeps its place in its queue and its concurrency
 			// group (pipelines/configure/retry.md "Retry behavior").
-			ScheduledAt: old.ScheduledAt, UploadOrder: old.UploadOrder,
+			ScheduledAt: old.ScheduledAt, UploadOrder: old.UploadOrder, CreatedAt: Time(s.now()),
 			ConcurrencyGroup: old.ConcurrencyGroup, ConcurrencyLimit: old.ConcurrencyLimit, ConcurrencyMethod: old.ConcurrencyMethod,
 		}
 		job.SetQueued()

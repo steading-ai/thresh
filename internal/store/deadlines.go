@@ -47,10 +47,13 @@ func (t *Table) Deadlines(u expression.UpdateBuilder, entity state.Entity, tm st
 	return t.DeadlinesAt(u, entity, tm, nil)
 }
 
-// DeadlinesAt is Deadlines with the due times of the armed kinds whose
-// duration is the item's own (state.TimerKind.OwnDuration), which the
-// caller gives in at. Such a kind is always configured: it is armed when
-// at holds its due time, and its disarm moves its epoch on.
+// DeadlinesAt is Deadlines with times the caller gives in at: the due
+// time of an armed kind whose duration is the item's own
+// (state.TimerKind.OwnDuration), and the creation time an armed kind
+// counted from creation (state.TimerKind.FromCreation) adds its duration
+// to, which counts from now when at doesn't hold it. A kind of its own
+// duration is always configured: it is armed when at holds its due time,
+// and its disarm moves its epoch on.
 func (t *Table) DeadlinesAt(u expression.UpdateBuilder, entity state.Entity, tm state.Timers, at map[state.TimerKind]time.Time) expression.UpdateBuilder {
 	var now time.Time
 	for _, k := range tm.Arm {
@@ -64,7 +67,11 @@ func (t *Table) DeadlinesAt(u expression.UpdateBuilder, entity state.Entity, tm 
 				if now.IsZero() {
 					now = t.deadlines.now()
 				}
-				due = now.Add(after)
+				from := now
+				if created, given := at[k]; given && k.FromCreation() {
+					from = created
+				}
+				due = from.Add(after)
 			}
 		}
 		if !ok {

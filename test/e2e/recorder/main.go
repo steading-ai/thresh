@@ -9,7 +9,7 @@
 // log chunk an agent uploads, for any job, to CHUNKS, and one per
 // accepted artifact state update to ARTIFACTS.
 //
-//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl ARTIFACTS=/tmp/artifacts.jsonl recorder
+//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl ARTIFACTS=/tmp/artifacts.jsonl CACHE=/tmp/cache.jsonl recorder
 package main
 
 import (
@@ -57,6 +57,19 @@ type ArtifactUpdate struct {
 // artifactUpdate is the path of an agent's artifact state update.
 var artifactUpdate = regexp.MustCompile(`^/v3/jobs/([^/]+)/artifacts$`)
 
+// CacheCall is one cache registry request and its answer. A request
+// carries no job, so specs tell theirs apart by target paths.
+type CacheCall struct {
+	Op       string          `json:"op"`
+	Status   int             `json:"status"`
+	Request  json.RawMessage `json:"request"`
+	Response json.RawMessage `json:"response"`
+}
+
+// cacheCall is the path of a cache registry request: the registry, then
+// the operation's path segment, empty for the registry itself.
+var cacheCall = regexp.MustCompile(`^/v3/cache_registries/[^/]+(?:/([a-z]+))?$`)
+
 // chunkUpload is the path of an agent's log chunk upload.
 var chunkUpload = regexp.MustCompile(`^/v3/jobs/([^/]+)/chunks$`)
 
@@ -70,17 +83,17 @@ const Marker = "thresh-e2e-replay"
 const devToken = "thresh-dev"
 
 func main() {
-	upstream, out, chunks, artifacts := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS"), os.Getenv("CHUNKS"), os.Getenv("ARTIFACTS")
-	if upstream == "" || out == "" || chunks == "" || artifacts == "" {
-		log.Fatal("recorder: UPSTREAM, RECORDINGS, CHUNKS and ARTIFACTS are required")
+	upstream, out, chunks, artifacts, caches := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS"), os.Getenv("CHUNKS"), os.Getenv("ARTIFACTS"), os.Getenv("CACHE")
+	if upstream == "" || out == "" || chunks == "" || artifacts == "" || caches == "" {
+		log.Fatal("recorder: UPSTREAM, RECORDINGS, CHUNKS, ARTIFACTS and CACHE are required")
 	}
-	r := &recorder{upstream: upstream, out: out, chunks: chunks, artifacts: artifacts, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
+	r := &recorder{upstream: upstream, out: out, chunks: chunks, artifacts: artifacts, caches: caches, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
 	log.Fatal((&http.Server{Addr: ":8080", Handler: r, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 type recorder struct {
 	upstream, out, chunks string
-	artifacts             string
+	artifacts, caches     string
 	client                *http.Client
 	mu                    sync.Mutex
 	marked                map[string]bool
@@ -107,6 +120,13 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	if m := artifactUpdate.FindStringSubmatch(req.URL.Path); m != nil && req.Method == http.MethodPut && status/100 == 2 {
 		r.append(r.artifacts, ArtifactUpdate{JobID: m[1], Body: jsonOrNil(body)})
+	}
+	if m := cacheCall.FindStringSubmatch(req.URL.Path); m != nil {
+		op := m[1]
+		if op == "" {
+			op = "registry"
+		}
+		r.append(r.caches, CacheCall{Op: op, Status: status, Request: jsonOrNil(body), Response: jsonOrNil(respBody)})
 	}
 	if m := repeated.FindStringSubmatch(req.URL.Path); m != nil && status/100 == 2 && r.repeats(m[1], m[2], respBody) {
 		r.repeat(req, body, Replay{Op: "job." + m[2], JobID: m[1], Status: status, Body: jsonOrNil(respBody)})

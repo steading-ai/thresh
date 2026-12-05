@@ -1,0 +1,32 @@
+# Restores cache-save.yml's caches in a later build: roundtrip by its
+# exact key, fallback by its mandatory part only, and stale, whose archive
+# cache_test.go deleted, not at all.
+steps:
+  - label: restore
+    agents:
+      queue: deploy
+    env:
+      CACHE_PREFIX: deps-v1
+      CACHE_VERSION: new
+    command: |
+      set -eu
+      cat > cache.yml <<'EOF'
+      caches:
+        - name: roundtrip
+          cache_key: [e2e-roundtrip]
+          target_paths: [e2e_roundtrip]
+        - name: fallback
+          cache_key:
+            - { env: CACHE_PREFIX, fallback_limit: true }
+            - { env: CACHE_VERSION }
+          target_paths: [e2e_fallback]
+        - name: stale
+          cache_key: [e2e-stale]
+          target_paths: [e2e_stale]
+      EOF
+      buildkite-agent cache restore --cache-config-file cache.yml --cache-fail-on-error
+      test "$(cat e2e_roundtrip/pkg/index.js)" = "module.exports = 'roundtrip';"
+      seq 1 20000 | cmp - e2e_roundtrip/pkg/lib/numbers.txt
+      test "$(cat e2e_fallback/version)" = old
+      test ! -e e2e_stale
+      echo restore-checked

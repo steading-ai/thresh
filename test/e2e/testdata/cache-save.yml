@@ -1,0 +1,31 @@
+# Saves three caches from the deploy queue, whose jobs reach the cache
+# store with their workload identity (cache_test.go).
+steps:
+  - label: save
+    agents:
+      queue: deploy
+    env:
+      CACHE_PREFIX: deps-v1
+      CACHE_VERSION: old
+    command: |
+      set -eu
+      cat > cache.yml <<'EOF'
+      caches:
+        - name: roundtrip
+          cache_key: [e2e-roundtrip]
+          target_paths: [e2e_roundtrip]
+        - name: fallback
+          cache_key:
+            - { env: CACHE_PREFIX, fallback_limit: true }
+            - { env: CACHE_VERSION }
+          target_paths: [e2e_fallback]
+        - name: stale
+          cache_key: [e2e-stale]
+          target_paths: [e2e_stale]
+      EOF
+      mkdir -p e2e_roundtrip/pkg/lib e2e_fallback e2e_stale
+      echo "module.exports = 'roundtrip';" > e2e_roundtrip/pkg/index.js
+      seq 1 20000 > e2e_roundtrip/pkg/lib/numbers.txt
+      echo old > e2e_fallback/version
+      echo stale > e2e_stale/marker
+      buildkite-agent cache save --cache-config-file cache.yml --cache-fail-on-error

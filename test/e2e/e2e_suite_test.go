@@ -132,6 +132,9 @@ const (
 	// artifactsFile is where the recorder writes the artifact state
 	// updates it forwarded.
 	artifactsFile = "/tmp/artifacts.jsonl"
+	// cacheFile is where the recorder writes every cache registry request
+	// and its answer.
+	cacheFile = "/tmp/cache.jsonl"
 )
 
 // startRecorder runs the recorder as the container name, on project's
@@ -141,7 +144,7 @@ func startRecorder(ctx context.Context, project, name, binary string) {
 	image := docker(ctx, "inspect", "--format", "{{.Config.Image}}", project+"-shim-gateway-1")
 	docker(ctx, "create", "--name", name,
 		"--network", project+"_default", "--network-alias", "recorder",
-		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile, "--env", "ARTIFACTS="+artifactsFile,
+		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile, "--env", "ARTIFACTS="+artifactsFile, "--env", "CACHE="+cacheFile,
 		"--entrypoint", "/opt/recorder", image)
 	docker(ctx, "cp", binary, name+":/opt/recorder")
 	docker(ctx, "start", name)

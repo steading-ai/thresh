@@ -28,6 +28,45 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
 
+// wiredEdge is the edge's router, built as main builds it, served
+// against the stack, with the stores a spec checks it through.
+type wiredEdge struct {
+	srv    *httptest.Server
+	table  *store.Table
+	tokens *creds.Service
+	s      settings
+}
+
+// wire builds and serves the edge against the stack with profiles'
+// services running.
+func wire(ctx SpecContext, profiles ...string) wiredEdge {
+	GinkgoHelper()
+	e := stack.Use(ctx, profiles...)
+	for _, kv := range e.Env() {
+		k, v, _ := strings.Cut(kv, "=")
+		GinkgoT().Setenv(k, v)
+	}
+	keyFile := filepath.Join(GinkgoT().TempDir(), "signing.pem")
+	s := settings{
+		Table: defs.Thresh.Name, KeyFile: keyFile, MaxBody: 10 << 20, Organization: "thresh",
+		PingInterval: 10, Heartbeat: 60, JobStatus: 5, ChunksInterval: 1,
+		ChunksMaxSize: job.ChunksMaxSizeBytes, LogMaxSize: 1 << 30, Bucket: defs.Store.Name, S3PathStyle: true,
+		ArtifactExpiry: 3600, ArtifactThreshold: artifact.DefaultThreshold, ArtifactPartSize: artifact.DefaultPartSize,
+	}
+	Expect(check(s)).To(Succeed())
+	router, err := build(ctx, s)
+	Expect(err).NotTo(HaveOccurred())
+	w := wiredEdge{srv: httptest.NewServer(router), s: s}
+	DeferCleanup(w.srv.Close)
+
+	w.table, err = store.Open(ctx, store.Options{Table: s.Table})
+	Expect(err).NotTo(HaveOccurred())
+	signing, signingKey, err := kms.Signing(ctx, nil, keyFile)
+	Expect(err).NotTo(HaveOccurred())
+	w.tokens = &creds.Service{Records: items.Credentials{Table: w.table}, Keys: signing, SigningKey: signingKey}
+	return w
+}
+
 var _ = Describe("The wired edge against the stack", Ordered, Label(testsupport.Integration, testsupport.Req(10), testsupport.Op("logs.chunk.upload")), func() {
 	var (
 		srv     *httptest.Server
@@ -37,30 +76,9 @@ var _ = Describe("The wired edge against the stack", Ordered, Label(testsupport.
 	)
 
 	BeforeAll(func(ctx SpecContext) {
-		e := stack.Use(ctx)
-		for _, kv := range e.Env() {
-			k, v, _ := strings.Cut(kv, "=")
-			GinkgoT().Setenv(k, v)
-		}
-		keyFile := filepath.Join(GinkgoT().TempDir(), "signing.pem")
-		s := settings{
-			Table: defs.Thresh.Name, KeyFile: keyFile, MaxBody: 10 << 20, Organization: "thresh",
-			PingInterval: 10, Heartbeat: 60, JobStatus: 5, ChunksInterval: 1,
-			ChunksMaxSize: job.ChunksMaxSizeBytes, LogMaxSize: 1 << 30, Bucket: defs.Store.Name, S3PathStyle: true,
-			ArtifactExpiry: 3600, ArtifactThreshold: artifact.DefaultThreshold, ArtifactPartSize: artifact.DefaultPartSize,
-		}
-		Expect(check(s)).To(Succeed())
-		router, err := build(ctx, s)
-		Expect(err).NotTo(HaveOccurred())
-		srv = httptest.NewServer(router)
-		DeferCleanup(srv.Close)
-
-		table, err = store.Open(ctx, store.Options{Table: s.Table})
-		Expect(err).NotTo(HaveOccurred())
-		signing, signingKey, err := kms.Signing(ctx, nil, keyFile)
-		Expect(err).NotTo(HaveOccurred())
-		tokens = &creds.Service{Records: items.Credentials{Table: table}, Keys: signing, SigningKey: signingKey}
-		bucket, err := blobs.Open(ctx, s.Bucket, true, "")
+		w := wire(ctx)
+		srv, tokens, table = w.srv, w.tokens, w.table
+		bucket, err := blobs.Open(ctx, w.s.Bucket, true, "")
 		Expect(err).NotTo(HaveOccurred())
 		service = &logs.Service{Store: items.Logs{Table: table}, Blobs: bucket}
 	})

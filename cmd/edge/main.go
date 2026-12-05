@@ -25,6 +25,7 @@ import (
 	"github.com/steading-ai/thresh/internal/creds/oidc"
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
+	domainbuild "github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
@@ -38,6 +39,7 @@ import (
 	edgelogs "github.com/steading-ai/thresh/internal/edge/logs"
 	edgemetadata "github.com/steading-ai/thresh/internal/edge/metadata"
 	edgeoidc "github.com/steading-ai/thresh/internal/edge/oidc"
+	edgepipelines "github.com/steading-ai/thresh/internal/edge/pipelines"
 	edgesecrets "github.com/steading-ai/thresh/internal/edge/secrets"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
@@ -241,6 +243,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		PartSize:  s.ArtifactPartSize,
 	}})
 	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})
+	edgepipelines.Register(rt, edgepipelines.Options{Uploads: &domainbuild.Uploads{Store: items.Uploads{Table: t}}})
 	values, err := secrets.Open(ctx)
 	if err != nil {
 		return nil, err

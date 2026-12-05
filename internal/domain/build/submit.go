@@ -289,15 +289,26 @@ func inheritEnv(p *pipeline.Pipeline, env map[string]string) {
 	if len(env) == 0 && len(p.Env) == 0 {
 		return
 	}
-	for _, st := range p.Steps {
-		if st.Kind == pipeline.KindWait {
+	base := maps.Clone(p.Env)
+	if base == nil {
+		base = map[string]string{}
+	}
+	maps.Copy(base, env)
+	inheritSteps(p.Steps, base)
+}
+
+// inheritSteps gives each of steps, and each step of a group among them,
+// base under its own env.
+func inheritSteps(steps []*pipeline.Step, base map[string]string) {
+	for _, st := range steps {
+		switch {
+		case st.Kind == pipeline.KindWait:
+			continue
+		case st.Group != nil:
+			inheritSteps(st.Group.Steps, base)
 			continue
 		}
-		merged := maps.Clone(p.Env)
-		if merged == nil {
-			merged = map[string]string{}
-		}
-		maps.Copy(merged, env)
+		merged := maps.Clone(base)
 		maps.Copy(merged, st.Env)
 		st.Env = merged
 	}

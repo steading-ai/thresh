@@ -254,6 +254,37 @@ var _ = Describe("Pipeline uploads", Label(testsupport.Unit, testsupport.Req(8),
 		Expect(store.Steps).To(BeEmpty())
 	})
 
+	It("fails an upload the build moved under on every attempt, removing what the attempts wrote", func() {
+		uploads.Attempts = 3
+		var bump func(*build.UploadTarget)
+		bump = func(t *build.UploadTarget) {
+			t.GraphVersion++
+			store.BeforeCommit = bump
+		}
+		store.BeforeCommit = bump
+		got := upload(1, false, map[string]any{"key": "x", "command": "x"})
+		Expect(got.State).To(Equal(build.UploadFailed))
+		Expect(got.Message).To(ContainSubstring("3 attempts"))
+		Expect(store.Staging).To(BeEmpty())
+	})
+
+	It("gives each step of an uploaded group the build's env under its own", func() {
+		t := store.Target("b1")
+		t.Env = map[string]string{"FROM_BUILD": "1", "SHARED": "build"}
+		store.AddBuild(t)
+		got := upload(1, false, map[string]any{"group": "G", "key": "g", "steps": []map[string]any{
+			{"key": "x", "command": "x", "env": map[string]any{"SHARED": "step"}},
+		}})
+		Expect(got.State).To(Equal(build.UploadApplied), got.Message)
+		var env map[string]string
+		for _, st := range store.Steps {
+			if st.Step.Key == "x" {
+				env = st.Step.Env
+			}
+		}
+		Expect(env).To(Equal(map[string]string{"FROM_BUILD": "1", "SHARED": "step"}))
+	})
+
 	It("cuts a long rejection's message to MaxUploadMessage bytes", func() {
 		steps := make([]map[string]any, 300)
 		for i := range steps {

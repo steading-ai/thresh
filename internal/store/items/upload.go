@@ -244,16 +244,30 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 		Put(graphItem, expression.Name("version").Equal(expression.Value(a.GraphVersion))).
 		Update(key, expression.Set(expression.Name("state"), expression.Value(build.UploadApplied)).
 			Add(expression.Name("version"), expression.Value(1)),
-			expression.Name("state").Equal(expression.Value(build.UploadPending)))
+			expression.Name("state").Equal(expression.Value(build.UploadPending))).
+		ConditionCheck(BuildKey(a.Upload.BuildID), liveBuild())
 	err = s.Table.Write(ctx, tx)
 	var txErr *store.TxError
 	if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed {
-		if txErr.Index == 0 {
+		switch txErr.Index {
+		case 0:
 			return fmt.Errorf("build %s graph at version %d: %w", a.Upload.BuildID, a.GraphVersion, build.ErrStale)
+		case 2:
+			return fmt.Errorf("build %s is no longer live: %w", a.Upload.BuildID, build.ErrStale)
 		}
 		return fmt.Errorf("upload %s of job %s: %w", a.Upload.UUID, a.Upload.JobID, build.ErrUploadSettled)
 	}
 	return err
+}
+
+// liveBuild is the condition that a build is live (build.LiveStates).
+func liveBuild() expression.ConditionBuilder {
+	live := build.LiveStates()
+	others := make([]expression.OperandBuilder, len(live)-1)
+	for i, st := range live[1:] {
+		others[i] = expression.Value(st)
+	}
+	return expression.Name("state").In(expression.Value(live[0]), others...)
 }
 
 // writeStaged writes its, the items of upload's apply, in transactions of

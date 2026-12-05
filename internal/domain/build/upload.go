@@ -322,19 +322,33 @@ func (u *Uploads) Apply(ctx context.Context, jobID, uuid string) error {
 		}
 		return err
 	}
-	return fmt.Errorf("upload %s of job %s: %w after %d attempts", uuid, jobID, ErrStale, attempts)
+	// The build moved under every attempt: the upload fails, as one
+	// Thresh couldn't apply rather than one it refused.
+	up, err := u.Store.Upload(ctx, jobID, uuid)
+	if err != nil {
+		return err
+	}
+	if up.State != UploadPending {
+		return nil
+	}
+	return u.settle(ctx, up, UploadFailed, fmt.Sprintf("Thresh couldn't apply the upload: the build changed under each of %d attempts", attempts))
 }
 
-// reject removes what earlier applies of up wrote, then rejects it with
-// message. A failure in between leaves up pending, so a redelivery
-// removes and rejects again.
+// reject rejects up with message (settle).
 func (u *Uploads) reject(ctx context.Context, up Upload, message string) error {
+	return u.settle(ctx, up, UploadRejected, message)
+}
+
+// settle removes what earlier applies of up wrote, then moves it to st
+// with message. A failure in between leaves up pending, so a redelivery
+// removes and settles again.
+func (u *Uploads) settle(ctx context.Context, up Upload, st UploadState, message string) error {
 	if up.Staged > 0 {
 		if err := u.Store.DiscardStaged(ctx, up, Staged(up, up.Staged)); err != nil {
 			return err
 		}
 	}
-	return u.Store.SettleUpload(ctx, up.JobID, up.UUID, UploadRejected, message)
+	return u.Store.SettleUpload(ctx, up.JobID, up.UUID, st, message)
 }
 
 // plan decides what applying up to t writes, or why it is rejected.

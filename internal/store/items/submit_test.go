@@ -190,7 +190,7 @@ pipelines:
 		Expect(b.State).To(Equal(state.BuildScheduled), "a build runs once one of its jobs does")
 	})
 
-	It("applies an upload whose apply went stale under the items it wrote, and removes them when a later apply rejects it", Label(testsupport.Req(8), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+	It("applies an upload whose apply went stale under the items it wrote, and removes them when the build ends before an apply commits", Label(testsupport.Req(8), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
 		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Branch: "main", YAML: "steps:\n  - {key: j, command: j}\n  - wait\n  - {key: last, command: last}\n"})
 		Expect(err).NotTo(HaveOccurred())
 		jobID := out.JobIDs[0]
@@ -243,11 +243,11 @@ pipelines:
 		Expect(uploaded).To(ConsistOf(named), "the second apply wrote the first one's items")
 
 		up = create("u2", `{"steps":[{"key":"z","command":"z"}]}`)
+		// The build ends without its graph moving: only the build's state
+		// stops the apply.
 		cancel := func(ctx context.Context) error {
-			if _, err := table.Update(ctx, items.BuildKey(out.BuildID), expression.Set(expression.Name("state"), expression.Value(state.BuildCanceled)), expression.ConditionBuilder{}); err != nil {
-				return err
-			}
-			return bump(ctx)
+			_, err := table.Update(ctx, items.BuildKey(out.BuildID), expression.Set(expression.Name("state"), expression.Value(state.BuildCanceled)), expression.ConditionBuilder{})
+			return err
 		}
 		apply = &build.Uploads{Store: items.UploadsBeforeCommit(table, once(cancel))}
 		Expect(apply.Apply(ctx, jobID, "u2")).To(Succeed())

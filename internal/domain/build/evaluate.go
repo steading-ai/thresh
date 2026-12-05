@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"time"
 
@@ -201,12 +202,12 @@ func newID(gen func() string) string {
 }
 
 // live reports whether a build in s releases work.
-func live(s state.BuildState) bool {
-	switch s {
-	case state.BuildScheduled, state.BuildRunning, state.BuildFailing, state.BuildBlocked:
-		return true
-	}
-	return false
+func live(s state.BuildState) bool { return slices.Contains(LiveStates(), s) }
+
+// LiveStates are the states of a build that hasn't ended or begun to
+// cancel: one whose steps the rules still release.
+func LiveStates() []state.BuildState {
+	return []state.BuildState{state.BuildScheduled, state.BuildRunning, state.BuildFailing, state.BuildBlocked}
 }
 
 // Decide plans what the rules decide for s:

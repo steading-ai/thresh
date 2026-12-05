@@ -139,8 +139,9 @@ func (s *Store) Update(_ context.Context, c step.Change) error {
 	}
 	cur.Def, cur.Definition = c.Def, string(raw)
 	if c.Priority != nil {
-		for _, j := range cur.Jobs {
+		for i, j := range cur.Jobs {
 			s.Priorities[j.ID] = *c.Priority
+			cur.Jobs[i].Priority = *c.Priority
 		}
 	}
 	s.Updates++

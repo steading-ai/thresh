@@ -153,6 +153,21 @@ var _ = Describe("The step operations", Label(testsupport.Unit, testsupport.Req(
 		})
 	})
 
+	It("reaches the build of the job an agent access token's environment holds, and no other", Label(testsupport.Op("step.update"), testsupport.Op("step.export")), func() {
+		token, err := svc.IssueAgent(ctx, "env-a")
+		Expect(err).NotTo(HaveOccurred())
+		c := api.NewClient(logger.Discard, api.Config{
+			Endpoint: "http://edge.invalid" + edge.Base + "/", Token: token,
+			HTTPClient: &http.Client{Transport: edgetest.Transport(router, token)},
+		})
+		_, err = c.StepUpdate(ctx, "build-step", &api.StepUpdate{Attribute: "label", Value: "by agent"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.Def(buildA, stepA).Label).To(Equal("by agent"))
+		code, _ := failure(c.StepUpdate(ctx, stepB, &api.StepUpdate{Attribute: "label", Value: "pwned"}))
+		Expect(code).To(Equal(http.StatusForbidden))
+		Expect(store.Def(buildB, stepB).Label).To(Equal("Theirs"))
+	})
+
 	Describe("negative authorization (R25)", Label(testsupport.Op("step.update"), testsupport.Op("step.export"), testsupport.Op("step.cancel"), testsupport.Op("build.cancel")), func() {
 		It("answers 403 for another build's step and build, alike whether they exist, and changes nothing", func() {
 			c := client("env-a", jobA)

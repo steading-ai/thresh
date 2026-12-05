@@ -20,12 +20,17 @@ const stepsPipeline = `steps:
       echo "label=$(buildkite-agent step get label --step build-step)"
 `
 
-// cancelPipeline has one job cancel its build once its sibling is running;
-// the spec checks the sibling is canceled and the build reaches canceled.
+// cancelPipeline has one job cancel its build once its sibling is running.
+// The sibling's agent reads canceling from job.state and signals the
+// command, which says so, so a sibling ended by the termination grace
+// instead never prints it.
 const cancelPipeline = `steps:
   - key: sibling
     label: sibling
-    command: sleep 600
+    command: |
+      trap 'echo saw-cancel; exit 0' TERM
+      sleep 600 &
+      wait
   - label: canceler
     command: |
       set -eu
@@ -59,6 +64,7 @@ var _ = Describe("Steps", Label(testsupport.E2E, testsupport.Req(25)), func() {
 			Expect(err).NotTo(HaveOccurred())
 			build := got.GetBuild().GetBuildId()
 			u.buildState(ctx, build, threshv1.BuildState_BUILD_STATE_CANCELED)
-			u.graphJob(ctx, build, "sibling", threshv1.JobState_JOB_STATE_CANCELED)
+			sibling, _ := u.graphJob(ctx, build, "sibling", threshv1.JobState_JOB_STATE_CANCELED)
+			Expect(string(output(ctx, sibling.GetJobId()))).To(ContainSubstring("saw-cancel"))
 		}, SpecTimeout(10*time.Minute))
 })

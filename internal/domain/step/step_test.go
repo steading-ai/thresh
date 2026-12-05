@@ -105,12 +105,10 @@ var _ = Describe("A job's steps", Label(testsupport.Unit, testsupport.Req(25)), 
 			Expect(err.Error()).To(ContainSubstring(`attribute "env" is a list or an object; pass --format json`))
 		})
 
-		It("renders the whole step only as JSON", func() {
+		It("renders the whole step only as JSON, leaving out what it doesn't set", func() {
 			out, err := export("", "json")
 			Expect(err).NotTo(HaveOccurred())
-			Expect(out).To(ContainSubstring(`"id":"s1"`))
-			Expect(out).To(ContainSubstring(`"label":"Build"`))
-			Expect(out).To(ContainSubstring(`"state":"running"`))
+			Expect(out).To(MatchJSON(`{"id":"s1","command":"make test","key":"build-step","label":"Build","parallelism":1,"priority":0,"state":"running","type":"command"}`))
 			_, err = export("", "")
 			Expect(err).To(MatchError(step.ErrInvalid))
 		})
@@ -154,10 +152,16 @@ var _ = Describe("A job's steps", Label(testsupport.Unit, testsupport.Req(25)), 
 			Expect(store.Def("A", "s1").Label).To(Equal("new :rocket:"))
 		})
 
-		It("sets the priority of the step and its jobs", func() {
+		It("sets the priority of the step and its jobs, which step get reads", func() {
 			Expect(update(step.Update{Attribute: "priority", Value: "5"})).To(Succeed())
 			Expect(store.Def("A", "s1").Priority).To(Equal(5))
 			Expect(store.Priorities).To(Equal(map[string]int{"j1": 5}))
+			Expect(svc.Export(ctx, me, step.Ref{IDOrKey: "build-step"}, "priority", "")).To(Equal("5"))
+		})
+
+		It("reads the jobs' priority, which a pipeline's default sets when the step has none", func() {
+			store.AddStep("A", "s4", command("k4", "x"), build.Job{ID: "j4", StepID: "s4", State: state.JobRunnable, Priority: 3})
+			Expect(svc.Export(ctx, me, step.Ref{IDOrKey: "k4"}, "priority", "")).To(Equal("3"))
 		})
 
 		It("replaces, appends to and clears notify, a JSON list", func() {

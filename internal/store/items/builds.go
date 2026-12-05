@@ -107,6 +107,7 @@ func (j Job) build() build.Job {
 	bj := build.Job{
 		ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, Attempt: j.Attempt, State: j.State, Version: j.Version,
 		Unplaced: j.WaitReason != "", AutoRetries: j.AutoRetries, UploadOrder: j.UploadOrder,
+		Priority: int(j.Priority),
 	}
 	if f := j.Finish; f != nil {
 		bj.ExitStatus, bj.Signal, bj.SignalReason = f.ExitStatus, f.Signal, f.SignalReason

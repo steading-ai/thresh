@@ -6,9 +6,12 @@
 // "Isolation"); how a step is named and what each operation takes are
 // docs/compatibility/decisions.md's Q-011-09 to Q-011-13.
 //
-// Changing a step's priority changes the priority of its jobs that
-// haven't reached provisioning: a job an environment was already reserved
-// for keeps the priority it was scheduled with.
+// Changing a step's priority sets the priority of every job of its latest
+// attempts, so a retry of one takes the new priority too. A job no
+// environment was reserved for yet is scheduled by it, a runnable one
+// moving its place in its queue; one already reserved, provisioning or
+// running keeps the place it was scheduled with. A retry created while
+// the change is being written may keep the old priority.
 package step
 
 import (
@@ -247,6 +250,11 @@ func value(st Step, attribute string) any {
 	case "if":
 		return empty(d.If)
 	case "priority":
+		// The jobs' priority is the step's or, when it has none, its
+		// pipeline's; a step update sets it on every job.
+		if len(st.Jobs) > 0 {
+			return st.Jobs[0].Priority
+		}
 		return d.Priority
 	case "parallelism":
 		return max(d.Parallelism, 1)
@@ -271,13 +279,25 @@ func value(st Step, attribute string) any {
 		}
 		return *d.Concurrency.Limit
 	case "agents":
+		if len(d.Agents) == 0 {
+			return nil
+		}
 		return d.Agents
 	case "env":
+		if len(d.Env) == 0 {
+			return nil
+		}
 		return d.Env
 	case "depends_on":
+		if len(d.DependsOn) == 0 {
+			return nil
+		}
 		return d.DependsOn
 	case "notify":
-		return notifyOf(d)
+		if n := notifyOf(d); len(n) > 0 {
+			return n
+		}
+		return nil
 	case "state":
 		return stateOf(st.Jobs)
 	case "outcome":

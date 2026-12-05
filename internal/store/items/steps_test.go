@@ -1,11 +1,15 @@
-package integration_test
+package items_test
 
 import (
 	"context"
+	"sync"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
 	"github.com/steading-ai/workshop/testkit"
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
@@ -105,6 +109,64 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 		}
 		Expect(jobOf(ctx, mine[0].ID).RunnableSK).NotTo(Equal(before))
 		Expect(steps.Export(ctx, step.Caller{JobID: mine[0].ID}, step.Ref{IDOrKey: "k"}, "priority", "")).To(Equal("7"))
+	})
+
+	// setState moves job id to to behind the use cases' backs, as the
+	// scheduler or the agent would.
+	setState := func(ctx context.Context, id string, to state.JobState) {
+		GinkgoHelper()
+		Expect(table.Write(ctx, new(store.Tx).Update(items.JobKey(id),
+			expression.Set(expression.Name("state"), expression.Value(to)), expression.AttributeExists(expression.Name("id"))))).To(Succeed())
+	}
+
+	It("sets a running job's priority for its retries without moving its version or place", Label(testsupport.Op("step.update")), func(ctx SpecContext) {
+		b := start(ctx, "steps:\n  - key: k\n    command: a\n")
+		id := b.JobIDs[0]
+		setState(ctx, id, state.JobRunning)
+		before := jobOf(ctx, id)
+		Expect(steps.Update(ctx, step.Caller{JobID: id}, step.Ref{IDOrKey: "k"}, step.Update{Attribute: "priority", Value: "9"})).To(Succeed())
+		after := jobOf(ctx, id)
+		Expect(after.Priority).To(BeEquivalentTo(9))
+		Expect(after.Version).To(Equal(before.Version))
+		Expect(after.RunnableSK).To(Equal(before.RunnableSK))
+	})
+
+	It("writes no receipt when the change's transaction fails", Label(testsupport.Op("step.update")), func(ctx SpecContext) {
+		b := start(ctx, "steps:\n  - key: k\n    command: a\n")
+		id := b.JobIDs[0]
+		me := step.Caller{JobID: id}
+		st, err := steps.Resolve(ctx, me, step.Ref{IDOrKey: "k"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(st.Jobs[0].State).To(Equal(state.JobRunnable))
+		setState(ctx, id, state.JobRunning)
+		receipts := store.Receipts{Table: table}
+		key := idempotency.Key{Principal: "job:" + id, Procedure: "step.update", RequestID: "u1"}
+		w, err := receipts.ReceiptWrite(key, [32]byte{1}, []byte("{}"), time.Now().Add(time.Hour))
+		Expect(err).NotTo(HaveOccurred())
+		n := 4
+		def := st.Def
+		def.Priority = n
+		Expect(items.Steps{Table: table}.Update(ctx, step.Change{Step: st, Def: def, Priority: &n, Receipt: w})).To(MatchError(step.ErrStale))
+		_, found, err := receipts.Lookup(ctx, key)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(BeFalse())
+		Expect(jobOf(ctx, id).Priority).To(BeZero())
+	})
+
+	It("applies an idempotency_uuid once when two retries of it race", Label(testsupport.Op("step.update")), func(ctx SpecContext) {
+		b := start(ctx, "steps:\n  - key: k\n    label: Build\n    command: a\n")
+		me := step.Caller{JobID: b.JobIDs[0]}
+		u := step.Update{Attribute: "label", Value: "!", Append: true, UUID: "u1"}
+		var wg sync.WaitGroup
+		errs := make([]error, 4)
+		for i := range errs {
+			wg.Go(func() { errs[i] = steps.Update(ctx, me, step.Ref{IDOrKey: "k"}, u) })
+		}
+		wg.Wait()
+		for _, err := range errs {
+			Expect(err).NotTo(HaveOccurred())
+		}
+		Expect(steps.Export(ctx, me, step.Ref{IDOrKey: "k"}, "label", "")).To(Equal("Build!"))
 	})
 
 	It("cancels the caller's build, which every sibling then sees (R22)", Label(testsupport.Req(22), testsupport.Op("build.cancel")), func(ctx SpecContext) {

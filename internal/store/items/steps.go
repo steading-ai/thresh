@@ -114,14 +114,16 @@ func (s Steps) Steps(ctx context.Context, buildID, idOrKey string) ([]step.Step,
 	return out, nil
 }
 
-// reprioritized are the states whose jobs a priority change reaches: those
-// no environment was reserved for yet.
-var reprioritized = []state.JobState{state.JobPending, state.JobWaiting, state.JobBlocked, state.JobLimiting, state.JobLimited, state.JobRunnable}
+// rescheduled are the states of a job no environment was reserved for
+// yet, which a priority change reschedules.
+var rescheduled = []state.JobState{state.JobPending, state.JobWaiting, state.JobBlocked, state.JobLimiting, state.JobLimited, state.JobRunnable}
 
 // Update implements step.Store: the step's definition, conditioned on the
-// one read, and, for a priority, each of its jobs no environment was
-// reserved for, conditioned on its state and version, with a runnable
-// one's place in the runnable indexes moved with it, and the receipt.
+// one read, the receipt, and, for a priority, each of its latest
+// attempts' jobs. A job no environment was reserved for is conditioned on
+// its state and version and moves its version on, with a runnable one's
+// place in the runnable indexes moved too; any other job's priority is
+// set alone, for a retry of it to copy.
 func (s Steps) Update(ctx context.Context, c step.Change) error {
 	def, err := json.Marshal(c.Def)
 	if err != nil {
@@ -131,8 +133,11 @@ func (s Steps) Update(ctx context.Context, c step.Change) error {
 		expression.Set(expression.Name("definition"), expression.Value(string(def))),
 		expression.Name("definition").Equal(expression.Value(c.Step.Definition)))
 	if c.Priority != nil {
+		priority := int32(*c.Priority)
 		for _, bj := range c.Step.Jobs {
-			if !slices.Contains(reprioritized, bj.State) {
+			if !slices.Contains(rescheduled, bj.State) {
+				tx.Update(JobKey(bj.ID), expression.Set(expression.Name("priority"), expression.Value(priority)),
+					expression.AttributeExists(expression.Name("id")))
 				continue
 			}
 			j, err := stepGet[Job](ctx, s.Table, JobKey(bj.ID))
@@ -142,7 +147,7 @@ func (s Steps) Update(ctx context.Context, c step.Change) error {
 			if j.State != bj.State {
 				return fmt.Errorf("items: job %s: %w", j.ID, step.ErrStale)
 			}
-			j.Priority = int32(*c.Priority)
+			j.Priority = priority
 			// The version moves on, so a write that read the job before
 			// this one, such as a plan making it runnable from its old
 			// priority, fails and reads it again.

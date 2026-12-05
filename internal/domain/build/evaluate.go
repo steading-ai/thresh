@@ -55,6 +55,8 @@ type Job struct {
 	// UploadOrder is the job's place among its build's jobs in the order
 	// they were created.
 	UploadOrder uint64
+	// Priority is the job's priority: its step's, or else its pipeline's.
+	Priority int
 }
 
 // View is what the reactor's handlers read of a build's change.

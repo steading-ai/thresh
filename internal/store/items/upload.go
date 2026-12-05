@@ -59,11 +59,6 @@ func (u Upload) Key() store.Key { return UploadKey(u.JobID, u.UUID) }
 // (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html).
 const maxUploadItem = 350 << 10
 
-// maxGraphItem bounds a build graph item's graph and node records
-// together, under DynamoDB's item size limit with room for the item's
-// other attributes.
-const maxGraphItem = 380 << 10
-
 // Uploads keeps pipeline uploads on the table: build.UploadStore.
 type Uploads struct {
 	Table *store.Table
@@ -215,8 +210,8 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 	if err != nil {
 		return err
 	}
-	if n := len(graph) + len(records); n > maxGraphItem {
-		return fmt.Errorf("%w: the build's graph would take %d bytes; Thresh stores at most %d", build.ErrUploadTooLarge, n, maxGraphItem)
+	if len(records) > MaxGraphRecords {
+		return fmt.Errorf("%w: the build's graph would take %d bytes of node records; Thresh stores at most %d", build.ErrUploadTooLarge, len(records), MaxGraphRecords)
 	}
 	key := UploadKey(a.Upload.JobID, a.Upload.UUID)
 	if a.Upload.Staged < len(a.Jobs) {
@@ -243,7 +238,7 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 	}
 	next := gi.Version + 1
 	ng := BuildGraph{BuildID: gi.BuildID, Version: next, Nodes: nodes}
-	if err := ng.setGraph(ctx, s.Blobs, graph); err != nil {
+	if err := ng.setGraph(ctx, s.Blobs, graph, len(records)); err != nil {
 		return err
 	}
 	graphItem, err := Encode(ng)

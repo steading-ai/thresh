@@ -26,7 +26,7 @@ func UploadsBeforeCommit(t *store.Table, f func(context.Context) error) Uploads 
 }
 
 // SetGraph sets g's graph as Submissions and Uploads do: in g, or in
-// blobs past GraphInline.
-func (g *BuildGraph) SetGraph(ctx context.Context, blobs Blobs, graph []byte) error {
-	return g.setGraph(ctx, blobs, graph)
+// blobs when it and records bytes of node records pass GraphInline.
+func (g *BuildGraph) SetGraph(ctx context.Context, blobs Blobs, graph []byte, records int) error {
+	return g.setGraph(ctx, blobs, graph, records)
 }

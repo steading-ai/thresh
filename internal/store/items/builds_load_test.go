@@ -83,7 +83,9 @@ var _ = Describe("Loading a large build for evaluation", Label(testsupport.Integ
 				QueueID: "q", PipelineID: "p", ScheduledAt: created, CreatedAt: created, UploadOrder: uint64(i + 1),
 			})
 		}
-		Expect(gi.SetGraph(ctx, b, raw)).To(Succeed())
+		records, err := json.Marshal(gi.Nodes)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gi.SetGraph(ctx, b, raw, len(records))).To(Succeed())
 		put(gi)
 		return gi
 	}
@@ -127,9 +129,10 @@ var _ = Describe("Loading a large build for evaluation", Label(testsupport.Integ
 		_, err = items.Builds{Table: table}.Snapshot(ctx, "spilled")
 		Expect(err).To(MatchError(items.ErrNoBlobs), "a store with no bucket says why it can't read the graph")
 		var small items.BuildGraph
-		Expect(small.SetGraph(ctx, nil, make([]byte, items.GraphInline))).To(Succeed(), "a graph at the limit stays in its item")
+		Expect(small.SetGraph(ctx, nil, make([]byte, items.GraphInline-100), 100)).To(Succeed(), "a graph and records at the limit stay in the item")
 		Expect(small.GraphKey).To(BeEmpty())
-		Expect(small.SetGraph(ctx, nil, make([]byte, items.GraphInline+1))).To(MatchError(items.ErrNoBlobs))
+		Expect(small.SetGraph(ctx, nil, make([]byte, items.GraphInline-100), 101)).To(MatchError(items.ErrNoBlobs), "the records count toward the limit")
+		Expect(small.SetGraph(ctx, bucket, []byte("{}"), items.MaxGraphRecords+1)).To(MatchError(items.ErrGraphTooLarge), "records the item can't hold even without its graph")
 	})
 })
 

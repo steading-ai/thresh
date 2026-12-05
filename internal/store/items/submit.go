@@ -100,7 +100,7 @@ func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(
 }
 
 // newBuildItems encodes b, returning the items for build number n. A
-// graph past GraphInline goes in blobs first.
+// graph its item can't hold beside its node records goes in blobs first.
 func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n uint64) ([]store.Item, error), error) {
 	graph, err := json.Marshal(b.Graph)
 	if err != nil {
@@ -110,11 +110,15 @@ func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n u
 		return nil, fmt.Errorf("build %s: %d jobs for a graph of %d nodes", b.ID, len(b.Jobs), len(b.Graph.Nodes))
 	}
 	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Nodes: make([]GraphNode, len(b.Graph.Nodes))}
-	if err := gi.setGraph(ctx, blobs, graph); err != nil {
-		return nil, err
-	}
 	fixed, err := jobItems(b.ID, b.PipelineID, b.CreatedAt, b.CreatedAt, b.Steps, b.Jobs, gi.Nodes)
 	if err != nil {
+		return nil, err
+	}
+	records, err := json.Marshal(gi.Nodes)
+	if err != nil {
+		return nil, err
+	}
+	if err := gi.setGraph(ctx, blobs, graph, len(records)); err != nil {
 		return nil, err
 	}
 	git, err := Encode(gi)

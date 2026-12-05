@@ -13,6 +13,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.org/x/sync/singleflight"
 )
 
 // The session's limits (docs/security.md "Workload identity").
@@ -125,7 +127,9 @@ type statement struct {
 // role's intersected with the policy, so the policy allows everything
 // outside Thresh's bucket and parameters, which the role alone decides,
 // and inside them only the job's own: the bucket's jobs/<jobID>/ prefix
-// and the parameters under /thresh/jobs/<jobID>/.
+// and the parameters under /thresh/jobs/<jobID>/. The role must grant
+// nothing on Thresh's other resources, its table, queues and keys, which
+// the policy leaves to it (docs/security.md "Workload identity").
 func Policy(c Config, jobID string) (string, error) {
 	partition, account, err := c.role()
 	if err != nil {
@@ -151,7 +155,9 @@ func Policy(c Config, jobID string) (string, error) {
 			Condition: map[string]any{"StringLike": map[string]string{"s3:prefix": prefix + "*"}},
 		},
 		{
-			Sid: "JobParameters", Effect: "Allow", Resource: params + prefix + "*",
+			// GetParametersByPath is authorized on the path's own ARN, which
+			// has no trailing slash, and the rest on each parameter's.
+			Sid: "JobParameters", Effect: "Allow", Resource: []string{params + "jobs/" + jobID, params + prefix + "*"},
 			Action: []string{"ssm:GetParameter", "ssm:GetParameters", "ssm:GetParametersByPath", "ssm:PutParameter", "ssm:DeleteParameter"},
 		},
 	}})
@@ -195,6 +201,9 @@ type Issuer struct {
 
 	mu    sync.Mutex
 	cache map[string]Session
+	// flight joins concurrent requests for one job's new session into one
+	// AssumeRole call.
+	flight singleflight.Group
 }
 
 func (i *Issuer) now() time.Time {
@@ -205,20 +214,41 @@ func (i *Issuer) now() time.Time {
 }
 
 // IssueFor returns j's session: the one kept for it while it has more
-// than Refresh to run, or a new one.
+// than Refresh to run, or a new one, which concurrent callers for j share.
 func (i *Issuer) IssueFor(ctx context.Context, j Job) (Session, error) {
-	now := i.now()
-	i.mu.Lock()
-	s, ok := i.cache[j.ID]
-	i.mu.Unlock()
-	if ok && now.Before(s.Expiration.Add(-Refresh)) {
+	if s, ok := i.cached(j.ID); ok {
 		return s, nil
 	}
+	v, err, _ := i.flight.Do(j.ID, func() (any, error) {
+		if s, ok := i.cached(j.ID); ok {
+			return s, nil
+		}
+		return i.assume(ctx, j)
+	})
+	if err != nil {
+		return Session{}, err
+	}
+	return v.(Session), nil
+}
+
+// cached returns the session kept for the job id while it has more than
+// Refresh to run.
+func (i *Issuer) cached(id string) (Session, bool) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	s, ok := i.cache[id]
+	return s, ok && i.now().Before(s.Expiration.Add(-Refresh))
+}
+
+// assume calls AssumeRole for j and keeps the session, dropping the
+// expired ones.
+func (i *Issuer) assume(ctx context.Context, j Job) (Session, error) {
+	now := i.now()
 	policy, err := Policy(i.Config, j.ID)
 	if err != nil {
 		return Session{}, err
 	}
-	s, err = i.STS.AssumeRole(ctx, Request{
+	s, err := i.STS.AssumeRole(ctx, Request{
 		RoleARN: i.Config.RoleARN, SessionName: SessionName(j), Policy: policy, Duration: Duration(now, j),
 		Tags: map[string]string{TagJob: j.ID, TagPipeline: j.PipelineSlug, TagQueue: j.QueueKey},
 	})

@@ -44,7 +44,7 @@ ExtendDB deletes expired items within 60 seconds (<https://github.com/ExtendDB/e
 
 ## IAM, SigV4 and session policies
 
-Moto's STS issues credentials for any role, and ExtendDB's dev build skips SigV4 verification (<https://docs.getmoto.org/en/latest/docs/server_mode.html>, <https://github.com/ExtendDB/extenddb>). No local request is ever denied, so neither the IAM policies nor the session policies that scope a job's credentials (`docs/security.md`, ADR 0004) are evaluated. The deployment epic proves each policy by a request it must allow and one it must deny.
+Moto's STS issues credentials for any role, and ExtendDB's dev build skips SigV4 verification (<https://docs.getmoto.org/en/latest/docs/server_mode.html>, <https://github.com/ExtendDB/extenddb>). No local request is ever denied, so neither the IAM policies nor the session policies that scope a job's credentials (`docs/security.md`, ADR 0004) are evaluated; Moto's `AssumeRole` checks neither a session policy's size or syntax nor the tags' or duration's limits either, so `internal/creds/workload`'s specs hold those. The deployment epic proves each policy by a request it must allow and one it must deny.
 
 ## KMS signing
 
@@ -56,7 +56,7 @@ The Compose stack's OIDC issuer is `http://shim-gateway:8080`, the gateway's add
 
 ## Container credential provider over HTTPS
 
-Jobs fetch AWS credentials from the edge's `GET /env/credentials` through the SDKs' container credential provider (`docs/security.md` "Workload identity"). Locally the gateway shim serves it over `https` on port 8443 with a certificate from a CA it generates into the stack's `gateway-tls` volume, since `aws-sdk-go-v2` refuses an `http` full URI on a non-loopback host; the container backend mounts that volume's trust directory, never the CA's key, into every environment and adds it to `SSL_CERT_DIR`. A tool that reads neither the system's certificates nor `SSL_CERT_DIR` doesn't trust it. API Gateway's certificate, and SDKs other than Go, are not exercised. The deployment epic runs a job that refreshes its credentials past an hour.
+Jobs fetch AWS credentials from the edge's `GET /env/credentials` through the SDKs' container credential provider (`docs/security.md` "Workload identity"). Locally the gateway shim serves it over `https` on port 8443 with a certificate from a CA it generates into the stack's `gateway-tls` volume, since `aws-sdk-go-v2` refuses an `http` full URI on a non-loopback host; the container backend mounts that volume's trust directory, never the CA's key, into every environment and adds it to `SSL_CERT_DIR`. A tool that reads neither the system's certificates nor `SSL_CERT_DIR` doesn't trust it. Every environment of the stack trusts the CA, not only those of queues with workload identity, and the CA has no name constraints, so it could vouch for any host; it exists only in the stack's volume. The mount takes a volume subpath, which needs Docker Engine 26 or later. API Gateway's certificate, and SDKs other than Go, are not exercised. The deployment epic runs a job that refreshes its credentials past an hour.
 
 ## EventBridge Scheduler timing and retries
 

@@ -1,13 +1,18 @@
 package job_test
 
 import (
+	"context"
+	"time"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/timers"
 )
 
 var _ = Describe("The job payload", Label(testsupport.Unit, testsupport.Op("job.acquire"), testsupport.Req(9)), func() {
@@ -81,4 +86,32 @@ var _ = Describe("The job payload", Label(testsupport.Unit, testsupport.Op("job.
 			Expect(err).To(MatchError(ContainSubstring("no credential endpoint")))
 		})
 	})
+
+	It("is checked before a job on a queue with workload identity is acquired, when the deployment has no credential endpoint", Label(testsupport.Req(28)), func(ctx SpecContext) {
+		c := payloadContext()
+		c.Queue = config.Queue{Key: "deploy", Template: config.Template{WorkloadIdentity: true}}
+		st := &clocked{
+			j: job.Job{ID: "J", EnvID: "E", State: state.JobProvisioning, Version: 3}, c: c,
+			deadlines: map[state.TimerKind]deadline{}, at: map[timers.Fired]time.Time{},
+		}
+		spent := &countingTokens{}
+		s := &job.Service{Store: st, Tokens: spent, Org: job.Org{Slug: "org", ChunksMaxSizeBytes: 1}}
+		_, err := s.Acquire(ctx, "E", "J")
+		Expect(err).To(MatchError(ContainSubstring("no credential endpoint")))
+		Expect(st.j.State).To(Equal(state.JobProvisioning), "the job isn't left acquired")
+		Expect(spent.calls).To(BeZero(), "no acquisition token is spent and no job token issued")
+	})
 })
+
+// countingTokens counts the token operations it is asked for.
+type countingTokens struct{ calls int }
+
+func (t *countingTokens) IssueJob(context.Context, string, string) (string, error) {
+	t.calls++
+	return "bkaj_t", nil
+}
+
+func (t *countingTokens) SpendAcquisitions(context.Context, string) error {
+	t.calls++
+	return nil
+}

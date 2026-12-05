@@ -44,7 +44,10 @@
         "ssm:PutParameter",
         "ssm:DeleteParameter"
       ],
-      "Resource": "arn:aws:ssm:*:123456789012:parameter/thresh/jobs/01JOBEXAMPLE0000000000000/*"
+      "Resource": [
+        "arn:aws:ssm:*:123456789012:parameter/thresh/jobs/01JOBEXAMPLE0000000000000",
+        "arn:aws:ssm:*:123456789012:parameter/thresh/jobs/01JOBEXAMPLE0000000000000/*"
+      ]
     }
   ]
 }

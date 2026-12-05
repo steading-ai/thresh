@@ -75,11 +75,9 @@ var _ = Describe("Assuming the job-runner role through Moto's STS", Label(testsu
 		Expect(sent.Get("Policy")).To(Equal(policy))
 		Expect(sent.Get("DurationSeconds")).To(Equal("2400"), "the job's 40 minutes left, under the hour docs/security.md allows")
 		tags := map[string]string{}
-		for i := 1; sent.Has("Tags.member." + itoa(i) + ".Key"); i++ {
-			tags[sent.Get("Tags.member."+itoa(i)+".Key")] = sent.Get("Tags.member." + itoa(i) + ".Value")
+		for i := 1; sent.Has("Tags.member." + strconv.Itoa(i) + ".Key"); i++ {
+			tags[sent.Get("Tags.member."+strconv.Itoa(i)+".Key")] = sent.Get("Tags.member." + strconv.Itoa(i) + ".Value")
 		}
 		Expect(tags).To(Equal(map[string]string{"thresh:job": job.ID, "thresh:pipeline": "hello", "thresh:queue": "deploy"}))
 	})
 })
-
-func itoa(i int) string { return strconv.Itoa(i) }

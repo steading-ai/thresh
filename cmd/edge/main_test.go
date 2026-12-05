@@ -55,6 +55,27 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 		Expect(checkHeartbeat(load(map[string]string{"THRESH_HEARTBEAT_INTERVAL": "600"}), nil)).To(Succeed(), "no deadline, nothing to fit")
 	})
 
+	DescribeTable("refuses a workload-identity setting jobs' AWS SDKs can't use", Label(testsupport.Req(28)),
+		func(role, u, message string) {
+			testsupport.ForbidNetwork()
+			Expect(check(load(map[string]string{"THRESH_WORKLOAD_ROLE_ARN": role, "THRESH_WORKLOAD_CREDENTIALS_URL": u}))).To(MatchError(ContainSubstring(message)))
+		},
+		Entry("a role without a URL", "arn:aws:iam::123456789012:role/r", "", "go together"),
+		Entry("a URL without a role", "", "https://ci.example.com/env/credentials", "go together"),
+		Entry("a role that isn't one", "arn:aws:iam::123456789012:user/u", "https://ci.example.com/env/credentials", "not an IAM role ARN"),
+		Entry("an http URL", "arn:aws:iam::123456789012:role/r", "http://ci.example.com/env/credentials", "https URL"),
+		Entry("another path", "arn:aws:iam::123456789012:role/r", "https://ci.example.com/creds", "https URL"),
+		Entry("a query", "arn:aws:iam::123456789012:role/r", "https://ci.example.com/env/credentials?x=1", "no user, query or fragment"),
+		Entry("a user", "arn:aws:iam::123456789012:role/r", "https://u:p@ci.example.com/env/credentials", "no user, query or fragment"),
+	)
+
+	It("takes a role and an https credential URL together", Label(testsupport.Req(28)), func() {
+		testsupport.ForbidNetwork()
+		Expect(check(load(map[string]string{
+			"THRESH_WORKLOAD_ROLE_ARN": "arn:aws:iam::123456789012:role/thresh-job-runner", "THRESH_WORKLOAD_CREDENTIALS_URL": "https://ci.example.com/env/credentials",
+		}))).To(Succeed())
+	})
+
 	DescribeTable("refuses to start with a setting that isn't positive",
 		func(key, message string) {
 			testsupport.ForbidNetwork()

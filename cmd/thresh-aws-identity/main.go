@@ -5,7 +5,8 @@
 // agent image carries it.
 //
 // With -session it also writes the session's credentials to a file, mode
-// 0600, for a spec that checks where they end up; it never prints them.
+// 0600: it is for the e2e spec that checks where they end up
+// (test/e2e/workload_test.go). It never prints them.
 package main
 
 import (
@@ -39,7 +40,9 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	defer cancel()
 	id, err := workload.WhoAmI(ctx)
 	if errors.Is(err, workload.ErrNoCredentials) {
-		_, _ = fmt.Fprintln(stderr, "thresh-aws-identity: no AWS credentials")
+		// The cause names the provider that failed and why, never a
+		// credential.
+		_, _ = fmt.Fprintln(stderr, "thresh-aws-identity:", err)
 		return exitNoCredentials
 	}
 	if err != nil {

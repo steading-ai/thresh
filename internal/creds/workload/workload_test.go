@@ -26,12 +26,26 @@ type fakeSTS struct {
 	calls []workload.Request
 	now   func() time.Time
 	err   error
+	// gate, when set, holds each call after it is recorded until it is
+	// closed.
+	gate chan struct{}
+}
+
+func (f *fakeSTS) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
 }
 
 func (f *fakeSTS) AssumeRole(_ context.Context, r workload.Request) (workload.Session, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.calls = append(f.calls, r)
+	f.mu.Unlock()
+	if f.gate != nil {
+		<-f.gate
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.err != nil {
 		return workload.Session{}, f.err
 	}
@@ -141,6 +155,28 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 			Expect(err).NotTo(HaveOccurred())
 			Expect(a.AccessKeyID).NotTo(Equal(b.AccessKeyID))
 			Expect(sts.calls[1].SessionName).To(Equal("thresh-job-01OTHER"))
+		})
+
+		It("makes one AssumeRole call for a job's concurrent requests", func() {
+			sts.gate = make(chan struct{})
+			var wg sync.WaitGroup
+			got := make([]workload.Session, 8)
+			for n := range got {
+				wg.Go(func() {
+					defer GinkgoRecover()
+					s, err := iss.IssueFor(context.Background(), job)
+					Expect(err).NotTo(HaveOccurred())
+					got[n] = s
+				})
+			}
+			Eventually(sts.count).Should(Equal(1))
+			Consistently(sts.count, 100*time.Millisecond, 10*time.Millisecond).Should(Equal(1), "the others wait for the first call")
+			close(sts.gate)
+			wg.Wait()
+			for _, s := range got {
+				Expect(s).To(Equal(got[0]))
+			}
+			Expect(sts.count()).To(Equal(1))
 		})
 
 		It("keeps no session STS refused", func() {

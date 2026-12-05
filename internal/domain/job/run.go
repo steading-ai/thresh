@@ -77,6 +77,12 @@ func (s *Service) Acquire(ctx context.Context, envID, jobID string) (Payload, er
 		}
 		j.TimeoutMinutes = EffectiveTimeout(c.Step.TimeoutInMinutes, c.Pipeline.Timeouts, s.Org.Timeouts)
 		j.TimeoutCapMinutes = EffectiveTimeout(0, Timeouts{MaximumMinutes: c.Pipeline.Timeouts.MaximumMinutes}, Timeouts{MaximumMinutes: s.Org.Timeouts.MaximumMinutes})
+		// Likewise build the payload once, so a job that has none, such as
+		// one on a queue with workload identity on a deployment without a
+		// credential endpoint, isn't left acquired.
+		if _, err := NewPayload(s.Org, j, c, ""); err != nil {
+			return Payload{}, err
+		}
 		err = s.Store.Acquire(ctx, j, Fields{AcquiredAt: s.now(), TimeoutMinutes: j.TimeoutMinutes, TimeoutCapMinutes: j.TimeoutCapMinutes})
 		if errors.Is(err, ErrStale) {
 			continue
@@ -97,7 +103,12 @@ func (s *Service) payload(ctx context.Context, j Job, env Env) (Payload, error) 
 	return s.issue(ctx, j, env, c)
 }
 
+// issue spends env's acquisition token and issues j's job token, once the
+// payload is known to build, and returns the payload.
 func (s *Service) issue(ctx context.Context, j Job, env Env, c Context) (Payload, error) {
+	if _, err := NewPayload(s.Org, j, c, ""); err != nil {
+		return Payload{}, err
+	}
 	if err := s.Tokens.SpendAcquisitions(ctx, env.ID); err != nil {
 		return Payload{}, err
 	}

@@ -189,8 +189,8 @@ func checkWorkload(s settings) error {
 		return fmt.Errorf("edge: %w", err)
 	}
 	u, err := url.Parse(s.WorkloadURL)
-	if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != edgeworkload.Path {
-		return fmt.Errorf("edge: workload_credentials_url must be an https URL whose path is %s, not %q", edgeworkload.Path, s.WorkloadURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != edgeworkload.Path || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return fmt.Errorf("edge: workload_credentials_url must be an https URL whose path is %s, with no user, query or fragment, not %q", edgeworkload.Path, s.WorkloadURL)
 	}
 	return nil
 }

@@ -175,7 +175,7 @@ A job's token requests an OIDC token for its own job through `oidc.token` (`docs
 An environment obtains AWS credentials for its job through STS, scoped to that job (R28):
 
 - **The opt-in.** Only a job on a queue whose template sets `workload_identity` gets credentials; on any other queue the acquire response names no endpoint and the endpoint answers `403`. A deployment enables it by setting the edge's `workload_role_arn` and `workload_credentials_url` together, and a job on an opted-in queue fails to start on a deployment that sets neither.
-- **The role.** A deployment-configured job-runner role carries what jobs may do in AWS. Thresh narrows it per job and never widens it.
+- **The role.** A deployment-configured job-runner role carries what jobs may do in AWS. Thresh narrows it per job and never widens it. It is a role of its own, never a function's, and grants nothing on Thresh's table, queues or keys: the session policy narrows only the bucket and the `/thresh/` parameters, which jobs share, and leaves everything else to the role. The deployment epic proves a denied request on each of those resources.
 - **The call.** The control plane calls `AssumeRole` on the job-runner role with:
   - a session policy that limits Thresh-owned resources to the job's own S3 prefixes (`jobs/<jobID>/`) and its parameters (`/thresh/jobs/<jobID>/`): it allows everything outside Thresh's bucket and its `/thresh/` parameters, which the role alone decides, and inside them only the job's own (`internal/creds/workload`, whose golden spec fixes the policy);
   - session tags `thresh:job`, `thresh:pipeline` and `thresh:queue`, for operator policies that key on them;

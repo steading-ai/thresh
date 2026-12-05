@@ -55,6 +55,20 @@ var _ = Describe("The gateway's HTTPS", Label(testsupport.Unit, testsupport.Req(
 		Expect(err).To(MatchError(ContainSubstring("certificate")))
 	})
 
+	It("refuses a CA whose key is gone rather than replace the one environments trust", func() {
+		dir := GinkgoT().TempDir()
+		_, err := gateway.LoadTLS(dir, []string{"shim-gateway"}, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		ca, err := os.ReadFile(filepath.Join(dir, gateway.TrustDir, gateway.CAFile))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(os.Remove(filepath.Join(dir, gateway.PrivateDir, gateway.CAKeyFile))).To(Succeed())
+		_, err = gateway.LoadTLS(dir, []string{"shim-gateway"}, time.Now())
+		Expect(err).To(MatchError(ContainSubstring("has no key")))
+		after, err := os.ReadFile(filepath.Join(dir, gateway.TrustDir, gateway.CAFile))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(ca))
+	})
+
 	It("needs a directory and names when it is asked to listen", func() {
 		env := map[string]string{gateway.EnvTLSListen: ":8443"}
 		_, err := gateway.FromEnv(func(k string) string { return env[k] })

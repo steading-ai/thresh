@@ -41,7 +41,7 @@ func LoadTLS(dir string, names []string, now time.Time) (*tls.Config, error) {
 		return nil, errors.New("gateway: TLS needs at least one name")
 	}
 	ca, key, err := loadCA(dir)
-	if errors.Is(err, fs.ErrNotExist) {
+	if errors.Is(err, errNoCA) {
 		ca, key, err = makeCA(dir, now)
 	}
 	if err != nil {
@@ -76,14 +76,22 @@ func LoadTLS(dir string, names []string, now time.Time) (*tls.Config, error) {
 	}, nil
 }
 
+// errNoCA means dir holds no CA certificate, so a new CA may be made.
+var errNoCA = errors.New("gateway: no CA")
+
+// loadCA reads the CA in dir. A certificate without its key is an error,
+// not errNoCA: making a new CA would replace the one environments trust.
 func loadCA(dir string) (*x509.Certificate, *ecdsa.PrivateKey, error) {
 	certPEM, err := os.ReadFile(filepath.Join(dir, TrustDir, CAFile))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil, errNoCA
+	}
 	if err != nil {
 		return nil, nil, err
 	}
 	keyPEM, err := os.ReadFile(filepath.Join(dir, PrivateDir, CAKeyFile))
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, fmt.Errorf("gateway: the CA in %s has no key: %w", dir, err)
 	}
 	cb, _ := pem.Decode(certPEM)
 	kb, _ := pem.Decode(keyPEM)

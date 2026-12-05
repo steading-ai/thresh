@@ -49,6 +49,10 @@ type Node struct {
 	BlockedState         string `json:"blocked_state,omitempty"`
 	// Fields are a block or input step's form fields.
 	Fields []Field `json:"fields,omitempty"`
+	// Removed marks a step an upload with replace took out of the build
+	// before it started: the rules decide nothing for it, and a step that
+	// depends on it finds it passed.
+	Removed bool `json:"removed,omitempty"`
 }
 
 // Edge is a dependency on another node.
@@ -67,6 +71,28 @@ type Edge struct {
 // index in Nodes.
 type Graph struct {
 	Nodes []Node `json:"nodes"`
+	// Order is the pipeline's top-level steps in pipeline order, once an
+	// upload has inserted steps; empty for a graph New built, whose
+	// top-level nodes are in ID order.
+	Order []ID `json:"order,omitempty"`
+	// Inserted maps each top-level step an upload inserted to the
+	// top-level step it was inserted after.
+	Inserted map[ID]ID `json:"inserted,omitempty"`
+}
+
+// TopLevel returns the IDs of g's top-level steps in pipeline order,
+// leaving out those an upload removed.
+func (g *Graph) TopLevel() []ID {
+	if len(g.Order) > 0 {
+		return slices.Clone(g.Order)
+	}
+	var out []ID
+	for _, n := range g.Nodes {
+		if n.Group == None {
+			out = append(out, n.ID)
+		}
+	}
+	return out
 }
 
 // Step is one step as New takes it.
@@ -104,7 +130,7 @@ func New(steps []Step, omitted map[string]bool) (*Graph, error) {
 	if b.err != nil {
 		return nil, b.err
 	}
-	b.chain(steps, b.top(steps), nil, omitted)
+	b.chain(steps, b.top(steps, 0), nil, omitted, None, nil)
 	if b.err != nil {
 		return nil, b.err
 	}
@@ -152,10 +178,11 @@ func (b *builder) number(steps []Step, group ID) {
 	}
 }
 
-// top returns the IDs New gave steps, which number visited in order.
-func (b *builder) top(steps []Step) []ID {
+// top returns the IDs number gave steps, visiting them in order from
+// first.
+func (b *builder) top(steps []Step, first ID) []ID {
 	ids := make([]ID, 0, len(steps))
-	next := ID(0)
+	next := first
 	for _, st := range steps {
 		ids = append(ids, next)
 		next += 1 + ID(count(st.Steps))
@@ -176,10 +203,11 @@ func count(steps []Step) int {
 // unless it sets depends_on; a wait or block step depends on every step
 // since the previous one, and on that one; an input step depends on
 // nothing it doesn't name (depends_on.md, step_types/input_step.md). Every
-// step of a group also has its group's edges.
-func (b *builder) chain(steps []Step, ids []ID, inherited []Edge, omitted map[string]bool) {
-	barrier := None
-	var since []ID
+// step of a group also has its group's edges. The list follows barrier,
+// the nearest wait or block step before it, and the steps since, as it
+// does when an upload inserts it into a pipeline; chain returns the
+// list's own last barrier and the steps since it, for the steps after.
+func (b *builder) chain(steps []Step, ids []ID, inherited []Edge, omitted map[string]bool, barrier ID, since []ID) (ID, []ID) {
 	for i, st := range steps {
 		id := ids[i]
 		n := &b.g.Nodes[id]
@@ -222,9 +250,10 @@ func (b *builder) chain(steps []Step, ids []ID, inherited []Edge, omitted map[st
 			since = append(since, id)
 		}
 		if st.Kind == Group {
-			b.chain(st.Steps, b.g.Nodes[id].Members, n.Deps, omitted)
+			b.chain(st.Steps, b.g.Nodes[id].Members, n.Deps, omitted, None, nil)
 		}
 	}
+	return barrier, since
 }
 
 // sort orders the nodes so that each comes after its dependencies and a

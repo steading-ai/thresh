@@ -31,10 +31,11 @@ func graphOf(yaml string, omit ...string) *dag.Graph {
 	return g
 }
 
+// id returns the ID of the step with key that an upload hasn't removed.
 func id(g *dag.Graph, key string) dag.ID {
 	GinkgoHelper()
 	for _, n := range g.Nodes {
-		if n.Key == key {
+		if n.Key == key && !n.Removed {
 			return n.ID
 		}
 	}

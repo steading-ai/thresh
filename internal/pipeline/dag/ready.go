@@ -146,7 +146,9 @@ type Evaluation struct {
 
 // Evaluate applies the rules to g's jobs. It decides every node in one
 // pass, so a failure stops all the steps downstream of it at once, and a
-// job it cancels counts as canceled for the steps after it.
+// job it cancels counts as canceled for the steps after it. A removed
+// node is left out: it has no decision, its jobs don't count towards the
+// build's state, and it counts as passed for the steps after it.
 //
 // The rules release work, so the caller evaluates only a build that is
 // scheduled, running, failing or blocked: a canceling build's jobs are
@@ -167,6 +169,10 @@ func Evaluate(g *Graph, s States) (*Evaluation, error) {
 	out := make([]outcome, len(g.Nodes))
 	for _, id := range order {
 		n := &g.Nodes[id]
+		if n.Removed {
+			out[id] = passed
+			continue
+		}
 		switch n.Kind {
 		case Group:
 			out[id] = aggregate(func(yield func(outcome) bool) {

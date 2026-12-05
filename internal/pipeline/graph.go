@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"fmt"
 	"regexp"
 	"slices"
 
@@ -17,20 +18,60 @@ import (
 func Graph(p *Pipeline, include func(*Step) bool) (*dag.Graph, error) {
 	var errs Errors
 	omitted := map[string]bool{}
-	steps := graphSteps(&errs, p.Steps, "steps", include, omitted)
+	steps := graphSteps(&errs, p.Steps, "steps", include, omitted, nil)
 	if err := errs.err(); err != nil {
 		return nil, err
 	}
 	return dag.New(steps, omitted)
 }
 
-func graphSteps(errs *Errors, steps []*Step, path string, include func(*Step) bool, omitted map[string]bool) []dag.Step {
+// Node is a step of an upload and the node Insert gave it.
+type Node struct {
+	ID   dag.ID
+	Step *Step
+}
+
+// Insert returns g with p's steps inserted as an upload from the step at
+// node after inserts them (dag.Insert), building their nodes as Graph
+// does, and each included step with its node, a group before its steps.
+// remove is dag.Insert's.
+func Insert(g *dag.Graph, after dag.ID, p *Pipeline, include func(*Step) bool, remove func(dag.ID) bool) (*dag.Graph, []Node, error) {
+	var errs Errors
+	omitted := map[string]bool{}
+	var placed []*Step
+	steps := graphSteps(&errs, p.Steps, "steps", include, omitted, &placed)
+	if err := errs.err(); err != nil {
+		return nil, nil, err
+	}
+	out, ids, err := dag.Insert(g, after, steps, omitted, remove)
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(ids) != len(placed) {
+		return nil, nil, fmt.Errorf("the upload made %d nodes for %d steps", len(ids), len(placed))
+	}
+	nodes := make([]Node, len(ids))
+	for i, id := range ids {
+		nodes[i] = Node{ID: id, Step: placed[i]}
+	}
+	return out, nodes, nil
+}
+
+// graphSteps converts the steps include admits into the graph's, and
+// appends each, a group before its steps, to placed when it isn't nil:
+// the order dag.New numbers them in.
+func graphSteps(errs *Errors, steps []*Step, path string, include func(*Step) bool, omitted map[string]bool, placed *[]*Step) []dag.Step {
 	var out []dag.Step
 	for i, st := range steps {
 		p := index(path, i)
 		if st.Skip != nil || !include(st) {
 			omit(st, omitted)
 			continue
+		}
+		mark := 0
+		if placed != nil {
+			mark = len(*placed)
+			*placed = append(*placed, st)
 		}
 		ds := dag.Step{
 			Kind:                   dag.Kind(st.Kind),
@@ -50,9 +91,12 @@ func graphSteps(errs *Errors, steps []*Step, path string, include func(*Step) bo
 			ds.BlockedState = st.Input.BlockedState
 			ds.Fields = fields(errs, field(p, "fields"), st.Input.Fields)
 		case st.Group != nil:
-			ds.Steps = graphSteps(errs, st.Group.Steps, field(p, "steps"), include, omitted)
+			ds.Steps = graphSteps(errs, st.Group.Steps, field(p, "steps"), include, omitted, placed)
 			if len(ds.Steps) == 0 {
 				omit(st, omitted)
+				if placed != nil {
+					*placed = (*placed)[:mark]
+				}
 				continue
 			}
 		}

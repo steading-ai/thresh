@@ -100,7 +100,8 @@ type Annotation struct {
 	Body      string
 	CreatedAt time.Time
 	UpdatedAt time.Time
-	// Version counts the annotation's writes; 0 for one not stored.
+	// Version is the annotation's version: the time it was made, in
+	// nanoseconds, plus one for each later write; 0 for one not stored.
 	Version uint64
 }
 
@@ -126,7 +127,8 @@ type Store interface {
 	// wrapping ErrNotFound.
 	EnvJob(ctx context.Context, envID string) (string, error)
 	// Get returns the annotation k names, or an error wrapping
-	// ErrNotFound.
+	// ErrNotFound, or ErrConflict when a write changed its body while it
+	// was read.
 	Get(ctx context.Context, k Key) (Annotation, error)
 	// Put stores next in place of prev, which has Version 0 when there was
 	// none, or fails wrapping ErrConflict when the stored annotation isn't
@@ -135,7 +137,9 @@ type Store interface {
 	// Delete removes prev, or fails wrapping ErrConflict when the stored
 	// annotation isn't prev.
 	Delete(ctx context.Context, prev Annotation) error
-	// List returns every annotation of the build, in no order.
+	// List returns every annotation of the build, in no order, or an
+	// error wrapping ErrConflict when a write changed a body while it was
+	// read.
 	List(ctx context.Context, buildID string) ([]Annotation, error)
 }
 
@@ -185,6 +189,8 @@ func (s *Service) Create(ctx context.Context, c Caller, jobID string, r Create) 
 	for range attempts {
 		prev, err := s.Store.Get(ctx, k)
 		switch {
+		case errors.Is(err, ErrConflict):
+			continue
 		case errors.Is(err, ErrNotFound):
 			prev = Annotation{Key: k}
 		case err != nil:
@@ -217,6 +223,9 @@ func (s *Service) Remove(ctx context.Context, c Caller, jobID, name string, scop
 	}
 	for range attempts {
 		prev, err := s.Store.Get(ctx, k)
+		if errors.Is(err, ErrConflict) {
+			continue
+		}
 		if errors.Is(err, ErrNotFound) {
 			return nil
 		}
@@ -234,7 +243,17 @@ func (s *Service) Remove(ctx context.Context, c Caller, jobID, name string, scop
 // first (Annotation.Position). It decides nothing about who may read
 // them.
 func (s *Service) List(ctx context.Context, buildID string) ([]Annotation, error) {
-	as, err := s.Store.List(ctx, buildID)
+	var (
+		as  []Annotation
+		err error
+	)
+	for range attempts {
+		// A read that races a write may see a body only partly written;
+		// the store reports that as ErrConflict, and a reread sees it whole.
+		if as, err = s.Store.List(ctx, buildID); !errors.Is(err, ErrConflict) {
+			break
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -298,6 +317,12 @@ func (r Create) apply(prev Annotation, now time.Time) (Annotation, bool, error) 
 	}
 	next.UpdatedAt = now
 	next.Version = prev.Version + 1
+	if prev.Version == 0 {
+		// A new annotation's first version is the time it was made, not 1,
+		// so one removed and made again doesn't take a version a writer
+		// that read the old one still holds.
+		next.Version = uint64(max(now.UnixNano(), 1)) //nolint:gosec // positive
+	}
 	return next, true, nil
 }
 

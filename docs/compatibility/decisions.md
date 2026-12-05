@@ -53,7 +53,7 @@ An annotation is keyed by its build, its scope and its context, and a job-scoped
 - `priority` is 1 to 10, or omitted; a new annotation without one takes 3, the agent's default, and a replace without one keeps the annotation's;
 - `scope` is `build` or `job`, and an empty or omitted scope is `build`;
 - a context is at most 100 characters;
-- a body is at most 1 MiB (1,048,576 bytes), the limit the agent applies before sending, and an append that would take the stored body past it is refused too, leaving the body as it was.
+- a body is at most 1 MiB (1,048,576 bytes) once decoded, the limit the agent applies before sending, and an append that would take the stored body past it is refused too, leaving the body as it was. The request carrying it is larger: the agent's JSON writes `<`, `>`, `&` and control characters as six-byte escapes, so a body near 1 MiB of them makes a request of several MiB. The edge takes requests of up to 10 MiB, but a deployment's front door has its own limit, Lambda's 6 MB for a synchronous invocation, and refuses a larger request before the edge sees it, with a `413` the agent doesn't retry.
 
 A create with a body replaces the annotation's body, or appends to it when `append` is true, and creates the annotation when there is none. A create without a `style` keeps the style the annotation had. A create without a body changes only the style of an annotation that exists; the agent sends `priority` 3 by default, so that create leaves the priority alone. A create without a body for an annotation that doesn't exist is refused with `422`. A create answers `204`. The body is stored as the job sent it; Thresh renders no Markdown.
 

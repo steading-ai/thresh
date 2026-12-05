@@ -118,6 +118,8 @@ var _ = Describe("Annotations in the table", Ordered, Label(testsupport.Integrat
 
 	It("conditions each write on the version it read, so concurrent appends all land", func(ctx SpecContext) {
 		Expect(svc.Create(ctx, a1, "an-a1", annotation.Create{Body: "<", Context: "race"})).To(Succeed())
+		first, err := s.Get(ctx, annotation.Key{BuildID: "an-A", Context: "race"})
+		Expect(err).NotTo(HaveOccurred())
 		var wg sync.WaitGroup
 		for range 6 {
 			wg.Go(func() {
@@ -129,7 +131,7 @@ var _ = Describe("Annotations in the table", Ordered, Label(testsupport.Integrat
 		a, err := s.Get(ctx, annotation.Key{BuildID: "an-A", Context: "race"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(a.Body).To(Equal("<xxxxxx"))
-		Expect(a.Version).To(Equal(uint64(7)))
+		Expect(a.Version).To(Equal(first.Version + 6))
 
 		stale := a
 		stale.Version--

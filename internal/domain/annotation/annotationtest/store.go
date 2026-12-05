@@ -19,6 +19,19 @@ type Store struct {
 	// condition, outside the store's lock, so a spec can interleave
 	// another write.
 	BeforeWrite func()
+	// TornReads is how many of the next Get and List calls fail with
+	// ErrConflict, as a read that raced a write of a body does.
+	TornReads int
+}
+
+// torn reports whether this read is one TornReads fails; the caller holds
+// the lock.
+func (s *Store) torn() bool {
+	if s.TornReads == 0 {
+		return false
+	}
+	s.TornReads--
+	return true
 }
 
 var _ annotation.Store = (*Store)(nil)
@@ -77,6 +90,9 @@ func (s *Store) EnvJob(_ context.Context, envID string) (string, error) {
 func (s *Store) Get(_ context.Context, k annotation.Key) (annotation.Annotation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.torn() {
+		return annotation.Annotation{}, fmt.Errorf("annotation %v torn: %w", k, annotation.ErrConflict)
+	}
 	a, ok := s.ans[k]
 	if !ok {
 		return annotation.Annotation{}, fmt.Errorf("annotation %v: %w", k, annotation.ErrNotFound)
@@ -116,6 +132,9 @@ func (s *Store) Delete(_ context.Context, prev annotation.Annotation) error {
 func (s *Store) List(_ context.Context, buildID string) ([]annotation.Annotation, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.torn() {
+		return nil, fmt.Errorf("build %s torn: %w", buildID, annotation.ErrConflict)
+	}
 	var out []annotation.Annotation
 	for k, a := range s.ans {
 		if k.BuildID == buildID {

@@ -52,7 +52,7 @@ var _ = Describe("Annotations", Label(testsupport.Unit, testsupport.Req(7)), fun
 			Expect(a.Priority).To(Equal(annotation.DefaultPriority))
 			Expect(a.CreatedAt).To(Equal(created))
 			Expect(a.UpdatedAt).To(Equal(now))
-			Expect(a.Version).To(Equal(uint64(2)))
+			Expect(a.Version).To(Equal(uint64(created.UnixNano())+1), "a first version is the time the annotation was made")
 
 			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Body: "replaced", Context: "c1", Priority: 7})).To(Succeed())
 			a = get(c1)
@@ -86,7 +86,7 @@ var _ = Describe("Annotations", Label(testsupport.Unit, testsupport.Req(7)), fun
 			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Body: "kept", Context: "c1", Style: annotation.StyleInfo})).To(Succeed())
 			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Context: "c1", Style: annotation.StyleInfo})).To(Succeed())
 			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Context: "c1"})).To(Succeed())
-			Expect(get(c1).Version).To(Equal(uint64(1)))
+			Expect(get(c1).Version).To(Equal(uint64(now.UnixNano())))
 		})
 
 		It("refuses a create without a body for an annotation that doesn't exist", func() {
@@ -131,6 +131,31 @@ var _ = Describe("Annotations", Label(testsupport.Unit, testsupport.Req(7)), fun
 			}
 			wg.Wait()
 			Expect(get(c1).Body).To(Equal("<" + strings.Repeat("x", 10)))
+		})
+
+		It("gives an annotation removed and made again a new version, so a write that read the old one loses", func() {
+			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Body: "old", Context: "c1"})).To(Succeed())
+			stale := get(c1)
+			Expect(svc.Remove(ctx, a1, "a1", "c1", annotation.ScopeBuild)).To(Succeed())
+			now = now.Add(time.Millisecond)
+			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Body: "new", Context: "c1"})).To(Succeed())
+			next := stale
+			next.Body, next.Version = "old and more", stale.Version+1
+			Expect(store.Put(ctx, next, stale)).To(MatchError(annotation.ErrConflict))
+			Expect(get(c1).Body).To(Equal("new"))
+		})
+
+		It("rereads a body a write changed while it was read", func() {
+			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Body: "a", Context: "c1"})).To(Succeed())
+			store.TornReads = 2
+			Expect(svc.Create(ctx, a1, "a1", annotation.Create{Body: "b", Context: "c1", Append: true})).To(Succeed())
+			store.TornReads = 2
+			as, err := svc.List(ctx, "A")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(as).To(HaveExactElements(HaveField("Body", "ab")))
+			store.TornReads = 1
+			Expect(svc.Remove(ctx, a1, "a1", "c1", annotation.ScopeBuild)).To(Succeed())
+			Expect(store.Annotations("A")).To(BeEmpty())
 		})
 
 		It("fails with ErrConflict when every attempt loses to another write", func() {

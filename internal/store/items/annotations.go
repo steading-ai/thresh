@@ -153,7 +153,11 @@ func (s Annotations) List(ctx context.Context, buildID string) ([]annotation.Ann
 }
 
 // assemble reads the parts of heads' bodies past the first, strongly
-// consistent, and returns the annotations whole.
+// consistent, and returns the annotations whole. A part missing, or a
+// body of another length than its head says, is a write that changed the
+// body after the head was read: ErrConflict. A part rewritten to the same
+// length in between isn't caught here; a write conditioned on the head's
+// version then fails, and a read shows the mixed body.
 func (s Annotations) assemble(ctx context.Context, heads []Annotation) ([]annotation.Annotation, error) {
 	var keys []store.Key
 	for _, h := range heads {
@@ -182,12 +186,12 @@ func (s Annotations) assemble(ctx context.Context, heads []Annotation) ([]annota
 		for n := 1; n < parts(h.Size); n++ {
 			p, ok := rest[AnnotationPartKey(k, n)]
 			if !ok {
-				return nil, fmt.Errorf("items: annotation %s has no part %d", AnnotationKey(k), n)
+				return nil, fmt.Errorf("items: annotation %s has no part %d: %w", AnnotationKey(k), n, annotation.ErrConflict)
 			}
 			body = append(body, p...)
 		}
 		if len(body) != h.Size {
-			return nil, fmt.Errorf("items: annotation %s has %d bytes of body, want %d", AnnotationKey(k), len(body), h.Size)
+			return nil, fmt.Errorf("items: annotation %s has %d bytes of body, want %d: %w", AnnotationKey(k), len(body), h.Size, annotation.ErrConflict)
 		}
 		created, err := parseTime(h.CreatedAt)
 		if err != nil {

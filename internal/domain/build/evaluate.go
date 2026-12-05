@@ -245,7 +245,7 @@ func Decide(s Snapshot) (Plan, error) {
 	states := dag.States{}
 	for id, jobs := range s.Jobs {
 		for _, j := range jobs {
-			states[id] = append(states[id], status(j))
+			states[id] = append(states[id], Status(j))
 		}
 	}
 	// A canceling build is evaluated too, though its decisions are
@@ -335,8 +335,9 @@ func (p *Plan) Add(j Job, event state.JobEvent) error {
 	return nil
 }
 
-// status maps a job to the status the rules read.
-func status(j Job) dag.Status {
+// Status maps a job to the status the rules read: its exit status, read
+// against its soft_fail, decides a finished job's.
+func Status(j Job) dag.Status {
 	exit := dag.ExitFailed
 	if code, err := strconv.Atoi(j.ExitStatus); err == nil {
 		switch {

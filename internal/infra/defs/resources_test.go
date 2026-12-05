@@ -60,7 +60,8 @@ var _ = Describe("the queue, bucket and function definitions", Label(testsupport
 	})
 
 	It("expire cache archives no sooner than the entries naming them, in the cache bucket the jobs reach", func() {
-		Expect(time.Duration(defs.CacheBlobs.Days) * 24 * time.Hour).To(Equal(cache.DefaultRetention))
+		Expect(time.Duration(defs.CacheBlobs.Days) * 24 * time.Hour).To(BeNumerically(">=", cache.DefaultRetention+cache.UploadLifetime))
+		Expect(time.Duration(defs.CacheBlobs.Days-1)*24*time.Hour).To(BeNumerically("<", cache.DefaultRetention+cache.UploadLifetime), "the fewest whole days that cover them")
 		Expect(defs.Cache.Expiry).To(ConsistOf(defs.CacheBlobs))
 		Expect(defs.Cache.JobReached).To(BeTrue())
 		Expect(defs.Store.JobReached).To(BeFalse())

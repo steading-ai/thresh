@@ -114,7 +114,7 @@ Retrieve first looks up the full key. On a miss it drops optional parts from the
 
 ## Q-013-07
 
-Retrieve doesn't touch retention: only confirm does. An entry lives 7 days past its commit or its last confirm, and retrieve answers that time as `expires_at` and 7 as `retention_days`. The archive's lifetime is the cache bucket's: a lifecycle rule expires an archive 7 days after it was last written, and the agent rewrites one it restores by an exact hit (`internal/infra/defs.CacheBlobs`).
+Retrieve doesn't touch retention: only confirm does. An entry lives 7 days past its commit or its last confirm, and retrieve answers that time as `expires_at` and 7 as `retention_days`. The archive's lifetime is the cache bucket's: a lifecycle rule expires an archive 8 days after it was last written, the entries' 7 and a day for an upload committed late, and the agent rewrites one it restores by an exact hit when it was written over 12 hours before (`internal/infra/defs.CacheBlobs`). An entry whose archive is gone anyway is expired by the next restore that misses the archive.
 
 ## Q-013-08
 

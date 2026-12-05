@@ -80,13 +80,13 @@ func (s *Store) Entry(_ context.Context, sc cache.Scope, a cache.Address) (cache
 }
 
 // Prefix implements cache.Store.
-func (s *Store) Prefix(_ context.Context, sc cache.Scope, paths, values []string, limit int) ([]cache.Entry, bool, error) {
+func (s *Store) Prefix(_ context.Context, sc cache.Scope, paths, values []string, at time.Time, limit int) ([]cache.Entry, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out []cache.Entry
 	for _, e := range s.entries {
 		v := e.Values()
-		if !e.Scope.Same(sc) || !slices.Equal(e.Paths, paths) || len(v) < len(values) || !slices.Equal(v[:len(values)], values) {
+		if !e.Scope.Same(sc) || !at.Before(e.ExpiresAt) || !slices.Equal(e.Paths, paths) || len(v) < len(values) || !slices.Equal(v[:len(values)], values) {
 			continue
 		}
 		if len(out) == limit {

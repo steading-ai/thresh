@@ -214,6 +214,17 @@ var _ = Describe("The cache registry", Label(testsupport.Unit, testsupport.Req(7
 				{Values: []string{"deps"}, Outcome: cache.OutcomeMiss},
 			}))
 		})
+		It("doesn't spend its budget on expired entries the table hasn't removed yet", func() {
+			for i := range cache.MaxCandidates {
+				save("job-a", addr([]cache.KeyPart{m("deps"), o(fmt.Sprint(i))}, "node_modules"), 'a')
+			}
+			now = now.Add(cache.DefaultRetention)
+			save("job-a", addr([]cache.KeyPart{m("deps"), o("live")}, "node_modules"), 'b')
+			hit, search, err := svc.Retrieve(ctx, "job-a", "~", addr([]cache.KeyPart{m("deps"), o("new")}, "node_modules"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(search.BudgetExhausted).To(BeFalse())
+			Expect(hit.Digest).To(Equal(digest('b')))
+		})
 		It("never drops a mandatory part", func() {
 			save("job-a", addr([]cache.KeyPart{m("deps"), o("x")}, "node_modules"), 'a')
 			_, search, err := svc.Retrieve(ctx, "job-a", "~", addr([]cache.KeyPart{m("deps"), m("y")}, "node_modules"))

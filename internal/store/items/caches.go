@@ -200,7 +200,7 @@ func (c Caches) Entry(ctx context.Context, s cache.Scope, a cache.Address) (cach
 
 // Prefix implements cache.Store, reading the range of sort keys the
 // prefix's hashes share.
-func (c Caches) Prefix(ctx context.Context, s cache.Scope, paths, values []string, limit int) ([]cache.Entry, bool, error) {
+func (c Caches) Prefix(ctx context.Context, s cache.Scope, paths, values []string, at time.Time, limit int) ([]cache.Entry, bool, error) {
 	from := cacheSKPrefix(paths, values)
 	var out []cache.Entry
 	more := false
@@ -212,7 +212,9 @@ func (c Caches) Prefix(ctx context.Context, s cache.Scope, paths, values []strin
 				return false, err
 			}
 			v := e.address().Values()
-			if !slices.Equal(e.Paths, paths) || len(v) < len(values) || !slices.Equal(v[:len(values)], values) {
+			// An expired entry stays until the table's TTL removes it,
+			// which may be days later.
+			if e.ExpiresAt <= at.Unix() || !slices.Equal(e.Paths, paths) || len(v) < len(values) || !slices.Equal(v[:len(values)], values) {
 				continue
 			}
 			if len(out) == limit {

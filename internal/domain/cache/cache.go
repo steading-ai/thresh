@@ -194,10 +194,10 @@ type Store interface {
 	// Entry returns the entry at a in s, expired or not, or an error
 	// wrapping ErrNotFound.
 	Entry(ctx context.Context, s Scope, a Address) (Entry, error)
-	// Prefix returns up to limit entries in s, expired or not, whose
+	// Prefix returns up to limit entries in s unexpired at at, whose
 	// paths are paths and whose key starts with values, and whether there
-	// are more.
-	Prefix(ctx context.Context, s Scope, paths, values []string, limit int) ([]Entry, bool, error)
+	// are more. Expired entries don't count toward limit.
+	Prefix(ctx context.Context, s Scope, paths, values []string, at time.Time, limit int) ([]Entry, bool, error)
 	// PutUpload stores a new upload.
 	PutUpload(ctx context.Context, u Upload) error
 	// Upload returns the upload id names, or an error wrapping ErrNotFound.
@@ -455,7 +455,7 @@ func (s *Service) Retrieve(ctx context.Context, jobID, slug string, a Address) (
 	search.Attempts = append(search.Attempts, Attempt{Values: values, Outcome: OutcomeMiss})
 	now := s.now()
 	for n := len(values) - 1; n >= a.mandatory(); n-- {
-		es, more, err := s.Store.Prefix(ctx, sc, a.Paths, values[:n], MaxCandidates)
+		es, more, err := s.Store.Prefix(ctx, sc, a.Paths, values[:n], now, MaxCandidates)
 		if err != nil {
 			return Hit{}, search, err
 		}
@@ -468,7 +468,9 @@ func (s *Service) Retrieve(ctx context.Context, jobID, slug string, a Address) (
 		}
 		var best Entry
 		for _, e := range es {
-			if now.Before(e.ExpiresAt) && e.CommittedAt.After(best.CommittedAt) {
+			// Of entries committed at once, the greater upload ID, so the
+			// answer doesn't depend on the order they were read in.
+			if e.CommittedAt.After(best.CommittedAt) || e.CommittedAt.Equal(best.CommittedAt) && e.UploadID > best.UploadID {
 				best = e
 			}
 		}

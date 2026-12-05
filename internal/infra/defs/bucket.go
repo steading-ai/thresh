@@ -69,9 +69,13 @@ var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks}, AbortUploadsAfte
 // written. The agent rewrites an archive it restores by an exact hit, by
 // copying it onto itself, so one in use lives on; an entry whose archive
 // expired is expired by the next restore that misses it
-// (docs/specs/013-cache.md "Blob store transfers"). Its days are the
-// entries' retention, internal/domain/cache.DefaultRetention.
-var CacheBlobs = Expiry{ID: "cache-blobs", Days: 7}
+// (docs/specs/013-cache.md "Blob store transfers"). An archive is
+// written before its entry is committed, up to
+// internal/domain/cache.UploadLifetime before, and the agent skips
+// rewriting one written in the last 12 hours, so its days are the
+// entries' retention, internal/domain/cache.DefaultRetention, and that
+// lifetime more.
+var CacheBlobs = Expiry{ID: "cache-blobs", Days: 8}
 
 // Cache holds the cache's archives, each named by its digest under its
 // pipeline's ID, the prefix a job's session reaches

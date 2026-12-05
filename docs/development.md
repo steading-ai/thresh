@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [mise](https://mise.jdx.dev), which installs every other tool at the versions pinned in `mise.toml`: Go, buf, hk, golangci-lint, pkl, the Docker Compose plugin and rumdl.
+- [mise](https://mise.jdx.dev), which installs every other tool at its pinned version: Go, buf, hk, golangci-lint and rumdl from the foundation's `.mise/config.toml` (see [The foundation](#the-foundation)), and pkl, the Docker Compose plugin and `gk` from `mise.toml`.
 - A container runtime: Docker Desktop, or podman with `DOCKER_HOST` pointing at its socket. mise doesn't install it.
 
 ```bash
@@ -134,9 +134,27 @@ Workshop's `go tool devtool release-local` tags a release and publishes it into 
 1. Find the released versions: `cat "$STEADING_GOPROXY_DIR/github.com/steading-ai/workshop/@v/list"`, or `go list -m -versions github.com/steading-ai/workshop`.
 2. `go get github.com/steading-ai/workshop@<version>`, which also updates the `devtool` tool.
 3. `go mod tidy`.
-4. `mise run fetch` (or just `go mod download`) while online, then `mise run build`.
+4. `mise use go:github.com/steading-ai/workshop/foundation/cmd/gk@<version>`, then `gk apply`, and review what it changes (see [The foundation](#the-foundation)).
+5. `mise run fetch` (or just `go mod download`) while online, then `mise run build`.
 
 If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.golang.org`, which never has it: online, `go get` and `go mod download` end at the final `off` entry with `module lookup disabled by GOPROXY=off`, and offline they fail with `lookup proxy.golang.org: no such host`. A `go.mod` edited by hand to an unreleased version fails `mise run build` with a missing `go.sum` entry for `github.com/steading-ai/workshop`. Either way the fix is in Workshop: release the change with `go tool devtool release-local` there (Workshop's `docs/consuming.md`), then retry. Never add a `replace` or a `go.work`.
+
+### The foundation
+
+Thresh adopts Workshop's Steading foundation (Workshop's `docs/foundation.md`): the files every Steading repository shares, which Groundskeeper's `gk`, pinned in `mise.toml`, keeps in line with Workshop's release. `groundskeeper.toml` selects every component and sets Thresh's vars, and `groundskeeper.lock` records what `gk` last wrote. hk's `gk-check` step fails when a managed file drifts.
+
+What `gk` manages, and so must not be edited by hand:
+
+- `.mise/config.toml`, which pins Go, buf, golangci-lint, hk and rumdl. A pin in `mise.toml` would override it, so `mise.toml` pins only the tools the foundation doesn't.
+- `.mise/tasks/`: `generate`, `check-generated` and `test`, each a `go tool devtool` verb.
+- `hk.pkl`. Thresh's own steps (`buf-breaking`, `compose-pins`, `tracereq` and `gk-check`) live in `hk.steps.pkl`.
+- `.golangci.base.yml`: revive's default rules, `no-testing-package` (only a `*_suite_test.go` bootstrap or a `fuzz_test.go` imports `testing`) and `store-boundary`. hk and `mise run lint` run golangci-lint with it and then with Thresh's own `.golangci.yml`.
+- `buf.gen.yaml` and `third_party/steading/surface/v1/`.
+- The sections between `gk:begin` and `gk:end` markers in `AGENTS.md`, `buf.yaml` and `devtool.toml`. Everything outside the markers is Thresh's: `buf.yaml`'s breaking rules and deps, and `devtool.toml`'s `native-docs` generator.
+
+`.editorconfig`, `hk.steps.pkl`, `.golangci.yml`, `.rumdl.toml` and `internal/conformance/` were scaffolded once and are Thresh's to edit. `internal/conformance` runs Workshop's conformance checks as `unit` specs: spec texts are sentences, specs don't write into their package or use fixed ports, and relative links under `docs/` resolve. A spec there also keeps the five landing steps in `AGENTS.md` verbatim.
+
+`store-boundary` allows the DynamoDB SDK in `internal/store` and in the paths `store_sdk_also` names in `groundskeeper.toml`: the adapters, the shims and the reactor's integration specs, the same exceptions `.golangci.yml`'s AWS rule makes. A change to a var is a change to `groundskeeper.toml` followed by `gk apply`. To change a managed file itself, change Workshop's foundation and release it. `gk apply` with nothing to do prints `{"changes":0}`.
 
 ### The development submission route
 

@@ -77,6 +77,30 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		return q.ID, p.ID
 	}
 
+	// cancel writes build b's plan that cancels one job, as evaluation
+	// does.
+	cancel := func(ctx context.Context, c build.JobChange) {
+		GinkgoHelper()
+		bi, err := table.Get(ctx, items.BuildKey("b"), true)
+		Expect(err).NotTo(HaveOccurred())
+		bl, err := items.Decode[items.Build](bi)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(items.Builds{Table: table}.Write(ctx, build.Plan{
+			BuildID: "b", Build: state.Versioned[state.BuildState]{State: bl.State, Version: bl.Version}, GraphVersion: state.First, State: bl.State,
+			Jobs: []build.JobChange{c},
+		})).To(Succeed())
+	}
+
+	// share reads pipeline's share of queue.
+	share := func(ctx context.Context, queue, pipeline string) shareItem {
+		GinkgoHelper()
+		it, err := table.Get(ctx, items.ShareKey(queue, pipeline), true)
+		Expect(err).NotTo(HaveOccurred())
+		s, err := items.Decode[shareItem](it)
+		Expect(err).NotTo(HaveOccurred())
+		return s
+	}
+
 	// runnable writes a pending job in queueID and pipelineID and makes it
 	// runnable as its build's evaluation does, which counts it in its
 	// pipeline's share of the queue.
@@ -272,10 +296,10 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(drift(ctx)).To(BeEmpty())
 	})
 
-	It("audits every share item to no drift through reservations, a requeue and a release, and reports one a direct write corrupted", Label(testsupport.Req(16)), func(ctx SpecContext) {
+	It("audits every share item to no drift through reservations, a requeue, a cancel and a release, and reports one a direct write corrupted", Label(testsupport.Req(16)), func(ctx SpecContext) {
 		q, p := limits(ctx, 10, 10, 10)
 		a, b, d := runnable(ctx, "a", q, p), runnable(ctx, "b", q, p), runnable(ctx, "d", q, "")
-		runnable(ctx, "c", q, p)
+		c := runnable(ctx, "c", q, p)
 		Expect(drift(ctx)).To(BeEmpty(), "three runnable jobs in the share, one with no pipeline in none")
 
 		envs := map[string]domain.Env{}
@@ -291,21 +315,25 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(prov.End(ctx, envs["a"], state.EnvTerminated)).To(Succeed())
 		Expect(drift(ctx)).To(BeEmpty(), "a requeue: the job is runnable in the share again, and its environment gone from it")
 
-		bi, err := table.Get(ctx, items.BuildKey("b"), true)
-		Expect(err).NotTo(HaveOccurred())
-		bl, err := items.Decode[items.Build](bi)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(items.Builds{Table: table}.Write(ctx, build.Plan{
-			BuildID: "b", Build: state.Versioned[state.BuildState]{State: bl.State, Version: bl.Version}, GraphVersion: state.First, State: bl.State,
-			Jobs: []build.JobChange{{ID: "b", From: state.Versioned[state.JobState]{State: state.JobProvisioning, Version: b.Version.Next()}, To: state.JobCanceled}},
-		})).To(Succeed())
+		before := share(ctx, q, p)
+		cancel(ctx, build.JobChange{
+			ID: "c", Job: build.Job{ID: "c", QueueID: q, PipelineID: p},
+			From: state.Versioned[state.JobState]{State: state.JobRunnable, Version: c.Version}, To: state.JobCanceled,
+		})
+		Expect(share(ctx, q, p).Runnable).To(Equal(before.Runnable-1), "a runnable job's cancel leaves its share")
+		Expect(drift(ctx)).To(BeEmpty(), "a cancel of a runnable job")
+
+		cancel(ctx, build.JobChange{ID: "b", From: state.Versioned[state.JobState]{State: state.JobProvisioning, Version: b.Version.Next()}, To: state.JobCanceled})
 		Expect(prov.End(ctx, envs["b"], state.EnvTerminated)).To(Succeed())
 		Expect(drift(ctx)).To(BeEmpty(), "a release: the canceled job's environment gone from the share")
 
-		it, err := items.Encode(shareItem{queue: q, pipeline: "ghost", Runnable: 5})
+		it, err := items.Encode(shareItem{queue: q, pipeline: "ghost", Envs: 2, Runnable: 5})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(table.Create(ctx, it)).To(Succeed())
-		Expect(drift(ctx)).To(Equal([]capacity.Drift{{Counter: "runnable", Key: capacity.ShareKey(q, "ghost"), Stored: 5, Expected: 0}}))
+		Expect(drift(ctx)).To(ConsistOf(
+			capacity.Drift{Counter: "environments", Key: capacity.ShareKey(q, "ghost"), Stored: 2, Expected: 0},
+			capacity.Drift{Counter: "runnable", Key: capacity.ShareKey(q, "ghost"), Stored: 5, Expected: 0},
+		))
 	})
 
 	It("decrements each counter once when the same release is replayed three times", Label(testsupport.Req(20)), func(ctx SpecContext) {
@@ -380,6 +408,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 // shareItem is a share item as a direct write would leave it.
 type shareItem struct {
 	queue, pipeline string
+	Envs            int `dynamodbav:"envs"`
 	Runnable        int `dynamodbav:"runnable"`
 }
 

@@ -62,7 +62,7 @@ var _ = Describe("capacity accounting", Label(testsupport.Unit, testsupport.Req(
 		}))
 	})
 
-	It("reports a share whose environments or runnable jobs drifted, and one with no stored item at all", func(ctx SpecContext) {
+	It("reports a share whose environments or runnable jobs drifted, and one with no stored item at all", Label(testsupport.Req(16)), func(ctx SpecContext) {
 		drifted, missing, fine := capacity.ShareKey("q", "p1"), capacity.ShareKey("q", "p2"), capacity.ShareKey("q", "p3")
 		stored := capacity.Snapshot{
 			ShareEnvironments: map[capacity.Key]int{drifted: 2, fine: 1},

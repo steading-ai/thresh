@@ -55,7 +55,7 @@ const MaxTimeoutMinutes = 365 * 24 * 60
 // ErrTimeout is returned for a timeout a job can't take: one of less than
 // a minute, since a timeout can't be removed, or of more than
 // MaxTimeoutMinutes.
-var ErrTimeout = errors.New("job: a timeout must be a whole number of minutes, at least 1 and at most 525600")
+var ErrTimeout = fmt.Errorf("job: a timeout must be a whole number of minutes, at least 1 and at most %d", MaxTimeoutMinutes)
 
 // Timeout is the consequence of job jobID's job_timeout deadline: a
 // running job moves to timing_out, which job.state reports, so its agent

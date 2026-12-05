@@ -1,0 +1,5 @@
+# Milestone 3: one job that holds the only slot until m3_test.go cancels
+# it.
+steps:
+  - label: block
+    command: sleep 600

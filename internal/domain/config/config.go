@@ -371,6 +371,8 @@ type OrgConfig struct {
 }
 
 // Equal reports whether g and o are the same limits at the same version.
+// It compares every field; config's unit specs fail when a field is added
+// without it.
 func (g GlobalLimits) Equal(o GlobalLimits) bool {
 	return g.Environments == o.Environments && g.Version == o.Version && equalPtr(g.SpendingMicros, o.SpendingMicros)
 }

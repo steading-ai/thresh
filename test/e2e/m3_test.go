@@ -45,7 +45,12 @@ var _ = Describe("Milestone 3: capacity, queueing and fairness", Ordered, Serial
 
 	// Every spec ends with the counters matching what their
 	// environments and jobs give, and nothing holding capacity.
+	// A failed spec skips the rest, so its own failure is reported
+	// without waiting for the builds it left running.
 	AfterEach(func(ctx SpecContext) {
+		if CurrentSpecReport().Failed() {
+			return
+		}
 		expectSettled(ctx)
 	})
 
@@ -77,18 +82,20 @@ var _ = Describe("Milestone 3: capacity, queueing and fairness", Ordered, Serial
 		op.setLimits(ctx, 1, new(seededQueue))
 		DeferCleanup(op.setLimits, seededGlobal, new(seededQueue))
 
-		hold := start(ctx, "hello", "m3-hold.yml")
+		// The block holds the only slot until every other job is queued
+		// behind it, and the spec cancels it to free the slot.
+		block := start(ctx, "hello", "m3-block.yml")
 		Eventually(ctx, func(g Gomega) {
-			g.Expect(states(jobsOf(ctx, g, hold))).To(ConsistOf("running"))
+			g.Expect(states(jobsOf(ctx, g, block))).To(ConsistOf("running"))
 		}).WithTimeout(3 * time.Minute).WithPolling(time.Second).Should(Succeed())
 
 		prio := start(ctx, "hello", "m3-priority.yml")
 		Eventually(ctx, func(g Gomega) {
 			g.Expect(states(jobsOf(ctx, g, prio))).To(HaveExactElements("runnable", "runnable", "runnable", "runnable", "runnable"))
 		}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
-		Expect(states(jobsOf(ctx, Default, hold))).To(ConsistOf("running"), "every job queued behind the held slot")
 
-		Expect(await(ctx, hold, 3*time.Minute).State).To(Equal("passed"))
+		threshDev(ctx, "cancel", "-reason", "m3_test.go: every job is queued", block)
+		Expect(await(ctx, block, 3*time.Minute).State).To(Equal("canceled"))
 		Expect(await(ctx, prio, 5*time.Minute).State).To(Equal("passed"))
 		jobs := jobsOf(ctx, Default, prio)
 		var high item
@@ -166,6 +173,8 @@ var _ = Describe("Milestone 3: capacity, queueing and fairness", Ordered, Serial
 			g.Expect(states(jobsOf(ctx, g, id))).To(ConsistOf("runnable"))
 			g.Expect(created(job.ID)).To(BeZero())
 		}).WithTimeout(15 * time.Second).WithPolling(time.Second).Should(Succeed())
+
+		Expect(states(jobsOf(ctx, Default, hold))).To(ConsistOf("running"), "the job was held while another ran")
 
 		By("the job running when the limit was lowered runs to completion")
 		Expect(await(ctx, hold, 3*time.Minute).State).To(Equal("passed"))

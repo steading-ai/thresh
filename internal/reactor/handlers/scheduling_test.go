@@ -177,6 +177,8 @@ var _ = Describe("the scheduling triggers", Label(testsupport.Unit, testsupport.
 			Expect(p.queue).To(HaveLen(4), "a limit of 0 is lower, not none")
 			dispatch(ctx, org("7", &zero, config.OrgConfig{SpendingMicros: new(int64(1)), Version: 5}))
 			Expect(p.queue).To(HaveLen(6), "any limit above 0 is higher")
+			dispatch(ctx, org("8", &zero, config.OrgConfig{Version: 6}))
+			Expect(p.queue).To(HaveLen(8), "clearing a limit of 0 raises it")
 		})
 	})
 

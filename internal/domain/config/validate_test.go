@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"reflect"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -16,6 +17,21 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 	BeforeEach(testsupport.ForbidNetwork)
 
 	Context("the global limits", func() {
+		It("are equal by value, and unequal when any field differs, a spending limit of 0 from none among them", Label(testsupport.Req(18)), func() {
+			g := config.GlobalLimits{Environments: 2, SpendingMicros: new(int64(0)), Version: 3}
+			Expect(g.Equal(config.GlobalLimits{Environments: 2, SpendingMicros: new(int64(0)), Version: 3})).To(BeTrue(), "the same limit at another address")
+			Expect(reflect.TypeFor[config.GlobalLimits]().NumField()).To(Equal(3), "Equal compares every field; compare a new one there and here")
+			for _, o := range []config.GlobalLimits{
+				{Environments: 3, SpendingMicros: new(int64(0)), Version: 3},
+				{Environments: 2, Version: 3},
+				{Environments: 2, SpendingMicros: new(int64(1)), Version: 3},
+				{Environments: 2, SpendingMicros: new(int64(0)), Version: 4},
+			} {
+				Expect(g.Equal(o)).To(BeFalse(), "%+v", o)
+				Expect(o.Equal(g)).To(BeFalse(), "%+v", o)
+			}
+		})
+
 		It("accepts an environment limit with no spending limit", func() {
 			Expect(config.GlobalLimits{Environments: 1}.Validate()).To(Succeed())
 		})

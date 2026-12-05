@@ -2,4 +2,4 @@
 # (m3_test.go).
 steps:
   - label: hold
-    command: sleep 20
+    command: sleep 60

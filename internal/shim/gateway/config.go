@@ -16,6 +16,12 @@ const (
 	// for the function's name and {n} for the replica's number, 1 to its
 	// count, as Compose numbers a service's containers.
 	EnvFunctionURL = "FUNCTION_URL"
+	// EnvTLSListen is the address the shim serves HTTPS on as well, with
+	// a certificate from the CA in EnvTLSDir for the names EnvTLSNames
+	// lists, comma separated; no HTTPS when it is empty.
+	EnvTLSListen = "SHIM_TLS_LISTEN"
+	EnvTLSDir    = "SHIM_TLS_DIR"
+	EnvTLSNames  = "SHIM_TLS_NAMES"
 )
 
 // Config is the shim's settings.
@@ -23,14 +29,26 @@ type Config struct {
 	Listen string
 	// FunctionURLs are each function's replicas' invoke URLs.
 	FunctionURLs map[string][]string
+	// TLSListen, TLSDir and TLSNames configure HTTPS; TLSListen is empty
+	// for none.
+	TLSListen, TLSDir string
+	TLSNames          []string
 }
 
 // FromEnv reads a Config from the environment variables above. SHIM_LISTEN
 // defaults to :8080.
 func FromEnv(getenv func(string) string) (Config, error) {
-	c := Config{Listen: getenv(EnvListen), FunctionURLs: map[string][]string{}}
+	c := Config{Listen: getenv(EnvListen), FunctionURLs: map[string][]string{}, TLSListen: getenv(EnvTLSListen), TLSDir: getenv(EnvTLSDir)}
 	if c.Listen == "" {
 		c.Listen = ":8080"
+	}
+	for n := range strings.SplitSeq(getenv(EnvTLSNames), ",") {
+		if n = strings.TrimSpace(n); n != "" {
+			c.TLSNames = append(c.TLSNames, n)
+		}
+	}
+	if c.TLSListen != "" && (c.TLSDir == "" || len(c.TLSNames) == 0) {
+		return c, fmt.Errorf("%s needs %s and %s", EnvTLSListen, EnvTLSDir, EnvTLSNames)
 	}
 	list := strings.TrimSpace(getenv(EnvFunctions))
 	if list == "" {

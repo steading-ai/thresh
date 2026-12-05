@@ -27,6 +27,11 @@ services:
       THRESH_ENV_NETWORK: ${COMPOSE_PROJECT_NAME}_default
       THRESH_ENV_SSM_ENDPOINT: http://moto:5000
       THRESH_ENV_SSM_REGION: us-east-1
+      # A job with workload identity calls STS with the session the edge
+      # serves it, over the gateway's HTTPS, whose CA every environment
+      # trusts.
+      THRESH_ENV_STS_ENDPOINT: http://moto:5000
+      THRESH_ENV_TRUST_VOLUME: ${COMPOSE_PROJECT_NAME}_gateway-tls
 
   shim-streams:
     environment:

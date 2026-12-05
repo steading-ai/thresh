@@ -61,6 +61,8 @@ type settings struct {
 	Network          string   `config:"env_network"`
 	EnvSSMEndpoint   string   `config:"env_ssm_endpoint"`
 	EnvSSMRegion     string   `config:"env_ssm_region"`
+	EnvSTSEndpoint   string   `config:"env_sts_endpoint"`
+	EnvTrustVolume   string   `config:"env_trust_volume"`
 	CompactionQueue  string   `config:"compaction_queue_url"`
 	SchedulingQueue  string   `config:"scheduling_queue_url"`
 	TimersQueue      string   `config:"timers_queue_url"`
@@ -83,6 +85,8 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "env_network", Usage: "the container network the local backend's environments join"},
 	{Name: "env_ssm_endpoint", Usage: "the SSM endpoint, as the local backend's environments reach it"},
 	{Name: "env_ssm_region", Usage: "the SSM region the local backend's environments use"},
+	{Name: "env_sts_endpoint", Usage: "the STS endpoint, as the local backend's environments reach it, for jobs with workload identity"},
+	{Name: "env_trust_volume", Usage: "the volume whose trust directory holds a CA the local backend's environments trust, such as the gateway shim's"},
 	{Name: "compaction_queue_url", Usage: "the URL of the log compaction queue, thresh-log-compaction; required"},
 	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo; required"},
 	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, which deadlines are delayed messages to; required"},
@@ -198,7 +202,8 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	switch s.Backend {
 	case "local":
 		b, err := local.New(local.Config{
-			RunID: s.RunID, Network: s.Network, SSMEndpoint: s.EnvSSMEndpoint, SSMRegion: s.EnvSSMRegion, Log: logger,
+			RunID: s.RunID, Network: s.Network, SSMEndpoint: s.EnvSSMEndpoint, SSMRegion: s.EnvSSMRegion,
+			STSEndpoint: s.EnvSTSEndpoint, TrustVolume: s.EnvTrustVolume, Log: logger,
 		}, sink)
 		if err != nil {
 			return nil, err

@@ -56,7 +56,7 @@ The Compose stack's OIDC issuer is `http://shim-gateway:8080`, the gateway's add
 
 ## Container credential provider over HTTPS
 
-Jobs fetch AWS credentials from the edge's `GET /env/credentials` through the SDKs' container credential provider (`docs/security.md` "Workload identity"). Locally the gateway shim serves it over `https` with a Compose-generated CA, since `aws-sdk-go-v2` refuses an `http` full URI on a non-loopback host. API Gateway's certificate, and SDKs other than Go, are not exercised. The deployment epic runs a job that refreshes its credentials past an hour.
+Jobs fetch AWS credentials from the edge's `GET /env/credentials` through the SDKs' container credential provider (`docs/security.md` "Workload identity"). Locally the gateway shim serves it over `https` on port 8443 with a certificate from a CA it generates into the stack's `gateway-tls` volume, since `aws-sdk-go-v2` refuses an `http` full URI on a non-loopback host; the container backend mounts that volume's trust directory, never the CA's key, into every environment and adds it to `SSL_CERT_DIR`. A tool that reads neither the system's certificates nor `SSL_CERT_DIR` doesn't trust it. API Gateway's certificate, and SDKs other than Go, are not exercised. The deployment epic runs a job that refreshes its credentials past an hour.
 
 ## EventBridge Scheduler timing and retries
 

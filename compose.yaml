@@ -401,6 +401,12 @@ services:
       # (docs/local-limitations.md "OIDC").
       THRESH_OIDC_ISSUER: http://shim-gateway:8080
       THRESH_OIDC_INSECURE_ISSUER: "true"
+      # Workload identity (docs/security.md "Workload identity"): sessions
+      # of this role from Moto's STS, served to jobs over the gateway's
+      # HTTPS, which the AWS SDKs require of a credential endpoint off
+      # loopback (docs/local-limitations.md).
+      THRESH_WORKLOAD_ROLE_ARN: arn:aws:iam::123456789012:role/thresh-job-runner
+      THRESH_WORKLOAD_CREDENTIALS_URL: https://shim-gateway:8443/env/credentials
       # versitygw takes requests by path, not by bucket host name.
       THRESH_S3_PATH_STYLE: "true"
       # When artifacts are uploaded in parts; unset for the defaults.
@@ -467,9 +473,16 @@ services:
     restart: on-failure
     volumes:
       - ./.thresh/bin:/opt/thresh/bin:ro
+      - gateway-tls:/tls
     environment:
       <<: [*aws, *deadlines]
       SHIM_LISTEN: ":8080"
+      # HTTPS as well, with a certificate from the CA it keeps in
+      # gateway-tls, whose trust directory environments mount
+      # (compose.containers.yaml).
+      SHIM_TLS_LISTEN: ":8443"
+      SHIM_TLS_DIR: /tls
+      SHIM_TLS_NAMES: shim-gateway,localhost,127.0.0.1
       FUNCTIONS: edge=8,api=2
       # The api function's stream entry point, which runs in this process.
       THRESH_ENTRY: stream
@@ -493,6 +506,8 @@ volumes:
   timers: {}
   # The edge's signing key, shared by its replicas and the reactor's.
   edge-keys: {}
+  # The gateway shim's CA: its key, and the certificate environments trust.
+  gateway-tls: {}
 
 configs:
   # Makes /srv/git/fixture.git with one commit on main, built in a working

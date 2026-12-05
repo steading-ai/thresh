@@ -6,7 +6,9 @@
 // process (ADR 0007): the api function's stream entry point is linked
 // into this command and configured by the same THRESH_ variables as the
 // function, and a streaming route of any other function answers 500, as
-// API Gateway does for an integration that fails.
+// API Gateway does for an integration that fails. With SHIM_TLS_LISTEN it
+// serves the same routes over HTTPS too, with a certificate from a CA it
+// keeps in SHIM_TLS_DIR (gateway.LoadTLS).
 package main
 
 import (
@@ -69,14 +71,29 @@ func run(ctx context.Context, cfg gateway.Config, lg *log.Logger) error {
 	gw.Streams["api"] = lambdahttp.RESTStream(api)
 	// API Gateway's own limits are enforced by the Gateway; these only
 	// keep a stalled client from holding a connection.
-	srv := &http.Server{Addr: cfg.Listen, Handler: gw, ReadHeaderTimeout: 10 * time.Second}
-	errs := make(chan error, 1)
-	go func() {
-		if err := srv.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
-			errs <- err
+	servers := []*http.Server{{Addr: cfg.Listen, Handler: gw, ReadHeaderTimeout: 10 * time.Second}}
+	if cfg.TLSListen != "" {
+		tc, err := gateway.LoadTLS(cfg.TLSDir, cfg.TLSNames, time.Now())
+		if err != nil {
+			return err
 		}
-	}()
-	lg.Info(ctx, "serving", "listen", cfg.Listen)
+		servers = append(servers, &http.Server{Addr: cfg.TLSListen, Handler: gw, TLSConfig: tc, ReadHeaderTimeout: 10 * time.Second})
+	}
+	errs := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() {
+			var err error
+			if srv.TLSConfig != nil {
+				err = srv.ListenAndServeTLS("", "")
+			} else {
+				err = srv.ListenAndServe()
+			}
+			if !errors.Is(err, http.ErrServerClosed) {
+				errs <- err
+			}
+		}()
+	}
+	lg.Info(ctx, "serving", "listen", cfg.Listen, "tls_listen", cfg.TLSListen)
 	select {
 	case <-ctx.Done():
 	case err := <-errs:
@@ -84,7 +101,11 @@ func run(ctx context.Context, cfg gateway.Config, lg *log.Logger) error {
 	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	return srv.Shutdown(shutdown)
+	var errsOut []error
+	for _, srv := range servers {
+		errsOut = append(errsOut, srv.Shutdown(shutdown))
+	}
+	return errors.Join(errsOut...)
 }
 
 // healthcheck exits 0 when something accepts connections on listen.

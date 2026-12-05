@@ -18,6 +18,7 @@ import (
 
 	cerrdefs "github.com/containerd/errdefs"
 	"github.com/moby/moby/api/types/container"
+	"github.com/moby/moby/api/types/mount"
 	"github.com/moby/moby/api/types/network"
 	"github.com/moby/moby/client"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -52,6 +53,15 @@ type Config struct {
 	// endpoint it reads its acquisition token from, and SSMRegion its
 	// region.
 	SSMEndpoint, SSMRegion string
+	// STSEndpoint is the URL, as an environment sees it, of the STS
+	// endpoint its job's AWS SDK calls with the session the edge's
+	// credential endpoint serves; an environment gets AWS_ENDPOINT_URL_STS
+	// and AWS_REGION, as SSMRegion, when it is set.
+	STSEndpoint string
+	// TrustVolume is a volume whose gateway.TrustDir holds a CA every
+	// environment trusts besides the system's, such as the local stack's
+	// gateway CA (docs/local-limitations.md); none when empty.
+	TrustVolume string
 	// ExtraHosts are host-to-address mappings added to every environment,
 	// such as host.docker.internal:host-gateway.
 	ExtraHosts []string
@@ -183,6 +193,18 @@ func ContainerName(envID string) string { return "thresh-env-" + envID }
 // validID is what a container name may hold after its prefix.
 var validID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*$`)
 
+// TrustPath is where an environment sees TrustVolume's CA, which
+// SSL_CERT_DIR names after the system's certificates.
+const TrustPath = "/etc/thresh/trust"
+
+// trustSubpath is the directory of TrustVolume an environment mounts: the
+// CA's certificate, never its key (gateway.TrustDir).
+const trustSubpath = "trust"
+
+// backendVars are the variables beside THRESH_* the backend sets, which a
+// spec may not override.
+var backendVars = []string{"SSL_CERT_DIR", "AWS_ENDPOINT_URL_STS", "AWS_REGION"}
+
 // edgePath ends the edge's URL an EnvSpec names. The agent image takes
 // the URL before it as THRESH_ENDPOINT, and adds it back as the agent's
 // --endpoint (images/agent/entrypoint.sh).
@@ -199,7 +221,7 @@ func validate(spec exec.EnvSpec) error {
 		return fmt.Errorf("local: environment %s's endpoint %q isn't the edge's %s URL", spec.ID, spec.Endpoint, edgePath)
 	}
 	for k := range spec.Env {
-		if strings.HasPrefix(k, "THRESH_") {
+		if strings.HasPrefix(k, "THRESH_") || slices.Contains(backendVars, k) {
 			return fmt.Errorf("local: environment %s sets %s, a name the backend reserves", spec.ID, k)
 		}
 	}
@@ -334,6 +356,12 @@ func (b *Backend) createOptions(spec exec.EnvSpec) client.ContainerCreateOptions
 		"THRESH_SSM_ENDPOINT=" + b.cfg.SSMEndpoint,
 		"THRESH_SSM_REGION=" + b.cfg.SSMRegion,
 	}
+	if b.cfg.STSEndpoint != "" {
+		env = append(env, "AWS_ENDPOINT_URL_STS="+b.cfg.STSEndpoint, "AWS_REGION="+b.cfg.SSMRegion)
+	}
+	if b.cfg.TrustVolume != "" {
+		env = append(env, "SSL_CERT_DIR=/etc/ssl/certs:"+TrustPath)
+	}
 	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
 		env = append(env, k+"="+spec.Env[k])
 	}
@@ -366,6 +394,12 @@ func (b *Backend) createOptions(spec exec.EnvSpec) client.ContainerCreateOptions
 			// Swap equal to memory allows none, so the limit is strict.
 			MemorySwap: int64(r.MemoryMiB) << 20,
 		},
+	}
+	if b.cfg.TrustVolume != "" {
+		host.Mounts = []mount.Mount{{
+			Type: mount.TypeVolume, Source: b.cfg.TrustVolume, Target: TrustPath, ReadOnly: true,
+			VolumeOptions: &mount.VolumeOptions{NoCopy: true, Subpath: trustSubpath},
+		}}
 	}
 	opts := client.ContainerCreateOptions{Config: cfg, HostConfig: host, Name: ContainerName(spec.ID)}
 	if b.cfg.Network != "" {

@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -115,6 +116,63 @@ var _ = Describe("the scheduling triggers", Label(testsupport.Unit, testsupport.
 		cur.Limit = 3
 		dispatch(ctx, reactor.Change{Entity: reactor.EntityPipeline, Key: reactor.Key{PK: "PIPELINE#p", SK: "PIPELINE"}, Sequence: "1", Old: old, New: cur})
 		Expect(p.queue).To(Equal([]string{"q1", "q2"}))
+	})
+
+	Describe("the global limits", Label(testsupport.Req(12)), func() {
+		global := func(seq string, old *capacity.Global, cur capacity.Global) reactor.Change {
+			c := reactor.Change{Entity: reactor.EntityCapacity, Key: reactor.Key{PK: "CAPACITY#GLOBAL", SK: "COUNTER"}, Sequence: seq, New: cur}
+			if old != nil {
+				c.Old = *old
+			}
+			return c
+		}
+		org := func(seq string, old *config.OrgConfig, cur config.OrgConfig) reactor.Change {
+			c := reactor.Change{Entity: reactor.EntityOrgConfig, Key: reactor.Key{PK: "ORG", SK: "CONFIG"}, Sequence: seq, New: cur}
+			if old != nil {
+				c.Old = *old
+			}
+			return c
+		}
+
+		It("enqueues a pass for every waiting queue when the environment limit rises, once however often its record is delivered", func(ctx SpecContext) {
+			setup("q1", "q2")
+			was := capacity.Global{InUse: 10, Limit: 10}
+			dispatch(ctx, global("1", &was, capacity.Global{InUse: 10, Limit: 50}))
+			dispatch(ctx, global("1", &was, capacity.Global{InUse: 10, Limit: 50}))
+			Expect(p.queue).To(Equal([]string{"q1", "q2"}))
+		})
+
+		It("counts a first limit as raised, since no limit admits nothing", func(ctx SpecContext) {
+			setup("q1")
+			dispatch(ctx, global("1", nil, capacity.Global{Limit: 1}))
+			was := capacity.Global{InUse: 0}
+			dispatch(ctx, global("2", &was, capacity.Global{Limit: 2}))
+			Expect(p.queue).To(Equal([]string{"q1", "q1"}))
+		})
+
+		It("enqueues nothing when the environment limit falls, or a reservation or release changes only in_use", func(ctx SpecContext) {
+			setup("q1", "q2")
+			was := capacity.Global{InUse: 3, Limit: 10}
+			dispatch(ctx, global("1", &was, capacity.Global{InUse: 3, Limit: 5}))
+			dispatch(ctx, global("2", &was, capacity.Global{InUse: 4, Limit: 10}))
+			dispatch(ctx, global("3", &was, capacity.Global{InUse: 2, Limit: 10}))
+			Expect(p.queue).To(BeEmpty())
+		})
+
+		It("enqueues a pass for every waiting queue when the spending limit rises or is removed, and none when it falls or is first set", func(ctx SpecContext) {
+			setup("q1", "q2")
+			limited := config.OrgConfig{SpendingMicros: 100, Version: 1}
+			dispatch(ctx, org("1", nil, limited))
+			dispatch(ctx, org("2", &limited, config.OrgConfig{SpendingMicros: 50, Version: 2}))
+			unlimited := config.OrgConfig{Version: 2}
+			dispatch(ctx, org("3", &unlimited, config.OrgConfig{SpendingMicros: 10, Version: 3}))
+			Expect(p.queue).To(BeEmpty())
+			dispatch(ctx, org("4", &limited, config.OrgConfig{SpendingMicros: 200, Version: 2}))
+			dispatch(ctx, org("4", &limited, config.OrgConfig{SpendingMicros: 200, Version: 2}))
+			Expect(p.queue).To(Equal([]string{"q1", "q2"}))
+			dispatch(ctx, org("5", &limited, unlimited))
+			Expect(p.queue).To(Equal([]string{"q1", "q2", "q1", "q2"}))
+		})
 	})
 
 	It("derives each pass's deduplication ID from the record and the queue", func() {

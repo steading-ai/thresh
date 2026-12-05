@@ -34,6 +34,7 @@ import (
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/keys"
 	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec"
@@ -417,6 +418,17 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			finish(ctx, f, "j01")
 			Eventually(func() state.JobState { return job(ctx, f, "j02").State }).WithTimeout(30 * time.Second).Should(Equal(state.JobProvisioning))
 			Consistently(func() state.JobState { return job(ctx, f, "j03").State }).WithTimeout(2 * time.Second).Should(Equal(state.JobRunnable))
+		})
+
+		It("reserves a job the global limit turned away once an operator raises the limit", Label(testsupport.Req(17)), func(ctx SpecContext) {
+			f := newFixture(ctx, 1, false)
+			submit(ctx, f, 2)
+			Eventually(func() int { return len(reserved(ctx, f, 2)) }).WithTimeout(30 * time.Second).Should(Equal(1))
+			Consistently(func() int { return len(reserved(ctx, f, 2)) }).WithTimeout(2*time.Second).Should(Equal(1), "the limit turns the second job away")
+
+			Expect(items.Config{Table: f.table}.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 2}, nil)).To(Succeed())
+			Eventually(func() int { return len(reserved(ctx, f, 2)) }).WithTimeout(30*time.Second).Should(Equal(2),
+				"no environment ended: only the raised limit schedules the waiting queue")
 		})
 
 		It("terminates an environment that failed after the backend accepted it, and runs its job again", func(ctx SpecContext) {

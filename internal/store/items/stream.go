@@ -9,6 +9,8 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
@@ -25,6 +27,9 @@ const (
 	// EntityCapacity is the global environment counter, whose in_use
 	// says whether any environment is live.
 	EntityCapacity = "CAPACITY"
+	// EntityOrgConfig is the organization's configuration, which holds
+	// the spending limit.
+	EntityOrgConfig = "ORG"
 )
 
 // DecodeStream decodes a stream image of the item at pk and sk into its
@@ -41,6 +46,17 @@ func DecodeStream(pk, sk string, image map[string]events.DynamoDBAttributeValue)
 			Limit int `dynamodbav:"limit"`
 		}](it)
 		return EntityCapacity, capacity.Global{InUse: g.InUse, Limit: g.Limit}, err
+	}
+	if pk == OrgConfigKey.PK && sk == OrgConfigKey.SK {
+		it, err := FromStream(image)
+		if err != nil {
+			return "", nil, err
+		}
+		o, err := Decode[struct {
+			Spending int64         `dynamodbav:"spending_limit"`
+			Version  state.Version `dynamodbav:"version"`
+		}](it)
+		return EntityOrgConfig, config.OrgConfig{SpendingMicros: o.Spending, Version: o.Version}, err
 	}
 	prefix, _, _ := strings.Cut(pk, "#")
 	if prefix != sk {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -26,7 +27,11 @@ type WaitingQueues interface {
 //     and every waiting queue, since the global limit it released may
 //     admit any of them;
 //   - a queue created, or its limit changed, for the queue;
-//   - a pipeline's limit changed, for every waiting queue.
+//   - a pipeline's limit changed, for every waiting queue;
+//   - the global environment limit or the spending limit raised, for
+//     every waiting queue. A lowered limit admits nothing new, and the
+//     counter's other writes, every reservation and release, change no
+//     limit, so neither enqueues a pass.
 //
 // Each pass's deduplication ID is derived from the record and the queue,
 // so a record delivered twice enqueues each pass once.
@@ -54,17 +59,30 @@ func Scheduling(reg *reactor.Registry, enq scheduler.Enqueuer, waiting WaitingQu
 	}, func(ctx context.Context, c reactor.Change) error {
 		return enqueue(ctx, enq, c, c.New.(config.Queue).ID)
 	})
-	reg.Register(reactor.EntityPipeline, func(c reactor.Change) bool {
-		old, hadOld := c.Old.(config.Pipeline)
-		cur, ok := c.New.(config.Pipeline)
-		return ok && hadOld && old.Limit != cur.Limit
-	}, func(ctx context.Context, c reactor.Change) error {
+	everyWaiting := func(ctx context.Context, c reactor.Change) error {
 		qs, err := waiting.Waiting(ctx)
 		if err != nil {
 			return err
 		}
 		return enqueue(ctx, enq, c, qs...)
-	})
+	}
+	reg.Register(reactor.EntityPipeline, func(c reactor.Change) bool {
+		old, hadOld := c.Old.(config.Pipeline)
+		cur, ok := c.New.(config.Pipeline)
+		return ok && hadOld && old.Limit != cur.Limit
+	}, everyWaiting)
+	reg.Register(reactor.EntityCapacity, func(c reactor.Change) bool {
+		// An absent limit refuses every reservation, so any limit
+		// raises it.
+		old, _ := c.Old.(capacity.Global)
+		cur, ok := c.New.(capacity.Global)
+		return ok && cur.Limit > old.Limit
+	}, everyWaiting)
+	reg.Register(reactor.EntityOrgConfig, func(c reactor.Change) bool {
+		old, hadOld := c.Old.(config.OrgConfig)
+		cur, ok := c.New.(config.OrgConfig)
+		return ok && hadOld && config.SpendingRaised(old.SpendingMicros, cur.SpendingMicros)
+	}, everyWaiting)
 }
 
 // enqueue enqueues a pass for each distinct non-empty queue, deduplicated

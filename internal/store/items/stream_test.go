@@ -8,6 +8,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -113,6 +114,21 @@ var _ = Describe("the stream codec", Label(testsupport.Unit, testsupport.Req(20)
 		Entry("a pipeline", items.Pipeline{ID: "p1", Slug: "web", Version: 1}, items.EntityPipeline),
 	)
 
+	It("decodes the organization's configuration to its spending limit and version", func() {
+		image := map[string]events.DynamoDBAttributeValue{
+			"pk": events.NewStringAttribute("ORG"), "sk": events.NewStringAttribute("CONFIG"),
+			"spending_limit": events.NewNumberAttribute("2500000"), "version": events.NewNumberAttribute("3"),
+		}
+		entity, v, err := items.DecodeStream("ORG", "CONFIG", image)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entity).To(Equal(items.EntityOrgConfig))
+		Expect(v).To(Equal(config.OrgConfig{SpendingMicros: 2_500_000, Version: 3}))
+		delete(image, "spending_limit")
+		_, v, err = items.DecodeStream("ORG", "CONFIG", image)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(v).To(Equal(config.OrgConfig{Version: 3}), "no spending limit is none")
+	})
+
 	It("decodes any other item, such as a step, to no entity", func() {
 		entity, v, err := items.DecodeStream("BUILD#b1", "STEP#s1",
 			map[string]events.DynamoDBAttributeValue{"pk": events.NewStringAttribute("BUILD#b1")})
@@ -126,7 +142,7 @@ var _ = Describe("the reactor stream's filter", Label(testsupport.Unit, testsupp
 	It("passes the sort key of every entity DecodeStream decodes, and only those", func() {
 		Expect(defs.ReactorStream.FilterSortKeys).To(ConsistOf(
 			items.EntityBuild, items.EntityJob, items.EntityEnvironment, items.EntityAgent, items.EntityPipeline, items.EntityQueue,
-			items.EntityUpload,
+			items.EntityUpload, items.OrgConfigKey.SK,
 		))
 	})
 

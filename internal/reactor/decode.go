@@ -32,6 +32,8 @@ const (
 	EntityUpload Entity = "UPLOAD"
 	// EntityCapacity is the global environment counter.
 	EntityCapacity Entity = "CAPACITY"
+	// EntityOrgConfig is the organization's configuration.
+	EntityOrgConfig Entity = "ORG"
 )
 
 // Key is an item's primary key.

@@ -356,6 +356,23 @@ type GlobalLimits struct {
 	Version        state.Version
 }
 
+// OrgConfig is the organization's configuration as its own item holds
+// it: the spending limit, and the version of the global limits. The
+// environment limit is on the global capacity counter.
+type OrgConfig struct {
+	// SpendingMicros is the monthly spending limit in micro-dollars, or 0
+	// for none.
+	SpendingMicros int64
+	Version        state.Version
+}
+
+// SpendingRaised reports whether moving the spending limit from was to
+// now admits spending was refused: a higher limit, or none, where 0 is
+// none.
+func SpendingRaised(was, now int64) bool {
+	return was > 0 && (now == 0 || now > was)
+}
+
 // Validate reports the rules g breaks.
 func (g GlobalLimits) Validate() error {
 	var p problems

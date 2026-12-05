@@ -509,10 +509,12 @@ func apply(st Step, u Update) (Change, error) {
 		}
 		setNotify(&def, list)
 	}
-	if len(def.Label) > MaxLabel {
+	// Only the attribute being changed is bounded, so a step whose
+	// pipeline gave it a longer label or list still takes other updates.
+	if u.Attribute == "label" && len(def.Label) > MaxLabel {
 		return Change{}, fmt.Errorf("%w: the label would be %d bytes; at most %d", ErrInvalid, len(def.Label), MaxLabel)
 	}
-	if b, _ := json.Marshal(notifyOf(def)); len(b) > MaxNotify {
+	if b, _ := json.Marshal(notifyOf(def)); u.Attribute == "notify" && len(b) > MaxNotify {
 		return Change{}, fmt.Errorf("%w: notify would be %d bytes of JSON; at most %d", ErrInvalid, len(b), MaxNotify)
 	}
 	ch.Def = def

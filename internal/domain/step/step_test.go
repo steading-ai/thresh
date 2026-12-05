@@ -197,6 +197,15 @@ var _ = Describe("A job's steps", Label(testsupport.Unit, testsupport.Req(25)), 
 			Expect(store.Updates).To(Equal(1))
 		})
 
+		It("bounds only the attribute it changes, so a step its pipeline gave a long label takes a priority", func() {
+			def := command("build-step", strings.Repeat("x", step.MaxLabel+1))
+			def.Raw = map[string]any{"notify": []any{strings.Repeat("y", step.MaxNotify)}}
+			store.SetDef("A", "s1", def)
+			Expect(update(step.Update{Attribute: "priority", Value: "2"})).To(Succeed())
+			Expect(update(step.Update{Attribute: "notify", Value: "[]"})).To(Succeed(), "a change that shrinks it")
+			Expect(update(step.Update{Attribute: "label", Value: "short"})).To(Succeed())
+		})
+
 		It("applies an idempotency_uuid at most once, so a retried append appends once", func() {
 			u := step.Update{Attribute: "label", Value: "+", Append: true, UUID: "u1"}
 			Expect(update(u)).To(Succeed())

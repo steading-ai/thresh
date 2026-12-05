@@ -52,6 +52,10 @@
         "expected_minutes": {
           "description": "expected_minutes is how long its environments are expected to run while a step has too few recent durations, for the spending estimate; 0 expects nothing.",
           "type": "integer"
+        },
+        "workload_identity": {
+          "description": "workload_identity gives its jobs AWS credentials scoped to each job, served to the AWS SDKs' container credential provider; without it they get none.",
+          "type": "boolean"
         }
       }
     },

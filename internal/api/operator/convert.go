@@ -39,6 +39,7 @@ func Queue(q config.Queue) *threshv1.Queue {
 		Template: &threshv1.EnvironmentTemplate{
 			Backend: t.Backend, Image: t.Image, VcpuMillis: int32(r.MilliCPU), MemoryMib: int32(r.MemoryMiB),
 			DiskMib: int32(r.DiskMiB), Arch: r.Arch, Tags: t.Tags, ExpectedMinutes: int32(t.ExpectedMinutes),
+			WorkloadIdentity: t.WorkloadIdentity,
 		},
 		CreatedAt: created(q.ID),
 	}
@@ -58,6 +59,7 @@ func queueOf(m *threshv1.Queue, base config.Queue) config.Queue {
 		base.Template.Tags = maps.Clone(t.GetTags())
 	}
 	base.Template.ExpectedMinutes = int(t.GetExpectedMinutes())
+	base.Template.WorkloadIdentity = t.GetWorkloadIdentity()
 	return base
 }
 

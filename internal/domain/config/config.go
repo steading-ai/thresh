@@ -142,6 +142,10 @@ type Template struct {
 	// to run while its step keys have too few recent durations; zero
 	// expects nothing.
 	ExpectedMinutes int
+	// WorkloadIdentity gives the queue's jobs AWS credentials scoped to
+	// each job (docs/security.md "Workload identity"); without it they
+	// get none.
+	WorkloadIdentity bool
 }
 
 // The largest hourly price and expected duration a template may have:

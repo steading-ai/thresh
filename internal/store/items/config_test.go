@@ -84,7 +84,7 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 		// The listings read an index, which lags the seed's writes.
 		Eventually(func(g Gomega) {
 			g.Expect(svc.Clusters(ctx)).To(HaveLen(1))
-			g.Expect(svc.Queues(ctx, c.ID)).To(And(HaveLen(3), ContainElement(And(HaveField("Key", "synthetic"), HaveField("Template.Backend", "synthetic")))))
+			g.Expect(svc.Queues(ctx, c.ID)).To(And(HaveLen(4), ContainElement(And(HaveField("Key", "synthetic"), HaveField("Template.Backend", "synthetic")))))
 			g.Expect(svc.Pipelines(ctx)).To(HaveLen(3))
 		}).WithTimeout(10 * time.Second).Should(Succeed())
 		g, err := svc.GlobalLimits(ctx)

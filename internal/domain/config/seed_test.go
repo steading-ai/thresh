@@ -27,13 +27,15 @@ var _ = Describe("seeding the configuration from a file", Label(testsupport.Unit
 		svc = &config.Service{Store: mem}
 	})
 
-	It("loads the local stack's file: one cluster, three queues, one of them synthetic, and three pipelines", func() {
+	It("loads the local stack's file: one cluster, four queues, one of them synthetic and one with workload identity, and three pipelines", func() {
 		f, err := config.Load(devFile)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(svc.Seed(ctx, f)).To(Succeed())
 		Expect(mem.clusters).To(HaveLen(1))
-		Expect(mem.queues).To(HaveLen(3))
+		Expect(mem.queues).To(HaveLen(4))
 		Expect(mem.queues).To(ContainElement(And(HaveField("Key", "synthetic"), HaveField("Template.Backend", "synthetic"))))
+		Expect(mem.queues).To(ContainElement(And(HaveField("Key", "deploy"), HaveField("Template.WorkloadIdentity", true))))
+		Expect(mem.queues).To(ContainElement(And(HaveField("Key", "default"), HaveField("Template.WorkloadIdentity", false))), "workload identity is opt-in")
 		Expect(mem.pipelines).To(HaveLen(3))
 		Expect(svc.GlobalLimits(ctx)).To(HaveField("Environments", 10))
 	})
@@ -84,6 +86,17 @@ var _ = Describe("seeding the configuration from a file", Label(testsupport.Unit
 		Expect(svc.Seed(ctx, f)).To(Succeed())
 		Expect(mem.writes).To(Equal(writes + 1))
 		Expect(mem.QueueKeyed(ctx, mem.queues[large(mem)].ClusterID, "large")).To(HaveField("Template.Tags", HaveKeyWithValue("size", "huge")))
+	})
+
+	It("updates a queue whose workload identity changed", Label(testsupport.Req(28)), func() {
+		f, err := config.Load(devFile)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.Seed(ctx, f)).To(Succeed())
+		writes := mem.writes
+		f.Clusters[0].Queues[0].WorkloadIdentity = true
+		Expect(svc.Seed(ctx, f)).To(Succeed())
+		Expect(mem.writes).To(Equal(writes + 1))
+		Expect(mem.QueueKeyed(ctx, mem.queues[large(mem)].ClusterID, "default")).To(HaveField("Template.WorkloadIdentity", true))
 	})
 
 	It("updates only what changed, and moves a cluster's default queue", func() {

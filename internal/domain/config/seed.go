@@ -55,6 +55,9 @@ type FileQueue struct {
 	// spending estimate.
 	HourlyPriceMicros int64 `yaml:"hourly_price_micros"`
 	ExpectedMinutes   int   `yaml:"expected_minutes"`
+	// WorkloadIdentity gives the queue's jobs AWS credentials scoped to
+	// each job.
+	WorkloadIdentity bool `yaml:"workload_identity"`
 }
 
 // FilePipeline is a file's pipeline, naming its cluster.
@@ -128,7 +131,7 @@ func (q FileQueue) queue(clusterID string) Queue {
 		ClusterID: clusterID, Key: q.Key, Description: q.Description, Default: q.Default, Limit: Limit(q.Limit),
 		Template: Template{
 			Backend: q.Backend, Image: q.Image, Resources: Resources{MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch}, Tags: q.Tags,
-			HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes,
+			HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes, WorkloadIdentity: q.WorkloadIdentity,
 		},
 	}
 }
@@ -298,5 +301,6 @@ func sameQueue(a, b Queue) bool {
 	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Key == b.Key && a.Description == b.Description && a.Default == b.Default &&
 		a.Limit == b.Limit && a.Version == b.Version && a.Template.Image == b.Template.Image && a.Template.Backend == b.Template.Backend &&
 		a.Template.Resources == b.Template.Resources && maps.Equal(a.Template.Tags, b.Template.Tags) &&
-		a.Template.HourlyPriceMicros == b.Template.HourlyPriceMicros && a.Template.ExpectedMinutes == b.Template.ExpectedMinutes
+		a.Template.HourlyPriceMicros == b.Template.HourlyPriceMicros && a.Template.ExpectedMinutes == b.Template.ExpectedMinutes &&
+		a.Template.WorkloadIdentity == b.Template.WorkloadIdentity
 }

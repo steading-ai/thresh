@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 48,
-    "model_visible_bytes": 38199,
+    "model_visible_bytes": 38609,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 65,
@@ -36,9 +36,9 @@
       "name": "create_queue",
       "name_bytes": 14,
       "description_bytes": 30,
-      "input_schema_bytes": 2618,
-      "output_schema_bytes": 2733,
-      "model_visible_bytes": 2662
+      "input_schema_bytes": 2823,
+      "output_schema_bytes": 2938,
+      "model_visible_bytes": 2867
     },
     {
       "name": "create_secret",
@@ -165,7 +165,7 @@
       "name_bytes": 11,
       "description_bytes": 29,
       "input_schema_bytes": 313,
-      "output_schema_bytes": 2585,
+      "output_schema_bytes": 2790,
       "model_visible_bytes": 353
     },
     {
@@ -261,7 +261,7 @@
       "name_bytes": 13,
       "description_bytes": 61,
       "input_schema_bytes": 381,
-      "output_schema_bytes": 2664,
+      "output_schema_bytes": 2869,
       "model_visible_bytes": 455
     },
     {
@@ -364,9 +364,9 @@
       "name": "update_queue",
       "name_bytes": 14,
       "description_bytes": 67,
-      "input_schema_bytes": 2831,
-      "output_schema_bytes": 2746,
-      "model_visible_bytes": 2912
+      "input_schema_bytes": 3036,
+      "output_schema_bytes": 2951,
+      "model_visible_bytes": 3117
     },
     {
       "name": "update_secret",

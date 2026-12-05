@@ -33,6 +33,18 @@ clusters:
         limit: 4
         hourly_price_micros: 200000
         expected_minutes: 15
+      - key: deploy
+        # Its jobs get AWS credentials scoped to each job, from Moto's STS
+        # locally (docs/security.md "Workload identity").
+        image: thresh-agent:local
+        milli_cpu: 1000
+        memory_mib: 2048
+        disk_mib: 10240
+        arch: arm64
+        limit: 4
+        workload_identity: true
+        hourly_price_micros: 50000
+        expected_minutes: 15
       - key: synthetic
         # Synthetic agents in the load driver, for load tests
         # (internal/exec/synthetic); the synthetic profile runs it. A job's

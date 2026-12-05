@@ -43,4 +43,6 @@ message EnvironmentTemplate {
   map<string, string> tags = 7;
   // expected_minutes is how long its environments are expected to run while a step has too few recent durations, for the spending estimate; 0 expects nothing.
   int32 expected_minutes = 8;
+  // workload_identity gives its jobs AWS credentials scoped to each job, served to the AWS SDKs' container credential provider; without it they get none.
+  bool workload_identity = 9;
 }

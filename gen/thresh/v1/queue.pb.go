@@ -144,8 +144,10 @@ type EnvironmentTemplate struct {
 	Tags map[string]string `protobuf:"bytes,7,rep,name=tags,proto3" json:"tags,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// expected_minutes is how long its environments are expected to run while a step has too few recent durations, for the spending estimate; 0 expects nothing.
 	ExpectedMinutes int32 `protobuf:"varint,8,opt,name=expected_minutes,json=expectedMinutes,proto3" json:"expected_minutes,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	// workload_identity gives its jobs AWS credentials scoped to each job, served to the AWS SDKs' container credential provider; without it they get none.
+	WorkloadIdentity bool `protobuf:"varint,9,opt,name=workload_identity,json=workloadIdentity,proto3" json:"workload_identity,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
 }
 
 func (x *EnvironmentTemplate) Reset() {
@@ -234,6 +236,13 @@ func (x *EnvironmentTemplate) GetExpectedMinutes() int32 {
 	return 0
 }
 
+func (x *EnvironmentTemplate) GetWorkloadIdentity() bool {
+	if x != nil {
+		return x.WorkloadIdentity
+	}
+	return false
+}
+
 var File_thresh_v1_queue_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_queue_proto_rawDesc = "" +
@@ -248,7 +257,7 @@ const file_thresh_v1_queue_proto_rawDesc = "" +
 	"\btemplate\x18\x05 \x01(\v2\x1e.thresh.v1.EnvironmentTemplateR\btemplate\x12?\n" +
 	"\n" +
 	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt\x12'\n" +
-	"\x0fcluster_default\x18\a \x01(\bR\x0eclusterDefault\"\xd6\x02\n" +
+	"\x0fcluster_default\x18\a \x01(\bR\x0eclusterDefault\"\x83\x03\n" +
 	"\x13EnvironmentTemplate\x12\x18\n" +
 	"\abackend\x18\x01 \x01(\tR\abackend\x12\x14\n" +
 	"\x05image\x18\x02 \x01(\tR\x05image\x12\x1f\n" +
@@ -259,7 +268,8 @@ const file_thresh_v1_queue_proto_rawDesc = "" +
 	"\bdisk_mib\x18\x05 \x01(\x05R\adiskMib\x12\x12\n" +
 	"\x04arch\x18\x06 \x01(\tR\x04arch\x12<\n" +
 	"\x04tags\x18\a \x03(\v2(.thresh.v1.EnvironmentTemplate.TagsEntryR\x04tags\x12)\n" +
-	"\x10expected_minutes\x18\b \x01(\x05R\x0fexpectedMinutes\x1a7\n" +
+	"\x10expected_minutes\x18\b \x01(\x05R\x0fexpectedMinutes\x12+\n" +
+	"\x11workload_identity\x18\t \x01(\bR\x10workloadIdentity\x1a7\n" +
 	"\tTagsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\x96\x01\n" +

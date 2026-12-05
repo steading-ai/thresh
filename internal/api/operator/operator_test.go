@@ -27,7 +27,7 @@ var _ = Describe("Operator conversions", Label(testsupport.Unit, testsupport.Req
 			ID: "Q1", ClusterID: "C1", Key: "linux", Description: "Linux builds", Default: true, Limit: 4, Version: 3,
 			Template: config.Template{
 				Backend: "synthetic", Image: "img", Resources: config.Resources{MilliCPU: 2000, MemoryMiB: 4096, DiskMiB: 8192, Arch: "arm64"},
-				Tags: map[string]string{"os": "linux"}, HourlyPriceMicros: 120000, ExpectedMinutes: 20,
+				Tags: map[string]string{"os": "linux"}, HourlyPriceMicros: 120000, ExpectedMinutes: 20, WorkloadIdentity: true,
 			},
 		}
 		Expect(queueOf(Queue(q), q)).To(Equal(q))

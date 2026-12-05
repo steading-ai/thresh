@@ -57,9 +57,11 @@ type Queue struct {
 	Tags map[string]string `dynamodbav:"tags,omitempty"`
 	// HourlyPriceMicros and ExpectedMinutes price its template for the
 	// spending estimate.
-	HourlyPriceMicros int64         `dynamodbav:"hourly_price_micros,omitempty"`
-	ExpectedMinutes   int           `dynamodbav:"expected_minutes,omitempty"`
-	Version           state.Version `dynamodbav:"version"`
+	HourlyPriceMicros int64 `dynamodbav:"hourly_price_micros,omitempty"`
+	ExpectedMinutes   int   `dynamodbav:"expected_minutes,omitempty"`
+	// WorkloadIdentity gives its jobs AWS credentials scoped to each job.
+	WorkloadIdentity bool          `dynamodbav:"workload_identity,omitempty"`
+	Version          state.Version `dynamodbav:"version"`
 	// Limit copies the limit its capacity counter holds, written in the
 	// same transaction; the counter's is the one a reservation checks.
 	Limit int `dynamodbav:"limit,omitempty"`
@@ -336,7 +338,7 @@ func queueItem(q config.Queue) Queue {
 	return Queue{
 		ID: q.ID, ClusterID: q.ClusterID, QueueKey: q.Key, Description: q.Description, Default: q.Default, Backend: q.Template.Backend, Image: q.Template.Image,
 		MilliCPU: r.MilliCPU, MemoryMiB: r.MemoryMiB, DiskMiB: r.DiskMiB, Arch: r.Arch, Tags: q.Template.Tags,
-		HourlyPriceMicros: q.Template.HourlyPriceMicros, ExpectedMinutes: q.Template.ExpectedMinutes,
+		HourlyPriceMicros: q.Template.HourlyPriceMicros, ExpectedMinutes: q.Template.ExpectedMinutes, WorkloadIdentity: q.Template.WorkloadIdentity,
 		Limit: int(q.Limit), Version: q.Version,
 	}
 }
@@ -346,7 +348,7 @@ func (q Queue) domain() config.Queue {
 		ID: q.ID, ClusterID: q.ClusterID, Key: q.QueueKey, Description: q.Description, Default: q.Default, Limit: config.Limit(q.Limit),
 		Template: config.Template{Backend: q.Backend, Image: q.Image, Resources: config.Resources{
 			MilliCPU: q.MilliCPU, MemoryMiB: q.MemoryMiB, DiskMiB: q.DiskMiB, Arch: q.Arch,
-		}, Tags: q.Tags, HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes},
+		}, Tags: q.Tags, HourlyPriceMicros: q.HourlyPriceMicros, ExpectedMinutes: q.ExpectedMinutes, WorkloadIdentity: q.WorkloadIdentity},
 		Version: q.Version,
 	}
 }
@@ -398,6 +400,7 @@ func (c Config) UpdateQueue(ctx context.Context, was, q config.Queue, receipt id
 		Set(expression.Name("arch"), expression.Value(r.Arch)).
 		Set(expression.Name("hourly_price_micros"), expression.Value(q.Template.HourlyPriceMicros)).
 		Set(expression.Name("expected_minutes"), expression.Value(q.Template.ExpectedMinutes)).
+		Set(expression.Name("workload_identity"), expression.Value(q.Template.WorkloadIdentity)).
 		Set(versioned, expression.Value(q.Version.Next()))
 	if q.Template.Backend != "" {
 		upd = upd.Set(expression.Name("backend"), expression.Value(q.Template.Backend))

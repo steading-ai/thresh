@@ -40,7 +40,7 @@ description = "Build every function's deployment package into .thresh/dist/<func
 run = "go run ./internal/tools/lambdazip"
 
 [tasks."package:check"]
-description = "Build every deployment package twice, the second time with no build cache, and fail unless the hashes match"
+description = "Build every deployment package twice, recompiling everything the second time, and fail unless the hashes match"
 run = "go run ./internal/tools/lambdazip -check"
 
 [tasks."proto:breaking"]

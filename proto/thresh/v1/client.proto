@@ -1,0 +1,30 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "steading/surface/v1/options.proto";
+
+// ClientErrorReason is why the thresh command line or MCP server refused a
+// call before sending it (docs/cli.md).
+enum ClientErrorReason {
+  // No reason.
+  CLIENT_ERROR_REASON_UNSPECIFIED = 0;
+
+  // No native API token is configured.
+  CLIENT_ERROR_REASON_UNAUTHENTICATED = 1 [(steading.surface.v1.enum_value) = {
+    next_step: "set THRESH_TOKEN to a native API token, or pass --token; an operator issues one with thresh token create"
+    default_code: CODE_UNAUTHENTICATED
+  }];
+
+  // No API endpoint is configured.
+  CLIENT_ERROR_REASON_ENDPOINT_UNSET = 2 [(steading.surface.v1.enum_value) = {
+    next_step: "set THRESH_ENDPOINT to the API's URL, or pass --address; a local stack's is THRESH_GATEWAY_URL in .thresh/<project>/endpoints.env"
+    default_code: CODE_FAILED_PRECONDITION
+  }];
+
+  // A configuration value can't be read.
+  CLIENT_ERROR_REASON_CONFIG_INVALID = 3 [(steading.surface.v1.enum_value) = {
+    next_step: "correct the setting the message names"
+    default_code: CODE_INVALID_ARGUMENT
+  }];
+}

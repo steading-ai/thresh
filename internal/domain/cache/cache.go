@@ -459,23 +459,24 @@ func (s *Service) Retrieve(ctx context.Context, jobID, slug string, a Address) (
 		if err != nil {
 			return Hit{}, search, err
 		}
+		if more {
+			// The entries read are a slice in key order, not by commit
+			// time, so the most recent may be among those unread.
+			search.BudgetExhausted = true
+			search.Attempts = append(search.Attempts, Attempt{Values: values[:n], Outcome: OutcomeMiss})
+			break
+		}
 		var best Entry
 		for _, e := range es {
 			if now.Before(e.ExpiresAt) && e.CommittedAt.After(best.CommittedAt) {
 				best = e
 			}
 		}
-		if more {
-			search.BudgetExhausted = true
-		}
 		if best.UploadID != "" {
 			search.Attempts = append(search.Attempts, Attempt{Values: values[:n], Outcome: OutcomeHit})
 			return Hit{Entry: best, Fallback: true}, search, nil
 		}
 		search.Attempts = append(search.Attempts, Attempt{Values: values[:n], Outcome: OutcomeMiss})
-		if more {
-			break
-		}
 	}
 	return Hit{}, search, fmt.Errorf("%w: %d attempts", ErrEntryNotFound, len(search.Attempts))
 }

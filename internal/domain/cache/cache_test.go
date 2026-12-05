@@ -202,6 +202,18 @@ var _ = Describe("The cache registry", Label(testsupport.Unit, testsupport.Req(7
 				{Values: []string{"deps-v1"}, Outcome: cache.OutcomeHit},
 			}))
 		})
+		It("stops with its budget exhausted, and no hit, at a length with more candidates than it reads", func() {
+			for i := range cache.MaxCandidates + 1 {
+				save("job-a", addr([]cache.KeyPart{m("deps"), o(fmt.Sprint(i))}, "node_modules"), 'a')
+			}
+			_, search, err := svc.Retrieve(ctx, "job-a", "~", addr([]cache.KeyPart{m("deps"), o("new")}, "node_modules"))
+			Expect(err).To(MatchError(cache.ErrEntryNotFound))
+			Expect(search.BudgetExhausted).To(BeTrue())
+			Expect(search.Attempts).To(Equal([]cache.Attempt{
+				{Values: []string{"deps", "new"}, Outcome: cache.OutcomeMiss},
+				{Values: []string{"deps"}, Outcome: cache.OutcomeMiss},
+			}))
+		})
 		It("never drops a mandatory part", func() {
 			save("job-a", addr([]cache.KeyPart{m("deps"), o("x")}, "node_modules"), 'a')
 			_, search, err := svc.Retrieve(ctx, "job-a", "~", addr([]cache.KeyPart{m("deps"), m("y")}, "node_modules"))

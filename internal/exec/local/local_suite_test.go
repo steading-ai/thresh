@@ -18,10 +18,14 @@ func TestLocal(t *testing.T) {
 
 var endpoints devstack.Endpoints
 
-// The integration specs share one stack; a run whose label filter selects
-// only unit specs starts none.
+// The integration specs share one stack. A filter that takes unit specs
+// and refuses integration ones, such as test:unit's, starts none; any
+// other starts it, since a compound filter such as
+// "integration && req:R27" can select integration specs that the bare
+// label doesn't match.
 var _ = BeforeSuite(func(ctx SpecContext) {
-	if !Label(testsupport.Integration).MatchesLabelFilter(GinkgoLabelFilter()) {
+	filter := GinkgoLabelFilter()
+	if Label(testsupport.Unit).MatchesLabelFilter(filter) && !Label(testsupport.Integration).MatchesLabelFilter(filter) {
 		return
 	}
 	endpoints = stack.Use(ctx)

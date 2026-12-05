@@ -104,7 +104,8 @@ func (s *Service) payload(ctx context.Context, j Job, env Env) (Payload, error) 
 }
 
 // issue spends env's acquisition token and issues j's job token, once the
-// payload is known to build, and returns the payload.
+// payload is known to build, and returns the payload. Its check covers a
+// repeat acquire, which reaches it without Acquire's check.
 func (s *Service) issue(ctx context.Context, j Job, env Env, c Context) (Payload, error) {
 	if _, err := NewPayload(s.Org, j, c, ""); err != nil {
 		return Payload{}, err

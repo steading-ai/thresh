@@ -219,6 +219,8 @@ func (i *Issuer) IssueFor(ctx context.Context, j Job) (Session, error) {
 	if s, ok := i.cached(j.ID); ok {
 		return s, nil
 	}
+	// The call runs on the first caller's ctx; when that is canceled the
+	// callers waiting on it get its error, and their SDKs ask again.
 	v, err, _ := i.flight.Do(j.ID, func() (any, error) {
 		if s, ok := i.cached(j.ID); ok {
 			return s, nil

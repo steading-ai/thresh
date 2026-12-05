@@ -85,7 +85,8 @@ The deployment epic runs the artifact acceptance specs against a real bucket wit
 
 The cache bucket (`defs.Cache`) holds the archives the agent's cache commands upload with a job's STS session. versitygw authenticates only the accounts it was started with and can't take a session Moto's STS issued, so the local stack keeps every bucket a job reaches (`defs.Bucket.JobReached`) in Moto's S3, which accepts any access key and checks no signature (<https://docs.getmoto.org/en/latest/docs/server_mode.html>). The edge's `cache_endpoint_url` points jobs there. Locally, then:
 
-- the job's session policy doesn't confine it to its pipeline's prefix, as [IAM, SigV4 and session policies](#iam-sigv4-and-session-policies) says of every policy, and Moto answers a missing archive `404` whatever the policy grants, so that the policy's `ListBucket` makes AWS do the same, which the agent's expiry of an entry whose archive is gone needs, is untested;
+- the job's session policy doesn't confine it to its pipeline's prefix, as [IAM, SigV4 and session policies](#iam-sigv4-and-session-policies) says of every policy;
+- Moto answers a missing archive `404` whatever the policy grants, so nothing local proves the policy's `ListBucket` makes AWS answer `404` too, which the agent needs to expire an entry whose archive is gone;
 - the bucket's lifecycle rules are stored and never run, so an archive never expires, and the cache's expiry path is exercised by deleting an archive instead (`test/e2e/cache_test.go`);
 - Moto's S3 is not the store `docs/adr/0007-local-emulation.md` chose for Thresh's own bucket, so the agent's cache transfers (`cache.blob.*`) are proved against Moto's behaviour, not versitygw's or AWS's. The deployment epic runs the cache e2e spec against a real bucket.
 

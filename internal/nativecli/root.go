@@ -170,9 +170,16 @@ func ServeHTTP(ctx context.Context, l net.Listener, conn *Connection, version st
 	case err := <-done:
 		return err
 	case <-ctx.Done():
+		// Calls in flight get a grace period; connections still open
+		// after it are closed.
 		shut, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		return srv.Shutdown(shut)
+		if err := srv.Shutdown(shut); errors.Is(err, context.DeadlineExceeded) {
+			return srv.Close()
+		} else if err != nil {
+			return err
+		}
+		return nil
 	}
 }
 

@@ -7,6 +7,7 @@ package nativecli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -102,12 +103,18 @@ func (c *Connection) authorize(s Settings, loadErr error) connect.ClientIntercep
 				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_CONFIG_INVALID, loadErr.Error())
 			case s.Endpoint == "":
 				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_ENDPOINT_UNSET, "no native API endpoint: THRESH_ENDPOINT is not set")
+			case token == "" && c.callerToken:
+				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_UNAUTHENTICATED, "no native API token: the MCP request carried no Authorization: Bearer")
 			case token == "":
 				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_UNAUTHENTICATED, "no native API token: THRESH_TOKEN is not set")
 			}
-			if info, ok := connect.CallInfoForClientContext(ctx); ok {
-				info.RequestHeader().Set("Authorization", "Bearer "+token)
+			info, ok := connect.CallInfoForClientContext(ctx)
+			if !ok {
+				// Without call info the token can't be sent; the call
+				// would reach the API unauthenticated.
+				return nil, errors.New("nativecli: the call has no request headers to carry the token")
 			}
+			info.RequestHeader().Set("Authorization", "Bearer "+token)
 			return next(ctx, spec)
 		}
 	}

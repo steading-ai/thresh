@@ -9,16 +9,20 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
-	"github.com/spf13/cobra"
 	"github.com/steading-ai/workshop/cli"
+	"github.com/steading-ai/workshop/rpcerror"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
+	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -118,26 +122,19 @@ var _ = Describe("thresh", Label(testsupport.Unit, testsupport.Req(29)), func() 
 	})
 })
 
-// fakeLogs serves scripted WatchLog streams and GetLog answers.
+// fakeLogs serves scripted GetLog answers and WatchLog streams.
 type fakeLogs struct {
-	streams [][]*threshv1.WatchLogResponse
+	mu      sync.Mutex
 	gets    []*threshv1.GetLogResponse
-	watched []*threshv1.WatchLogRequest
-	got     []*threshv1.GetLogRequest
-}
-
-func (f *fakeLogs) WatchLog(_ context.Context, req *threshv1.WatchLogRequest) (logStream, error) {
-	f.watched = append(f.watched, req)
-	if len(f.streams) == 0 {
-		return nil, errors.New("no more streams")
-	}
-	st := &fakeStream{msgs: f.streams[0]}
-	f.streams = f.streams[1:]
-	return st, nil
+	streams []*fakeStream
+	got     []int64
+	watched []string
 }
 
 func (f *fakeLogs) GetLog(_ context.Context, req *threshv1.GetLogRequest) (*threshv1.GetLogResponse, error) {
-	f.got = append(f.got, req)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.got = append(f.got, req.GetOffset())
 	if len(f.gets) == 0 {
 		return nil, errors.New("no more reads")
 	}
@@ -146,15 +143,44 @@ func (f *fakeLogs) GetLog(_ context.Context, req *threshv1.GetLogRequest) (*thre
 	return r, nil
 }
 
-type fakeStream struct{ msgs []*threshv1.WatchLogResponse }
+func (f *fakeLogs) WatchLog(ctx context.Context, req *threshv1.WatchLogRequest) (logStream, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.watched = append(f.watched, req.GetAfter())
+	if len(f.streams) == 0 {
+		return &fakeStream{}, nil
+	}
+	st := f.streams[0]
+	f.streams = f.streams[1:]
+	st.ctx = ctx
+	return st, nil
+}
+
+// fakeStream sends msgs, then fails with err, or blocks until its context
+// ends when block is set, or ends.
+type fakeStream struct {
+	msgs     []*threshv1.WatchLogResponse
+	err      error
+	block    bool
+	blocking chan struct{}
+	ctx      context.Context
+}
 
 func (s *fakeStream) Receive() (*threshv1.WatchLogResponse, error) {
-	if len(s.msgs) == 0 {
-		return nil, io.EOF
+	if len(s.msgs) > 0 {
+		m := s.msgs[0]
+		s.msgs = s.msgs[1:]
+		return m, nil
 	}
-	m := s.msgs[0]
-	s.msgs = s.msgs[1:]
-	return m, nil
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.block {
+		close(s.blocking)
+		<-s.ctx.Done()
+		return nil, s.ctx.Err()
+	}
+	return nil, io.EOF
 }
 
 func (s *fakeStream) Close() error { return nil }
@@ -162,58 +188,125 @@ func (s *fakeStream) Close() error { return nil }
 var _ = Describe("log watch", Label(testsupport.Unit, testsupport.Req(29)), func() {
 	BeforeEach(testsupport.ForbidNetwork)
 
-	// A first stream that ends at the API's maximum duration, then a
-	// second that ends with the log.
-	script := func() *fakeLogs {
-		return &fakeLogs{
-			streams: [][]*threshv1.WatchLogResponse{
-				{{Cursor: "c1", Offset: 0, Content: []byte("one\n")}, {Cursor: "c2"}},
-				{{Cursor: "c4", Offset: 8, Content: []byte("three\n")}},
-			},
-			gets: []*threshv1.GetLogResponse{
-				{Content: []byte("two\n"), NextOffset: 8, Cursor: "c3"},
-				{NextOffset: 14, Cursor: "c5", Complete: true},
-			},
-		}
-	}
+	var waits []int
+	BeforeEach(func() { waits = nil })
 
-	follow := func(logs *fakeLogs, args ...string) (int, string, string) {
+	watch := func(ctx context.Context, logs *fakeLogs, args ...string) (int, string, string) {
 		GinkgoHelper()
-		cmd := &cobra.Command{Use: "watch", RunE: func(cmd *cobra.Command, _ []string) error {
-			return followLog(cmd.Context(), logs, cli.PrinterFrom(cmd), "job-1", "")
-		}}
+		cmd := logWatchWith(func() logReader { return logs }, func(_ context.Context, idle int) error {
+			waits = append(waits, idle)
+			return nil
+		})
 		var out, errOut bytes.Buffer
-		code := cli.Run(cmd, args, strings.NewReader(""), &out, &errOut)
+		code := cli.Run(cmd, append([]string{"job-1"}, args...), strings.NewReader(""), &out, &errOut, cli.WithContext(ctx))
 		return code, out.String(), errOut.String()
 	}
 
-	It("writes the log's bytes in text mode, resuming each stream from the last cursor until GetLog says the log is complete", func() {
-		logs := script()
-		code, out, errOut := follow(logs, "-o", "text")
+	// written reads the log so far, follows one stream, then reads the
+	// rest of the ended log.
+	written := func() *fakeLogs {
+		return &fakeLogs{
+			gets: []*threshv1.GetLogResponse{
+				{Content: []byte("one\n"), NextOffset: 4, Cursor: "c1"},
+				{Content: []byte("three\n"), NextOffset: 14, Cursor: "c3", Complete: true},
+			},
+			streams: []*fakeStream{{msgs: []*threshv1.WatchLogResponse{
+				{Cursor: "c2"},
+				{Cursor: "c2", Offset: 4, Content: []byte("two\n")},
+			}}},
+		}
+	}
+
+	It("writes the log's bytes in text mode, reading on from where each stream ended until the log is complete", func(ctx SpecContext) {
+		logs := written()
+		code, out, errOut := watch(ctx, logs, "-o", "text")
 		Expect(code).To(Equal(0), errOut)
 		Expect(out).To(Equal("one\ntwo\nthree\n"))
-		Expect(logs.watched).To(HaveLen(2))
-		Expect(logs.watched[0].GetAfter()).To(BeEmpty())
-		Expect(logs.watched[1].GetAfter()).To(Equal("c3"), "the second stream resumes after GetLog's bytes")
-		Expect(logs.got[0].GetOffset()).To(Equal(int64(4)))
-		Expect(logs.got[1].GetOffset()).To(Equal(int64(14)))
+		Expect(logs.got).To(Equal([]int64{0, 8}))
+		Expect(logs.watched).To(Equal([]string{"c1"}), "the stream follows from GetLog's cursor")
+		Expect(waits).To(BeEmpty(), "a cycle that wrote bytes doesn't wait")
 	})
 
-	It("writes each message as a JSON line in JSON mode, GetLog's bytes included", func() {
-		code, out, errOut := follow(script(), "-o", "json")
+	It("writes each piece as a JSON line at its own offset in JSON mode", func(ctx SpecContext) {
+		code, out, errOut := watch(ctx, written(), "-o", "json")
 		Expect(code).To(Equal(0), errOut)
-		lines := strings.Split(strings.TrimSpace(out), "\n")
-		Expect(lines).To(HaveLen(4))
-		var m map[string]any
-		Expect(json.Unmarshal([]byte(lines[2]), &m)).To(Succeed())
-		Expect(m).To(HaveKeyWithValue("cursor", "c3"))
-		Expect(m).To(HaveKeyWithValue("offset", BeNumerically("==", 4)))
+		var offsets []float64
+		for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
+			var m map[string]any
+			Expect(json.Unmarshal([]byte(line), &m)).To(Succeed())
+			offset, _ := m["offset"].(float64)
+			offsets = append(offsets, offset)
+		}
+		Expect(offsets).To(Equal([]float64{0, 4, 8}))
 	})
 
-	It("fails when a stream fails", func() {
-		code, _, _ := follow(&fakeLogs{}, "-o", "text")
-		Expect(code).To(Equal(1))
+	It("starts from --offset", func(ctx SpecContext) {
+		logs := &fakeLogs{gets: []*threshv1.GetLogResponse{{Content: []byte("rest\n"), NextOffset: 105, Complete: true}}}
+		code, out, errOut := watch(ctx, logs, "--offset", "100", "-o", "text")
+		Expect(code).To(Equal(0), errOut)
+		Expect(out).To(Equal("rest\n"))
+		Expect(logs.got).To(Equal([]int64{100}))
+		code, _, _ = watch(ctx, logs, "--offset", "-1")
+		Expect(code).To(Equal(cli.ExitUsage))
 	})
+
+	It("reports a gap on stderr and writes the bytes around it at their own offsets", func(ctx SpecContext) {
+		gapped := func() *fakeLogs {
+			return &fakeLogs{gets: []*threshv1.GetLogResponse{{
+				Content: []byte("abXY"), NextOffset: 7, Complete: true,
+				Gaps: []*threshv1.LogGap{{Offset: 2, Size: 3}},
+			}}}
+		}
+		code, out, errOut := watch(ctx, gapped(), "-o", "text")
+		Expect(code).To(Equal(0))
+		Expect(out).To(Equal("abXY"))
+		Expect(errOut).To(ContainSubstring("no bytes 2 to 4"))
+		_, out, _ = watch(ctx, gapped(), "-o", "json")
+		Expect(out).To(Equal(`{"content":"YWI="}`+"\n"+`{"offset":5,"content":"WFk="}`+"\n"), "offset 0 is omitted, as protobuf JSON omits zero values")
+	})
+
+	It("waits longer before each cycle in a row that writes nothing", func(ctx SpecContext) {
+		logs := &fakeLogs{gets: []*threshv1.GetLogResponse{
+			{NextOffset: 0, Cursor: "c0"},
+			{NextOffset: 0, Cursor: "c0"},
+			{Content: []byte("x"), NextOffset: 1, Cursor: "c1"},
+			{NextOffset: 1, Cursor: "c1"},
+			{NextOffset: 1, Complete: true},
+		}}
+		code, out, errOut := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(0), errOut)
+		Expect(out).To(Equal("x"))
+		Expect(waits).To(Equal([]int{1, 2, 1}), "the count resets once a cycle writes")
+	})
+
+	It("fails when a stream fails, having written what it received", func(ctx SpecContext) {
+		logs := &fakeLogs{
+			gets: []*threshv1.GetLogResponse{{NextOffset: 0, Cursor: "c0"}},
+			streams: []*fakeStream{{
+				msgs: []*threshv1.WatchLogResponse{{Offset: 0, Content: []byte("partial\n")}},
+				err:  errors.New("stream broke"),
+			}},
+		}
+		code, out, _ := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(1))
+		Expect(out).To(Equal("partial\n"))
+	})
+
+	It("stops with status 0 on an interrupt", func(ctx SpecContext) {
+		// SIGINT would interrupt the suite too.
+		was := interrupts
+		interrupts = []os.Signal{syscall.SIGUSR2}
+		DeferCleanup(func() { interrupts = was })
+		st := &fakeStream{block: true, blocking: make(chan struct{})}
+		logs := &fakeLogs{gets: []*threshv1.GetLogResponse{{NextOffset: 0, Cursor: "c0"}}, streams: []*fakeStream{st}}
+		go func() {
+			defer GinkgoRecover()
+			<-st.blocking
+			Expect(syscall.Kill(os.Getpid(), syscall.SIGUSR2)).To(Succeed())
+		}()
+		code, _, errOut := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(0), errOut)
+	}, SpecTimeout(10*time.Second))
 })
 
 var _ = Describe("thresh mcp serve --http", Label(testsupport.Unit, testsupport.Req(29)), func() {
@@ -243,17 +336,26 @@ var _ = Describe("thresh mcp serve --http", Label(testsupport.Unit, testsupport.
 		go func() { done <- ServeHTTP(sctx, l, conn, "v0.0.0") }()
 		stop = func() {
 			cancel()
-			Eventually(done).Should(Receive(BeNil()))
+			http.DefaultClient.CloseIdleConnections()
+			Eventually(done).WithTimeout(10 * time.Second).Should(Receive(BeNil()))
 		}
 		DeferCleanup(func() { stop() })
 	})
 
-	It("answers 401 to a request without a bearer token", func(ctx SpecContext) {
-		res, err := http.Post(url, "application/json", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
-		Expect(err).NotTo(HaveOccurred())
-		defer func() { _ = res.Body.Close() }()
-		Expect(res.StatusCode).To(Equal(http.StatusUnauthorized))
-		Expect(res.Header.Get("WWW-Authenticate")).To(Equal("Bearer"))
+	It("answers 401 to a request without a well-formed bearer token", func(ctx SpecContext) {
+		for _, authorization := range []string{"", "Basic dTpw", "Bearer", "Bearer ", "Bearer a b"} {
+			r, err := http.NewRequestWithContext(ctx, http.MethodPost, url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+			Expect(err).NotTo(HaveOccurred())
+			r.Header.Set("Content-Type", "application/json")
+			if authorization != "" {
+				r.Header.Set("Authorization", authorization)
+			}
+			res, err := http.DefaultClient.Do(r)
+			Expect(err).NotTo(HaveOccurred())
+			_ = res.Body.Close()
+			Expect(res.StatusCode).To(Equal(http.StatusUnauthorized), "Authorization: %q", authorization)
+			Expect(res.Header.Get("WWW-Authenticate")).To(Equal("Bearer"))
+		}
 	})
 
 	It("calls the API with each caller's own token, never the configured one", func(ctx SpecContext) {
@@ -292,6 +394,18 @@ func (t recordTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 var _ = Describe("the API connection", Label(testsupport.Unit, testsupport.Req(29)), func() {
+	BeforeEach(testsupport.ForbidNetwork)
+
+	It("refuses a call over MCP HTTP that carries no caller's token, never using the configured one", Label(testsupport.Req(31)), func(ctx SpecContext) {
+		env := map[string]string{"THRESH_ENDPOINT": "http://thresh.invalid", "THRESH_TOKEN": "configured"}
+		conn := &Connection{env: func(k string) string { return env[k] }, callerToken: true}
+		_, err := threshv1connect.NewBuildServiceClient(conn.Client()).GetBuild(ctx, &threshv1.GetBuildRequest{BuildId: "b1"})
+		r, ok := rpcerror.Reason(err)
+		Expect(ok).To(BeTrue(), "%v", err)
+		Expect(r).To(Equal("unauthenticated"))
+		Expect(err.Error()).To(ContainSubstring("Authorization: Bearer"))
+	})
+
 	It("sends streaming procedures under the endpoint's /stream path, and every other one unchanged", func() {
 		var paths []string
 		rt := streamRouter{next: recordTransport{&paths}, streaming: streamingProcedures()}
@@ -299,6 +413,7 @@ var _ = Describe("the API connection", Label(testsupport.Unit, testsupport.Req(2
 			"/base/thresh.v1.LogService/WatchLog",
 			"/base/thresh.v1.EventService/WatchEvents",
 			"/base/thresh.v1.LogService/GetLog",
+			"/thresh.v1.LogService/WatchLog",
 		} {
 			r, err := http.NewRequest(http.MethodPost, "https://thresh.invalid"+p, nil)
 			Expect(err).NotTo(HaveOccurred())
@@ -308,6 +423,7 @@ var _ = Describe("the API connection", Label(testsupport.Unit, testsupport.Req(2
 			"/base/stream/thresh.v1.LogService/WatchLog",
 			"/base/stream/thresh.v1.EventService/WatchEvents",
 			"/base/thresh.v1.LogService/GetLog",
+			"/stream/thresh.v1.LogService/WatchLog",
 		}))
 	})
 })

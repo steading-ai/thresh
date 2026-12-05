@@ -371,7 +371,7 @@ Follow a job's log until the job ends.
 ```text
 thresh log watch <job-id> [flags]
 
-      --after string   resume just after this cursor, from a WatchLogResponse or GetLogResponse; empty starts from the log's first byte
+      --offset int   the byte offset to start from, such as a WatchLogResponse's offset plus its content's length; 0 starts from the log's first byte
 ```
 
 ### thresh mcp
@@ -645,7 +645,7 @@ thresh token create [flags]
       --expires-at string        when the token stops working, as RFC 3339; none means never
       --pipeline-slugs strings   restrict the token to these pipelines' builds; none allows every pipeline
       --request-id string        the idempotency key; one is minted, and printed, when none is given
-      --scope string             what the token may do: read, submit, operate (required)
+      --scope string             what the token may do: one of read, submit, operate (required)
 ```
 
 ### thresh token revoke

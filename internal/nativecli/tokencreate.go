@@ -23,9 +23,11 @@ func tokenCreate(conn *Connection) *cobra.Command {
 	var (
 		description, scope, expires, requestID string
 		pipelines                              []string
+		expiresAt                              time.Time
 	)
+	names := []string{"read", "submit", "operate"}
 	scopes := map[string]threshv1.Scope{
-		"read": threshv1.Scope_SCOPE_READ, "submit": threshv1.Scope_SCOPE_SUBMIT, "operate": threshv1.Scope_SCOPE_OPERATE,
+		names[0]: threshv1.Scope_SCOPE_READ, names[1]: threshv1.Scope_SCOPE_SUBMIT, names[2]: threshv1.Scope_SCOPE_OPERATE,
 	}
 	cmd := &cobra.Command{
 		Use:   "create",
@@ -35,20 +37,21 @@ func tokenCreate(conn *Connection) *cobra.Command {
 				return fmt.Errorf("--description is required")
 			}
 			if _, ok := scopes[scope]; !ok {
-				return fmt.Errorf("--scope is one of read, submit and operate, not %q", scope)
+				return fmt.Errorf("--scope is one of %s, not %q", strings.Join(names, ", "), scope)
 			}
 			if expires != "" {
-				if _, err := time.Parse(time.RFC3339, expires); err != nil {
+				at, err := time.Parse(time.RFC3339, expires)
+				if err != nil {
 					return fmt.Errorf("--expires-at is an RFC 3339 time: %w", err)
 				}
+				expiresAt = at
 			}
 			return nil
 		},
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			t := &threshv1.Token{Description: description, Scope: scopes[scope], PipelineSlugs: pipelines}
-			if expires != "" {
-				at, _ := time.Parse(time.RFC3339, expires)
-				t.ExpiresAt = timestamppb.New(at)
+			if !expiresAt.IsZero() {
+				t.ExpiresAt = timestamppb.New(expiresAt)
 			}
 			key, minted := requestID, ""
 			if key == "" {
@@ -68,7 +71,7 @@ func tokenCreate(conn *Connection) *cobra.Command {
 	}
 	f := cmd.Flags()
 	f.StringVar(&description, "description", "", "who or what uses the token (required)")
-	f.StringVar(&scope, "scope", "", "what the token may do: "+strings.Join([]string{"read", "submit", "operate"}, ", ")+" (required)")
+	f.StringVar(&scope, "scope", "", "what the token may do: one of "+strings.Join(names, ", ")+" (required)")
 	f.StringSliceVar(&pipelines, "pipeline-slugs", nil, "restrict the token to these pipelines' builds; none allows every pipeline")
 	f.StringVar(&expires, "expires-at", "", "when the token stops working, as RFC 3339; none means never")
 	f.StringVar(&requestID, "request-id", "", "the idempotency key; one is minted, and printed, when none is given")

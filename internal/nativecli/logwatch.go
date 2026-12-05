@@ -3,49 +3,66 @@ package nativecli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/signal"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/steading-ai/workshop/cli"
-	"google.golang.org/protobuf/proto"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 )
 
-// logWatch replaces the generated "log watch", which prints each message of
-// one WatchLog stream as a JSON line and stops when the stream does. A
-// stream also ends at the API's maximum duration (docs/api.md), before the
-// job does, and a person at a terminal wants the log itself. This command
-// follows the log to the job's end, resuming each stream from the last
-// cursor, and writes the log's raw bytes in text mode, or each message as
-// a JSON line, as the generated command does, in JSON mode.
+// logWatch replaces the generated "log watch", which prints one WatchLog
+// stream's messages and stops when that stream ends. This command follows
+// the log until the job has ended and every byte is written, and in text
+// mode writes the log's bytes rather than JSON lines.
 func logWatch(conn *Connection) *cobra.Command {
-	var after string
+	return logWatchWith(func() logReader { return logClient{threshv1connect.NewLogServiceClient(conn.Client())} }, pause)
+}
+
+// logWatchWith is logWatch reading through the logReader reader returns,
+// and waiting with wait between cycles that write nothing.
+func logWatchWith(reader func() logReader, wait func(ctx context.Context, idle int) error) *cobra.Command {
+	var offset int64
 	cmd := &cobra.Command{
 		Use:   "watch <job-id>",
 		Short: "Follow a job's log until the job ends",
-		Long: "Follow a job's log from a cursor, or its start, until the job has ended and every byte is written. " +
-			"In text mode, the default on a terminal, it writes the log's bytes; in JSON mode, each WatchLogResponse as one line.",
-		Args: cobra.ExactArgs(1),
+		Long: "Follow a job's log from a byte offset, or its start, until the job has ended and every byte is written. " +
+			"In text mode, the default on a terminal, it writes the log's bytes; in JSON mode, each piece as a WatchLogResponse on one line. " +
+			"A range of the log that no uploaded chunk covers is reported on stderr and skipped. An interrupt stops it with status 0.",
+		Args: func(_ *cobra.Command, args []string) error {
+			if len(args) != 1 {
+				return fmt.Errorf("takes one job ID, not %d arguments", len(args))
+			}
+			if offset < 0 {
+				return fmt.Errorf("--offset is a byte offset, 0 or more, not %d", offset)
+			}
+			return nil
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt)
+			ctx, stop := signal.NotifyContext(cmd.Context(), interrupts...)
 			defer stop()
-			err := followLog(ctx, logClient{threshv1connect.NewLogServiceClient(conn.Client())}, cli.PrinterFrom(cmd), args[0], after)
-			if ctx.Err() != nil {
+			f := &follower{logs: reader(), p: cli.PrinterFrom(cmd), stderr: cmd.ErrOrStderr(), job: args[0], wait: wait}
+			err := f.follow(ctx, offset)
+			if ctx.Err() != nil && cmd.Context().Err() == nil {
 				// Interrupted: the caller stopped following, which isn't a failure.
 				return nil
 			}
 			return err
 		},
 	}
-	cmd.Flags().StringVar(&after, "after", "", "resume just after this cursor, from a WatchLogResponse or GetLogResponse; empty starts from the log's first byte")
+	cmd.Flags().Int64Var(&offset, "offset", 0, "the byte offset to start from, such as a WatchLogResponse's offset plus its content's length; 0 starts from the log's first byte")
 	return cmd
 }
 
-// logReader is the part of LogService that followLog reads.
+// interrupts are the signals that stop log watch with status 0.
+var interrupts = []os.Signal{os.Interrupt}
+
+// logReader is the part of LogService that a follower reads.
 type logReader interface {
 	GetLog(context.Context, *threshv1.GetLogRequest) (*threshv1.GetLogResponse, error)
 	WatchLog(context.Context, *threshv1.WatchLogRequest) (logStream, error)
@@ -70,60 +87,127 @@ func (c logClient) WatchLog(ctx context.Context, req *threshv1.WatchLogRequest) 
 	return st, nil
 }
 
-// followLog writes job's log from after to p until the log is complete.
-func followLog(ctx context.Context, logs logReader, p *cli.Printer, job, after string) error {
-	raw := p.Mode() == cli.Text
-	write := func(m proto.Message, content []byte) error {
-		if raw {
-			if len(content) == 0 {
-				return nil
-			}
-			return p.Write(content)
-		}
-		return p.PrintLine(m)
+// maxPause is the longest a follower waits between cycles that wrote
+// nothing.
+const maxPause = 5 * time.Second
+
+// pause waits before the idle-th consecutive cycle that wrote nothing: a
+// second, doubling to maxPause.
+func pause(ctx context.Context, idle int) error {
+	d := min(time.Second<<min(idle-1, 3), maxPause)
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
-	var next int64
+}
+
+// follower writes one job's log to a Printer.
+type follower struct {
+	logs   logReader
+	p      *cli.Printer
+	stderr io.Writer
+	job    string
+	// wait pauses before a cycle that follows idle cycles in a row that
+	// wrote nothing.
+	wait func(ctx context.Context, idle int) error
+}
+
+// follow writes the log from offset until it is complete. Each cycle reads
+// what is already written with GetLog, which says whether the log is
+// complete and where its bytes end, then follows WatchLog from GetLog's
+// cursor until that stream ends.
+func (f *follower) follow(ctx context.Context, offset int64) error {
+	idle := 0
 	for {
-		st, err := logs.WatchLog(ctx, &threshv1.WatchLogRequest{JobId: job, After: after})
+		start := offset
+		res, err := f.logs.GetLog(ctx, &threshv1.GetLogRequest{JobId: f.job, Offset: offset})
 		if err != nil {
 			return err
 		}
-		for {
-			m, err := st.Receive()
-			if errors.Is(err, io.EOF) {
-				break
-			}
-			if err != nil {
-				_ = st.Close()
-				return err
-			}
-			if err := write(m, m.GetContent()); err != nil {
-				_ = st.Close()
-				return err
-			}
-			if len(m.GetContent()) > 0 {
-				next = m.GetOffset() + int64(len(m.GetContent()))
-			}
-		}
-		if err := st.Close(); err != nil {
+		if err := f.read(offset, res); err != nil {
 			return err
 		}
-		// The stream ended: either the log is complete, or the stream
-		// reached its maximum duration first. GetLog says which, and its
-		// cursor, just after the bytes it returns, is where the next
-		// stream resumes.
-		res, err := logs.GetLog(ctx, &threshv1.GetLogRequest{JobId: job, Offset: next})
-		if err != nil {
-			return err
-		}
-		if len(res.GetContent()) > 0 {
-			if err := write(&threshv1.WatchLogResponse{Cursor: res.GetCursor(), Offset: next, Content: res.GetContent()}, res.GetContent()); err != nil {
-				return err
-			}
-		}
-		next, after = res.GetNextOffset(), res.GetCursor()
+		offset = res.GetNextOffset()
 		if res.GetComplete() {
 			return nil
 		}
+		if offset, err = f.watch(ctx, res.GetCursor(), offset); err != nil {
+			return err
+		}
+		if offset > start {
+			idle = 0
+			continue
+		}
+		idle++
+		if err := f.wait(ctx, idle); err != nil {
+			return err
+		}
 	}
+}
+
+// read writes the bytes GetLog returned from offset, reporting each gap.
+// Content skips the gaps, so each run of bytes between them is written as
+// a piece of its own, at its own offset.
+func (f *follower) read(offset int64, res *threshv1.GetLogResponse) error {
+	content := res.GetContent()
+	at := offset
+	write := func(n int64) error {
+		if n <= 0 {
+			return nil
+		}
+		piece := &threshv1.WatchLogResponse{Offset: at, Content: content[:n]}
+		content = content[n:]
+		at += n
+		return f.write(piece)
+	}
+	for _, g := range res.GetGaps() {
+		if err := write(min(g.GetOffset()-at, int64(len(content)))); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprintf(f.stderr, "thresh: job %s's log has no bytes %d to %d: no uploaded chunk covers them\n", f.job, g.GetOffset(), g.GetOffset()+g.GetSize()-1); err != nil {
+			return err
+		}
+		at = g.GetOffset() + g.GetSize()
+	}
+	return write(int64(len(content)))
+}
+
+// watch writes one WatchLog stream from after, and returns the offset just
+// past the last byte written, or offset when the stream wrote none.
+func (f *follower) watch(ctx context.Context, after string, offset int64) (int64, error) {
+	st, err := f.logs.WatchLog(ctx, &threshv1.WatchLogRequest{JobId: f.job, After: after})
+	if err != nil {
+		return offset, err
+	}
+	for {
+		m, err := st.Receive()
+		if errors.Is(err, io.EOF) {
+			return offset, st.Close()
+		}
+		if err != nil {
+			_ = st.Close()
+			return offset, err
+		}
+		if len(m.GetContent()) == 0 {
+			continue
+		}
+		if err := f.write(m); err != nil {
+			_ = st.Close()
+			return offset, err
+		}
+		offset = m.GetOffset() + int64(len(m.GetContent()))
+	}
+}
+
+// write writes one piece: its bytes in text mode, or the message as a JSON
+// line.
+func (f *follower) write(m *threshv1.WatchLogResponse) error {
+	if f.p.Mode() == cli.Text {
+		return f.p.Write(m.GetContent())
+	}
+	return f.p.PrintLine(m)
 }

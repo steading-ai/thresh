@@ -35,6 +35,7 @@ func Job(j observe.Job) *threshv1.Job {
 		JobId: j.ID, BuildId: j.BuildID, StepKey: j.StepKey, Label: j.Label, Type: JobType(j.Type), State: JobState(j.State),
 		Attempt: int32(j.Attempt), RetryOf: j.RetryOf, QueueId: j.QueueID, EnvironmentId: j.EnvID,
 		StartedAt: Time(j.StartedAt), FinishedAt: Time(j.FinishedAt), WaitReason: j.WaitReason,
+		TriggeredBuildId: j.TriggeredBuild, TriggerError: j.TriggerError,
 	}
 	if j.ExitStatus != nil {
 		n := int32(*j.ExitStatus)

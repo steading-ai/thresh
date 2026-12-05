@@ -27,7 +27,8 @@ A trigger step creates a build of the pipeline its `trigger` names, as Buildkite
 These differ from Buildkite:
 
 - A chain of triggered builds stops at the operator's trigger depth limit, `THRESH_TRIGGER_DEPTH_LIMIT` on the reactor, 10 by default: a trigger step in a build that many triggers deep fails with a reason naming the limit. Buildkite documents no such limit.
-- The child is a submitted build, so it takes what submission takes (`internal/domain/build` `Submitter`): its pipeline's steps must be command, block, input, trigger and wait steps that always run, one job each.
+- The child is a submitted build, so it takes what submission takes (`internal/domain/build` `Submitter`): its pipeline's steps must be command, block, input, trigger and wait steps that always run, one job each. A target pipeline whose steps use `depends_on`, `if`, `branches`, `skip`, `matrix`, `parallelism` or groups fails the trigger step with the reason submission gives, recorded in the job's `trigger_error`; a target whose steps are a `pipeline upload`, which is what a pipeline without steps runs, takes all of these from the upload.
+- A trigger step's job shows the child it created as `triggered_build_id`, or why it created none as `trigger_error`, on the native API's Job.
 - A step without a label gives its child the parent build's message.
 - `concurrency` is refused on a trigger step, whose job runs no agent to hold a slot; Buildkite lists no concurrency attributes for trigger steps.
 - `soft_fail` and `retry` behave as on any step: a retried trigger step's job creates a new child build. Buildkite's per-trigger permission checks don't apply, since every pipeline of a deployment belongs to its one organization.

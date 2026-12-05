@@ -4,6 +4,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -34,6 +35,7 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Expect(limit).To(Equal(5))
 		Expect(s.EnvLifetime).To(Equal(14400))
 		Expect(s.TokenTTL).To(Equal(600))
+		Expect(s.TriggerDepth).To(Equal(build.DefaultTriggerDepth))
 	})
 
 	It("refuses to start without THRESH_GLOBAL_ENV_LIMIT, before reaching anything", func(ctx SpecContext) {
@@ -60,6 +62,8 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Entry("local without a run ID", "THRESH_BACKEND", "local", "THRESH_RUN_ID"),
 		Entry("no edge endpoint", "THRESH_EDGE_ENDPOINT", "", "THRESH_EDGE_ENDPOINT is required"),
 		Entry("a lifetime that isn't positive", "THRESH_ENV_LIFETIME_SECONDS", "0", "env_lifetime_seconds must be positive"),
+		Entry("a trigger depth limit that isn't positive", "THRESH_TRIGGER_DEPTH_LIMIT", "0", "trigger_depth_limit must be positive"),
+		Entry("a negative trigger depth limit", "THRESH_TRIGGER_DEPTH_LIMIT", "-1", "trigger_depth_limit must be positive"),
 		Entry("a lifetime past the longest a job may run", "THRESH_ENV_LIFETIME_SECONDS", "14401", "over the longest a job may run, 14400"),
 		Entry("no compaction queue", "THRESH_COMPACTION_QUEUE_URL", "", "THRESH_COMPACTION_QUEUE_URL is required"),
 		Entry("no scheduling queue", "THRESH_SCHEDULING_QUEUE_URL", "", "THRESH_SCHEDULING_QUEUE_URL is required"),

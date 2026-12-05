@@ -407,6 +407,20 @@ var _ = Describe("BuildService and JobService", func() {
 		Expect(j.GetJob().GetWaitReason()).To(Equal("concurrency group prod/deploy"))
 	})
 
+	It("shows a trigger step's job's child build, or why it created none", Label(testsupport.Unit, testsupport.Req(30)), func(ctx SpecContext) {
+		exit := 1
+		w.store.SetJob(observe.Job{ID: "Jt", BuildID: "B1", PipelineID: "P1", Type: "trigger", State: state.JobTriggered, TriggeredBuild: "B2"})
+		w.store.SetJob(observe.Job{ID: "Jf", BuildID: "B1", PipelineID: "P1", Type: "trigger", State: state.JobFinished, ExitStatus: &exit, TriggerError: `pipeline "nope" doesn't exist`})
+		j, err := w.h.GetJob(as(ctx), &threshv1.GetJobRequest{JobId: "Jt"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(j.GetJob().GetState()).To(Equal(threshv1.JobState_JOB_STATE_TRIGGERED))
+		Expect(j.GetJob().GetTriggeredBuildId()).To(Equal("B2"))
+		j, err = w.h.GetJob(as(ctx), &threshv1.GetJobRequest{JobId: "Jf"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(j.GetJob().GetExitStatus()).To(Equal(int32(1)))
+		Expect(j.GetJob().GetTriggerError()).To(Equal(`pipeline "nope" doesn't exist`))
+	})
+
 	It("lists a build's jobs, every attempt, filtered by state and queue", Label(testsupport.Unit, testsupport.Req(32)), func(ctx SpecContext) {
 		w.store.SetJob(observe.Job{ID: "J1b", BuildID: "B1", PipelineID: "P1", Type: "command", State: state.JobRunning, QueueID: "q1", Attempt: 2})
 		w.store.SetJob(observe.Job{ID: "J1c", BuildID: "B1", PipelineID: "P1", Type: "command", State: state.JobRunning, QueueID: "q2"})

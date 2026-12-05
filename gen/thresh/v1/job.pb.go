@@ -248,7 +248,14 @@ type Job struct {
 	// wait_reason says why a job that hasn't started waits, such as a
 	// dependency, its concurrency group, capacity or no matching queue;
 	// empty for a job that doesn't wait.
-	WaitReason    string `protobuf:"bytes,15,opt,name=wait_reason,json=waitReason,proto3" json:"wait_reason,omitempty"`
+	WaitReason string `protobuf:"bytes,15,opt,name=wait_reason,json=waitReason,proto3" json:"wait_reason,omitempty"`
+	// triggered_build_id identifies the build a trigger step's job
+	// created; empty before it created one, or for any other job.
+	TriggeredBuildId string `protobuf:"bytes,16,opt,name=triggered_build_id,json=triggeredBuildId,proto3" json:"triggered_build_id,omitempty"`
+	// trigger_error says why a trigger step's job created no build, such
+	// as a pipeline that doesn't exist or the trigger depth limit; its
+	// exit_status is then 1.
+	TriggerError  string `protobuf:"bytes,17,opt,name=trigger_error,json=triggerError,proto3" json:"trigger_error,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -388,6 +395,20 @@ func (x *Job) GetWaitReason() string {
 	return ""
 }
 
+func (x *Job) GetTriggeredBuildId() string {
+	if x != nil {
+		return x.TriggeredBuildId
+	}
+	return ""
+}
+
+func (x *Job) GetTriggerError() string {
+	if x != nil {
+		return x.TriggerError
+	}
+	return ""
+}
+
 // JobEdge says one job waits for another.
 type JobEdge struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -447,7 +468,7 @@ var File_thresh_v1_job_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_job_proto_rawDesc = "" +
 	"\n" +
-	"\x13thresh/v1/job.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x96\x05\n" +
+	"\x13thresh/v1/job.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf5\x05\n" +
 	"\x03Job\x12\x1b\n" +
 	"\x06job_id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\x05jobId\x12\x1f\n" +
 	"\bbuild_id\x18\x02 \x01(\tB\x04\xe2A\x01\x03R\abuildId\x12\x1f\n" +
@@ -469,7 +490,9 @@ const file_thresh_v1_job_proto_rawDesc = "" +
 	"\vfinished_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\n" +
 	"finishedAt\x12%\n" +
 	"\vwait_reason\x18\x0f \x01(\tB\x04\xe2A\x01\x03R\n" +
-	"waitReasonB\x0e\n" +
+	"waitReason\x122\n" +
+	"\x12triggered_build_id\x18\x10 \x01(\tB\x04\xe2A\x01\x03R\x10triggeredBuildId\x12)\n" +
+	"\rtrigger_error\x18\x11 \x01(\tB\x04\xe2A\x01\x03R\ftriggerErrorB\x0e\n" +
 	"\f_exit_status\"Q\n" +
 	"\aJobEdge\x12$\n" +
 	"\vfrom_job_id\x18\x01 \x01(\tB\x04\xe2A\x01\x03R\tfromJobId\x12 \n" +

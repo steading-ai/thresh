@@ -98,6 +98,10 @@ type Job struct {
 	WaitReason string
 	// ConcurrencyGroup is its step's concurrency group, empty for none.
 	ConcurrencyGroup string
+	// TriggeredBuild is the build a trigger step's job created, and
+	// TriggerError why it created none.
+	TriggeredBuild string
+	TriggerError   string
 }
 
 // Store reads builds, jobs and pipelines: items.Observe. Each returns an

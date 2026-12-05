@@ -53,6 +53,7 @@ func (s Observe) job(ctx context.Context, j Job, steps map[string]pipeline.Step)
 	out := observe.Job{
 		ID: j.ID, BuildID: j.BuildID, PipelineID: j.PipelineID, State: j.State, Attempt: j.Attempt,
 		RetryOf: j.RetryOf, QueueID: j.QueueID, EnvID: j.EnvID, WaitReason: j.WaitReason, ConcurrencyGroup: j.ConcurrencyGroup,
+		TriggeredBuild: j.TriggeredBuild, TriggerError: j.TriggerError,
 	}
 	def, ok := steps[j.StepID]
 	if !ok {

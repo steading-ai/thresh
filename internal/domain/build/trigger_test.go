@@ -69,9 +69,13 @@ func (t *triggers) moved() bool {
 	return true
 }
 
-func (t *triggers) CreateChild(_ context.Context, child build.NewBuild, _ build.TriggerJob, to state.JobState) error {
+func (t *triggers) CreateChild(_ context.Context, child build.NewBuild, j build.TriggerJob, ev state.JobEvent) error {
 	if t.moved() {
 		return build.ErrStale
+	}
+	to, _, err := state.Job.Next(j.State, ev)
+	if err != nil {
+		return err
 	}
 	t.outcomes = append(t.outcomes, triggered{child: child, to: to})
 	return nil

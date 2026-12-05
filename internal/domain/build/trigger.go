@@ -70,11 +70,11 @@ type TriggerStore interface {
 	SubmitStore
 	// TriggerJob returns job id, or ErrNotFound.
 	TriggerJob(ctx context.Context, id string) (TriggerJob, error)
-	// CreateChild writes child in one transaction with j's move from
-	// triggering to to, triggered or finished with exit status 0,
-	// recording child's ID on j, and takes child's pipeline's next build
-	// number.
-	CreateChild(ctx context.Context, child NewBuild, j TriggerJob, to state.JobState) error
+	// CreateChild writes child in one transaction with j's move on ev,
+	// state.JobChildCreated or state.JobChildCreatedAsync, which finishes
+	// it with exit status 0, recording child's ID on j, and takes child's
+	// pipeline's next build number.
+	CreateChild(ctx context.Context, child NewBuild, j TriggerJob, ev state.JobEvent) error
 	// FailTrigger moves j from triggering to finished with exit status 1,
 	// recording reason.
 	FailTrigger(ctx context.Context, j TriggerJob, reason string) error
@@ -151,11 +151,11 @@ func (t *Triggerer) trigger(ctx context.Context, id string) error {
 	}
 	child.Source = SourceTrigger
 	child.Parent = &Parent{BuildID: j.Build.ID, JobID: j.ID, Depth: depth}
-	to := state.JobTriggered
+	ev := state.JobChildCreated
 	if j.Trigger.Async {
-		to = state.JobFinished
+		ev = state.JobChildCreatedAsync
 	}
-	return t.Store.CreateChild(ctx, child, j, to)
+	return t.Store.CreateChild(ctx, child, j, ev)
 }
 
 // Resolve finishes the synchronous trigger step's job parentJobID with

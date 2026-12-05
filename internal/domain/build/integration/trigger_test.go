@@ -278,6 +278,26 @@ var _ = Describe("trigger steps run against the table", Label(testsupport.Integr
 		Expect(j.TriggerError).To(Equal("the trigger depth limit of 3 builds is reached"))
 	})
 
+	It("creates no child for, and fails nothing of, a step whose build was canceled while it was triggering", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n")
+		t := parent.JobIDs[0]
+		seen, err := records.TriggerJob(ctx, t)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(seen.State).To(Equal(state.JobTriggering))
+		cancels := &cancel.Service{Store: items.Builds{Table: table}}
+		Expect(cancels.CancelBuild(ctx, parent.BuildID, build.Cancel{Reason: "stop", Actor: "someone"}, nil)).To(Succeed())
+		Expect(cancels.CancelJobs(ctx, parent.BuildID, build.Cancel{Reason: "stop", Actor: "someone"})).To(Succeed())
+		Expect(jobOf(ctx, t).State).To(Equal(state.JobCanceled))
+
+		Expect(triggers.Trigger(ctx, t)).To(Succeed(), "the trigger record delivered after the cancel")
+		Expect(records.FailTrigger(ctx, seen, "the trigger depth limit of 3 builds is reached")).To(MatchError(build.ErrStale), "a failure decided before the cancel")
+		j := jobOf(ctx, t)
+		Expect(j.State).To(Equal(state.JobCanceled))
+		Expect(j.TriggeredBuild).To(BeEmpty())
+		Expect(j.TriggerError).To(BeEmpty())
+		Expect(nextNumber(ctx, "leaf")).To(Equal(uint64(1)), "no child build")
+	})
+
 	It("writes no child for a job that moved on, as the child and the job's move share one transaction", func(ctx SpecContext) {
 		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n")
 		t := parent.JobIDs[0]
@@ -288,7 +308,7 @@ var _ = Describe("trigger steps run against the table", Label(testsupport.Integr
 		Expect(err).NotTo(HaveOccurred())
 
 		child := build.NewBuild{ID: "child", PipelineID: leaf.ID, Graph: &dag.Graph{}, State: state.Versioned[state.BuildState]{State: state.BuildScheduled, Version: state.First}}
-		Expect(records.CreateChild(ctx, child, seen, state.JobTriggered)).To(MatchError(build.ErrStale))
+		Expect(records.CreateChild(ctx, child, seen, state.JobChildCreated)).To(MatchError(build.ErrStale))
 		Expect(nextNumber(ctx, "leaf")).To(Equal(uint64(1)), "no build number taken")
 		_, err = table.Get(ctx, items.BuildKey("child"), true)
 		Expect(err).To(MatchError(store.ErrNotFound))

@@ -125,6 +125,14 @@
         "wait_reason": {
           "description": "wait_reason says why a job that hasn't started waits, such as a dependency, its concurrency group, capacity or no matching queue; empty for a job that doesn't wait.",
           "type": "string"
+        },
+        "triggered_build_id": {
+          "description": "triggered_build_id identifies the build a trigger step's job created; empty before it created one, or for any other job.",
+          "type": "string"
+        },
+        "trigger_error": {
+          "description": "trigger_error says why a trigger step's job created no build, such as a pipeline that doesn't exist or the trigger depth limit; its exit_status is then 1.",
+          "type": "string"
         }
       }
     }

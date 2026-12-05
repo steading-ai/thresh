@@ -58,15 +58,19 @@ func (t Triggers) TriggerJob(ctx context.Context, id string) (build.TriggerJob, 
 // CreateChild implements build.TriggerStore: the child build's
 // transaction ends with the job's move, so the child exists only if the
 // job moved.
-func (t Triggers) CreateChild(ctx context.Context, child build.NewBuild, j build.TriggerJob, to state.JobState) error {
-	exit := ""
-	if to == state.JobFinished {
-		exit = "0"
+//
+// The job's update takes the place of the receipt Create writes, so the
+// transaction has as many actions as a submission of the same steps and
+// meta-data, which the submission's own bounds keep within DynamoDB's
+// 100.
+func (t Triggers) CreateChild(ctx context.Context, child build.NewBuild, j build.TriggerJob, ev state.JobEvent) error {
+	u, cond, err := t.move(j.State, j.Version, ev, "0")
+	if err != nil {
+		return fmt.Errorf("job %s: %w", j.ID, err)
 	}
 	at := 0
-	_, err := t.create(ctx, child, nil, func(tx *store.Tx) {
+	_, err = t.create(ctx, child, nil, func(tx *store.Tx) {
 		at = tx.Len()
-		u, cond := t.move(j.State, j.Version, to, exit)
 		tx.Update(JobKey(j.ID), u.Set(expression.Name("triggered_build_id"), expression.Value(child.ID)), cond)
 	})
 	var txErr *store.TxError
@@ -78,7 +82,10 @@ func (t Triggers) CreateChild(ctx context.Context, child build.NewBuild, j build
 
 // FailTrigger implements build.TriggerStore.
 func (t Triggers) FailTrigger(ctx context.Context, j build.TriggerJob, reason string) error {
-	u, cond := t.move(j.State, j.Version, state.JobFinished, "1")
+	u, cond, err := t.move(j.State, j.Version, state.JobTriggerFailed, "1")
+	if err != nil {
+		return fmt.Errorf("job %s: %w", j.ID, err)
+	}
 	return t.write(ctx, j.ID, u.Set(expression.Name("trigger_error"), expression.Value(reason)), cond)
 }
 
@@ -95,7 +102,10 @@ func (t Triggers) ResolveTrigger(ctx context.Context, id string, passed bool) er
 	if passed {
 		exit = "0"
 	}
-	u, cond := t.move(j.State, j.Version, state.JobFinished, exit)
+	u, cond, err := t.move(j.State, j.Version, state.JobChildEnded, exit)
+	if err != nil {
+		return fmt.Errorf("job %s: %w", id, err)
+	}
 	return t.write(ctx, id, u, cond)
 }
 
@@ -108,10 +118,14 @@ func (t Triggers) ChildOf(ctx context.Context, id string) (string, error) {
 	return j.TriggeredBuild, nil
 }
 
-// move is a job's transition from `from` at version to `to`, finishing
-// it with exit status exit when to is terminal, and the condition that
-// it is still at version.
-func (t Triggers) move(from state.JobState, version state.Version, to state.JobState, exit string) (expression.UpdateBuilder, expression.ConditionBuilder) {
+// move is a job's transition from `from` at version on ev, as the job
+// machine gives it, finishing it with exit status exit when it ends, and
+// the condition that it is still at version.
+func (t Triggers) move(from state.JobState, version state.Version, ev state.JobEvent, exit string) (expression.UpdateBuilder, expression.ConditionBuilder, error) {
+	to, _, err := state.Job.Next(from, ev)
+	if err != nil {
+		return expression.UpdateBuilder{}, expression.ConditionBuilder{}, err
+	}
 	u := t.Table.DeadlinesAt(expression.Set(expression.Name("state"), expression.Value(to)).
 		Set(expression.Name(store.VersionAttribute), expression.Value(version.Next())), state.EntityJob, state.Job.Timers(from, to), nil)
 	if state.Job.Terminal(to) {
@@ -120,7 +134,7 @@ func (t Triggers) move(from state.JobState, version state.Version, to state.JobS
 			Set(expression.Name("finish"), expression.Value(JobFinish{ExitStatus: exit, FinishedAt: now}))
 	}
 	return u, expression.Name("state").Equal(expression.Value(from)).
-		And(expression.Name(store.VersionAttribute).Equal(expression.Value(version)))
+		And(expression.Name(store.VersionAttribute).Equal(expression.Value(version))), nil
 }
 
 // write writes job id's update u under cond, as build.ErrStale when the

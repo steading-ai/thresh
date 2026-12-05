@@ -96,7 +96,7 @@ var _ = Describe("concurrency groups admitted from the table's stream", Ordered,
 			p.Backend = f.backend
 			passes := &inline{h: &scheduler.Handler{
 				Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: f.table}, Reserver: &provision.Provisioner{Store: prov, NewID: newID}},
-				Waiting:   prov, Log: log,
+				Waiting:   prov, Timers: &armedTimers{}, Log: log,
 			}}
 			passes.h.Enqueuer = passes
 			reg := &reactor.Registry{}

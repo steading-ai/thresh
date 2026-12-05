@@ -10,7 +10,10 @@ import (
 // BackoffTimer is the timer a pass arms for a queue whose backend refuses
 // new environments, due when the queue's backoff ends
 // (docs/adr/0005-capacity-and-scheduling.md, "Fairness", check 4). Its
-// epoch is the backoff's end in Unix seconds.
+// epoch is the backoff's end in Unix seconds. It guards no item's
+// deadline, so the reconciler doesn't sweep it: a firing that is lost
+// leaves the queue waiting until another event schedules a pass for it,
+// such as an environment ending or a job becoming runnable.
 const BackoffTimer timers.Kind = "queue_backoff"
 
 // Counters reads a queue's counters: Store's Queue.

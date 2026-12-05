@@ -97,8 +97,11 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	// A Watch ends with its cursor after streamMax, so observe_test.go's
 	// streams resume several times.
 	Expect(os.Setenv("THRESH_STREAM_MAX_SECONDS", strconv.Itoa(int(streamMax/time.Second)))).To(Succeed())
-	e, err := devstack.Up(ctx, root, project, devstack.Mode{Offline: true, Containers: true}, "edge", "api", "reactor")
-	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES", "THRESH_STREAM_MAX_SECONDS"} {
+	// A job no environment acquires expires jobExpiry after its
+	// creation, so m3_test.go waits one out; the timers profile fires it.
+	Expect(os.Setenv("THRESH_DEADLINE_JOB_EXPIRY_SECONDS", strconv.Itoa(int(jobExpiry/time.Second)))).To(Succeed())
+	e, err := devstack.Up(ctx, root, project, devstack.Mode{Offline: true, Containers: true}, "edge", "api", "reactor", "timers")
+	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES", "THRESH_STREAM_MAX_SECONDS", "THRESH_DEADLINE_JOB_EXPIRY_SECONDS"} {
 		Expect(os.Unsetenv(k)).To(Succeed())
 	}
 	Expect(err).NotTo(HaveOccurred())
@@ -200,12 +203,24 @@ func threshDev(ctx context.Context, args ...string) string {
 // build that didn't pass.
 func submit(ctx context.Context, file string) devroute.BuildResponse {
 	GinkgoHelper()
-	id := strings.TrimSpace(threshDev(ctx, "submit", filepath.Join("test", "e2e", "testdata", file)))
+	return await(ctx, start(ctx, "hello", file), 5*time.Minute)
+}
+
+// start submits testdata/file to pipeline through thresh-dev, and
+// returns the build's ID without waiting for it.
+func start(ctx context.Context, pipeline, file string) string {
+	GinkgoHelper()
+	return strings.TrimSpace(threshDev(ctx, "submit", "-pipeline", pipeline, filepath.Join("test", "e2e", "testdata", file)))
+}
+
+// await waits up to timeout for build id to end, and returns it.
+func await(ctx context.Context, id string, timeout time.Duration) devroute.BuildResponse {
+	GinkgoHelper()
 	var b devroute.BuildResponse
 	Eventually(ctx, func(g Gomega) {
 		get(ctx, g, "builds/"+id, &b)
 		g.Expect(b.State).To(BeElementOf("passed", "failed", "canceled", "skipped", "not_run"))
-	}).WithTimeout(5 * time.Minute).WithPolling(time.Second).Should(Succeed())
+	}).WithTimeout(timeout).WithPolling(time.Second).Should(Succeed())
 	return b
 }
 

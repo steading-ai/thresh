@@ -1,0 +1,4 @@
+# Milestone 3: one short job (m3_test.go).
+steps:
+  - label: single
+    command: sleep 1

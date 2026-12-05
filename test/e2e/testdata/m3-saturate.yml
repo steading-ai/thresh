@@ -1,0 +1,27 @@
+# Milestone 3: twelve independent short jobs, against a global limit of 3
+# (m3_test.go).
+steps:
+  - label: job-1
+    command: sleep 5
+  - label: job-2
+    command: sleep 5
+  - label: job-3
+    command: sleep 5
+  - label: job-4
+    command: sleep 5
+  - label: job-5
+    command: sleep 5
+  - label: job-6
+    command: sleep 5
+  - label: job-7
+    command: sleep 5
+  - label: job-8
+    command: sleep 5
+  - label: job-9
+    command: sleep 5
+  - label: job-10
+    command: sleep 5
+  - label: job-11
+    command: sleep 5
+  - label: job-12
+    command: sleep 5

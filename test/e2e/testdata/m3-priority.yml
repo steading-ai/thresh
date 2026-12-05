@@ -1,0 +1,14 @@
+# Milestone 3: four priority-0 jobs then one of priority 5, behind a
+# held slot (m3_test.go).
+steps:
+  - label: low-1
+    command: sleep 2
+  - label: low-2
+    command: sleep 2
+  - label: low-3
+    command: sleep 2
+  - label: low-4
+    command: sleep 2
+  - label: high
+    priority: 5
+    command: sleep 2

@@ -1,0 +1,5 @@
+# Milestone 3: one job that holds the only slot while others queue behind it
+# (m3_test.go).
+steps:
+  - label: hold
+    command: sleep 20

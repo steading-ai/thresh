@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -53,13 +52,6 @@ func (o *observer) as(ctx context.Context) context.Context {
 	return ctx
 }
 
-// submitted submits testdata/file and returns the build's ID without
-// waiting for it.
-func submitted(ctx SpecContext, file string) string {
-	GinkgoHelper()
-	return strings.TrimSpace(threshDev(ctx, "submit", filepath.Join("test", "e2e", "testdata", file)))
-}
-
 // running waits for the build's job at index to be running and returns
 // its ID.
 func running(ctx SpecContext, build string, index int) string {
@@ -78,7 +70,7 @@ var countLine = regexp.MustCompile(`(?m)^line (\d{4})\r?$`)
 var _ = Describe("Following a build through the native API", Label(testsupport.E2E), func() {
 	It("tails a running job's log, resumes after a disconnect where it stopped, and ends with the job", Label(testsupport.Req(10), testsupport.Req(33)), func(ctx SpecContext) {
 		o := newObserver(ctx)
-		job := running(ctx, submitted(ctx, "count.yml"), 0)
+		job := running(ctx, start(ctx, "hello", "count.yml"), 0)
 		var got strings.Builder
 		cursor, next := "", int64(-1)
 		// watch reads one stream from cursor, stopping early when stop says
@@ -138,7 +130,7 @@ var _ = Describe("Following a build through the native API", Label(testsupport.E
 
 	It("resumes an event watch after its 5th event with nothing missed or repeated, and ends a quiet watch with its cursor", Label(testsupport.Req(33)), func(ctx SpecContext) {
 		o := newObserver(ctx)
-		build := submitted(ctx, "two-steps.yml")
+		build := start(ctx, "hello", "two-steps.yml")
 		// watch reads one stream after cursor, adding each event's cursor to
 		// seen, until stop says so; it returns the last cursor and whether
 		// the build ended.

@@ -1,0 +1,9 @@
+# Milestone 3: a long deploy step in the concurrency group both pipelines
+# share, and a short step beside it (m3_test.go).
+steps:
+  - label: deploy
+    command: sleep 20
+    concurrency_group: deploy
+    concurrency: 1
+  - label: build
+    command: sleep 2

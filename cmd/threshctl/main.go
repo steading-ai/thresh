@@ -46,12 +46,16 @@ func interruptible() int {
 
 // errUsage is a command line threshctl can't act on.
 var errUsage = errors.New("usage: threshctl seed [-image ref] [-table name] file\n" +
+	"       threshctl dump [-table name]\n" +
 	"       threshctl secret put (-cluster name | -pipeline slug) [-table name] key < value\n" +
 	"       threshctl secret delete (-cluster name | -pipeline slug) [-table name] key")
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "secret" {
 		return runSecret(ctx, args[1:], stdin, stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "dump" {
+		return runDump(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) == 0 || args[0] != "seed" {
 		_, _ = fmt.Fprintln(stderr, errUsage)
@@ -140,4 +144,25 @@ func useLocalStack() error {
 		}
 	}
 	return nil
+}
+
+// runDump writes every item of the table to stdout, one JSON object a
+// line.
+func runDump(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("dump", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	table := fs.String("table", defs.Thresh.Name, "the table to dump")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		_, _ = fmt.Fprintln(stderr, errUsage)
+		return 2
+	}
+	t, err := openTable(ctx, *table)
+	if err == nil {
+		err = t.Dump(ctx, stdout)
+	}
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "threshctl dump:", err)
+		return 1
+	}
+	return 0
 }

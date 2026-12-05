@@ -242,4 +242,15 @@ done`
 		Expect(err).NotTo(HaveOccurred())
 		Expect(strings.TrimSpace(string(out))).NotTo(Equal("0"))
 	}, SpecTimeout(time.Minute))
+
+	It("carries thresh-aws-identity, which finds no credentials at once where none are given", Label(testsupport.Req(28)), func(ctx SpecContext) {
+		cmd := exec.CommandContext(ctx, "docker", "run", "--rm", "--network", "none", "--entrypoint", "thresh-aws-identity", image())
+		var stderr strings.Builder
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		var exit *exec.ExitError
+		Expect(errors.As(err, &exit)).To(BeTrue(), "%v: %s", err, stderr.String())
+		Expect(exit.ExitCode()).To(Equal(3), stderr.String())
+		Expect(stderr.String()).To(ContainSubstring("no AWS credentials"))
+	}, SpecTimeout(30*time.Second))
 })

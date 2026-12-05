@@ -26,6 +26,10 @@ RUN case "$TARGETARCH" in \
  && rm /tmp/agent.tar.gz \
  && buildkite-agent --version
 
+# Prints the AWS identity a job's SDK resolves (docs/security.md
+# "Workload identity"); build.sh compiles it from the checkout.
+COPY --from=helpers thresh-aws-identity /usr/local/bin/thresh-aws-identity
+
 RUN adduser -D -u 10001 -h /home/buildkite buildkite
 COPY entrypoint.sh /usr/local/bin/thresh-agent-entrypoint
 USER buildkite

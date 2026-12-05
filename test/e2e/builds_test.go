@@ -18,11 +18,12 @@ import (
 
 // submitter is a native API client with a submit token, which reads too.
 type submitter struct {
-	builds  threshv1connect.BuildServiceClient
-	jobs    threshv1connect.JobServiceClient
-	logs    threshv1connect.LogServiceClient
-	reports threshv1connect.ReportServiceClient
-	bearer  string
+	builds    threshv1connect.BuildServiceClient
+	jobs      threshv1connect.JobServiceClient
+	logs      threshv1connect.LogServiceClient
+	reports   threshv1connect.ReportServiceClient
+	artifacts threshv1connect.ArtifactServiceClient
+	bearer    string
 }
 
 func newSubmitter(ctx SpecContext) *submitter {
@@ -31,7 +32,8 @@ func newSubmitter(ctx SpecContext) *submitter {
 	c := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, s.Endpoints.Gateway))
 	return &submitter{
 		builds: threshv1connect.NewBuildServiceClient(c), jobs: threshv1connect.NewJobServiceClient(c),
-		logs: threshv1connect.NewLogServiceClient(c), reports: threshv1connect.NewReportServiceClient(c), bearer: bearer,
+		logs: threshv1connect.NewLogServiceClient(c), reports: threshv1connect.NewReportServiceClient(c),
+		artifacts: threshv1connect.NewArtifactServiceClient(c), bearer: bearer,
 	}
 }
 

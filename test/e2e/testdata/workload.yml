@@ -1,0 +1,17 @@
+# The first step runs on the deploy queue, whose jobs get workload
+# identity: it prints who its AWS SDK is and uploads the session it was
+# given, which workload_test.go then looks for in Thresh's logs and table.
+# The second runs on the default queue, which gives none.
+steps:
+  - label: deploy
+    agents:
+      queue: deploy
+    command: |
+      thresh-aws-identity -session session.json
+      buildkite-agent artifact upload session.json
+  - label: plain
+    command: |
+      echo "full_uri=${AWS_CONTAINER_CREDENTIALS_FULL_URI:-unset}"
+      status=0
+      thresh-aws-identity || status=$?
+      echo "identity_exit=$status"

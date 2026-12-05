@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Builds the agent image for the host architecture from the cache that
-# fetch.sh filled, with no network, and records its tag in TAG.
+# fetch.sh filled, with no network, and records its tag in TAG. It
+# compiles thresh-aws-identity from this checkout, from the module cache,
+# into the image too.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -27,13 +29,25 @@ if compgen -G "$apk_dir/*.apk" >/dev/null; then
 fi
 [[ $cached == "$locked" ]] || fail "the cached Alpine packages for $arch don't match APK.lock"
 
+helpers=$(mktemp -d)
+trap 'rm -rf "$helpers"' EXIT
+(cd "$here/../.." &&
+  GOWORK=off GOFLAGS=-mod=readonly GOPROXY=off CGO_ENABLED=0 GOOS=linux GOARCH="$arch" \
+    go build -trimpath -buildvcs=false -o "$helpers/thresh-aws-identity" ./cmd/thresh-aws-identity)
+
+# The tag follows the helper's bytes, which a reproducible build makes
+# the same for the same source.
 hash=$(for f in Dockerfile entrypoint.sh VERSIONS APK.lock; do
   printf '%s\n' "$f"
   sha256sum <"$here/$f"
-done | sha256sum | cut -c1-12)
+done
+printf 'thresh-aws-identity\n'
+sha256sum <"$helpers/thresh-aws-identity")
+hash=$(printf '%s' "$hash" | sha256sum | cut -c1-12)
 tag="thresh-agent:$AGENT_VERSION-$hash"
 docker build --network=none --pull=false \
   --build-context "agentcache=$cache" \
+  --build-context "helpers=$helpers" \
   --tag "$tag" "$here"
 echo "$tag" >"$here/TAG"
 echo "image:agent: built $tag"

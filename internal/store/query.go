@@ -2,10 +2,13 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/attributevalue"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -254,4 +257,23 @@ func (t *Table) IndexPage(ctx context.Context, index, attr, pk string, limit int
 		return page.Items, nil, nil
 	}
 	return page.Items, page.LastEvaluatedKey, nil
+}
+
+// Dump writes every item of the table to w as JSON, one item a line, a
+// binary attribute as base64. It reads the whole table, so it is for audits
+// and debugging, such as checking that no item holds a credential.
+func (t *Table) Dump(ctx context.Context, w io.Writer) error {
+	enc := json.NewEncoder(w)
+	return t.Scan(ctx, expression.AttributeExists(expression.Name("pk")), func(page []Item) error {
+		for _, it := range page {
+			var v map[string]any
+			if err := attributevalue.UnmarshalMap(it, &v); err != nil {
+				return fmt.Errorf("store: dump: %w", err)
+			}
+			if err := enc.Encode(v); err != nil {
+				return fmt.Errorf("store: dump: %w", err)
+			}
+		}
+		return nil
+	})
 }

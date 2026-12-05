@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -39,6 +40,7 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 		Entry("secret put without a scope", "secret", "put", "K"),
 		Entry("secret put with both scopes", "secret", "put", "-cluster", "c", "-pipeline", "p", "K"),
 		Entry("secret delete without a key", "secret", "delete", "-pipeline", "p"),
+		Entry("dump with an argument", "dump", "extra"),
 	)
 
 	It("fails a file it can't read before reaching any table", func() {
@@ -75,5 +77,18 @@ var _ = Describe("threshctl seed against the stack", Label(testsupport.Integrati
 		Expect(err).NotTo(HaveOccurred())
 		Expect(q.Template.Image).To(Equal("thresh-agent:built"))
 		Expect(q.Default).To(BeTrue())
+
+		stdout.Reset()
+		Expect(run(ctx, []string{"dump", "-table", def.Name}, strings.NewReader(""), &stdout, &stderr)).To(Equal(0), stderr.String())
+		var deploy map[string]any
+		for line := range strings.Lines(stdout.String()) {
+			var it map[string]any
+			Expect(json.Unmarshal([]byte(line), &it)).To(Succeed(), line)
+			Expect(it).To(HaveKey("pk"))
+			if it["key"] == "deploy" && it["sk"] == "QUEUE" {
+				deploy = it
+			}
+		}
+		Expect(deploy).To(HaveKeyWithValue("workload_identity", true), "the dump holds every item, the deploy queue among them")
 	})
 })

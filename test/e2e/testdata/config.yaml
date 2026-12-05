@@ -1,8 +1,9 @@
 # The e2e stack's operator configuration: the hello pipeline thresh-dev
 # submits to, whose jobs' OIDC tokens may name sts.amazonaws.com, and
-# another whose secrets hello's jobs may not read, on one
-# queue, under a global limit of 2 environments. The
-# suite replaces the queue's image with the one images/agent/TAG names.
+# another whose secrets hello's jobs may not read, on the default queue
+# and a deploy queue whose jobs get workload identity, under a global
+# limit of 2 environments. The suite replaces each queue's image with the
+# one images/agent/TAG names.
 global:
   environments: 2
   spending_micros: 100000000
@@ -18,6 +19,14 @@ clusters:
         disk_mib: 10240
         arch: arm64
         limit: 2
+      - key: deploy
+        image: thresh-agent:local
+        milli_cpu: 1000
+        memory_mib: 2048
+        disk_mib: 10240
+        arch: arm64
+        limit: 1
+        workload_identity: true
 
 pipelines:
   - slug: hello

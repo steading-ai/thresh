@@ -174,9 +174,10 @@ A job's token requests an OIDC token for its own job through `oidc.token` (`docs
 
 An environment obtains AWS credentials for its job through STS, scoped to that job (R28):
 
+- **The opt-in.** Only a job on a queue whose template sets `workload_identity` gets credentials; on any other queue the acquire response names no endpoint and the endpoint answers `403`. A deployment enables it by setting the edge's `workload_role_arn` and `workload_credentials_url` together, and a job on an opted-in queue fails to start on a deployment that sets neither.
 - **The role.** A deployment-configured job-runner role carries what jobs may do in AWS. Thresh narrows it per job and never widens it.
 - **The call.** The control plane calls `AssumeRole` on the job-runner role with:
-  - a session policy that limits Thresh-owned resources to the job's own S3 prefixes (`jobs/<jobID>/`) and its parameters;
+  - a session policy that limits Thresh-owned resources to the job's own S3 prefixes (`jobs/<jobID>/`) and its parameters (`/thresh/jobs/<jobID>/`): it allows everything outside Thresh's bucket and its `/thresh/` parameters, which the role alone decides, and inside them only the job's own (`internal/creds/workload`, whose golden spec fixes the policy);
   - session tags `thresh:job`, `thresh:pipeline` and `thresh:queue`, for operator policies that key on them;
   - `DurationSeconds` the smaller of 3,600 and the job's remaining timeout, and at least 900.
 - **No other identity.** A backend gives the environment no AWS identity but its bootstrap identity: no ECS task role, no static keys. The SDKs prefer `AWS_CONTAINER_CREDENTIALS_RELATIVE_URI`, static keys and profiles to the full URI, so any of them would bypass the session policy.
@@ -191,7 +192,7 @@ An environment obtains AWS credentials for its job through STS, scoped to that j
 
 Credentials end with the job: once its token is revoked the endpoint answers `401`, and the session already issued expires within the hour. Presigned S3 URLs signed with temporary credentials expire when those credentials do (<https://docs.aws.amazon.com/AmazonS3/latest/userguide/using-presigned-url.html>), so a URL the control plane signs lasts no longer than its signing Lambda's session, whatever expiry it asks for.
 
-Locally, Moto's STS issues the credentials and accepts any policy, so no session policy is evaluated. The gateway shim must also serve the endpoint over `https`, with a certificate from a CA the Compose stack generates and the environment trusts, because the Go SDK refuses an `http` full URI on a Compose service name. Both are in `docs/local-limitations.md`.
+Locally, Moto's STS issues the credentials and accepts any policy, so no session policy is evaluated. The gateway shim also serves the endpoint over `https` on port 8443, with a certificate from a CA it keeps in the stack's `gateway-tls` volume, whose trust directory every environment mounts and names in `SSL_CERT_DIR`, because the Go SDK refuses an `http` full URI on a Compose service name. Both are in `docs/local-limitations.md`. The agent image carries `thresh-aws-identity`, which prints the ARN a job's SDK resolves, as `aws sts get-caller-identity` does, and exits 3 when there are no credentials.
 
 ## Ingress authentication
 

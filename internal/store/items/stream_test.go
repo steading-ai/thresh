@@ -6,6 +6,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
@@ -34,6 +35,8 @@ func streamValue(v types.AttributeValue) events.DynamoDBAttributeValue {
 		return events.NewBooleanAttribute(v.Value)
 	case *types.AttributeValueMemberNULL:
 		return events.NewNullAttribute()
+	case *types.AttributeValueMemberB:
+		return events.NewBinaryAttribute(v.Value)
 	case *types.AttributeValueMemberSS:
 		return events.NewStringSetAttribute(v.Value)
 	case *types.AttributeValueMemberL:
@@ -50,6 +53,20 @@ func streamValue(v types.AttributeValue) events.DynamoDBAttributeValue {
 }
 
 var _ = Describe("the stream codec", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	It("decodes a pipeline upload as the upload without its pipeline", Label(testsupport.Req(8), testsupport.Op("pipeline.upload")), func() {
+		it, err := items.Encode(items.Upload{
+			JobID: "j1", UUID: "u1", BuildID: "b1", Digest: "d", Pipeline: []byte{1, 2}, State: build.UploadPending,
+			AcceptedAt: "2026-12-04T00:00:00.000Z", Version: 1,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		key := items.UploadKey("j1", "u1")
+		entity, v, err := items.DecodeStream(key.PK, key.SK, streamImage(it))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entity).To(Equal(items.EntityUpload))
+		Expect(v).To(Equal(build.Upload{JobID: "j1", UUID: "u1", BuildID: "b1", State: build.UploadPending}))
+		Expect(it).To(HaveKey("version"), "the reactor orders an entity's records by it")
+	})
+
 	It("decodes the global environment counter, and leaves the other counters undecoded", Label(testsupport.Req(17), testsupport.Req(23)), func() {
 		image := map[string]events.DynamoDBAttributeValue{
 			"pk": events.NewStringAttribute(items.GlobalCapacityKey.PK), "sk": events.NewStringAttribute(items.GlobalCapacityKey.SK),
@@ -109,6 +126,7 @@ var _ = Describe("the reactor stream's filter", Label(testsupport.Unit, testsupp
 	It("passes the sort key of every entity DecodeStream decodes, and only those", func() {
 		Expect(defs.ReactorStream.FilterSortKeys).To(ConsistOf(
 			items.EntityBuild, items.EntityJob, items.EntityEnvironment, items.EntityAgent, items.EntityPipeline, items.EntityQueue,
+			items.EntityUpload,
 		))
 	})
 

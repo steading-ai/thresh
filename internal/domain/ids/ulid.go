@@ -3,6 +3,7 @@ package ids
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"strings"
 	"time"
 )
@@ -17,11 +18,27 @@ const crockford = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 // random, since nothing makes them monotonic.
 func ULID(at time.Time) string {
 	var b [16]byte
+	_, _ = rand.Read(b[6:])
+	return encode(at, b)
+}
+
+// Derived returns the ULID for at whose 80 random bits are instead the
+// first 80 bits of seed's SHA-256: the same arguments make the same ID,
+// so a write retried after a failure names what it names the first time.
+func Derived(at time.Time, seed string) string {
+	var b [16]byte
+	sum := sha256.Sum256([]byte(seed))
+	copy(b[6:], sum[:10])
+	return encode(at, b)
+}
+
+// encode writes b, its first 48 bits replaced by at's Unix milliseconds,
+// as a ULID.
+func encode(at time.Time, b [16]byte) string {
 	ms := uint64(at.UnixMilli())
 	for i := range 6 {
 		b[i] = byte(ms >> (40 - 8*i))
 	}
-	_, _ = rand.Read(b[6:])
 	// 128 bits as 26 five-bit groups, the first holding the top 3 bits.
 	var out [26]byte
 	hi := uint64(b[0])<<56 | uint64(b[1])<<48 | uint64(b[2])<<40 | uint64(b[3])<<32 | uint64(b[4])<<24 | uint64(b[5])<<16 | uint64(b[6])<<8 | uint64(b[7])

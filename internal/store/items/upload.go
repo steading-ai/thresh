@@ -1,0 +1,270 @@
+package items
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/store"
+)
+
+// Upload is a pipeline upload: `UPLOAD#<jobID>#<uuid>` / `UPLOAD`. Keying
+// it on its job as well as the agent's uuid keeps one job's uploads out
+// of another's reach.
+type Upload struct {
+	JobID   string `dynamodbav:"job_id"`
+	UUID    string `dynamodbav:"uuid"`
+	BuildID string `dynamodbav:"build_id"`
+	Digest  string `dynamodbav:"digest"`
+	Replace bool   `dynamodbav:"replace,omitempty"`
+	// Pipeline is the uploaded pipeline's JSON, gzipped.
+	Pipeline   []byte            `dynamodbav:"pipeline"`
+	State      build.UploadState `dynamodbav:"state"`
+	Message    string            `dynamodbav:"message,omitempty"`
+	AcceptedAt string            `dynamodbav:"accepted_at"`
+	// Version moves on with every write, as every entity's does, so the
+	// reactor orders an upload's records.
+	Version state.Version `dynamodbav:"version"`
+}
+
+// UploadKey is the key of jobID's upload under uuid.
+func UploadKey(jobID, uuid string) store.Key {
+	return store.Key{PK: "UPLOAD#" + jobID + "#" + uuid, SK: EntityUpload}
+}
+
+// Key implements Keyed.
+func (u Upload) Key() store.Key { return UploadKey(u.JobID, u.UUID) }
+
+// maxUploadItem bounds an upload's compressed pipeline, under DynamoDB's
+// item size limit of 400 KB with room for its other attributes
+// (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html).
+const maxUploadItem = 350 << 10
+
+// maxGraphItem bounds a build graph item's graph and node records
+// together, under DynamoDB's item size limit with room for the item's
+// other attributes.
+const maxGraphItem = 380 << 10
+
+// Uploads keeps pipeline uploads on the table: build.UploadStore.
+type Uploads struct {
+	Table *store.Table
+}
+
+var _ build.UploadStore = Uploads{}
+
+// UploadingJob implements build.UploadStore.
+func (s Uploads) UploadingJob(ctx context.Context, jobID string) (build.UploadingJob, error) {
+	j, err := buildGet[Job](ctx, s.Table, JobKey(jobID))
+	if err != nil {
+		return build.UploadingJob{}, err
+	}
+	at, err := parseTime(j.ScheduledAt)
+	if err != nil {
+		return build.UploadingJob{}, fmt.Errorf("job %s: %w", jobID, err)
+	}
+	return build.UploadingJob{ID: j.ID, BuildID: j.BuildID, State: j.State, ScheduledAt: at}, nil
+}
+
+// EnvJob implements build.UploadStore.
+func (s Uploads) EnvJob(ctx context.Context, envID string) (string, error) {
+	e, err := buildGet[Environment](ctx, s.Table, EnvironmentKey(envID))
+	if err != nil {
+		return "", err
+	}
+	if e.JobID == "" {
+		return "", fmt.Errorf("environment %s holds no job: %w", envID, build.ErrNotFound)
+	}
+	return e.JobID, nil
+}
+
+// CreateUpload implements build.UploadStore.
+func (s Uploads) CreateUpload(ctx context.Context, u build.Upload) (build.Upload, error) {
+	var z bytes.Buffer
+	zw := gzip.NewWriter(&z)
+	if _, err := zw.Write(u.Pipeline); err != nil {
+		return build.Upload{}, err
+	}
+	if err := zw.Close(); err != nil {
+		return build.Upload{}, err
+	}
+	if z.Len() > maxUploadItem {
+		return build.Upload{}, fmt.Errorf("%w: the pipeline is %d bytes compressed; Thresh stores at most %d", build.ErrUploadTooLarge, z.Len(), maxUploadItem)
+	}
+	it, err := Encode(Upload{
+		JobID: u.JobID, UUID: u.UUID, BuildID: u.BuildID, Digest: u.Digest, Replace: u.Replace, Pipeline: z.Bytes(),
+		State: u.State, Message: u.Message, AcceptedAt: Time(u.AcceptedAt), Version: 1,
+	})
+	if err != nil {
+		return build.Upload{}, err
+	}
+	err = s.Table.Create(ctx, it)
+	if errors.Is(err, store.ErrExists) {
+		return s.Upload(ctx, u.JobID, u.UUID)
+	}
+	if err != nil {
+		return build.Upload{}, err
+	}
+	return u, nil
+}
+
+// Upload implements build.UploadStore.
+func (s Uploads) Upload(ctx context.Context, jobID, uuid string) (build.Upload, error) {
+	u, err := buildGet[Upload](ctx, s.Table, UploadKey(jobID, uuid))
+	if err != nil {
+		return build.Upload{}, err
+	}
+	return u.domain()
+}
+
+func (u Upload) domain() (build.Upload, error) {
+	zr, err := gzip.NewReader(bytes.NewReader(u.Pipeline))
+	if err != nil {
+		return build.Upload{}, fmt.Errorf("upload %s of job %s: %w", u.UUID, u.JobID, err)
+	}
+	raw, err := io.ReadAll(zr)
+	if err != nil {
+		return build.Upload{}, fmt.Errorf("upload %s of job %s: %w", u.UUID, u.JobID, err)
+	}
+	at, err := parseTime(u.AcceptedAt)
+	if err != nil {
+		return build.Upload{}, err
+	}
+	return build.Upload{
+		JobID: u.JobID, UUID: u.UUID, BuildID: u.BuildID, Digest: u.Digest, Replace: u.Replace, Pipeline: raw,
+		State: u.State, Message: u.Message, AcceptedAt: at,
+	}, nil
+}
+
+// UploadTarget implements build.UploadStore.
+func (s Uploads) UploadTarget(ctx context.Context, buildID string) (build.UploadTarget, error) {
+	snap, err := Builds{Table: s.Table}.Snapshot(ctx, buildID)
+	if err != nil {
+		return build.UploadTarget{}, err
+	}
+	b, err := buildGet[Build](ctx, s.Table, BuildKey(buildID))
+	if err != nil {
+		return build.UploadTarget{}, err
+	}
+	pl, err := Config{Table: s.Table}.Pipeline(ctx, b.PipelineID)
+	if err != nil {
+		return build.UploadTarget{}, fmt.Errorf("build %s: pipeline %s: %w", buildID, b.PipelineID, err)
+	}
+	cluster, err := Targeting(s).Cluster(ctx, pl.ClusterID)
+	if err != nil {
+		return build.UploadTarget{}, err
+	}
+	return build.UploadTarget{
+		Snapshot: snap, Number: b.Number, Branch: b.Branch, Commit: b.Commit, Message: b.Message, Env: b.Env,
+		Pipeline: pl, Cluster: cluster,
+	}, nil
+}
+
+// ApplyUpload implements build.UploadStore. The steps' and jobs' items go
+// first, in transactions of at most store.MaxTxActions, each created only
+// if it doesn't exist, so a repeat after a failure creates what the
+// failure left out and keeps what it wrote. The graph, with a record for
+// each new node, and the upload's state then go in one transaction,
+// conditioned on the graph's version and the upload being pending: until
+// that lands, no evaluation reads the new jobs.
+func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
+	gi, err := buildGet[BuildGraph](ctx, s.Table, BuildGraphKey(a.Upload.BuildID))
+	if err != nil {
+		return err
+	}
+	if gi.Version != a.GraphVersion {
+		return fmt.Errorf("build %s graph at version %d: %w", a.Upload.BuildID, a.GraphVersion, build.ErrStale)
+	}
+	nodes := slices.Concat(gi.Nodes, make([]GraphNode, len(a.Graph.Nodes)-len(gi.Nodes)))
+	its, err := jobItems(a.Upload.BuildID, a.PipelineID, a.ScheduledAt, a.Steps, a.Jobs, nodes)
+	if err != nil {
+		return err
+	}
+	graph, err := json.Marshal(a.Graph)
+	if err != nil {
+		return err
+	}
+	records, err := json.Marshal(nodes)
+	if err != nil {
+		return err
+	}
+	if n := len(graph) + len(records); n > maxGraphItem {
+		return fmt.Errorf("%w: the build's graph would take %d bytes; Thresh stores at most %d", build.ErrUploadTooLarge, n, maxGraphItem)
+	}
+	if err := s.createAll(ctx, its); err != nil {
+		return err
+	}
+	next := gi.Version + 1
+	graphItem, err := Encode(BuildGraph{BuildID: gi.BuildID, Version: next, Graph: string(graph), Nodes: nodes})
+	if err != nil {
+		return err
+	}
+	key := UploadKey(a.Upload.JobID, a.Upload.UUID)
+	tx := new(store.Tx).
+		Put(graphItem, expression.Name("version").Equal(expression.Value(a.GraphVersion))).
+		Update(key, expression.Set(expression.Name("state"), expression.Value(build.UploadApplied)).
+			Add(expression.Name("version"), expression.Value(1)),
+			expression.Name("state").Equal(expression.Value(build.UploadPending)))
+	err = s.Table.Write(ctx, tx)
+	var txErr *store.TxError
+	if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed {
+		if txErr.Index == 0 {
+			return fmt.Errorf("build %s graph at version %d: %w", a.Upload.BuildID, a.GraphVersion, build.ErrStale)
+		}
+		return fmt.Errorf("upload %s of job %s: %w", a.Upload.UUID, a.Upload.JobID, build.ErrUploadSettled)
+	}
+	return err
+}
+
+// createAll creates every item that doesn't exist yet: in transactions of
+// store.MaxTxActions, and one at a time in a transaction that an item
+// already there refused.
+func (s Uploads) createAll(ctx context.Context, its []store.Item) error {
+	for start := 0; start < len(its); start += store.MaxTxActions {
+		chunk := its[start:min(start+store.MaxTxActions, len(its))]
+		tx := new(store.Tx)
+		for _, it := range chunk {
+			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
+		}
+		err := s.Table.Write(ctx, tx)
+		if !store.Refused(err) {
+			if err != nil {
+				return err
+			}
+			continue
+		}
+		for _, it := range chunk {
+			if err := s.Table.Create(ctx, it); err != nil && !errors.Is(err, store.ErrExists) {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// SettleUpload implements build.UploadStore.
+func (s Uploads) SettleUpload(ctx context.Context, jobID, uuid string, st build.UploadState, message string) error {
+	upd := expression.Set(expression.Name("state"), expression.Value(st)).Add(expression.Name("version"), expression.Value(1))
+	if message != "" {
+		upd = upd.Set(expression.Name("message"), expression.Value(message))
+	}
+	_, err := s.Table.Update(ctx, UploadKey(jobID, uuid), upd, expression.Name("state").Equal(expression.Value(build.UploadPending)))
+	if store.Refused(err) {
+		return nil
+	}
+	return err
+}
+
+// view is what a stream record of an upload carries to the reactor: the
+// upload without its pipeline.
+func (u Upload) view() build.Upload {
+	return build.Upload{JobID: u.JobID, UUID: u.UUID, BuildID: u.BuildID, State: u.State}
+}

@@ -242,6 +242,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.Scheduling(reg, passes, items.Provisioning{Table: t})
 	evaluator := &build.Evaluator{Store: items.Builds{Table: t}}
 	handlers.DAG(reg, evaluator)
+	handlers.Upload(reg, &build.Uploads{Store: items.Uploads{Table: t}}, evaluator)
 	handlers.Cancel(reg, &cancel.Service{Store: items.Builds{Table: t}}, evaluator)
 	handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: t}})
 	handlers.Concurrency(reg, &concurrency.Service{Store: items.Concurrency{Table: t}})

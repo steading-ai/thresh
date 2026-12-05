@@ -21,6 +21,7 @@ const (
 	EntityAgent       = "AGENT"
 	EntityPipeline    = "PIPELINE"
 	EntityQueue       = "QUEUE"
+	EntityUpload      = "UPLOAD"
 	// EntityCapacity is the global environment counter, whose in_use
 	// says whether any environment is live.
 	EntityCapacity = "CAPACITY"
@@ -63,6 +64,11 @@ func DecodeStream(pk, sk string, image map[string]events.DynamoDBAttributeValue)
 		v, err = Decode[Pipeline](it)
 	case EntityQueue:
 		v, err = Decode[Queue](it)
+	case EntityUpload:
+		var u Upload
+		if u, err = Decode[Upload](it); err == nil {
+			v = u.view()
+		}
 	default:
 		return "", nil, nil
 	}

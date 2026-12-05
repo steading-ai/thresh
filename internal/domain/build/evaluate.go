@@ -51,6 +51,9 @@ type Job struct {
 	// Unplaced is a job no queue matched yet (internal/domain/targeting):
 	// it waits when its dependencies are met, until a queue matches.
 	Unplaced bool
+	// UploadOrder is the job's place among its build's jobs in the order
+	// they were created.
+	UploadOrder uint64
 }
 
 // View is what the reactor's handlers read of a build's change.
@@ -216,6 +219,7 @@ func live(s state.BuildState) bool {
 //   - a ready job whose step has a concurrency group is limited instead;
 //   - a ready job that is unplaced waits instead, and stays waiting;
 //   - cancel_on_build_failing cancels the node's unfinished jobs;
+//   - a step an upload removed has its unfinished jobs canceled;
 //   - a build that ends failed cancels the jobs left blocked, or waiting
 //     behind them, so no job of an ended build stays unfinished.
 //
@@ -263,6 +267,18 @@ func Decide(s Snapshot) (Plan, error) {
 				}
 				if err := p.Add(j, event); err != nil {
 					return Plan{}, err
+				}
+			}
+		}
+		for id, jobs := range s.Jobs {
+			if int(id) >= len(s.Graph.Nodes) || !s.Graph.Nodes[id].Removed {
+				continue
+			}
+			for _, j := range jobs {
+				if Cancelable(j.State) {
+					if err := p.Add(j, state.JobCancel); err != nil {
+						return Plan{}, err
+					}
 				}
 			}
 		}

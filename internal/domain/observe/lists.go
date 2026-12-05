@@ -185,7 +185,10 @@ func (s *Service) Graph(ctx context.Context, l Lister, v Viewer, buildID string)
 		return BuildGraph{}, err
 	}
 	var out BuildGraph
-	for i := range g.Graph.Nodes {
+	for i, n := range g.Graph.Nodes {
+		if n.Removed {
+			continue
+		}
 		for _, id := range g.Latest[dag.ID(i)] {
 			j, err := s.Store.Job(ctx, id)
 			if err != nil {
@@ -196,7 +199,7 @@ func (s *Service) Graph(ctx context.Context, l Lister, v Viewer, buildID string)
 	}
 	for i, n := range g.Graph.Nodes {
 		from := g.Latest[dag.ID(i)]
-		if len(from) == 0 {
+		if len(from) == 0 || n.Removed {
 			continue
 		}
 		seen := map[dag.ID]bool{}
@@ -216,7 +219,7 @@ func (s *Service) Graph(ctx context.Context, l Lister, v Viewer, buildID string)
 // jobsOf returns the jobs node id stands for: its own, or for a wait
 // step or a group, which have none, those of its dependencies or members.
 func jobsOf(g Graph, id dag.ID, seen map[dag.ID]bool) []string {
-	if seen[id] || int(id) < 0 || int(id) >= len(g.Graph.Nodes) {
+	if seen[id] || int(id) < 0 || int(id) >= len(g.Graph.Nodes) || g.Graph.Nodes[id].Removed {
 		return nil
 	}
 	seen[id] = true

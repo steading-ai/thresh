@@ -69,7 +69,7 @@ var ReactorStream = EventSourceMapping{
 	OnFailure:                      StreamRecovery.Name,
 	// The sort keys of the entities the reactor handles; the rest, chunks
 	// of job logs above all, never invoke it (docs/adr/0008-log-storage.md).
-	FilterSortKeys: []string{"BUILD", "JOB", "ENV", "AGENT", "PIPELINE", "QUEUE"},
+	FilterSortKeys: []string{"BUILD", "JOB", "ENV", "AGENT", "PIPELINE", "QUEUE", "UPLOAD"},
 	// The global environment counter, whose crossing of zero arms and
 	// disarms the reconciler; the other counters share its sort key.
 	FilterPartitionKeys: []string{"CAPACITY#GLOBAL"},

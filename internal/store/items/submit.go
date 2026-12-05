@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/steading-ai/workshop/idempotency"
@@ -94,57 +95,9 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 		return nil, fmt.Errorf("build %s: %d jobs for a graph of %d nodes", b.ID, len(b.Jobs), len(b.Graph.Nodes))
 	}
 	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Graph: string(graph), Nodes: make([]GraphNode, len(b.Graph.Nodes))}
-	var fixed []store.Item
-	for _, st := range b.Steps {
-		def, err := json.Marshal(st.Step)
-		if err != nil {
-			return nil, err
-		}
-		it, err := Encode(Step{ID: st.ID, BuildID: b.ID, Definition: string(def)})
-		if err != nil {
-			return nil, err
-		}
-		fixed = append(fixed, it)
-	}
-	steps := map[string]build.NewStep{}
-	for _, st := range b.Steps {
-		steps[st.ID] = st
-	}
-	for _, j := range b.Jobs {
-		if int(j.Node) < 0 || int(j.Node) >= len(gi.Nodes) {
-			return nil, fmt.Errorf("build %s: job %s names node %d of a graph of %d", b.ID, j.ID, j.Node, len(gi.Nodes))
-		}
-		gj := GraphJob{ID: j.ID}
-		if sf := steps[j.StepID].Step.SoftFail; sf != nil {
-			raw, err := json.Marshal(sf)
-			if err != nil {
-				return nil, err
-			}
-			gj.SoftFail = string(raw)
-		}
-		gi.Nodes[j.Node].Jobs = append(gi.Nodes[j.Node].Jobs, gj)
-		if r := steps[j.StepID].Step.Retry; r != nil && gi.Nodes[j.Node].Retry == "" {
-			raw, err := json.Marshal(r)
-			if err != nil {
-				return nil, err
-			}
-			gi.Nodes[j.Node].Retry = string(raw)
-		}
-		job := Job{
-			ID: j.ID, BuildID: b.ID, StepID: j.StepID, Attempt: 1, State: j.State.State, Version: j.State.Version,
-			PipelineID: b.PipelineID, Priority: int32(j.Priority), ScheduledAt: Time(b.CreatedAt), UploadOrder: j.UploadOrder,
-		}
-		if st := steps[j.StepID].Step; Grouped(st) {
-			job.SetGroup(st)
-			gi.Nodes[j.Node].ConcurrencyGroup = job.ConcurrencyGroup
-		}
-		for _, v := range PlacedJob(job, j.ClusterID, j.Placement) {
-			it, err := Encode(v)
-			if err != nil {
-				return nil, err
-			}
-			fixed = append(fixed, it)
-		}
+	fixed, err := jobItems(b.ID, b.PipelineID, b.CreatedAt, b.Steps, b.Jobs, gi.Nodes)
+	if err != nil {
+		return nil, err
 	}
 	git, err := Encode(gi)
 	if err != nil {
@@ -165,4 +118,64 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 		})
 		return append([]store.Item{bi}, fixed...), err
 	}, nil
+}
+
+// jobItems returns the items of steps and of jobs, each job scheduled at
+// scheduledAt, and records each job, its soft_fail, and its step's retry
+// attribute and concurrency group in nodes, the graph item's record of
+// its nodes by ID.
+func jobItems(buildID, pipelineID string, scheduledAt time.Time, steps []build.NewStep, jobs []build.NewJob, nodes []GraphNode) ([]store.Item, error) {
+	var fixed []store.Item
+	for _, st := range steps {
+		def, err := json.Marshal(st.Step)
+		if err != nil {
+			return nil, err
+		}
+		it, err := Encode(Step{ID: st.ID, BuildID: buildID, Definition: string(def)})
+		if err != nil {
+			return nil, err
+		}
+		fixed = append(fixed, it)
+	}
+	byID := map[string]build.NewStep{}
+	for _, st := range steps {
+		byID[st.ID] = st
+	}
+	for _, j := range jobs {
+		if int(j.Node) < 0 || int(j.Node) >= len(nodes) {
+			return nil, fmt.Errorf("build %s: job %s names node %d of a graph of %d", buildID, j.ID, j.Node, len(nodes))
+		}
+		gj := GraphJob{ID: j.ID}
+		if sf := byID[j.StepID].Step.SoftFail; sf != nil {
+			raw, err := json.Marshal(sf)
+			if err != nil {
+				return nil, err
+			}
+			gj.SoftFail = string(raw)
+		}
+		nodes[j.Node].Jobs = append(nodes[j.Node].Jobs, gj)
+		if r := byID[j.StepID].Step.Retry; r != nil && nodes[j.Node].Retry == "" {
+			raw, err := json.Marshal(r)
+			if err != nil {
+				return nil, err
+			}
+			nodes[j.Node].Retry = string(raw)
+		}
+		job := Job{
+			ID: j.ID, BuildID: buildID, StepID: j.StepID, Attempt: 1, State: j.State.State, Version: j.State.Version,
+			PipelineID: pipelineID, Priority: int32(j.Priority), ScheduledAt: Time(scheduledAt), UploadOrder: j.UploadOrder,
+		}
+		if st := byID[j.StepID].Step; Grouped(st) {
+			job.SetGroup(st)
+			nodes[j.Node].ConcurrencyGroup = job.ConcurrencyGroup
+		}
+		for _, v := range PlacedJob(job, j.ClusterID, j.Placement) {
+			it, err := Encode(v)
+			if err != nil {
+				return nil, err
+			}
+			fixed = append(fixed, it)
+		}
+	}
+	return fixed, nil
 }

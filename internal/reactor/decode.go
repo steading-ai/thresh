@@ -28,6 +28,8 @@ const (
 	EntityAgent       Entity = "AGENT"
 	EntityPipeline    Entity = "PIPELINE"
 	EntityQueue       Entity = "QUEUE"
+	// EntityUpload is a pipeline upload.
+	EntityUpload Entity = "UPLOAD"
 	// EntityCapacity is the global environment counter.
 	EntityCapacity Entity = "CAPACITY"
 )

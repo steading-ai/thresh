@@ -83,7 +83,7 @@ var Items = []ItemKey{
 	{"artifact batch", "BUILD#<buildID>", "ARTIFACTBATCH#<batchID>"},
 	{"meta-data entry", "BUILD#<buildID>", "META#<key>"},
 	{"annotation", "BUILD#<buildID>", "ANNOTATION#<context>"},
-	{"pipeline upload", "UPLOAD#<uuid>", "UPLOAD"},
+	{"pipeline upload", "UPLOAD#<jobID>#<uuid>", "UPLOAD"},
 	{"idempotency receipt", "RECEIPT#<principal>#<key>", "RECEIPT"},
 	{"spending ledger", "SPEND#<yyyy-mm>", "LEDGER"},
 	{"spending reservation", "SPEND#<yyyy-mm>", "RESERVATION#<envID>"},

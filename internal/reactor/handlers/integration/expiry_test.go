@@ -78,7 +78,8 @@ var _ = Describe("a job no environment acquires", Label(testsupport.Integration,
 		}
 
 		// The reactor arms deadlines and evaluates the step graph, and
-		// nothing provisions: the global limit is 0, so no pass reserves.
+		// no provisioning handler is registered, as with no capacity: no
+		// pass reserves.
 		log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 		reg := &reactor.Registry{}
 		handlers.Deadlines(reg, router)

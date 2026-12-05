@@ -95,7 +95,7 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 		return nil, fmt.Errorf("build %s: %d jobs for a graph of %d nodes", b.ID, len(b.Jobs), len(b.Graph.Nodes))
 	}
 	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Graph: string(graph), Nodes: make([]GraphNode, len(b.Graph.Nodes))}
-	fixed, err := jobItems(b.ID, b.PipelineID, b.CreatedAt, b.Steps, b.Jobs, gi.Nodes)
+	fixed, err := jobItems(b.ID, b.PipelineID, b.CreatedAt, b.CreatedAt, b.Steps, b.Jobs, gi.Nodes)
 	if err != nil {
 		return nil, err
 	}
@@ -121,10 +121,10 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 }
 
 // jobItems returns the items of steps and of jobs, each job scheduled at
-// scheduledAt, and records each job, its soft_fail, and its step's retry
+// scheduledAt and created at created, and records each job, its soft_fail, and its step's retry
 // attribute and concurrency group in nodes, the graph item's record of
 // its nodes by ID.
-func jobItems(buildID, pipelineID string, scheduledAt time.Time, steps []build.NewStep, jobs []build.NewJob, nodes []GraphNode) ([]store.Item, error) {
+func jobItems(buildID, pipelineID string, scheduledAt, created time.Time, steps []build.NewStep, jobs []build.NewJob, nodes []GraphNode) ([]store.Item, error) {
 	var fixed []store.Item
 	for _, st := range steps {
 		def, err := json.Marshal(st.Step)
@@ -163,7 +163,7 @@ func jobItems(buildID, pipelineID string, scheduledAt time.Time, steps []build.N
 		}
 		job := Job{
 			ID: j.ID, BuildID: buildID, StepID: j.StepID, Attempt: 1, State: j.State.State, Version: j.State.Version,
-			PipelineID: pipelineID, Priority: int32(j.Priority), ScheduledAt: Time(scheduledAt), CreatedAt: Time(scheduledAt), UploadOrder: j.UploadOrder,
+			PipelineID: pipelineID, Priority: int32(j.Priority), ScheduledAt: Time(scheduledAt), CreatedAt: Time(created), UploadOrder: j.UploadOrder,
 		}
 		if st := byID[j.StepID].Step; Grouped(st) {
 			job.SetGroup(st)

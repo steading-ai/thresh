@@ -165,7 +165,7 @@ Created in `pending`, with effects: none.
 | `running` | `cancel` | `canceling` | `ArmTimer(termination_grace)` |
 | `runnable` | `expire` | `expired` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `runnable` | `reserve` | `provisioning` | none |
-| `provisioning` | `requeue` | `runnable` | none |
+| `provisioning` | `requeue` | `runnable` | `ArmTimer(job_expiry)` |
 | `provisioning` | `give_up` | `lost` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)`, `ArmRetryEvaluation` |
 | `provisioning` | `acquire` | `acquired` | `DisarmTimer(job_expiry)`, `DisarmTimer(acquire_window)`, `ArmTimer(accepted_not_started)` |
 | `acquired` | `start` | `running` | `DisarmTimer(accepted_not_started)`, `ArmTimer(job_timeout)` |

@@ -447,11 +447,11 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 			tx.Update(ShareKey(j.QueueID, j.PipelineID), shareRunnable(1), expression.ConditionBuilder{})
 		}
 		j.SetRunnable(s.now())
-		requeue := s.Table.Deadlines(runnableSet(expression.
+		requeue := s.Table.DeadlinesAt(runnableSet(expression.
 			Set(expression.Name("state"), expression.Value(state.JobRunnable)).
 			Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
 			Remove(expression.Name("env_id")),
-			state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable))
+			state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable), j.created())
 		if env.Ref != "" {
 			requeue = requeue.Add(expression.Name("unacquired_envs"), expression.Value(1))
 		}

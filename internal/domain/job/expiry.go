@@ -13,9 +13,9 @@ import (
 // is expired, which fails its build as Buildkite's scheduled job
 // expiration does (pipelines/configure/build_timeouts.md "Scheduled job
 // expiration", R15). A job in any other state, or gone, is left as it
-// is: one being provisioned may yet be acquired, and its expiry stays
-// armed in case it returns to runnable. A runnable job holds no capacity,
-// so expiring it releases none.
+// is: one being provisioned may yet be acquired, and if it returns to
+// runnable instead its requeue arms the expiry again at the same due
+// time. A runnable job holds no capacity, so expiring it releases none.
 func (s *Service) Expire(ctx context.Context, jobID string) error {
 	for range attempts {
 		j, err := s.Store.Job(ctx, jobID)

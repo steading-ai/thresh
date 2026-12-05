@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
@@ -197,7 +198,10 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 		return fmt.Errorf("build %s graph at version %d: %w", a.Upload.BuildID, a.GraphVersion, build.ErrStale)
 	}
 	nodes := slices.Concat(gi.Nodes, make([]GraphNode, len(a.Graph.Nodes)-len(gi.Nodes)))
-	its, err := jobItems(a.Upload.BuildID, a.PipelineID, a.ScheduledAt, a.Steps, a.Jobs, nodes)
+	// An uploaded job takes the uploading job's scheduled_at for its
+	// place in its queue, and is created now, which its expiry counts
+	// from.
+	its, err := jobItems(a.Upload.BuildID, a.PipelineID, a.ScheduledAt, time.Now(), a.Steps, a.Jobs, nodes)
 	if err != nil {
 		return err
 	}

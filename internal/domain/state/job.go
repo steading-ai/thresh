@@ -134,8 +134,10 @@ var Job = newMachine("job",
 		// expires.
 		{From: []JobState{JobRunnable}, On: JobExpire, To: JobExpired, Effects: jobEnded},
 		{From: []JobState{JobRunnable}, On: JobReserve, To: JobProvisioning},
-		// The expiry keeps its first due time, so requeueing arms nothing.
-		{From: []JobState{JobProvisioning}, On: JobRequeue, To: JobRunnable},
+		// Requeueing arms the expiry again at its first due time, counted
+		// from the job's creation: a timer that fired while the job was
+		// provisioning is spent.
+		{From: []JobState{JobProvisioning}, On: JobRequeue, To: JobRunnable, Effects: jobBecameRunnable},
 		{From: []JobState{JobProvisioning}, On: JobGiveUp, To: JobLost, Effects: jobEndedRetry},
 		{From: []JobState{JobProvisioning}, On: JobAcquire, To: JobAcquired, Effects: []Effect{
 			DisarmTimer{JobExpiryTimer}, DisarmTimer{AcquireWindowTimer}, ArmTimer{Kind: AcceptedNotStartedTimer},

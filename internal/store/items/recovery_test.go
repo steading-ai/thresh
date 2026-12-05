@@ -44,7 +44,7 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 			Expect(err).NotTo(HaveOccurred())
 		})
 		table = store.New(db, def.Name)
-		table.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.HeartbeatLossTimer: time.Minute}})
+		table.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.HeartbeatLossTimer: time.Minute, state.JobExpiryTimer: time.Hour}})
 		Expect(items.EnsureGlobalCapacity(ctx, table, 100)).To(Succeed())
 	})
 
@@ -80,6 +80,9 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		return n.Value
 	}
 
+	// created is when the jobs ending seeds were created.
+	created := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
+
 	// ending seeds an environment in from, holding job jobID in js and a
 	// slot of the global limit, and ends it terminated through the
 	// release transaction.
@@ -88,7 +91,7 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		_, err = table.Update(ctx, items.GlobalCapacityKey, expression.Add(expression.Name("in_use"), expression.Value(1)), expression.ConditionBuilder{})
 		Expect(err).NotTo(HaveOccurred())
 		put(ctx, items.Environment{ID: envID, JobID: jobID, State: from, Version: state.First, Ref: ref, Holds: []string{"GLOBAL"}, LivePK: items.LivePK(envID), ReconciledAt: items.Time(time.Now())}, nil)
-		put(ctx, items.Job{ID: jobID, EnvID: envID, QueueID: "q", State: js, Version: state.First, UnacquiredEnvs: unacquired}, nil)
+		put(ctx, items.Job{ID: jobID, EnvID: envID, QueueID: "q", State: js, Version: state.First, UnacquiredEnvs: unacquired, CreatedAt: items.Time(created)}, nil)
 		prov := items.Provisioning{Table: table}
 		env, err := prov.Env(ctx, envID)
 		Expect(err).NotTo(HaveOccurred())
@@ -118,11 +121,15 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		Expect(j.Version).To(Equal(state.First))
 	})
 
-	It("returns a provisioning job to runnable, counting the environment only when it reached provisioning", func(ctx SpecContext) {
+	It("returns a provisioning job to runnable, counting the environment only when it reached provisioning", Label(testsupport.Req(15)), func(ctx SpecContext) {
 		_, jobID, err := ending(ctx, state.EnvDraining, "ref", state.JobProvisioning, 0)
 		Expect(err).NotTo(HaveOccurred())
 		j := jobOf(ctx, jobID)
 		Expect(j.State).To(Equal(state.JobRunnable))
+		it, err := table.Get(ctx, items.JobKey(jobID), true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(it).To(HaveKeyWithValue(state.JobExpiryTimer.DueAttribute(), &types.AttributeValueMemberS{Value: store.Due(created.Add(time.Hour))}),
+			"the requeue arms the expiry again at its due time from the job's creation, since one that fired while provisioning is spent")
 		Expect(j.UnacquiredEnvs).To(Equal(1))
 		Expect(j.EnvID).To(BeEmpty())
 

@@ -131,26 +131,35 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 		Expect(after.RunnableSK).To(Equal(before.RunnableSK))
 	})
 
-	It("writes no receipt when the change's transaction fails", Label(testsupport.Op("step.update")), func(ctx SpecContext) {
-		b := start(ctx, "steps:\n  - key: k\n    command: a\n")
+	It("writes no receipt when the change's transaction fails, and one when it commits", Label(testsupport.Op("step.update")), func(ctx SpecContext) {
+		b := start(ctx, "steps:\n  - key: k\n    label: Build\n    command: a\n")
 		id := b.JobIDs[0]
-		me := step.Caller{JobID: id}
-		st, err := steps.Resolve(ctx, me, step.Ref{IDOrKey: "k"})
+		st, err := steps.Resolve(ctx, step.Caller{JobID: id}, step.Ref{IDOrKey: "k"})
 		Expect(err).NotTo(HaveOccurred())
-		Expect(st.Jobs[0].State).To(Equal(state.JobRunnable))
-		setState(ctx, id, state.JobRunning)
 		receipts := store.Receipts{Table: table}
-		key := idempotency.Key{Principal: "job:" + id, Procedure: "step.update", RequestID: "u1"}
-		w, err := receipts.ReceiptWrite(key, [32]byte{1}, []byte("{}"), time.Now().Add(time.Hour))
+		key := func(uuid string) idempotency.Key {
+			return idempotency.Key{Principal: "job:" + id, Procedure: "step.update", RequestID: uuid}
+		}
+		change := func(uuid, label string) step.Change {
+			GinkgoHelper()
+			w, err := receipts.ReceiptWrite(key(uuid), [32]byte{1}, []byte("{}"), time.Now().Add(time.Hour))
+			Expect(err).NotTo(HaveOccurred())
+			def := st.Def
+			def.Label = label
+			return step.Change{Step: st, Def: def, Receipt: w}
+		}
+		Expect(items.Steps{Table: table}.Update(ctx, change("u1", "first"))).To(Succeed())
+		_, found, err := receipts.Lookup(ctx, key("u1"))
 		Expect(err).NotTo(HaveOccurred())
-		n := 4
-		def := st.Def
-		def.Priority = n
-		Expect(items.Steps{Table: table}.Update(ctx, step.Change{Step: st, Def: def, Priority: &n, Receipt: w})).To(MatchError(step.ErrStale))
-		_, found, err := receipts.Lookup(ctx, key)
+		Expect(found).To(BeTrue())
+
+		// st's definition is now stale, so the step's condition fails inside
+		// the transaction that holds the receipt.
+		Expect(items.Steps{Table: table}.Update(ctx, change("u2", "second"))).To(MatchError(step.ErrStale))
+		_, found, err = receipts.Lookup(ctx, key("u2"))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(found).To(BeFalse())
-		Expect(jobOf(ctx, id).Priority).To(BeZero())
+		Expect(steps.Export(ctx, step.Caller{JobID: id}, step.Ref{IDOrKey: "k"}, "label", "")).To(Equal("first"))
 	})
 
 	It("applies an idempotency_uuid once when two retries of it race", Label(testsupport.Op("step.update")), func(ctx SpecContext) {

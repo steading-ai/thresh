@@ -11,7 +11,8 @@
 // environment was reserved for yet is scheduled by it, a runnable one
 // moving its place in its queue; one already reserved, provisioning or
 // running keeps the place it was scheduled with. A retry created while
-// the change is being written may keep the old priority.
+// the change is being written may keep the old priority, and so may the
+// place of a job requeued from provisioning by a write that read it first.
 package step
 
 import (

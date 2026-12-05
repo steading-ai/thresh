@@ -12,6 +12,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -41,6 +42,7 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 		Entry("secret put with both scopes", "secret", "put", "-cluster", "c", "-pipeline", "p", "K"),
 		Entry("secret delete without a key", "secret", "delete", "-pipeline", "p"),
 		Entry("dump with an argument", "dump", "extra"),
+		Entry("capacity with an argument", "capacity", "extra"),
 	)
 
 	It("fails a file it can't read before reaching any table", func() {
@@ -51,7 +53,7 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 })
 
 var _ = Describe("threshctl seed against the stack", Label(testsupport.Integration, "config", testsupport.Req(12)), func() {
-	It("seeds the local stack's file into a table, with the image it is given", func(ctx SpecContext) {
+	It("seeds the local stack's file into a table, with the image it is given, and reports its capacity counters and their drift", Label(testsupport.Req(11)), func(ctx SpecContext) {
 		e := stack.Use(ctx)
 		for _, kv := range e.Env() {
 			k, v, _ := strings.Cut(kv, "=")
@@ -90,5 +92,23 @@ var _ = Describe("threshctl seed against the stack", Label(testsupport.Integrati
 			}
 		}
 		Expect(deploy).To(HaveKeyWithValue("workload_identity", true), "the dump holds every item, the deploy queue among them")
+
+		stdout.Reset()
+		Expect(run(ctx, []string{"capacity", "-audit", "-table", def.Name}, strings.NewReader(""), &stdout, &stderr)).To(Equal(0), stderr.String())
+		var counted counts
+		Expect(json.Unmarshal(stdout.Bytes(), &counted)).To(Succeed())
+		Expect(counted.Drift).To(BeEmpty())
+
+		By("an environment no counter accounts for is reported as drift")
+		it, err := items.Encode(items.Environment{ID: "E", State: state.EnvBooting, Version: state.First, Holds: []string{"GLOBAL"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Table.Create(ctx, it)).To(Succeed())
+		stdout.Reset()
+		stderr.Reset()
+		Expect(run(ctx, []string{"capacity", "-audit", "-table", def.Name}, strings.NewReader(""), &stdout, &stderr)).To(Equal(1))
+		Expect(json.Unmarshal(stdout.Bytes(), &counted)).To(Succeed())
+		Expect(counted.Environments).NotTo(HaveKey("global"))
+		Expect(counted.Drift).To(ConsistOf("environments global: stored 0, expected 1"))
+		Expect(stderr.String()).To(ContainSubstring("1 counters drifted"))
 	})
 })

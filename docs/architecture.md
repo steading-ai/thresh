@@ -55,6 +55,10 @@ Docker Compose runs the same handlers and AWS SDK clients against DynamoDB Local
 
 Shared capabilities come from `github.com/steading-ai/workshop`, a local-only repository at `~/src/github.com/steading-ai/workshop`. Thresh consumes it at tagged versions through a file-system `GOPROXY` with `GONOSUMDB=github.com/steading-ai/*`, never through `replace` or `go.work`. A gap found in Workshop is fixed in Workshop and released, never copied into Thresh.
 
+### 12. Packaging and deployment
+
+Each function deploys as a .zip archive holding one statically linked `bootstrap` for `provided.al2023` on arm64, built reproducibly with the flags the Compose stack's binaries use. OpenTofu deploys them from the module in `contrib/terraform`, whose resource settings are generated from `internal/infra/defs` and checked for freshness, and which is validated and linted offline. Each function has its own least-privilege role, and EC2 Image Builder builds the EC2 backend's image. [ADR 0009](adr/0009-packaging-and-deployment.md) records the design.
+
 ## Components
 
 ```mermaid

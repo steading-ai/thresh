@@ -1,9 +1,10 @@
 // Package observe is what a native API caller reads to follow a build:
-// a job's log, its pipeline's events and its build's artifacts, each
-// only where the caller's token reaches (docs/adr/0006-ingress-and-
-// native-api.md "Scopes", R31). It reads through the domains that keep
-// them, internal/domain/logs, event and artifact, and decides only what a
-// caller may see and when a log or a watch has more to come.
+// a job's log, its pipeline's events, and its build's artifacts and
+// annotations, each only where the caller's token reaches
+// (docs/adr/0006-ingress-and-native-api.md "Scopes", R31). It reads
+// through the domains that keep them, internal/domain/logs, event,
+// artifact and annotation, and decides only what a caller may see and
+// when a log or a watch has more to come.
 package observe
 
 import (
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/steading-ai/thresh/internal/domain/annotation"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/event"
 	"github.com/steading-ai/thresh/internal/domain/logs"
@@ -124,6 +126,12 @@ type Artifacts interface {
 	Artifact(ctx context.Context, buildID, id string) (artifact.Artifact, error)
 }
 
+// Annotations reads a build's annotations, highest priority first:
+// *annotation.Service.
+type Annotations interface {
+	List(ctx context.Context, buildID string) ([]annotation.Annotation, error)
+}
+
 // Downloads presigns artifact downloads: adapters/artifacts.Storage.
 type Downloads interface {
 	GetURL(ctx context.Context, key string) (string, error)
@@ -135,7 +143,9 @@ type Service struct {
 	Logs      Logs
 	Events    Events
 	Artifacts Artifacts
-	Downloads Downloads
+	// Annotations reads annotations.
+	Annotations Annotations
+	Downloads   Downloads
 	// DownloadExpiry is how long a download URL works.
 	DownloadExpiry time.Duration
 	// Settle is how long after a job's finish is accepted every chunk the
@@ -475,6 +485,22 @@ func (s *Service) ListArtifacts(ctx context.Context, v Viewer, buildID string, f
 		}
 		return strings.Compare(a.ID, b.ID)
 	})
+	return as, nil
+}
+
+// ListAnnotations returns a build's annotations, highest priority first;
+// with jobID, only that job's job-scoped ones.
+func (s *Service) ListAnnotations(ctx context.Context, v Viewer, buildID, jobID string) ([]annotation.Annotation, error) {
+	if _, _, err := s.Build(ctx, v, buildID); err != nil {
+		return nil, err
+	}
+	as, err := s.Annotations.List(ctx, buildID)
+	if err != nil {
+		return nil, err
+	}
+	if jobID != "" {
+		as = slices.DeleteFunc(as, func(a annotation.Annotation) bool { return a.JobID != jobID })
+	}
 	return as, nil
 }
 

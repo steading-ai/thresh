@@ -21,6 +21,8 @@ import (
 	apiobserve "github.com/steading-ai/thresh/internal/api/observe"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/creds/apitoken/apitokentest"
+	"github.com/steading-ai/thresh/internal/domain/annotation"
+	"github.com/steading-ai/thresh/internal/domain/annotation/annotationtest"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/event"
 	"github.com/steading-ai/thresh/internal/domain/observe"
@@ -40,12 +42,15 @@ type world struct {
 	logs      *observetest.Logs
 	events    *observetest.Events
 	artifacts *observetest.Artifacts
+	notes     *annotation.Service
 	handlers  *apiobserve.Handlers
 	server    *connect.Server
 }
 
 func newWorld() *world {
 	w := &world{store: observetest.NewStore(), logs: observetest.NewLogs(), events: observetest.NewEvents(), artifacts: &observetest.Artifacts{}}
+	notes := annotationtest.NewStore()
+	w.notes = &annotation.Service{Store: notes}
 	n := 0
 	w.tokens = &apitoken.Service{
 		Store: &apitokentest.Memory{},
@@ -58,13 +63,14 @@ func newWorld() *world {
 		b, j := fmt.Sprintf("B%d", i+1), fmt.Sprintf("J%d", i+1)
 		w.store.Builds[b] = observe.Build{ID: b, PipelineID: p, Number: 1, State: state.BuildRunning, CreatedAt: t0}
 		w.store.SetJob(observe.Job{ID: j, BuildID: b, PipelineID: p, Type: "command", State: state.JobRunning, StartedAt: t0})
+		notes.AddJob(annotation.Job{ID: j, BuildID: b}, "")
 		w.artifacts.As = append(w.artifacts.As, artifact.Artifact{
 			ID: "A" + b, BuildID: b, JobID: j, Path: "out.txt", State: artifact.Finished, Key: "k" + b,
 		})
 	}
 	w.handlers = &apiobserve.Handlers{
 		Service: &observe.Service{
-			Store: w.store, Logs: w.logs, Events: w.events, Artifacts: w.artifacts, Downloads: w.artifacts,
+			Store: w.store, Logs: w.logs, Events: w.events, Artifacts: w.artifacts, Downloads: w.artifacts, Annotations: w.notes,
 			DownloadExpiry: 10 * time.Minute, Settle: time.Nanosecond, Now: time.Now,
 		},
 		Poll: 5 * time.Millisecond, Heartbeat: 20 * time.Millisecond, MaxStream: time.Minute,
@@ -123,6 +129,9 @@ var _ = Describe("Reading builds through the native API", func() {
 			threshv1connect.ArtifactServiceListArtifactsProcedure: func(n int) proto.Message {
 				return &threshv1.ListArtifactsRequest{BuildId: fmt.Sprintf("B%d", n)}
 			},
+			threshv1connect.ReportServiceListAnnotationsProcedure: func(n int) proto.Message {
+				return &threshv1.ListAnnotationsRequest{BuildId: fmt.Sprintf("B%d", n)}
+			},
 			threshv1connect.ArtifactServiceGetArtifactDownloadUrlProcedure: func(n int) proto.Message {
 				return &threshv1.GetArtifactDownloadUrlRequest{BuildId: fmt.Sprintf("B%d", n), ArtifactId: fmt.Sprintf("AB%d", n)}
 			},
@@ -131,7 +140,7 @@ var _ = Describe("Reading builds through the native API", func() {
 			// A cursor of api's log, which a watch of api's build gave out.
 			return &threshv1.WatchEventsRequest{BuildId: fmt.Sprintf("B%d", n), After: event.Encode("P2", 1)}
 		}
-		Expect(requests).To(HaveLen(7))
+		Expect(requests).To(HaveLen(8))
 		for name, req := range requests {
 			procedure, _, _ := strings.Cut(name, " ")
 			_, err := w.call(ctx, procedure, web, req(1))
@@ -276,6 +285,62 @@ var _ = Describe("Reading builds through the native API", func() {
 		Expect(ids).To(Equal([]string{"X", "AB1"}))
 		_, err = w.call(ctx, threshv1connect.ArtifactServiceGetArtifactDownloadUrlProcedure, w.bearer(ctx), &threshv1.GetArtifactDownloadUrlRequest{BuildId: "B1", ArtifactId: "X"})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+	})
+})
+
+var _ = Describe("Listing a build's annotations through the native API", Label(testsupport.Unit, testsupport.Req(31)), func() {
+	var w *world
+	BeforeEach(func() {
+		testsupport.ForbidNetwork()
+		w = newWorld()
+	})
+
+	It("lists them highest priority first, a page at a time, and keeps only a job's job-scoped ones when asked", func(ctx SpecContext) {
+		j1 := annotation.Caller{JobID: "J1"}
+		for _, r := range []annotation.Create{
+			{Body: "low", Context: "low", Priority: 1, Style: annotation.StyleInfo},
+			{Body: "top", Context: "top", Priority: 9, Style: annotation.StyleError},
+			{Body: "mid", Context: "mid", Priority: 5, Scope: annotation.ScopeJob},
+		} {
+			Expect(w.notes.Create(ctx, j1, "J1", r)).To(Succeed())
+		}
+		Expect(w.notes.Create(ctx, annotation.Caller{JobID: "J2"}, "J2", annotation.Create{Body: "api's"})).To(Succeed())
+
+		var got []*threshv1.Annotation
+		token, pages := "", 0
+		for {
+			resp, err := w.call(ctx, threshv1connect.ReportServiceListAnnotationsProcedure, w.bearer(ctx, "web"), &threshv1.ListAnnotationsRequest{BuildId: "B1", PageSize: 2, PageToken: token})
+			Expect(err).NotTo(HaveOccurred())
+			page := resp[0].(*threshv1.ListAnnotationsResponse)
+			got = append(got, page.GetAnnotations()...)
+			pages++
+			if token = page.GetNextPageToken(); token == "" {
+				break
+			}
+		}
+		Expect(pages).To(Equal(2))
+		Expect(got).To(HaveLen(3))
+		Expect(got[0].GetBody()).To(Equal("top"))
+		Expect(got[0].GetStyle()).To(Equal(threshv1.AnnotationStyle_ANNOTATION_STYLE_ERROR))
+		Expect(got[0].GetPriority()).To(Equal(int32(9)))
+		Expect(got[0].GetBuildId()).To(Equal("B1"))
+		Expect(got[0].GetJobId()).To(BeEmpty())
+		Expect(got[1].GetBody()).To(Equal("mid"))
+		Expect(got[1].GetJobId()).To(Equal("J1"))
+		Expect(got[1].GetStyle()).To(Equal(threshv1.AnnotationStyle_ANNOTATION_STYLE_UNSPECIFIED))
+		Expect(got[2].GetBody()).To(Equal("low"))
+
+		resp, err := w.call(ctx, threshv1connect.ReportServiceListAnnotationsProcedure, w.bearer(ctx), &threshv1.ListAnnotationsRequest{BuildId: "B1", JobId: "J1"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp[0].(*threshv1.ListAnnotationsResponse).GetAnnotations()).To(HaveExactElements(HaveField("Body", "mid")))
+
+		_, err = w.call(ctx, threshv1connect.ReportServiceListAnnotationsProcedure, w.bearer(ctx), &threshv1.ListAnnotationsRequest{BuildId: "B1", PageToken: "!"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+	})
+
+	It("leaves ListJobErrors unimplemented", func(ctx SpecContext) {
+		_, err := w.call(ctx, threshv1connect.ReportServiceListJobErrorsProcedure, w.bearer(ctx), &threshv1.ListJobErrorsRequest{BuildId: "B1"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnimplemented))
 	})
 })
 

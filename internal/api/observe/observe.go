@@ -1,6 +1,7 @@
-// Package observe serves the native API's LogService, EventService and
-// ArtifactService (proto/thresh/v1/observe_service.proto) over the read
-// use cases of internal/domain/observe. The two Watch procedures stream
+// Package observe serves the native API's LogService, EventService,
+// ArtifactService and ReportService's ListAnnotations
+// (proto/thresh/v1/observe_service.proto) over the read use cases of
+// internal/domain/observe. The two Watch procedures stream
 // within the REST STREAM limits of docs/adr/0006-ingress-and-native-api.md:
 // a heartbeat carrying the cursor at least every minute, and an end with
 // the cursor before the stream's time runs out.
@@ -22,6 +23,7 @@ import (
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/api/request"
 	"github.com/steading-ai/thresh/internal/api/resource"
+	"github.com/steading-ai/thresh/internal/domain/annotation"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/event"
 	"github.com/steading-ai/thresh/internal/domain/observe"
@@ -261,6 +263,69 @@ func pageStart(token string) (string, error) {
 		return "", errors.New("observe: not a page token")
 	}
 	return string(b), nil
+}
+
+// Reports serves ReportService: ListAnnotations through Handlers, and
+// ListJobErrors as unimplemented until captured errors are kept.
+type Reports struct {
+	threshv1connect.UnimplementedReportServiceHandler
+	Handlers *Handlers
+}
+
+var _ threshv1connect.ReportServiceHandler = Reports{}
+
+// ListAnnotations implements threshv1connect.ReportServiceHandler.
+func (r Reports) ListAnnotations(ctx context.Context, req *threshv1.ListAnnotationsRequest) (*threshv1.ListAnnotationsResponse, error) {
+	return r.Handlers.ListAnnotations(ctx, req)
+}
+
+// ListAnnotations returns a page of a build's annotations, highest
+// priority first. A page token names the last annotation of the page
+// before by its annotation.Annotation.Position.
+func (h *Handlers) ListAnnotations(ctx context.Context, req *threshv1.ListAnnotationsRequest) (*threshv1.ListAnnotationsResponse, error) {
+	size := int(req.GetPageSize())
+	switch {
+	case size < 0:
+		return nil, request.Invalid("page_size", "page_size is negative")
+	case size == 0 || size > maxPage:
+		size = maxPage
+	}
+	start, err := pageStart(req.GetPageToken())
+	if err != nil {
+		return nil, request.Invalid("page_token", "page_token is not one ListAnnotations returned")
+	}
+	as, err := h.Service.ListAnnotations(ctx, h.Viewer(ctx), req.GetBuildId(), req.GetJobId())
+	if err != nil {
+		return nil, fail(err, "build_id")
+	}
+	resp := &threshv1.ListAnnotationsResponse{}
+	last := ""
+	for _, a := range as {
+		if start != "" && a.Position() <= start {
+			continue
+		}
+		if len(resp.Annotations) == size {
+			resp.NextPageToken = base64.RawURLEncoding.EncodeToString([]byte(last))
+			break
+		}
+		resp.Annotations = append(resp.Annotations, annotationOf(a))
+		last = a.Position()
+	}
+	return resp, nil
+}
+
+var styles = map[annotation.Style]threshv1.AnnotationStyle{
+	annotation.StyleSuccess: threshv1.AnnotationStyle_ANNOTATION_STYLE_SUCCESS,
+	annotation.StyleInfo:    threshv1.AnnotationStyle_ANNOTATION_STYLE_INFO,
+	annotation.StyleWarning: threshv1.AnnotationStyle_ANNOTATION_STYLE_WARNING,
+	annotation.StyleError:   threshv1.AnnotationStyle_ANNOTATION_STYLE_ERROR,
+}
+
+func annotationOf(a annotation.Annotation) *threshv1.Annotation {
+	return &threshv1.Annotation{
+		BuildId: a.BuildID, JobId: a.JobID, Context: a.Context, Style: styles[a.Style],
+		Priority: int32(a.Priority), Body: a.Body, UpdatedAt: timestamppb.New(a.UpdatedAt), //nolint:gosec // 1 to 10
+	}
 }
 
 // GetArtifactDownloadUrl implements threshv1connect.ArtifactServiceHandler.

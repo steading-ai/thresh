@@ -27,6 +27,7 @@ import (
 	"github.com/steading-ai/thresh/internal/api/operator"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
+	"github.com/steading-ai/thresh/internal/domain/annotation"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -132,6 +133,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		Logs:           logService,
 		Events:         &event.Log{Store: items.Events{Table: t}},
 		Artifacts:      items.Artifacts{Table: t},
+		Annotations:    &annotation.Service{Store: items.Annotations{Table: t}},
 		Downloads:      storage,
 		DownloadExpiry: time.Duration(s.ArtifactExpiry) * time.Second,
 		Settle:         defs.EdgeTimeout * time.Second,

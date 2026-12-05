@@ -82,12 +82,13 @@ func NewServer(o Options) *connect.Server {
 		threshv1connect.RegisterLogServiceHandler(srv, h)
 		threshv1connect.RegisterEventServiceHandler(srv, h)
 		threshv1connect.RegisterArtifactServiceHandler(srv, h)
+		threshv1connect.RegisterReportServiceHandler(srv, observe.Reports{Handlers: h})
 	} else {
 		threshv1connect.RegisterLogServiceHandler(srv, threshv1connect.UnimplementedLogServiceHandler{})
 		threshv1connect.RegisterEventServiceHandler(srv, threshv1connect.UnimplementedEventServiceHandler{})
 		threshv1connect.RegisterArtifactServiceHandler(srv, threshv1connect.UnimplementedArtifactServiceHandler{})
+		threshv1connect.RegisterReportServiceHandler(srv, threshv1connect.UnimplementedReportServiceHandler{})
 	}
-	threshv1connect.RegisterReportServiceHandler(srv, threshv1connect.UnimplementedReportServiceHandler{})
 	if h := o.Operator; h != nil {
 		if h.Viewer == nil {
 			h.Viewer = Viewer

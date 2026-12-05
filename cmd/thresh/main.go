@@ -18,7 +18,7 @@ func main() {
 }
 
 func run(args []string) int {
-	root, err := nativecli.Root(os.Getenv, version.WithBuildInfo(version.Version{}).String())
+	root, err := nativecli.Root(os.Getenv, version.MainModule(version.Version{}).String())
 	if err != nil {
 		// The tables and overrides don't fit together, which no argument
 		// changes: every command fails with the error.

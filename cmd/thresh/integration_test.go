@@ -140,6 +140,12 @@ var _ = Describe("The thresh binary against the stack", Ordered, Label(testsuppo
 		Expect(errOut).NotTo(ContainSubstring(read), "the token is never echoed")
 	}, SpecTimeout(2*time.Minute))
 
+	It("reports thresh's own version and commit", func(ctx SpecContext) {
+		code, out, errOut := thresh(ctx, "", "version")
+		Expect(code).To(Equal(0), errOut)
+		Expect(out).To(MatchRegexp(`^v0\.0\.0\+(\d{8}T\d{6}Z\.)?g[0-9a-f]{12}(\.dirty)?\n$`), "a development build names its commit")
+	}, SpecTimeout(time.Minute))
+
 	It("refuses builds list without THRESH_TOKEN, naming it", func(ctx SpecContext) {
 		code, _, errOut := thresh(ctx, "", "builds", "list", "--pipeline-slug", "hello")
 		Expect(code).To(Equal(1))

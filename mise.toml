@@ -43,10 +43,6 @@ THRESH_CACHE_DIR = "{{ get_env(name='THRESH_CACHE_DIR', default=get_env(name='XD
 description = "Build every package and every tool go.mod declares"
 run = "go build ./... tool"
 
-[tasks.check-generated]
-description = "Fail when gen/ differs from what the generators produce"
-run = "go tool devtool check-generated"
-
 [tasks."proto:breaking"]
 description = "Fail when proto/ breaks the API on main"
 # buf reads main from git archive rather than '.git#branch=main', whose

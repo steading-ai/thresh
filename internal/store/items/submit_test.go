@@ -20,6 +20,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
@@ -259,5 +260,51 @@ pipelines:
 		Expect(err).To(MatchError(store.ErrNotFound), "the rejected upload's job is gone")
 		_, err = table.Get(ctx, items.StepKey(out.BuildID, sj.StepID), true)
 		Expect(err).To(MatchError(store.ErrNotFound), "and its step")
+	})
+
+	It("removes a rejected upload's job that targeting placed after the apply wrote it", Label(testsupport.Req(8), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Branch: "main", YAML: "steps:\n  - {key: j, command: j}\n"})
+		Expect(err).NotTo(HaveOccurred())
+		jobID := out.JobIDs[0]
+		up, err := items.Uploads{Table: table}.CreateUpload(ctx, build.Upload{
+			JobID: jobID, UUID: "u3", BuildID: out.BuildID, Digest: "u3",
+			Pipeline: []byte(`{"steps":[{"key":"z","command":"z","agents":{"queue":"nowhere"}}]}`),
+			State:    build.UploadPending, AcceptedAt: time.Now(),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		sj := build.Staged(up, 1)[0]
+		var clusterID string
+		// A queue the job matches appears and targeting places it; then the
+		// build ends before the apply commits.
+		placeThenCancel := func(ctx context.Context) error {
+			it, err := table.Get(ctx, items.JobKey(sj.JobID), true)
+			if err != nil {
+				return err
+			}
+			j, err := items.Decode[items.Job](it)
+			if err != nil {
+				return err
+			}
+			if j.WaitReason == "" {
+				return fmt.Errorf("job %s was placed when staged", j.ID)
+			}
+			clusterID = j.ClusterID
+			if err := (items.Targeting{Table: table}).Place(ctx, j.ClusterID, targeting.Unplaced{JobID: j.ID, Rules: j.Agents, Version: j.Version}, "queue-nowhere"); err != nil {
+				return err
+			}
+			_, err = table.Update(ctx, items.BuildKey(out.BuildID), expression.Set(expression.Name("state"), expression.Value(state.BuildCanceled)), expression.ConditionBuilder{})
+			return err
+		}
+		apply := &build.Uploads{Store: items.UploadsBeforeCommit(table, placeThenCancel)}
+		Expect(apply.Apply(ctx, jobID, "u3")).To(Succeed())
+		got, err := items.Uploads{Table: table}.Upload(ctx, jobID, "u3")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.State).To(Equal(build.UploadRejected))
+		_, err = table.Get(ctx, items.JobKey(sj.JobID), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "the placed job is gone")
+		_, err = table.Get(ctx, items.StepKey(out.BuildID, sj.StepID), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "and its step")
+		_, err = table.Get(ctx, items.UnplacedJobKey(clusterID, sj.JobID), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "and its marker")
 	})
 })

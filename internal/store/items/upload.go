@@ -298,24 +298,33 @@ func (s Uploads) writeStaged(ctx context.Context, upload string, its []store.Ite
 }
 
 // overwritable is the condition for putting it, an item of upload's
-// apply: the item is absent, or upload's apply wrote it and, for an item
-// with a version, it has the version it was created with.
+// apply: the item is absent, or upload's apply wrote it and, for a job,
+// no evaluation has read it (unread).
 func overwritable(upload string, it store.Item) expression.ConditionBuilder {
 	mine := expression.Name(stagedBy).Equal(expression.Value(upload))
-	if v, ok := it["version"]; ok {
-		mine = mine.And(expression.Name("version").Equal(expression.Value(v)))
+	if _, ok := it["state"]; ok {
+		mine = unread(upload)
 	}
 	return expression.AttributeNotExists(expression.Name("pk")).Or(mine)
 }
 
+// unread is the condition that a job is one upload's apply wrote and no
+// evaluation has read: it is in the state it was created in. Targeting
+// may have placed it, which changes its queue and version, not its state.
+func unread(upload string) expression.ConditionBuilder {
+	initial, _ := state.Job.Create()
+	return expression.Name(stagedBy).Equal(expression.Value(upload)).
+		And(expression.Name("state").Equal(expression.Value(initial.State)))
+}
+
 // DiscardStaged implements build.UploadStore: each staged job, its step and
 // its marker go in one transaction, conditioned on up being pending, up's
-// apply having written them, and the job having the version it was
-// created with.
+// apply having written them, and the job being unread. It stops when up
+// is no longer pending, and fails on a job an evaluation has read, which
+// a pending upload's can't be.
 func (s Uploads) DiscardStaged(ctx context.Context, up build.Upload, staged []build.StagedJob) error {
 	upload := UploadKey(up.JobID, up.UUID).PK
 	mine := expression.AttributeNotExists(expression.Name("pk")).Or(expression.Name(stagedBy).Equal(expression.Value(upload)))
-	initial, _ := state.Job.Create()
 	pending := expression.Name("state").Equal(expression.Value(build.UploadPending))
 	for _, sj := range staged {
 		tx := new(store.Tx).
@@ -324,16 +333,20 @@ func (s Uploads) DiscardStaged(ctx context.Context, up build.Upload, staged []bu
 		j, err := get[Job](ctx, s.Table, JobKey(sj.JobID))
 		switch {
 		case err == nil:
-			tx.Delete(JobKey(sj.JobID), expression.Name(stagedBy).Equal(expression.Value(upload)).
-				And(expression.Name("version").Equal(expression.Value(initial.Version))))
+			tx.Delete(JobKey(sj.JobID), unread(upload))
 			if j.WaitReason != "" {
 				tx.Delete(UnplacedJobKey(j.ClusterID, sj.JobID), mine)
 			}
 		case !errors.Is(err, job.ErrNotFound):
 			return err
 		}
-		if err := s.Table.Write(ctx, tx); err != nil && !store.Refused(err) {
-			return err
+		err = s.Table.Write(ctx, tx)
+		var txErr *store.TxError
+		if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0 {
+			return nil
+		}
+		if err != nil {
+			return fmt.Errorf("upload %s of job %s: discarding job %s: %w", up.UUID, up.JobID, sj.JobID, err)
 		}
 	}
 	return nil

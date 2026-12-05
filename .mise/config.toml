@@ -1,5 +1,10 @@
-# Managed by the steading foundation: gk apply rewrites this file. To pin a
-# tool differently, pin it in mise.toml, which mise prefers to this file.
+# Managed by the steading foundation: gk apply rewrites this file, and
+# .mise/mise.lock beside it locks these pins. To pin a tool differently,
+# pin and lock it in mise.toml, which mise prefers to this file.
+# The mise Workshop locked these tools with: an older one can't read
+# .mise/mise.lock.
+min_version = "2026.11.14"
+
 [tools]
 go = "1.27.4"
 buf = "1.75.0"

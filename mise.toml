@@ -9,25 +9,17 @@ min_version = "2026.11.14"
 run_auto_install = false
 
 [tools]
-# The foundation's .mise/config.toml pins go, buf, hk, golangci-lint and
-# rumdl too, but mise locks a tool only in the lockfile beside the file
-# that pins it, and the foundation ships no lockfile. These pins, at the
-# foundation's versions, keep them in mise.lock (docs/development.md, "The
-# foundation").
-go = "1.27.4"
-buf = "1.75.0"
-hk = "2.15.0"
-golangci-lint = "2.15.0"
+# go, buf, golangci-lint, hk and rumdl come from the foundation's
+# .mise/config.toml, locked in .mise/mise.lock (docs/development.md, "The
+# foundation"). A pin here would override them.
+
 # pkl and docker-compose publish no attestations mise can verify, so their
 # mise.lock entries pin the release archives by SHA-256 only.
 pkl = "0.33.1"
 docker-compose = "5.8.1"
-# rumdl's attestations are signed by GitHub's release identity, which the
-# github backend verifies and the aqua registry rejects.
-"github:rvben/rumdl" = "0.3.10"
 # gk builds from source through the file proxy; GONOSUMDB means no checksum
 # database vouches for it, so its lock entry pins only the version.
-"go:github.com/steading-ai/workshop/foundation/cmd/gk" = "v0.8.0"
+"go:github.com/steading-ai/workshop/foundation/cmd/gk" = "v0.9.0"
 
 [env]
 # Workshop is consumed only through this file proxy, which Workshop's
@@ -75,7 +67,7 @@ run = "env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u
 
 [tasks."test:load"]
 description = "Synthetic agents at scale"
-run = "go tool ginkgo -r --label-filter=load"
+run = "go tool devtool test --label load"
 
 [tasks."trace:strict"]
 description = "Fail unless every requirement and supported operation has a spec (R37)"

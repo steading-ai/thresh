@@ -32,3 +32,8 @@ instructions = 2000
 [[generator]]
 name = "native-docs"
 run = ["go", "run", "./internal/tools/nativedocs"]
+
+# The spec labels besides unit and integration (AGENTS.md), which
+# go tool devtool test then accepts.
+[test]
+labels = ["e2e", "load", "acceptance"]

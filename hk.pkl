@@ -30,7 +30,8 @@ steps {
 }
 
 hooks {
-    // The gate before a commit: the checks above, then the unit specs.
+    // The gate before a commit: the checks above, the repository's own
+    // from hk.steps.pkl among them, then the unit specs.
     ["pre-commit"] {
         fix = true
         stage = true
@@ -39,7 +40,7 @@ hooks {
             ["test-unit"] {
                 glob = List("**/*.go", "go.mod", "go.sum")
                 check = "go tool devtool test --label unit"
-                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl", "check-generated")
+                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl", "check-generated") + repo.steps.keys.toList()
             }
             ...repo.pre_commit
         }

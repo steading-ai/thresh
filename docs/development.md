@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [mise](https://mise.jdx.dev), which installs every other tool at the versions pinned in `mise.toml` and locked in `mise.lock`: Go, buf, hk, golangci-lint, pkl, the Docker Compose plugin, rumdl and `gk`.
+- [mise](https://mise.jdx.dev), which installs every other tool at its pinned and locked version: Go, buf, hk, golangci-lint and rumdl from the foundation's `.mise/config.toml` and `.mise/mise.lock` (see [The foundation](#the-foundation)), and pkl, the Docker Compose plugin and `gk` from `mise.toml` and `mise.lock`.
 - A container runtime: Docker Desktop, or podman with `DOCKER_HOST` pointing at its socket. mise doesn't install it.
 
 ```bash
@@ -145,9 +145,9 @@ Thresh adopts Workshop's Steading foundation (Workshop's `docs/foundation.md`): 
 
 What `gk` manages, and so must not be edited by hand:
 
-- `.mise/config.toml`, which pins Go, buf, golangci-lint, hk and rumdl at Workshop's versions. mise locks a tool only in the lockfile beside the file that pins it, and the foundation ships none, so `mise.toml` pins the same five at the same versions to keep them in `mise.lock`. When `gk apply` changes `.mise/config.toml`, change those pins to match and run `mise lock`.
-- `.mise/tasks/`: `generate`, `check-generated` and `test`, each a `go tool devtool` verb. `mise run test:unit` and `test:integration` run `go tool devtool test` too, which runs `unit` specs with an unreachable `DOCKER_HOST`; `devtool test` knows only those two labels, so `test:e2e` and `test:load` run Ginkgo directly.
-- `hk.pkl`. Thresh's own steps (`buf-breaking`, `compose-pins`, `tracereq` and `gk-check`) live in `hk.steps.pkl`. The pre-commit hook's unit specs wait only for the foundation's checks, not for these, so a failing Thresh step doesn't stop the unit run.
+- `.mise/config.toml`, which pins Go, buf, golangci-lint, hk and rumdl at Workshop's versions, and `.mise/mise.lock`, which locks them with the checksums and provenance Workshop's own `mise.lock` holds. `mise.toml` pins only the tools the foundation doesn't, since a pin there would override the foundation's. Pin a tool there with `mise use --path mise.toml`: a bare `mise use` writes into `.mise/config.toml`, which `gk check` then reports. Don't run `mise lock` over the foundation's tools.
+- `.mise/tasks/`: `generate`, `check-generated` and `test`, each a `go tool devtool` verb. `go tool devtool test` takes `unit` and `integration` and the labels `devtool.toml`'s `[test]` table adds (`e2e`, `load` and `acceptance`), and runs `unit` specs with an unreachable `DOCKER_HOST`. `mise run test:unit`, `test:integration` and `test:load` run it; `test:e2e` runs Ginkgo itself from `test/e2e`, without AWS credentials, so a `--label-filter` passed after `--` narrows the e2e specs.
+- `hk.pkl`. Thresh's own steps (`buf-breaking`, `compose-pins`, `tracereq` and `gk-check`) live in `hk.steps.pkl`. The pre-commit hook's unit specs wait for these as for the foundation's checks.
 - `.golangci.base.yml`: revive's default rules, `no-testing-package` (only a `*_suite_test.go` bootstrap or a `fuzz_test.go` imports `testing`) and `store-boundary`. hk and `mise run lint` run golangci-lint with it and then with Thresh's own `.golangci.yml`.
 - `buf.gen.yaml` and `third_party/steading/surface/v1/`.
 - The sections between `gk:begin` and `gk:end` markers in `AGENTS.md`, `buf.yaml` and `devtool.toml`. Everything outside the markers is Thresh's: `buf.yaml`'s breaking rules and deps, and `devtool.toml`'s `native-docs` generator.

@@ -70,7 +70,8 @@ func capturable(e CapturedError) error {
 	return nil
 }
 
-// CapturedErrors returns the reports job jobID stored, oldest first.
+// CapturedErrors returns the reports job jobID stored, oldest first, and
+// by key among those received in the same millisecond.
 func (s *Service) CapturedErrors(ctx context.Context, jobID string) ([]CapturedError, error) {
 	return s.Store.CapturedErrors(ctx, jobID)
 }

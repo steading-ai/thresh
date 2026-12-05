@@ -26,7 +26,7 @@ const promisePipeline = `steps:
   - label: promise
     command: |
       buildkite-agent job promise-failure 42 --reason "tests failed"
-      if buildkite-agent job promise-failure 7; then echo second-accepted; else echo second-refused; fi
+      if buildkite-agent job promise-failure 7 2>&1; then echo second-accepted; else echo second-refused; fi
       exit 0
 `
 
@@ -50,6 +50,8 @@ var _ = Describe("What a job does to itself", Label(testsupport.E2E, testsupport
 		j, _ := u.graphJob(ctx, build, "promise", threshv1.JobState_JOB_STATE_FINISHED)
 		Expect(j.GetExitStatus()).To(BeEquivalentTo(42))
 		u.buildState(ctx, build, threshv1.BuildState_BUILD_STATE_FAILED)
-		Expect(string(output(ctx, j.GetJobId()))).To(ContainSubstring("second-refused"))
+		log := string(output(ctx, j.GetJobId()))
+		Expect(log).To(ContainSubstring("second-refused"))
+		Expect(log).To(ContainSubstring("a different promised exit status has already been declared"), "the agent's report of a 409")
 	}, SpecTimeout(10*time.Minute))
 })

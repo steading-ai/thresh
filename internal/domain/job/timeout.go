@@ -48,9 +48,14 @@ func timeoutDue(started time.Time, minutes int) time.Time {
 	return started.Add(time.Duration(minutes) * time.Minute)
 }
 
+// MaxTimeoutMinutes is the longest timeout a job may be given, a year,
+// which keeps its deadline far from the range of a time.Duration.
+const MaxTimeoutMinutes = 365 * 24 * 60
+
 // ErrTimeout is returned for a timeout a job can't take: one of less than
-// a minute, since a timeout can't be removed.
-var ErrTimeout = errors.New("job: a timeout must be a whole number of minutes, at least 1")
+// a minute, since a timeout can't be removed, or of more than
+// MaxTimeoutMinutes.
+var ErrTimeout = errors.New("job: a timeout must be a whole number of minutes, at least 1 and at most 525600")
 
 // Timeout is the consequence of job jobID's job_timeout deadline: a
 // running job moves to timing_out, which job.state reports, so its agent
@@ -87,7 +92,7 @@ func (s *Service) Timeout(ctx context.Context, jobID string) error {
 // arrives; an acquired job's is armed at the new time when it starts. A
 // job in any other state is refused.
 func (s *Service) Rearm(ctx context.Context, envID, jobID string, minutes int) error {
-	if minutes < 1 {
+	if minutes < 1 || minutes > MaxTimeoutMinutes {
 		return ErrTimeout
 	}
 	for range attempts {

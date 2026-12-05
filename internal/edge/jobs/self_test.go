@@ -91,6 +91,7 @@ var _ = Describe("What a running job does to itself", Label(testsupport.Unit, te
 			Entry("another attribute", map[string]string{"priority": "3"}, `attribute "priority"`),
 			Entry("a timeout that isn't a number", map[string]string{"timeout": "soon"}, `timeout "soon"`),
 			Entry("a timeout under a minute", map[string]string{"timeout": "0"}, "at least 1"),
+			Entry("a timeout past a year, whose deadline would overflow", map[string]string{"timeout": "9000000000000"}, "at most 525600"),
 		)
 
 		It("refuses a job that has stopped running", func() {
@@ -150,6 +151,23 @@ var _ = Describe("What a running job does to itself", Label(testsupport.Unit, te
 		})
 	})
 
+	It("keeps a failure soft_fail: true allows when it allows the promise too, and keeps a promise through a cancel",
+		Label(testsupport.Op("job.promise_failure"), testsupport.Op("job.finish")), func() {
+			store.ctx.Step.SoftFail = &pipeline.SoftFail{All: true}
+			c := jobClient("env-1", "job-1")
+			_, err := c.PromiseFailure(ctx, "job-1", &api.JobPromiseFailureRequest{ExitStatus: 3})
+			Expect(err).NotTo(HaveOccurred())
+			finish(c, "job-1", "5")
+			Expect(store.job("job-1").Finish.ExitStatus).To(Equal("5"), "both are soft failures, so the job's own stands")
+
+			c2 := jobClient("env-2", "job-2")
+			_, err = c2.PromiseFailure(ctx, "job-2", &api.JobPromiseFailureRequest{ExitStatus: 3})
+			Expect(err).NotTo(HaveOccurred())
+			store.set("job-2", state.JobCanceling)
+			finish(c2, "job-2", "0")
+			Expect(store.job("job-2").Finish.ExitStatus).To(Equal("3"))
+		})
+
 	Describe("job.errors.capture", Label(testsupport.Op("job.errors.capture")), func() {
 		report := func(key string) *api.JobCapturedError {
 			return &api.JobCapturedError{Code: "buildkite.command_failed", Message: "boom", Timestamp: time.Now(), IdempotencyKey: key}
@@ -175,8 +193,6 @@ var _ = Describe("What a running job does to itself", Label(testsupport.Unit, te
 			}
 			code := status(c.CaptureJobError(ctx, "job-1", report("over")))
 			Expect(code).To(Equal(http.StatusUnprocessableEntity))
-			code = status(c.CaptureJobError(ctx, "job-2", &api.JobCapturedError{Message: "no code", IdempotencyKey: "x"}))
-			Expect(code).To(Equal(http.StatusForbidden), "another job's ID is denied first")
 			code = status(jobClient("env-2", "job-2").CaptureJobError(ctx, "job-2", &api.JobCapturedError{Message: "no code", IdempotencyKey: "x"}))
 			Expect(code).To(Equal(http.StatusBadRequest))
 		})

@@ -1,6 +1,7 @@
 package items
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -296,6 +297,10 @@ func (s Jobs) CapturedErrors(ctx context.Context, jobID string) ([]job.CapturedE
 		}
 		out = append(out, c)
 	}
-	slices.SortStableFunc(out, func(a, b job.CapturedError) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+	// Reports received in the same millisecond, the stored times'
+	// resolution, are ordered by key.
+	slices.SortStableFunc(out, func(a, b job.CapturedError) int {
+		return cmp.Or(a.ReceivedAt.Compare(b.ReceivedAt), cmp.Compare(a.Key, b.Key))
+	})
 	return out, nil
 }

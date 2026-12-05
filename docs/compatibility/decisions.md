@@ -8,7 +8,7 @@ Where [`open-questions.md`](open-questions.md) classes a question `decided` and 
 
 ## Q-007-07
 
-`job.update` takes one attribute, `timeout`, a whole number of minutes from the job's start, at least 1, with surrounding whitespace ignored, so `echo 3 | buildkite-agent job update timeout` sets 3 minutes. It is cut to the maximum timeouts the job was acquired under, as a step's own timeout is, and moves the job's `job_timeout` deadline to the new time (`internal/domain/job` `Rearm`). It answers `200` with `{"id": "<job id>"}`. An acquired or running job takes it; any other job answers `422`, as does any other attribute or a timeout that isn't a whole number of minutes, each with a message naming what it refused. A body that isn't one JSON object of one member is `400`. Specs: `internal/edge/jobs/self_test.go` "job.update" and `test/e2e/jobs_self_test.go`.
+`job.update` takes one attribute, `timeout`, a whole number of minutes from the job's start, from 1 to 525,600, a year, with surrounding whitespace ignored, so `echo 3 | buildkite-agent job update timeout` sets 3 minutes. It is cut to the maximum timeouts the job was acquired under, as a step's own timeout is, and moves the job's `job_timeout` deadline to the new time (`internal/domain/job` `Rearm`). It answers `200` with `{"id": "<job id>"}`. An acquired or running job takes it; any other job answers `422`, as does any other attribute or a timeout that isn't a whole number of minutes, each with a message naming what it refused. A body that isn't one JSON object of one member is `400`. Specs: `internal/edge/jobs/self_test.go` "job.update" and `test/e2e/jobs_self_test.go`.
 
 ## Q-007-10
 

@@ -9,13 +9,24 @@ min_version = "2026.11.14"
 run_auto_install = false
 
 [tools]
-# go, buf, golangci-lint, hk and rumdl come from the foundation's
-# .mise/config.toml (docs/development.md, "Foundation"). A pin here would
-# override it.
+# The foundation's .mise/config.toml pins go, buf, hk, golangci-lint and
+# rumdl too, but mise locks a tool only in the lockfile beside the file
+# that pins it, and the foundation ships no lockfile. These pins, at the
+# foundation's versions, keep them in mise.lock (docs/development.md, "The
+# foundation").
+go = "1.27.4"
+buf = "1.75.0"
+hk = "2.15.0"
+golangci-lint = "2.15.0"
 # pkl and docker-compose publish no attestations mise can verify, so their
 # mise.lock entries pin the release archives by SHA-256 only.
 pkl = "0.33.1"
 docker-compose = "5.8.1"
+# rumdl's attestations are signed by GitHub's release identity, which the
+# github backend verifies and the aqua registry rejects.
+"github:rvben/rumdl" = "0.3.10"
+# gk builds from source through the file proxy; GONOSUMDB means no checksum
+# database vouches for it, so its lock entry pins only the version.
 "go:github.com/steading-ai/workshop/foundation/cmd/gk" = "v0.8.0"
 
 [env]
@@ -31,10 +42,6 @@ THRESH_CACHE_DIR = "{{ get_env(name='THRESH_CACHE_DIR', default=get_env(name='XD
 [tasks.build]
 description = "Build every package and every tool go.mod declares"
 run = "go build ./... tool"
-
-[tasks.generate]
-description = "Regenerate gen/ from proto/ with the generators devtool.toml lists"
-run = "go tool devtool generate"
 
 [tasks.check-generated]
 description = "Fail when gen/ differs from what the generators produce"
@@ -57,11 +64,11 @@ run = "go run ./internal/tools/depguardprobe"
 
 [tasks."test:unit"]
 description = "Specs that need no container runtime"
-run = "go tool ginkgo -r --label-filter=unit"
+run = "go tool devtool test --label unit"
 
 [tasks."test:integration"]
 description = "Specs against the emulators in the Compose stack"
-run = "go tool ginkgo -r --label-filter=integration"
+run = "go tool devtool test --label integration"
 
 [tasks."test:e2e"]
 description = "Specs with the real pinned agent, under test/e2e, with no AWS credentials in the environment"

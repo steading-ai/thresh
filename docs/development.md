@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- [mise](https://mise.jdx.dev), which installs every other tool at its pinned version: Go, buf, hk, golangci-lint and rumdl from the foundation's `.mise/config.toml` (see [The foundation](#the-foundation)), and pkl, the Docker Compose plugin and `gk` from `mise.toml`.
+- [mise](https://mise.jdx.dev), which installs every other tool at the versions pinned in `mise.toml` and locked in `mise.lock`: Go, buf, hk, golangci-lint, pkl, the Docker Compose plugin, rumdl and `gk`.
 - A container runtime: Docker Desktop, or podman with `DOCKER_HOST` pointing at its socket. mise doesn't install it.
 
 ```bash
@@ -145,16 +145,16 @@ Thresh adopts Workshop's Steading foundation (Workshop's `docs/foundation.md`): 
 
 What `gk` manages, and so must not be edited by hand:
 
-- `.mise/config.toml`, which pins Go, buf, golangci-lint, hk and rumdl. A pin in `mise.toml` would override it, so `mise.toml` pins only the tools the foundation doesn't.
-- `.mise/tasks/`: `generate`, `check-generated` and `test`, each a `go tool devtool` verb.
-- `hk.pkl`. Thresh's own steps (`buf-breaking`, `compose-pins`, `tracereq` and `gk-check`) live in `hk.steps.pkl`.
+- `.mise/config.toml`, which pins Go, buf, golangci-lint, hk and rumdl at Workshop's versions. mise locks a tool only in the lockfile beside the file that pins it, and the foundation ships none, so `mise.toml` pins the same five at the same versions to keep them in `mise.lock`. When `gk apply` changes `.mise/config.toml`, change those pins to match and run `mise lock`.
+- `.mise/tasks/`: `generate`, `check-generated` and `test`, each a `go tool devtool` verb. `mise run test:unit` and `test:integration` run `go tool devtool test` too, which runs `unit` specs with an unreachable `DOCKER_HOST`; `devtool test` knows only those two labels, so `test:e2e` and `test:load` run Ginkgo directly.
+- `hk.pkl`. Thresh's own steps (`buf-breaking`, `compose-pins`, `tracereq` and `gk-check`) live in `hk.steps.pkl`. The pre-commit hook's unit specs wait only for the foundation's checks, not for these, so a failing Thresh step doesn't stop the unit run.
 - `.golangci.base.yml`: revive's default rules, `no-testing-package` (only a `*_suite_test.go` bootstrap or a `fuzz_test.go` imports `testing`) and `store-boundary`. hk and `mise run lint` run golangci-lint with it and then with Thresh's own `.golangci.yml`.
 - `buf.gen.yaml` and `third_party/steading/surface/v1/`.
 - The sections between `gk:begin` and `gk:end` markers in `AGENTS.md`, `buf.yaml` and `devtool.toml`. Everything outside the markers is Thresh's: `buf.yaml`'s breaking rules and deps, and `devtool.toml`'s `native-docs` generator.
 
 `.editorconfig`, `hk.steps.pkl`, `.golangci.yml`, `.rumdl.toml` and `internal/conformance/` were scaffolded once and are Thresh's to edit. `internal/conformance` runs Workshop's conformance checks as `unit` specs: spec texts are sentences, specs don't write into their package or use fixed ports, and relative links under `docs/` resolve. A spec there also keeps the five landing steps in `AGENTS.md` verbatim.
 
-`store-boundary` allows the DynamoDB SDK in `internal/store` and in the paths `store_sdk_also` names in `groundskeeper.toml`: the adapters, the shims and the reactor's integration specs, the same exceptions `.golangci.yml`'s AWS rule makes. A change to a var is a change to `groundskeeper.toml` followed by `gk apply`. To change a managed file itself, change Workshop's foundation and release it. `gk apply` with nothing to do prints `{"changes":0}`.
+`store-boundary` allows the DynamoDB SDK in `internal/store` and in the paths `store_sdk_also` names in `groundskeeper.toml`: the adapters, the shims and the reactor's integration specs. These are `.golangci.yml`'s AWS-rule exceptions but the timers integration specs, which use SQS and EventBridge Scheduler and not DynamoDB. A change to a var is a change to `groundskeeper.toml` followed by `gk apply`. To change a managed file itself, change Workshop's foundation and release it. `gk apply` with nothing to do prints `{"changes":0}`.
 
 ### The development submission route
 

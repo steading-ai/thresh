@@ -89,9 +89,9 @@ var _ = Describe("The spending estimate", Label(testsupport.Unit, testsupport.Re
 
 	It("reports the month's limit, estimate and headroom, with the reservations the estimate holds", func(ctx context.Context) {
 		r := spending.Reserve(now, dollar, hour)
-		st, err := spending.StatusAt(ctx, ledger{"2026-12": {EstimateMicros: 3 * dollar, LimitMicros: 5 * dollar, Reservations: []spending.Reservation{r}}}, now)
+		st, err := spending.StatusAt(ctx, ledger{"2026-12": {EstimateMicros: 3 * dollar, LimitMicros: new(int64(5 * dollar)), Reservations: []spending.Reservation{r}}}, now)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(st).To(Equal(spending.Status{Month: "2026-12", LimitMicros: 5 * dollar, EstimateMicros: 3 * dollar, HeadroomMicros: 2 * dollar, Reservations: []spending.Reservation{r}}))
+		Expect(st).To(Equal(spending.Status{Month: "2026-12", LimitMicros: new(int64(5 * dollar)), EstimateMicros: 3 * dollar, HeadroomMicros: 2 * dollar, Reservations: []spending.Reservation{r}}))
 
 		st, err = spending.StatusAt(ctx, ledger{"2026-12": {EstimateMicros: 3 * dollar}}, now)
 		Expect(err).NotTo(HaveOccurred())

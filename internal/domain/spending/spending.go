@@ -188,8 +188,8 @@ func (r Reservation) Actual(end time.Time, launched bool) int64 {
 // guarantee.
 type Status struct {
 	Month string
-	// LimitMicros is the month's limit; zero for none.
-	LimitMicros    int64
+	// LimitMicros is the month's limit; nil for none.
+	LimitMicros    *int64
 	EstimateMicros int64
 	// HeadroomMicros is the limit less the estimate, negative once the
 	// estimate passes it; zero when there is no limit.
@@ -207,8 +207,9 @@ const Disclaimer = "An estimate from the operator's own hourly prices and expect
 // Ledger is the month's ledger as stored.
 type Ledger struct {
 	EstimateMicros int64
-	LimitMicros    int64
-	Reservations   []Reservation
+	// LimitMicros is the month's limit; nil for none.
+	LimitMicros  *int64
+	Reservations []Reservation
 }
 
 // Store reads the month's ledger: items.Spending.
@@ -226,8 +227,8 @@ func StatusAt(ctx context.Context, s Store, now time.Time) (Status, error) {
 		return Status{}, err
 	}
 	st := Status{Month: month, LimitMicros: l.LimitMicros, EstimateMicros: l.EstimateMicros, Reservations: l.Reservations}
-	if l.LimitMicros > 0 {
-		st.HeadroomMicros = l.LimitMicros - l.EstimateMicros
+	if l.LimitMicros != nil {
+		st.HeadroomMicros = *l.LimitMicros - l.EstimateMicros
 	}
 	return st, nil
 }

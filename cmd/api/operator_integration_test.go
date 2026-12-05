@@ -165,7 +165,7 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 	}, SpecTimeout(4*time.Minute))
 
 	It("sets the spending limit, and shows the month's estimate against it with the disclaimer", Label(testsupport.Req(18)), func(ctx SpecContext) {
-		limit := seeded.SpendingMicros + 1_000_000
+		limit := *seeded.SpendingMicros + 1_000_000
 		set, err := operator.SetSpendingLimit(as(ctx, operate), &threshv1.SetSpendingLimitRequest{LimitMicros: &limit})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(set.GetEstimate().GetLimitMicros()).To(Equal(limit))

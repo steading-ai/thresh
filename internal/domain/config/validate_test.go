@@ -31,7 +31,7 @@ var _ = Describe("validating operator configuration", Label(testsupport.Unit, te
 		)
 
 		It("refuses a negative spending limit", func() {
-			Expect(config.GlobalLimits{Environments: 1, SpendingMicros: -1}.Validate()).To(MatchError(ContainSubstring("spending limit")))
+			Expect(config.GlobalLimits{Environments: 1, SpendingMicros: new(int64(-1))}.Validate()).To(MatchError(ContainSubstring("spending limit")))
 		})
 	})
 

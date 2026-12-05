@@ -40,6 +40,17 @@ var _ = Describe("seeding the configuration from a file", Label(testsupport.Unit
 		Expect(svc.GlobalLimits(ctx)).To(HaveField("Environments", 10))
 	})
 
+	It("reads a spending limit of 0 as one that admits no spending, and an absent one as none", Label(testsupport.Req(18)), func() {
+		for yaml, want := range map[string]*int64{"{environments: 1, spending_micros: 0}": new(int64(0)), "{environments: 1}": nil} {
+			f, err := config.Parse([]byte("global: " + yaml + "\nclusters: [{name: c, queues: [{key: q, default: true, image: i, milli_cpu: 1000, memory_mib: 512, arch: amd64}]}]\n"))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(svc.Seed(ctx, f)).To(Succeed())
+			g, err := svc.GlobalLimits(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(g.SpendingMicros).To(Equal(want), yaml)
+		}
+	})
+
 	It("reads a pipeline's command step timeouts", Label(testsupport.Req(13)), func() {
 		f, err := config.Parse([]byte("global: {environments: 1}\nclusters: [{name: c, queues: [{key: q, default: true, image: i, milli_cpu: 1000, memory_mib: 512, arch: amd64}]}]\n" +
 			"pipelines: [{slug: app, cluster: c, repository: r, default_timeout_in_minutes: 10, maximum_timeout_in_minutes: 30}]\n"))

@@ -24,8 +24,9 @@ type File struct {
 
 // FileGlobal is a file's global limits.
 type FileGlobal struct {
-	Environments   int   `yaml:"environments"`
-	SpendingMicros int64 `yaml:"spending_micros"`
+	Environments int `yaml:"environments"`
+	// SpendingMicros is the monthly spending limit; absent for none.
+	SpendingMicros *int64 `yaml:"spending_micros"`
 }
 
 // FileCluster is a file's cluster and its queues.
@@ -245,7 +246,7 @@ func (s *Service) seedGlobal(ctx context.Context, want GlobalLimits) error {
 		return err
 	default:
 		want.Version = have.Version
-		if have == want {
+		if have.Equal(want) {
 			return nil
 		}
 	}

@@ -47,11 +47,14 @@ var _ = Describe("Operator conversions", Label(testsupport.Unit, testsupport.Req
 	})
 
 	It("shows the disclaimer and the reserved part with every estimate", Label(testsupport.Req(18)), func() {
-		e := estimate(spending.Status{Month: "2026-12", LimitMicros: 5, EstimateMicros: 3, Reservations: []spending.Reservation{{EstimateMicros: 1}, {EstimateMicros: 1}}})
+		e := estimate(spending.Status{Month: "2026-12", LimitMicros: new(int64(5)), EstimateMicros: 3, Reservations: []spending.Reservation{{EstimateMicros: 1}, {EstimateMicros: 1}}})
 		Expect(e.GetDisclaimer()).To(Equal(spending.Disclaimer))
 		Expect(e.GetLimitMicros()).To(Equal(int64(5)))
 		Expect(e.GetReservedMicros()).To(Equal(int64(2)))
 		Expect(estimate(spending.Status{}).LimitMicros).To(BeNil(), "no limit is unset, not zero")
+		Expect(estimate(spending.Status{LimitMicros: new(int64(0))}).LimitMicros).To(HaveValue(BeZero()), "a limit of 0 is set")
+		Expect(limitMicros(&threshv1.SetSpendingLimitRequest{LimitMicros: new(int64(0))})).To(HaveValue(BeZero()), "0 sets a limit that admits no spending")
+		Expect(limitMicros(&threshv1.SetSpendingLimitRequest{})).To(BeNil(), "unset clears the limit")
 	})
 })
 

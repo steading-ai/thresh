@@ -161,17 +161,22 @@ var _ = Describe("the scheduling triggers", Label(testsupport.Unit, testsupport.
 
 		It("enqueues a pass for every waiting queue when the spending limit rises or is removed, and none when it falls or is first set", func(ctx SpecContext) {
 			setup("q1", "q2")
-			limited := config.OrgConfig{SpendingMicros: 100, Version: 1}
+			limited := config.OrgConfig{SpendingMicros: new(int64(100)), Version: 1}
 			dispatch(ctx, org("1", nil, limited))
-			dispatch(ctx, org("2", &limited, config.OrgConfig{SpendingMicros: 50, Version: 2}))
+			dispatch(ctx, org("2", &limited, config.OrgConfig{SpendingMicros: new(int64(50)), Version: 2}))
 			unlimited := config.OrgConfig{Version: 2}
-			dispatch(ctx, org("3", &unlimited, config.OrgConfig{SpendingMicros: 10, Version: 3}))
+			dispatch(ctx, org("3", &unlimited, config.OrgConfig{SpendingMicros: new(int64(10)), Version: 3}))
 			Expect(p.queue).To(BeEmpty())
-			dispatch(ctx, org("4", &limited, config.OrgConfig{SpendingMicros: 200, Version: 2}))
-			dispatch(ctx, org("4", &limited, config.OrgConfig{SpendingMicros: 200, Version: 2}))
+			dispatch(ctx, org("4", &limited, config.OrgConfig{SpendingMicros: new(int64(200)), Version: 2}))
+			dispatch(ctx, org("4", &limited, config.OrgConfig{SpendingMicros: new(int64(200)), Version: 2}))
 			Expect(p.queue).To(Equal([]string{"q1", "q2"}))
 			dispatch(ctx, org("5", &limited, unlimited))
 			Expect(p.queue).To(Equal([]string{"q1", "q2", "q1", "q2"}))
+			zero := config.OrgConfig{SpendingMicros: new(int64(0)), Version: 4}
+			dispatch(ctx, org("6", &limited, zero))
+			Expect(p.queue).To(HaveLen(4), "a limit of 0 is lower, not none")
+			dispatch(ctx, org("7", &zero, config.OrgConfig{SpendingMicros: new(int64(1)), Version: 5}))
+			Expect(p.queue).To(HaveLen(6), "any limit above 0 is higher")
 		})
 	})
 

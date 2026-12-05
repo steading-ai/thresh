@@ -470,15 +470,24 @@ func (h *Handlers) SetSpendingLimit(ctx context.Context, req *threshv1.SetSpendi
 	if err != nil {
 		return nil, fail(err, "")
 	}
-	st.LimitMicros = req.GetLimitMicros()
+	st.LimitMicros = limitMicros(req)
 	resp := &threshv1.SetSpendingLimitResponse{Estimate: estimate(st)}
-	err = h.global(ctx, func(g *config.GlobalLimits) { g.SpendingMicros = req.GetLimitMicros() }, false, func() (idempotency.Write, error) {
+	err = h.global(ctx, func(g *config.GlobalLimits) { g.SpendingMicros = limitMicros(req) }, false, func() (idempotency.Write, error) {
 		return request.Receipt(ctx, resp)
 	})
 	if err != nil {
 		return nil, fail(err, "")
 	}
 	return resp, nil
+}
+
+// limitMicros is req's spending limit, nil when it clears the limit; a
+// limit of 0 admits no spending.
+func limitMicros(req *threshv1.SetSpendingLimitRequest) *int64 {
+	if req.LimitMicros == nil {
+		return nil
+	}
+	return new(req.GetLimitMicros())
 }
 
 // GetLimits implements CapacityService. The global limit is its
@@ -569,8 +578,8 @@ func (h *Handlers) GetSpendingEstimate(ctx context.Context, _ *threshv1.GetSpend
 // estimate is st, with the disclaimer every estimate carries (R18).
 func estimate(st spending.Status) *threshv1.SpendingEstimate {
 	out := &threshv1.SpendingEstimate{Month: st.Month, EstimateMicros: st.EstimateMicros, Disclaimer: spending.Disclaimer}
-	if st.LimitMicros > 0 {
-		out.LimitMicros = &st.LimitMicros
+	if st.LimitMicros != nil {
+		out.LimitMicros = new(*st.LimitMicros)
 	}
 	for _, r := range st.Reservations {
 		out.ReservedMicros += r.EstimateMicros

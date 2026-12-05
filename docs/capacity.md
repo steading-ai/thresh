@@ -4,7 +4,7 @@ How Thresh decides whether a runnable job may have an environment. [ADR 0005](ad
 
 ## Spending
 
-An operator may set a monthly spending limit beside the environment limits (R18): `spending_micros` under `global` in the configuration file, in micro-dollars, where 0 or absent means no limit. Thresh estimates what the month's environments cost and stops reserving new ones once the estimate reaches the limit. The figure is an estimate, not a billing guarantee: nothing reads a bill, and the prices are the operator's own.
+An operator may set a monthly spending limit beside the environment limits (R18): `spending_micros` under `global` in the configuration file, in micro-dollars, where absent means no limit and 0 admits no spending at all. `SetSpendingLimit` sets it the same way: an unset `limit_micros` clears it, and 0 stops every new reservation. Thresh estimates what the month's environments cost and stops reserving new ones once the estimate reaches the limit. The figure is an estimate, not a billing guarantee: nothing reads a bill, and the prices are the operator's own.
 
 **What is estimated.** For the current calendar month in UTC, the ledger holds:
 

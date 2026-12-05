@@ -53,7 +53,7 @@ func DecodeStream(pk, sk string, image map[string]events.DynamoDBAttributeValue)
 			return "", nil, err
 		}
 		o, err := Decode[struct {
-			Spending int64         `dynamodbav:"spending_limit"`
+			Spending *int64        `dynamodbav:"spending_limit"`
 			Version  state.Version `dynamodbav:"version"`
 		}](it)
 		return EntityOrgConfig, config.OrgConfig{SpendingMicros: o.Spending, Version: o.Version}, err

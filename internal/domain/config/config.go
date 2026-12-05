@@ -354,9 +354,9 @@ type GlobalLimits struct {
 	// Environments is the most environments that may exist at once. It is
 	// required (R12).
 	Environments int
-	// SpendingMicros is the monthly spending limit in micro-dollars, or 0
-	// for none.
-	SpendingMicros int64
+	// SpendingMicros is the monthly spending limit in micro-dollars, nil
+	// for none; a limit of 0 admits no spending.
+	SpendingMicros *int64
 	Version        state.Version
 }
 
@@ -364,17 +364,27 @@ type GlobalLimits struct {
 // it: the spending limit, and the version of the global limits. The
 // environment limit is on the global capacity counter.
 type OrgConfig struct {
-	// SpendingMicros is the monthly spending limit in micro-dollars, or 0
+	// SpendingMicros is the monthly spending limit in micro-dollars, nil
 	// for none.
-	SpendingMicros int64
+	SpendingMicros *int64
 	Version        state.Version
+}
+
+// Equal reports whether g and o are the same limits at the same version.
+func (g GlobalLimits) Equal(o GlobalLimits) bool {
+	return g.Environments == o.Environments && g.Version == o.Version && equalPtr(g.SpendingMicros, o.SpendingMicros)
+}
+
+// equalPtr reports whether a and b are both nil or point at equal values.
+func equalPtr[T comparable](a, b *T) bool {
+	return a == b || (a != nil && b != nil && *a == *b)
 }
 
 // SpendingRaised reports whether moving the spending limit from was to
 // now admits spending the old limit refused: a higher limit, or none,
-// where 0 is none.
-func SpendingRaised(was, now int64) bool {
-	return was > 0 && (now == 0 || now > was)
+// where nil is none.
+func SpendingRaised(was, now *int64) bool {
+	return was != nil && (now == nil || *now > *was)
 }
 
 // Validate reports the rules g breaks.
@@ -388,7 +398,7 @@ func (g GlobalLimits) validate(p *problems) {
 	if g.Environments < 1 {
 		p.addf("global environment limit is required and must be at least 1, not %d", g.Environments)
 	}
-	if g.SpendingMicros < 0 {
-		p.addf("global spending limit must be at least 0, not %d", g.SpendingMicros)
+	if g.SpendingMicros != nil && *g.SpendingMicros < 0 {
+		p.addf("global spending limit must be at least 0, not %d", *g.SpendingMicros)
 	}
 }

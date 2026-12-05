@@ -569,8 +569,8 @@ func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits, rece
 		cond = expression.AttributeNotExists(versioned)
 	}
 	org := expression.Set(versioned, expression.Value(g.Version.Next()))
-	if g.SpendingMicros > 0 {
-		org = org.Set(expression.Name("spending_limit"), expression.Value(g.SpendingMicros))
+	if g.SpendingMicros != nil {
+		org = org.Set(expression.Name("spending_limit"), expression.Value(*g.SpendingMicros))
 	} else {
 		org = org.Remove(expression.Name("spending_limit"))
 	}
@@ -596,7 +596,7 @@ func (c Config) SetGlobalLimits(ctx context.Context, g config.GlobalLimits, rece
 func (c Config) GlobalLimits(ctx context.Context) (config.GlobalLimits, error) {
 	org, err := configGet[struct {
 		Version  state.Version `dynamodbav:"version"`
-		Spending int64         `dynamodbav:"spending_limit"`
+		Spending *int64        `dynamodbav:"spending_limit"`
 	}](ctx, c.Table, OrgConfigKey)
 	if err != nil {
 		return config.GlobalLimits{}, err

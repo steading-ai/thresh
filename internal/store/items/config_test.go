@@ -174,7 +174,7 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 		Expect(err).NotTo(HaveOccurred())
 		Expect(global.Limit).To(Equal(10), "with no operator limits, the default applies")
 
-		g, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 20, SpendingMicros: 5}, nil)
+		g, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 20, SpendingMicros: new(int64(5))}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(items.EnsureGlobalCapacity(ctx, table, 10)).To(Succeed())
 		Expect(svc.GlobalLimits(ctx)).To(Equal(g))

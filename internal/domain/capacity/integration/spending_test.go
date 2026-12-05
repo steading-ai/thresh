@@ -68,7 +68,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 
 		By("pricing the queue at $1 an hour, expected to run an hour, with a limit of 2 environments' estimate")
 		svc := &config.Service{Store: items.Config{Table: table}}
-		limits, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: 2 * dollar}, nil)
+		limits, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: new(int64(2 * dollar))}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
 		Expect(err).NotTo(HaveOccurred())
@@ -101,7 +101,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 		st, err := spending.StatusAt(ctx, ledger, time.Now())
 		Expect(err).NotTo(HaveOccurred())
 		Expect(st.EstimateMicros).To(Equal(int64(2 * dollar)))
-		Expect(st.LimitMicros).To(Equal(int64(2 * dollar)))
+		Expect(st.LimitMicros).To(HaveValue(Equal(int64(2 * dollar))))
 		Expect(st.Reservations).To(HaveLen(2))
 
 		By("binding both environments, then lowering the limit below the estimate")
@@ -121,7 +121,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 			}
 			envs[i] = env
 		}
-		limits.SpendingMicros = dollar / 2
+		limits.SpendingMicros = new(int64(dollar / 2))
 		_, err = svc.SetGlobalLimits(ctx, limits, nil)
 		Expect(err).NotTo(HaveOccurred())
 		for _, env := range envs {
@@ -142,7 +142,38 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 		Expect(st.Reservations).To(HaveLen(1))
 		Expect(st.EstimateMicros).To(And(BeNumerically(">=", dollar), BeNumerically("<", dollar+dollar/60)),
 			"the bound environment's dollar, and seconds of the ended one's")
-		Expect(st.LimitMicros).To(Equal(int64(dollar / 2)))
+		Expect(st.LimitMicros).To(HaveValue(Equal(int64(dollar / 2))))
+	}, SpecTimeout(2*time.Minute))
+
+	It("refuses every reservation at a limit of 0, even an unpriced queue's, and admits them once the limit is cleared", func(ctx SpecContext) {
+		svc := &config.Service{Store: items.Config{Table: table}}
+		limits, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: new(int64(0))}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(svc.GlobalLimits(ctx)).To(HaveField("SpendingMicros", HaveValue(BeZero())), "a limit of 0 is kept, not cleared")
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Template: config.Template{
+			Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"},
+		}}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		p := &domain.Provisioner{Store: prov, Prices: spending.Config{}, NewID: func() string { return "env-free" }}
+
+		j := runnable(ctx, "j-free", q.ID)
+		var reached *capacity.LimitReached
+		Expect(errors.As(p.ReserveRound(ctx, j, 0), &reached)).To(BeTrue())
+		Expect(reached.Key.Scope).To(Equal(capacity.ScopeSpending))
+		st, err := spending.StatusAt(ctx, ledger, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(st.LimitMicros).To(HaveValue(BeZero()))
+		Expect(st.HeadroomMicros).To(BeZero())
+
+		limits.SpendingMicros = nil
+		_, err = svc.SetGlobalLimits(ctx, limits, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.ReserveRound(ctx, j, 0)).To(Succeed())
+		st, err = spending.StatusAt(ctx, ledger, time.Now())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(st.LimitMicros).To(BeNil())
 	}, SpecTimeout(2*time.Minute))
 
 	It("creates a later month's ledger with the organization's limit, and releases into the month of the reservation, once", func(ctx SpecContext) {
@@ -151,7 +182,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 		// in has a ledger until a reservation creates it.
 		november := time.Date(2026, 11, 15, 0, 0, 0, 0, time.UTC)
 		svc := &config.Service{Store: items.Config{Table: table, Now: func() time.Time { return november }}}
-		_, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: 5 * dollar}, nil)
+		_, err := svc.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 10, SpendingMicros: new(int64(5 * dollar))}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(status(ctx, "2026-12")).To(BeZero())
 		january := december.Add(2 * time.Hour)
@@ -164,7 +195,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 			Holds: capacity.Holds("", ""), Spend: spending.Reserve(december, 2*dollar, spending.Expectation{Default: time.Hour}),
 		}
 		Expect(prov.Reserve(ctx, j, env, 0)).To(Succeed())
-		Expect(status(ctx, "2026-12")).To(HaveField("LimitMicros", int64(5*dollar)), "created with the organization's limit")
+		Expect(status(ctx, "2026-12")).To(HaveField("LimitMicros", HaveValue(Equal(int64(5*dollar)))), "created with the organization's limit")
 		Expect(status(ctx, "2026-12").EstimateMicros).To(Equal(int64(2 * dollar)))
 
 		By("ending it in January, after 90 minutes of billable life")
@@ -173,7 +204,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 		Expect(err).NotTo(HaveOccurred())
 		prov.Now = func() time.Time { return december.Add(90 * time.Minute) }
 		Expect(prov.End(ctx, env, state.EnvTerminated)).To(Succeed())
-		Expect(status(ctx, "2026-12")).To(Equal(spending.Ledger{EstimateMicros: 3 * dollar, LimitMicros: 5 * dollar}), "the reservation's month takes the actual cost")
+		Expect(status(ctx, "2026-12")).To(Equal(spending.Ledger{EstimateMicros: 3 * dollar, LimitMicros: new(int64(5 * dollar))}), "the reservation's month takes the actual cost")
 		Expect(status(ctx, "2027-01").EstimateMicros).To(BeZero())
 
 		By("replaying the release, which changes nothing")
@@ -187,7 +218,7 @@ var _ = Describe("spending reserved and released in the table", Label(testsuppor
 			ID: "env-jan", JobID: j.ID, State: state.EnvRequested, Version: state.First,
 			Holds: capacity.Holds("", ""), Spend: spending.Reserve(january, dollar, spending.Expectation{Default: time.Hour}),
 		}, 0)).To(Succeed())
-		Expect(status(ctx, "2027-01")).To(HaveField("LimitMicros", int64(5*dollar)))
+		Expect(status(ctx, "2027-01")).To(HaveField("LimitMicros", HaveValue(Equal(int64(5*dollar)))))
 		Expect(status(ctx, "2027-01").EstimateMicros).To(Equal(int64(dollar)))
 	}, SpecTimeout(2*time.Minute))
 })

@@ -25,8 +25,8 @@ func SpendingReservationKey(month, envID string) store.Key {
 // SpendingLedger is the month's ledger: the estimate in micro-dollars and
 // the limit it was created or last set with; no limit when absent.
 type SpendingLedger struct {
-	Estimate int64 `dynamodbav:"estimate"`
-	Limit    int64 `dynamodbav:"limit,omitempty"`
+	Estimate int64  `dynamodbav:"estimate"`
+	Limit    *int64 `dynamodbav:"limit,omitempty"`
 }
 
 // SpendingReservation is one environment's reserved estimate, deleted
@@ -43,19 +43,19 @@ type SpendingReservation struct {
 func (r SpendingReservation) Key() store.Key { return SpendingReservationKey(r.Month, r.EnvID) }
 
 // ledgerLimit is the update that keeps the month's ledger's limit at
-// limit, creating the ledger at estimate 0 if there is none; a limit of
-// zero removes it.
-func ledgerLimit(limit int64) expression.UpdateBuilder {
+// limit, creating the ledger at estimate 0 if there is none; a nil limit
+// removes it.
+func ledgerLimit(limit *int64) expression.UpdateBuilder {
 	upd := expression.Set(expression.Name("estimate"), expression.IfNotExists(expression.Name("estimate"), expression.Value(0)))
-	if limit > 0 {
-		return upd.Set(expression.Name("limit"), expression.Value(limit))
+	if limit != nil {
+		return upd.Set(expression.Name("limit"), expression.Value(*limit))
 	}
 	return upd.Remove(expression.Name("limit"))
 }
 
 // createLedger creates the month's ledger at estimate 0 with limit, the
 // organization's spending limit, unless it exists.
-func createLedger(ctx context.Context, t *store.Table, month string, limit int64) error {
+func createLedger(ctx context.Context, t *store.Table, month string, limit *int64) error {
 	err := t.Write(ctx, new(store.Tx).Update(SpendingLedgerKey(month), ledgerLimit(limit), expression.AttributeNotExists(expression.Name("pk"))))
 	var txErr *store.TxError
 	if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed {

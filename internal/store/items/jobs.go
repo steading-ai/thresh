@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
@@ -50,6 +51,9 @@ func (s Jobs) Job(ctx context.Context, id string) (job.Job, error) {
 		if out.StartReceivedAt, err = parseTime(j.StartReceivedAt); err != nil {
 			return job.Job{}, fmt.Errorf("job %s: start_received_at: %w", id, err)
 		}
+	}
+	if p := j.Promise; p != nil {
+		out.Promise = &job.Promise{ExitStatus: p.ExitStatus, Reason: p.Reason}
 	}
 	if f := j.Finish; f != nil {
 		out.Finish = &job.Finish{
@@ -216,4 +220,82 @@ func (s Jobs) Retime(ctx context.Context, j job.Job, minutes int, due time.Time)
 		return fmt.Errorf("job %s: %w", j.ID, job.ErrNotFound)
 	}
 	return err
+}
+
+// Promise implements job.Store: the job's promise, conditioned on its
+// version.
+func (s Jobs) Promise(ctx context.Context, j job.Job, p job.Promise) error {
+	_, err := s.Table.Transition(ctx, JobKey(j.ID), j.Version, func(m *store.Mutation) {
+		m.Update = expression.Set(expression.Name("promise"), expression.Value(JobPromise{ExitStatus: p.ExitStatus, Reason: p.Reason}))
+	})
+	var stale store.ErrStale
+	switch {
+	case errors.As(err, &stale):
+		return fmt.Errorf("job %s: %w", j.ID, job.ErrStale)
+	case errors.Is(err, store.ErrNotFound):
+		return fmt.Errorf("job %s: %w", j.ID, job.ErrNotFound)
+	}
+	return err
+}
+
+// CaptureError implements job.Store: the report, created only if the job
+// has none with its key, and the job's count of reports, raised only while
+// it is under quota, in one transaction.
+func (s Jobs) CaptureError(ctx context.Context, jobID string, e job.CapturedError, quota int) error {
+	item := CapturedError{
+		JobID: jobID, ReportKey: e.Key, Code: e.Code, Message: e.Message, ReceivedAt: Time(e.ReceivedAt),
+	}
+	if !e.Timestamp.IsZero() {
+		item.Timestamp = Time(e.Timestamp)
+	}
+	it, err := Encode(item)
+	if err != nil {
+		return err
+	}
+	count := expression.Name("captured_errors")
+	tx := new(store.Tx).
+		Put(it, expression.AttributeNotExists(expression.Name("pk"))).
+		Update(JobKey(jobID), expression.Add(count, expression.Value(1)),
+			expression.AttributeExists(expression.Name("pk")).
+				And(expression.Or(expression.AttributeNotExists(count), count.LessThan(expression.Value(quota)))))
+	err = s.Table.Write(ctx, tx)
+	var txErr *store.TxError
+	switch {
+	case errors.As(err, &txErr) && txErr.Index == 0 && txErr.Code == store.CodeConditionalCheckFailed:
+		return nil
+	case errors.As(err, &txErr) && txErr.Index == 1 && txErr.Code == store.CodeConditionalCheckFailed && len(txErr.Current) == 0:
+		return fmt.Errorf("job %s: %w", jobID, job.ErrNotFound)
+	case errors.As(err, &txErr) && txErr.Index == 1 && txErr.Code == store.CodeConditionalCheckFailed:
+		return fmt.Errorf("job %s: %w", jobID, job.ErrQuota)
+	case errors.As(err, &txErr) && txErr.Retryable():
+		return fmt.Errorf("job %s: %w", jobID, job.ErrStale)
+	}
+	return err
+}
+
+// CapturedErrors implements job.Store.
+func (s Jobs) CapturedErrors(ctx context.Context, jobID string) ([]job.CapturedError, error) {
+	its, err := s.Table.Range(ctx, JobKey(jobID).PK, "ERROR#")
+	if err != nil {
+		return nil, err
+	}
+	out := make([]job.CapturedError, 0, len(its))
+	for _, it := range its {
+		e, err := Decode[CapturedError](it)
+		if err != nil {
+			return nil, err
+		}
+		c := job.CapturedError{Key: e.ReportKey, Code: e.Code, Message: e.Message}
+		if c.ReceivedAt, err = parseTime(e.ReceivedAt); err != nil {
+			return nil, fmt.Errorf("job %s: report %s: %w", jobID, e.ReportKey, err)
+		}
+		if e.Timestamp != "" {
+			if c.Timestamp, err = parseTime(e.Timestamp); err != nil {
+				return nil, fmt.Errorf("job %s: report %s: %w", jobID, e.ReportKey, err)
+			}
+		}
+		out = append(out, c)
+	}
+	slices.SortStableFunc(out, func(a, b job.CapturedError) int { return a.ReceivedAt.Compare(b.ReceivedAt) })
+	return out, nil
 }

@@ -40,6 +40,8 @@ type Job struct {
 	TimeoutCapMinutes int
 	// Finish is its accepted finish.
 	Finish *Finish
+	// Promise is the failure it promised, nil for none.
+	Promise *Promise
 }
 
 // Finish is a job.finish request (docs/specs/007-job-execution-lifecycle.md
@@ -125,6 +127,16 @@ type Store interface {
 	// Retime sets j's timeout to minutes and, when due isn't zero, arms
 	// its job_timeout deadline again at due, leaving its state as it is.
 	Retime(ctx context.Context, j Job, minutes int, due time.Time) error
+	// Promise records p as j's promised failure, leaving its state as it
+	// is.
+	Promise(ctx context.Context, j Job, p Promise) error
+	// CaptureError stores e as one of job jobID's reports. It isn't
+	// conditioned on the job's version: it succeeds without storing e
+	// when the job has a report with e's key, and fails with ErrQuota when
+	// the job has quota reports.
+	CaptureError(ctx context.Context, jobID string, e CapturedError, quota int) error
+	// CapturedErrors returns job jobID's reports, oldest first.
+	CapturedErrors(ctx context.Context, jobID string) ([]CapturedError, error)
 }
 
 // Tokens issues job tokens and spends acquisition tokens: creds.Service.

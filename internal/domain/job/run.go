@@ -186,11 +186,16 @@ func (s *Service) State(ctx context.Context, envID, jobID string) (state.JobStat
 }
 
 // Finish accepts the agent's finish, the only thing that completes a job
-// (R2). A repeat identical to the accepted finish is accepted again (R8);
-// any other finish of an ended job is refused.
-func (s *Service) Finish(ctx context.Context, envID, jobID string, f Finish) error {
+// (R2). A job that promised a failure records it in place of a finish
+// that would improve on it. A repeat identical to the accepted finish is
+// accepted again (R8); any other finish of an ended job is refused.
+func (s *Service) Finish(ctx context.Context, envID, jobID string, sent Finish) error {
 	for range attempts {
 		j, err := s.owned(ctx, envID, jobID)
+		if err != nil {
+			return err
+		}
+		f, err := s.kept(ctx, j, sent)
 		if err != nil {
 			return err
 		}

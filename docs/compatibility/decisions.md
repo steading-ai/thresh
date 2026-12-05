@@ -2,6 +2,20 @@
 
 Where [`open-questions.md`](open-questions.md) classes a question `decided` and no ADR or other document already decides it, the owning node writes the decision here, under a heading that is the question's ID, such as `## Q-011-06`. The section states the semantics Thresh gives the operation and names the spec that tests them. Headings follow the index's order.
 
+## Q-007-06
+
+`job.errors.capture` stores each report under its job, keyed by its `idempotency_key`, and answers `201` with `{"uuid": "<idempotency_key>"}`. A report whose key its job stored already answers `201` and stores nothing, so a repeat is a no-op. A job stores at most 100 reports, counted in the same transaction as each one, and a report past that answers `422`, after which the bootstrap stops sending reports for the job. Thresh never answers `404`: capture is always available. A report that isn't one is answered `400`, which the bootstrap doesn't stop on: an `idempotency_key` empty or over 128 bytes, a blank `code` or one over 255 bytes, or a blank `message` or one over 8 KiB, either with a NUL. A `timestamp` is stored in UTC. Reports are stored as the bootstrap redacted them and are never logged; the native API reads them through `job.Service.CapturedErrors`. A job token reaches only its own job, and an agent access token only the job its environment holds; anything else answers `403`. Specs: `internal/edge/jobs/self_test.go` "job.errors.capture" and `internal/store/items/jobs_self_test.go`.
+
+## Q-007-07
+
+`job.update` takes one attribute, `timeout`, a whole number of minutes from the job's start, at least 1, with surrounding whitespace ignored, so `echo 3 | buildkite-agent job update timeout` sets 3 minutes. It is cut to the maximum timeouts the job was acquired under, as a step's own timeout is, and moves the job's `job_timeout` deadline to the new time (`internal/domain/job` `Rearm`). It answers `200` with `{"id": "<job id>"}`. An acquired or running job takes it; any other job answers `422`, as does any other attribute or a timeout that isn't a whole number of minutes, each with a message naming what it refused. A body that isn't one JSON object of one member is `400`. Specs: `internal/edge/jobs/self_test.go` "job.update" and `test/e2e/jobs_self_test.go`.
+
+## Q-007-10
+
+`job.promise_failure` is always available. A running job's first promise of an exit status from 1 to 255, with a reason of at most 1 KiB, answers `204` and is stored with the job. Promising the status it promised already answers `204` again, whatever the job's state, so a retry after a lost answer succeeds; another status answers `409`; a first promise of a job that isn't running answers `422`. A status outside 1 to 255, or a longer reason, answers `400` rather than `422`, which the agent reports as a job no longer running.
+
+The promise is a floor on the job's outcome. A finish whose exit status is 0 records the promised status instead, and so does one whose status its step's `soft_fail` allows when the promised one isn't, so a hard-failure promise outranks a soft failure; any other failing status is recorded as sent. The finish an identical replay is compared with is the one recorded. Specs: `internal/edge/jobs/self_test.go` "job.promise_failure" and `test/e2e/jobs_self_test.go`.
+
 ## Q-010-05
 
 Uploaded steps go directly after the uploading job's top-level step, or after its group when the step is in one, and after the steps of that step's earlier uploads; `docs/dependencies.md` "Uploads" states how they chain. `replace` removes each top-level step after the uploading step that hasn't started: one whose jobs are all pending, waiting or blocked, a wait step, or a group of such steps. Earlier uploaded steps are removed by the same rule. Specs: `internal/pipeline/dag` (`Insert`), `internal/domain/build` (`Uploads`).

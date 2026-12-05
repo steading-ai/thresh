@@ -1,5 +1,6 @@
 // Package jobs serves the operations that take a job from acquisition to
-// completion: acquire, start, state and finish
+// completion: acquire, start, state and finish, and the ones a running
+// job makes of itself: update, promise_failure and errors
 // (docs/specs/006-job-acquisition.md,
 // docs/specs/007-job-execution-lifecycle.md).
 package jobs
@@ -9,6 +10,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/steading-ai/workshop/log"
 
@@ -33,10 +36,14 @@ const (
 	MsgBadBody       = "request body isn't the expected JSON"
 	MsgBusy          = "the job is changing; try again"
 	MsgInternal      = "internal error"
+	MsgForbidden     = "this credential can't reach that job"
+	MsgInvalid       = "the job doesn't take that"
+	MsgPromised      = "another exit status is promised for this job"
+	MsgQuota         = "this job stored as many error reports as it may"
 )
 
 // Messages lists the message constants, for the suffix spec.
-var Messages = []string{MsgLocked, MsgNotAcquirable, MsgRefused, MsgNotYours, MsgBadBody, MsgBusy, MsgInternal}
+var Messages = []string{MsgLocked, MsgNotAcquirable, MsgRefused, MsgNotYours, MsgBadBody, MsgBusy, MsgInternal, MsgForbidden, MsgInvalid, MsgPromised, MsgQuota}
 
 // maxRetryAfter caps the seconds a 423 asks the agent to wait.
 const maxRetryAfter = 30
@@ -57,6 +64,130 @@ func Register(rt *edge.Router, o Options) {
 	rt.Register("job.start", http.MethodPut, "/jobs/{id}/start", either, http.HandlerFunc(h.start))
 	rt.Register("job.state", http.MethodGet, "/jobs/{id}", either, http.HandlerFunc(h.state))
 	rt.Register(edge.OpFinish, http.MethodPut, "/jobs/{id}/finish", either, http.HandlerFunc(h.finish))
+	rt.Register("job.update", http.MethodPut, "/jobs/{id}", either, http.HandlerFunc(h.update))
+	rt.Register("job.promise_failure", http.MethodPut, "/jobs/{id}/promise_failure", either, http.HandlerFunc(h.promise))
+	rt.Register("job.errors.capture", http.MethodPost, "/jobs/{id}/errors", either, http.HandlerFunc(h.capture))
+}
+
+// own returns the job the path names and the credential's environment,
+// answering 403 for a job token of another job, as docs/security.md
+// "Isolation" has every denial answer.
+func own(w http.ResponseWriter, r *http.Request) (envID, jobID string, ok bool) {
+	p, _ := edge.PrincipalOf(r)
+	jobID = r.PathValue("id")
+	if p.Kind == edge.JobAccessToken && p.JobID != jobID {
+		edge.WriteError(w, http.StatusForbidden, MsgForbidden)
+		return "", "", false
+	}
+	return p.EnvID, jobID, true
+}
+
+// update serves job.update, whose one attribute is timeout, in whole
+// minutes from the job's start (Q-007-07).
+func (h *handlers) update(w http.ResponseWriter, r *http.Request) {
+	envID, jobID, ok := own(w, r)
+	if !ok {
+		return
+	}
+	var req map[string]string
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req) != 1 {
+		edge.WriteError(w, http.StatusBadRequest, MsgBadBody)
+		return
+	}
+	for attribute, value := range req {
+		if attribute != "timeout" {
+			edge.WriteError(w, http.StatusUnprocessableEntity, MsgInvalid+": attribute "+strconv.Quote(attribute)+"; job update changes timeout")
+			return
+		}
+		minutes, err := strconv.Atoi(strings.TrimSpace(value))
+		if err != nil {
+			edge.WriteError(w, http.StatusUnprocessableEntity, MsgInvalid+": timeout "+strconv.Quote(value)+" isn't a whole number of minutes")
+			return
+		}
+		if err := h.o.Jobs.Rearm(r.Context(), envID, jobID, minutes); err != nil {
+			h.failOwn(w, r, "job.update", err)
+			return
+		}
+	}
+	writeJSON(w, map[string]string{"id": jobID})
+}
+
+type promiseRequest struct {
+	ExitStatus *int   `json:"exit_status"`
+	Reason     string `json:"reason"`
+}
+
+// promise serves job.promise_failure, answering 204 (Q-007-10).
+func (h *handlers) promise(w http.ResponseWriter, r *http.Request) {
+	envID, jobID, ok := own(w, r)
+	if !ok {
+		return
+	}
+	var req promiseRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.ExitStatus == nil {
+		edge.WriteError(w, http.StatusBadRequest, MsgBadBody)
+		return
+	}
+	if err := h.o.Jobs.PromiseFailure(r.Context(), envID, jobID, job.Promise{ExitStatus: *req.ExitStatus, Reason: req.Reason}); err != nil {
+		h.failOwn(w, r, "job.promise_failure", err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+type captureRequest struct {
+	Code           string    `json:"code"`
+	Message        string    `json:"message"`
+	Timestamp      time.Time `json:"timestamp"`
+	IdempotencyKey string    `json:"idempotency_key"`
+}
+
+// capture serves job.errors.capture, answering 201 with the report's key
+// (Q-007-06).
+func (h *handlers) capture(w http.ResponseWriter, r *http.Request) {
+	envID, jobID, ok := own(w, r)
+	if !ok {
+		return
+	}
+	var req captureRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		edge.WriteError(w, http.StatusBadRequest, MsgBadBody)
+		return
+	}
+	err := h.o.Jobs.CaptureError(r.Context(), envID, jobID, job.CapturedError{
+		Key: req.IdempotencyKey, Code: req.Code, Message: req.Message, Timestamp: req.Timestamp,
+	})
+	if err != nil {
+		h.failOwn(w, r, "job.errors.capture", err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
+	_ = json.NewEncoder(w).Encode(map[string]string{"uuid": req.IdempotencyKey})
+}
+
+// failOwn answers an error of update, promise_failure or errors. An
+// environment that doesn't own the job is denied with 403. A value
+// promise_failure or errors doesn't take is 400, since a 422 means
+// something else to the agent (Q-007-10, Q-007-06).
+func (h *handlers) failOwn(w http.ResponseWriter, r *http.Request, op string, err error) {
+	switch {
+	case errors.Is(err, job.ErrNotOwner):
+		edge.WriteError(w, http.StatusForbidden, MsgForbidden)
+	case errors.Is(err, job.ErrInvalid) && op != "job.update":
+		// The agent reports a 422 to job.promise_failure as a job that is
+		// no longer running, and a 422 to a report stops the bootstrap
+		// sending any more.
+		edge.WriteError(w, http.StatusBadRequest, MsgBadBody+": "+strings.TrimPrefix(err.Error(), job.ErrInvalid.Error()+": "))
+	case errors.Is(err, job.ErrInvalid), errors.Is(err, job.ErrTimeout):
+		edge.WriteError(w, http.StatusUnprocessableEntity, MsgInvalid+": "+strings.TrimPrefix(strings.TrimPrefix(err.Error(), job.ErrInvalid.Error()+": "), "job: "))
+	case errors.Is(err, job.ErrConflict):
+		edge.WriteError(w, http.StatusConflict, MsgPromised)
+	case errors.Is(err, job.ErrQuota):
+		edge.WriteError(w, http.StatusUnprocessableEntity, MsgQuota)
+	default:
+		h.fail(w, r, op, err)
+	}
 }
 
 // target returns the job the path names and the credential's environment,

@@ -177,8 +177,13 @@ type Job struct {
 	// EndedAt is the server's time of the write that made the job
 	// terminal.
 	EndedAt string `dynamodbav:"ended_at,omitempty"`
-	// Finish is the accepted finish, as the agent reported it.
+	// Finish is the accepted finish, as the agent reported it, but for an
+	// exit status a promised failure replaced (job.Service.Finish).
 	Finish *JobFinish `dynamodbav:"finish,omitempty"`
+	// Promise is the failure the job promised, nil for none.
+	Promise *JobPromise `dynamodbav:"promise,omitempty"`
+	// CapturedErrors counts the error reports the job stored.
+	CapturedErrors int `dynamodbav:"captured_errors,omitempty"`
 	Canceled
 	// UnacquiredEnvs counts the environments that reached provisioning
 	// for the job and ended before it was acquired (provision.GiveUpAfter).
@@ -204,6 +209,31 @@ type Job struct {
 	LimitedPK         string `dynamodbav:"limited_pk,omitempty"`
 	LimitedSK         string `dynamodbav:"limited_sk,omitempty"`
 }
+
+// JobPromise is a job's job.promise_failure request.
+type JobPromise struct {
+	ExitStatus int    `dynamodbav:"exit_status"`
+	Reason     string `dynamodbav:"reason,omitempty"`
+}
+
+// CapturedError is one of a job's error reports:
+// `JOB#<jobID>` / `ERROR#<idempotency key>`.
+type CapturedError struct {
+	JobID      string `dynamodbav:"job_id"`
+	ReportKey  string `dynamodbav:"key"`
+	Code       string `dynamodbav:"code"`
+	Message    string `dynamodbav:"message"`
+	Timestamp  string `dynamodbav:"timestamp,omitempty"`
+	ReceivedAt string `dynamodbav:"received_at"`
+}
+
+// CapturedErrorKey is the key of job jobID's report key.
+func CapturedErrorKey(jobID, key string) store.Key {
+	return store.Key{PK: "JOB#" + jobID, SK: "ERROR#" + key}
+}
+
+// Key implements Keyed.
+func (e CapturedError) Key() store.Key { return CapturedErrorKey(e.JobID, e.ReportKey) }
 
 // JobFinish is a job's accepted job.finish request.
 type JobFinish struct {

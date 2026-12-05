@@ -66,6 +66,7 @@ var Items = []ItemKey{
 	{"step", "BUILD#<buildID>", "STEP#<stepID>"},
 	{"build graph", "BUILD#<buildID>", "GRAPH"},
 	{"job", "JOB#<jobID>", "JOB"},
+	{"captured error", "JOB#<jobID>", "ERROR#<idempotency key>"},
 	{"unplaced job", "CLUSTER#<clusterID>", "UNPLACED#<jobID>"},
 	{"environment", "ENV#<envID>", "ENV"},
 	{"agent registration", "AGENT#<agentID>", "AGENT"},

@@ -3,6 +3,7 @@ package jobs_test
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -19,11 +20,12 @@ type memStore struct {
 	envs        map[string]job.Env
 	ctx         job.Context
 	transitions map[string]int
+	reports     map[string][]job.CapturedError
 }
 
 func newMemStore() *memStore {
 	return &memStore{
-		jobs: map[string]job.Job{}, envs: map[string]job.Env{}, transitions: map[string]int{},
+		jobs: map[string]job.Job{}, envs: map[string]job.Env{}, transitions: map[string]int{}, reports: map[string][]job.CapturedError{},
 		ctx: job.Context{
 			Pipeline: job.Pipeline{ID: "p1", Slug: "app", Repository: "https://example.com/app.git", DefaultBranch: "main"},
 			Build:    job.Build{ID: "b1", Number: 42, Commit: "abc123", Branch: "main", Message: "Fix it"},
@@ -125,6 +127,39 @@ func (m *memStore) Retime(_ context.Context, j job.Job, minutes int, _ time.Time
 	cur.TimeoutMinutes, cur.Version = minutes, cur.Version.Next()
 	m.jobs[j.ID] = cur
 	return nil
+}
+
+func (m *memStore) Promise(_ context.Context, j job.Job, p job.Promise) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cur := m.jobs[j.ID]
+	if cur.Version != j.Version {
+		return job.ErrStale
+	}
+	cur.Promise, cur.Version = &p, cur.Version.Next()
+	m.jobs[j.ID] = cur
+	return nil
+}
+
+func (m *memStore) CaptureError(_ context.Context, jobID string, e job.CapturedError, quota int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, r := range m.reports[jobID] {
+		if r.Key == e.Key {
+			return nil
+		}
+	}
+	if len(m.reports[jobID]) >= quota {
+		return job.ErrQuota
+	}
+	m.reports[jobID] = append(m.reports[jobID], e)
+	return nil
+}
+
+func (m *memStore) CapturedErrors(_ context.Context, jobID string) ([]job.CapturedError, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return slices.Clone(m.reports[jobID]), nil
 }
 
 // timeIn is hours from now.

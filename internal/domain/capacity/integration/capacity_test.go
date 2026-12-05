@@ -15,6 +15,7 @@ import (
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
+	"github.com/steading-ai/thresh/internal/domain/concurrency"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	domain "github.com/steading-ai/thresh/internal/domain/provision"
@@ -342,6 +343,29 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 			capacity.Drift{Counter: "environments", Key: capacity.ShareKey(q, "ghost"), Stored: 2, Expected: 0},
 			capacity.Drift{Counter: "runnable", Key: capacity.ShareKey(q, "ghost"), Stored: 5, Expected: 0},
 		))
+	})
+
+	It("counts a job a concurrency slot makes runnable into its share, with no drift", Label(testsupport.Req(16)), func(ctx SpecContext) {
+		q, p := limits(ctx, 10, 10, 10)
+		j := items.Job{
+			ID: "limited", BuildID: "b", StepID: "limited", Attempt: 1, PipelineID: p, QueueID: q, State: state.JobLimiting, Version: state.First,
+			ScheduledAt: items.Time(time.Now()), ConcurrencyGroup: "deploy", ConcurrencyLimit: 1,
+		}
+		j.SetQueued()
+		it, err := items.Encode(j)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table.Create(ctx, it)).To(Succeed())
+		Expect(drift(ctx)).To(BeEmpty(), "a limiting job counts in no share")
+
+		Expect(items.Concurrency{Table: table}.Acquire(ctx, "deploy", concurrency.Member{JobID: j.ID, State: j.State, Version: j.Version, Limit: 1})).To(Succeed())
+		Expect(share(ctx, q, p).Runnable).To(Equal(1), "the slot's job enters its share")
+		ji, err := table.Get(ctx, items.JobKey(j.ID), true)
+		Expect(err).NotTo(HaveOccurred())
+		got, err := items.Decode[items.Job](ji)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.State).To(Equal(state.JobRunnable))
+		Expect(got.LimitedPK).To(BeEmpty(), "it left its group's queue in the same transaction")
+		Expect(drift(ctx)).To(BeEmpty())
 	})
 
 	It("decrements each counter once when the same release is replayed three times", Label(testsupport.Req(20)), func(ctx SpecContext) {

@@ -48,15 +48,10 @@
       "Resource": "arn:aws:s3:::thresh-example-cache/01PIPELINEEXAMPLE000000000/*"
     },
     {
-      "Sid": "PipelineCacheListing",
+      "Sid": "CacheListing",
       "Effect": "Allow",
       "Action": "s3:ListBucket",
-      "Resource": "arn:aws:s3:::thresh-example-cache",
-      "Condition": {
-        "StringLike": {
-          "s3:prefix": "01PIPELINEEXAMPLE000000000/*"
-        }
-      }
+      "Resource": "arn:aws:s3:::thresh-example-cache"
     },
     {
       "Sid": "JobParameters",

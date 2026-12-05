@@ -2,6 +2,8 @@ package cache_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -97,6 +99,17 @@ var _ = Describe("The cache registry", Label(testsupport.Unit, testsupport.Req(7
 					Expect(svc.Commit(ctx, "job-a", "~", u.ID)).To(Succeed())
 				}
 			}
+			Expect(svc.Commit(ctx, "job-a", "~", u.ID)).To(Succeed())
+			Expect(store.Entries()).To(HaveLen(1))
+		})
+		It("fails a commit that wrote nothing, so the agent retries it", func() {
+			a := addr([]cache.KeyPart{m("deps")}, "vendor")
+			u, err := svc.Create(ctx, "job-a", "~", cache.Create{Address: a, Blobs: []cache.Blob{{Algorithm: "sha256", Digest: digest('c')}}})
+			Expect(err).NotTo(HaveOccurred())
+			store.CommitErr = fmt.Errorf("lost the upload's condition: %w", cache.ErrConflict)
+			Expect(svc.Commit(ctx, "job-a", "~", u.ID)).To(MatchError(cache.ErrConflict), "the upload is still uncommitted")
+			store.CommitErr = errors.New("throttled")
+			Expect(svc.Commit(ctx, "job-a", "~", u.ID)).To(MatchError("throttled"))
 			Expect(svc.Commit(ctx, "job-a", "~", u.ID)).To(Succeed())
 			Expect(store.Entries()).To(HaveLen(1))
 		})

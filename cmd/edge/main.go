@@ -4,6 +4,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -113,7 +114,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "workload_credentials_url", Usage: "the https URL of the edge's GET /env/credentials that jobs' AWS SDKs read, such as https://ci.example.com/env/credentials; with workload_role_arn, or neither"},
 	{Name: "cache_bucket", Default: defs.Cache.Name, Usage: "the S3 bucket holding the cache's archives, which jobs on queues with workload identity reach"},
 	{Name: "cache_endpoint_url", Usage: "the S3 endpoint jobs reach cache_bucket at, when not AWS's; the cache store URL then addresses it path-style"},
-	{Name: "cache_region", Usage: "cache_bucket's region, named in the cache store URL; empty to leave it to the job's AWS configuration"},
+	{Name: "cache_region", Usage: "cache_bucket's region, named in the cache store URL; the function's own AWS_REGION when empty"},
 	{Name: "artifact_part_size_bytes", Default: fmt.Sprint(int64(artifact.DefaultPartSize)), Usage: "the size each part of an artifact's upload is at least, in bytes; from 5 MiB to 2.5 GiB"},
 }}
 
@@ -136,6 +137,8 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The cache bucket is the deployment's, in the function's region.
+	s.CacheRegion = cmp.Or(s.CacheRegion, os.Getenv("AWS_REGION"))
 	if err := check(s); err != nil {
 		return err
 	}
@@ -184,8 +187,8 @@ func check(s settings) error {
 }
 
 // checkWorkload refuses half a workload-identity configuration, a role
-// that isn't one, and a credential URL the AWS SDKs won't read: they take
-// an http URL only on a loopback or container address.
+// that isn't one, a credential URL the AWS SDKs won't read, which take an
+// http URL only on a loopback or container address, and no cache region.
 func checkWorkload(s settings) error {
 	if (s.WorkloadRole == "") != (s.WorkloadURL == "") {
 		return errors.New("edge: workload_role_arn and workload_credentials_url go together")
@@ -195,6 +198,11 @@ func checkWorkload(s settings) error {
 	}
 	if err := (workload.Config{RoleARN: s.WorkloadRole, Bucket: s.Bucket, CacheBucket: s.CacheBucket}).Validate(); err != nil {
 		return fmt.Errorf("edge: %w", err)
+	}
+	if s.CacheRegion == "" {
+		// The agent would take us-east-1 for a cache store URL naming no
+		// region, wherever the bucket is.
+		return errors.New("edge: workload identity needs cache_region, or AWS_REGION, for the cache store URL")
 	}
 	u, err := url.Parse(s.WorkloadURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != edgeworkload.Path || u.User != nil || u.RawQuery != "" || u.Fragment != "" {

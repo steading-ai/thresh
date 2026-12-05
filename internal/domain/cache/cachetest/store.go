@@ -22,6 +22,9 @@ type Store struct {
 	// condition, outside the store's lock, so a spec can interleave
 	// another commit.
 	BeforeCommit func()
+	// CommitErr, when set, is what the next Commit fails with, writing
+	// nothing.
+	CommitErr error
 }
 
 var _ cache.Store = (*Store)(nil)
@@ -120,6 +123,10 @@ func (s *Store) Commit(_ context.Context, u cache.Upload, e cache.Entry) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.CommitErr; err != nil {
+		s.CommitErr = nil
+		return err
+	}
 	if s.uploads[u.ID].Committed {
 		return fmt.Errorf("upload %s: %w", u.ID, cache.ErrConflict)
 	}

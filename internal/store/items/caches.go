@@ -260,7 +260,9 @@ func (c Caches) Upload(ctx context.Context, id string) (cache.Upload, error) {
 
 // Commit implements cache.Store: the entry, replacing any, and the
 // upload's mark, in one transaction conditioned on the upload not being
-// committed.
+// committed. Only that condition failing is ErrConflict; a transaction
+// cancelled for another reason, such as throttling or a conflict with
+// another transaction, is returned as it is, for the agent to retry.
 func (c Caches) Commit(ctx context.Context, u cache.Upload, e cache.Entry) error {
 	fields := cacheFields(e.Scope, e.Address, e.Blob, e.Platform, e.UploadID, e.ExpiresAt)
 	fields.CommittedAt = Time(e.CommittedAt)
@@ -273,7 +275,7 @@ func (c Caches) Commit(ctx context.Context, u cache.Upload, e cache.Entry) error
 		expression.Name("committed").Equal(expression.Value(false)))
 	err = c.Table.Write(ctx, tx)
 	var txErr *store.TxError
-	if errors.As(err, &txErr) && (txErr.Retryable() || txErr.Code == store.CodeConditionalCheckFailed) {
+	if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed {
 		return fmt.Errorf("items: cache upload %s: %w: %w", u.ID, cache.ErrConflict, err)
 	}
 	return err

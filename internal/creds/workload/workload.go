@@ -166,14 +166,18 @@ func Policy(c Config, j Job) (string, error) {
 		},
 		{
 			// The agent's cache store reads, writes and refreshes blobs by
-			// copying each onto itself, and needs ListBucket for a missing
-			// blob to read as one rather than as a denial.
+			// copying each onto itself.
 			Sid: "PipelineCache", Effect: "Allow", Resource: caches + "/" + cachePrefix + "*",
 			Action: []string{"s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"},
 		},
 		{
-			Sid: "PipelineCacheListing", Effect: "Allow", Action: "s3:ListBucket", Resource: caches,
-			Condition: map[string]any{"StringLike": map[string]string{"s3:prefix": cachePrefix + "*"}},
+			// S3 answers a GetObject or HeadObject of a missing key 404
+			// only to a caller with ListBucket on the bucket, and 403
+			// otherwise; the agent expires an entry only on a 404. Those
+			// requests carry no s3:prefix, so the grant can't be narrowed
+			// to the pipeline's prefix, and a job may list the archives'
+			// names in the whole bucket, never read another pipeline's.
+			Sid: "CacheListing", Effect: "Allow", Action: "s3:ListBucket", Resource: caches,
 		},
 		{
 			// GetParametersByPath is authorized on the path's own ARN, which

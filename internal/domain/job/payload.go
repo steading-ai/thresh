@@ -39,8 +39,8 @@ type CacheStore struct {
 	// Endpoint is the S3 endpoint jobs reach the bucket at, which the URL
 	// then addresses path-style; empty for AWS's own.
 	Endpoint string
-	// Region is the bucket's region; empty to leave it to the job's AWS
-	// configuration.
+	// Region is the bucket's region. The agent takes us-east-1 for a URL
+	// that names none, whatever the job's AWS configuration says.
 	Region string
 }
 

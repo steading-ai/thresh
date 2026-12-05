@@ -203,7 +203,8 @@ type Store interface {
 	// Upload returns the upload id names, or an error wrapping ErrNotFound.
 	Upload(ctx context.Context, id string) (Upload, error)
 	// Commit stores e in place of whatever entry its address holds and
-	// marks u committed, or fails wrapping ErrConflict when u already is.
+	// marks u committed, or fails wrapping ErrConflict when u is already
+	// committed or gone.
 	Commit(ctx context.Context, u Upload, e Entry) error
 	// Delete removes the entry at a in s, when uploadID is empty or is
 	// the entry's, and reports whether it did.
@@ -380,11 +381,22 @@ func (s *Service) Commit(ctx context.Context, jobID, slug, uploadID string) erro
 		CommittedAt: now, ExpiresAt: now.Add(s.retention()),
 	}
 	err = s.Store.Commit(ctx, u, e)
-	if errors.Is(err, ErrConflict) {
-		// A concurrent commit of the same upload won; it wrote this entry.
-		return nil
+	if !errors.Is(err, ErrConflict) {
+		return err
 	}
-	return err
+	// The upload was committed since it was read, by a concurrent commit
+	// that wrote this entry, or it is gone.
+	u, err = s.Store.Upload(ctx, uploadID)
+	if errors.Is(err, ErrNotFound) {
+		return fmt.Errorf("%w: %q", ErrUploadNotFound, uploadID)
+	}
+	if err != nil {
+		return err
+	}
+	if !u.Committed {
+		return fmt.Errorf("%w: upload %q is uncommitted after a lost condition", ErrConflict, uploadID)
+	}
+	return nil
 }
 
 // Outcome is how one attempt of a retrieve's search ended.

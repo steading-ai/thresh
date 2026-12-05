@@ -50,8 +50,8 @@ func (t Triggers) TriggerJob(ctx context.Context, id string) (build.TriggerJob, 
 		return build.TriggerJob{}, notFound(fmt.Errorf("build %s's pipeline %s", b.ID, b.PipelineID), err)
 	}
 	return build.TriggerJob{
-		ID: j.ID, State: j.State, Version: j.Version, Trigger: *step.Trigger,
-		Build: build.TriggerBuild{ID: b.ID, Number: b.Number, PipelineSlug: p.Slug, Message: b.Message, Commit: b.Commit, Depth: b.TriggerDepth},
+		ID: j.ID, State: j.State, Version: j.Version, Trigger: *step.Trigger, Label: step.Label,
+		Build: build.TriggerBuild{ID: b.ID, Number: b.Number, PipelineSlug: p.Slug, Message: b.Message, Depth: b.TriggerDepth},
 	}, nil
 }
 

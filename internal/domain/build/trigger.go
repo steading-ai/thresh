@@ -1,6 +1,7 @@
 package build
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -43,8 +44,10 @@ type TriggerJob struct {
 	ID      string
 	State   state.JobState
 	Version state.Version
-	// Trigger is its step's trigger attributes.
+	// Trigger is its step's trigger attributes, and Label its step's
+	// label.
 	Trigger pipeline.Trigger
+	Label   string
 	// Build is the build it is a job of.
 	Build TriggerBuild
 }
@@ -55,7 +58,6 @@ type TriggerBuild struct {
 	Number       uint64
 	PipelineSlug string
 	Message      string
-	Commit       string
 	// Depth is how deep the build is in its chain of triggered builds; 0
 	// for one nothing triggered.
 	Depth int
@@ -77,8 +79,8 @@ type TriggerStore interface {
 	// recording reason.
 	FailTrigger(ctx context.Context, j TriggerJob, reason string) error
 	// ResolveTrigger moves job id from triggered to finished, with exit
-	// status 0 when passed and 1 otherwise. A job that isn't triggered is
-	// left as it is.
+	// status 0 when passed and 1 otherwise, reading it first. A job that
+	// isn't triggered is left as it is.
 	ResolveTrigger(ctx context.Context, id string, passed bool) error
 	// ChildOf returns the child build job id created, empty for none, or
 	// ErrNotFound.
@@ -97,14 +99,28 @@ type Triggerer struct {
 	MaxDepth int
 }
 
+// staleAttempts bounds how often Trigger and Resolve read a job again
+// after another write moved its version on.
+const staleAttempts = 3
+
 // Trigger creates the child build of trigger job id, which is triggering:
 // a synchronous step's job waits for it, triggered, and an asynchronous
 // one finishes, passed. A target that doesn't exist or won't build, or a
 // chain at the depth limit, finishes the job failed instead, which fails
 // the step when it runs rather than at upload. A job that isn't
 // triggering is left as it is, so a redelivered event creates no second
-// child.
+// child. A write another write got to first is decided again from a
+// fresh read.
 func (t *Triggerer) Trigger(ctx context.Context, id string) error {
+	for range staleAttempts {
+		if err := t.trigger(ctx, id); !errors.Is(err, ErrStale) {
+			return err
+		}
+	}
+	return fmt.Errorf("trigger job %s: %w", id, ErrStale)
+}
+
+func (t *Triggerer) trigger(ctx context.Context, id string) error {
 	j, err := t.Store.TriggerJob(ctx, id)
 	if err != nil {
 		return err
@@ -139,15 +155,21 @@ func (t *Triggerer) Trigger(ctx context.Context, id string) error {
 	if j.Trigger.Async {
 		to = state.JobFinished
 	}
-	return stale(t.Store.CreateChild(ctx, child, j, to))
+	return t.Store.CreateChild(ctx, child, j, to)
 }
 
 // Resolve finishes the synchronous trigger step's job parentJobID with
 // its child build's outcome: passed when the child passed, failed
 // otherwise. An asynchronous step's job has finished already and is left
-// as it is.
+// as it is. A write another write got to first is decided again from a
+// fresh read.
 func (t *Triggerer) Resolve(ctx context.Context, parentJobID string, child state.BuildState) error {
-	return stale(t.Store.ResolveTrigger(ctx, parentJobID, child == state.BuildPassed))
+	for range staleAttempts {
+		if err := t.Store.ResolveTrigger(ctx, parentJobID, child == state.BuildPassed); !errors.Is(err, ErrStale) {
+			return err
+		}
+	}
+	return fmt.Errorf("resolve trigger job %s: %w", parentJobID, ErrStale)
 }
 
 // Child returns the child build trigger job id created, empty for none.
@@ -157,16 +179,7 @@ func (t *Triggerer) Child(ctx context.Context, id string) (string, error) {
 
 // fail finishes j failed with reason.
 func (t *Triggerer) fail(ctx context.Context, j TriggerJob, reason string) error {
-	return stale(t.Store.FailTrigger(ctx, j, reason))
-}
-
-// stale treats a job that moved on as done: another delivery of the same
-// event, or a cancel, got there first.
-func stale(err error) error {
-	if errors.Is(err, ErrStale) {
-		return nil
-	}
-	return err
+	return t.Store.FailTrigger(ctx, j, reason)
 }
 
 // refused reports an error that the target pipeline's steps cause, which
@@ -177,10 +190,11 @@ func refused(err error) bool {
 }
 
 // submission is the child build j's trigger attributes describe: the
-// target pipeline's steps, with the build attributes given, the parent's
-// message and HEAD by default, and the variables that name the parent.
+// target pipeline's steps, with the build attributes given, the step's
+// label as the message, or the parent's for a step without one, and HEAD
+// by default, and the variables that name the parent.
 func submission(j TriggerJob) (Submission, error) {
-	s := Submission{PipelineSlug: j.Trigger.Pipeline, Message: j.Build.Message, Commit: "HEAD", Env: map[string]string{}}
+	s := Submission{PipelineSlug: j.Trigger.Pipeline, Message: cmp.Or(j.Label, j.Build.Message), Commit: "HEAD", Env: map[string]string{}}
 	b := j.Trigger.Build
 	for _, f := range []struct {
 		name string

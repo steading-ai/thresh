@@ -357,8 +357,13 @@ func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expres
 		}
 		job.SetQueued()
 		// A retry is placed where its job was, or waits for a queue as it
-		// did.
-		for _, v := range PlacedJob(job, old.ClusterID, targeting.Placement{QueueID: old.QueueID, Rules: old.Agents, Reason: old.WaitReason}) {
+		// did; a trigger step's runs on none.
+		placed := PlacedJob(job, old.ClusterID, targeting.Placement{QueueID: old.QueueID, Rules: old.Agents, Reason: old.WaitReason})
+		if old.Trigger {
+			job.ClusterID, job.Trigger = old.ClusterID, true
+			placed = []Keyed{job}
+		}
+		for _, v := range placed {
 			it, err := Encode(v)
 			if err != nil {
 				return gupd, err

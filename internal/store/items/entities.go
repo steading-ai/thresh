@@ -151,8 +151,10 @@ type Job struct {
 	// made by hand.
 	RetryReason string `dynamodbav:"retry_reason,omitempty"`
 	RetryActor  string `dynamodbav:"retry_actor,omitempty"`
-	// TriggeredBuild is the child build a trigger step's job created, and
-	// TriggerError why it created none.
+	// Trigger marks a trigger step's job, which runs on no queue, so it
+	// and its retries are never placed. TriggeredBuild is the child build
+	// it created, and TriggerError why it created none.
+	Trigger        bool   `dynamodbav:"trigger,omitempty"`
 	TriggeredBuild string `dynamodbav:"triggered_build_id,omitempty"`
 	TriggerError   string `dynamodbav:"trigger_error,omitempty"`
 	ScheduledAt    string `dynamodbav:"scheduled_at,omitempty"`

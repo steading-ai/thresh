@@ -5,7 +5,7 @@ Thresh's requirements, numbered for traceability. Specs cite them with the Ginkg
 ## Execution model
 
 - **R1** An execution environment is bound to exactly one job attempt. It is destroyed after completion, cancellation or unrecoverable failure, and the control plane, not the agent's exit, drives that teardown.
-- **R2** Job and environment lifecycles are separate state machines. A job finishes only on an accepted `finish`, or on a server-decided outcome: timed out, canceled, lost or expired.
+- **R2** Job and environment lifecycles are separate state machines. A job finishes only on an accepted `finish`, or on a server-decided outcome: timed out, canceled, lost or expired, or, for a trigger step's job, which runs no agent, its child build's creation or end.
 - **R3** Environments run the pinned, unmodified `buildkite-agent` v4.15.0 in acquire-job mode, with a per-environment job acquisition token.
 - **R4** Scheduling, persistence and the work-request model depend only on the backend-neutral execution contract. No domain package imports a backend.
 - **R5** Every backend passes the same contract suite.

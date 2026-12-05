@@ -188,7 +188,7 @@ func jobItems(buildID, pipelineID string, scheduledAt, created time.Time, steps 
 		placed := PlacedJob(job, j.ClusterID, j.Placement)
 		if byID[j.StepID].Step.Kind == pipeline.KindTrigger {
 			// A trigger step's job runs on no queue, so it waits for none.
-			job.ClusterID = j.ClusterID
+			job.ClusterID, job.Trigger = j.ClusterID, true
 			placed = []Keyed{job}
 		}
 		for _, v := range placed {

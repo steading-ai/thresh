@@ -191,6 +191,70 @@ var _ = Describe("trigger steps run against the table", Label(testsupport.Integr
 		Expect(j.TriggeredBuild).To(BeEmpty())
 	})
 
+	It("retries a failed step's job as a new trigger attempt, on no queue, which creates the child the first couldn't", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: later\n    key: t\n  - command: other\n")
+		t := parent.JobIDs[0]
+		Expect(triggers.Trigger(ctx, t)).To(Succeed())
+		Expect(jobOf(ctx, t).Finish.ExitStatus).To(Equal("1"))
+		Expect(evaluator.Evaluate(ctx, parent.BuildID)).To(Succeed())
+
+		svc := &config.Service{Store: items.Config{Table: table}}
+		app, err := items.Config{Table: table}.PipelineSlugged(ctx, "app")
+		Expect(err).NotTo(HaveOccurred())
+		_, err = svc.CreatePipeline(ctx, config.Pipeline{ClusterID: app.ClusterID, Slug: "later", Repository: "r", DefaultBranch: "main", Steps: "steps:\n  - command: later\n"}, nil)
+		Expect(err).NotTo(HaveOccurred())
+
+		retry, err := (&build.Retrier{Store: items.Builds{Table: table}, NewID: func() string { return ids.ULID(time.Now()) }}).Retry(ctx, t, "", "someone", nil)
+		Expect(err).NotTo(HaveOccurred())
+		r := jobOf(ctx, retry)
+		Expect(r.Trigger).To(BeTrue())
+		Expect(r.QueueID).To(BeEmpty())
+		Expect(r.WaitReason).To(BeEmpty())
+		_, err = table.Get(ctx, items.UnplacedJobKey(app.ClusterID, retry), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "a trigger step's job waits for no queue")
+
+		Expect(evaluator.Evaluate(ctx, parent.BuildID)).To(Succeed())
+		Expect(jobOf(ctx, retry).State).To(Equal(state.JobTriggering))
+		Expect(triggers.Trigger(ctx, retry)).To(Succeed())
+		Expect(jobOf(ctx, retry).State).To(Equal(state.JobTriggered))
+		Expect(nextNumber(ctx, "later")).To(Equal(uint64(2)))
+	})
+
+	It("runs a trigger step a pipeline upload adds mid-build, on no queue", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - command: upload\n")
+		uploader := parent.JobIDs[0]
+		_, err := items.Uploads{Table: table}.CreateUpload(ctx, build.Upload{
+			JobID: uploader, UUID: "u1", BuildID: parent.BuildID, Digest: "u1",
+			Pipeline: []byte(`{"steps":[{"key":"t","label":"Deploy","trigger":"leaf","async":true}]}`), State: build.UploadPending, AcceptedAt: time.Now(),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect((&build.Uploads{Store: items.Uploads{Table: table}}).Apply(ctx, uploader, "u1")).To(Succeed())
+		up, err := items.Uploads{Table: table}.Upload(ctx, uploader, "u1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(up.State).To(Equal(build.UploadApplied))
+
+		Expect(evaluator.Evaluate(ctx, parent.BuildID)).To(Succeed())
+		snap, err := items.Builds{Table: table}.Snapshot(ctx, parent.BuildID)
+		Expect(err).NotTo(HaveOccurred())
+		var t string
+		for _, n := range snap.Graph.Nodes {
+			if n.Key == "t" {
+				t = snap.Jobs[n.ID][0].ID
+			}
+		}
+		Expect(t).NotTo(BeEmpty())
+		j := jobOf(ctx, t)
+		Expect(j.Trigger).To(BeTrue())
+		Expect(j.QueueID).To(BeEmpty())
+		Expect(j.State).To(Equal(state.JobTriggering))
+
+		Expect(triggers.Trigger(ctx, t)).To(Succeed())
+		j = jobOf(ctx, t)
+		Expect(j.State).To(Equal(state.JobFinished))
+		Expect(j.Finish.ExitStatus).To(Equal("0"))
+		Expect(buildOf(ctx, j.TriggeredBuild).Message).To(Equal("Deploy"), "the step's label")
+	})
+
 	It("stops a pipeline that triggers itself at the depth limit, naming it", func(ctx SpecContext) {
 		b := start(ctx, "self", "")
 		chain := []string{b.BuildID}

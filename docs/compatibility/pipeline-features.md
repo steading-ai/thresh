@@ -18,7 +18,7 @@ These differ from Buildkite:
 
 A trigger step creates a build of the pipeline its `trigger` names, as Buildkite's [Trigger step](https://buildkite.com/docs/pipelines/configure/step_types/trigger_step) describes. Its job runs no agent and takes no capacity: once its dependencies are met it moves to `triggering`, and the reactor creates the child build in one transaction with the job's next state (`docs/state-machines.md`, Job). A redelivered stream record finds the job past `triggering` and creates no second child (R20).
 
-- The child runs its pipeline's own steps, as a submission without YAML does, with `build.message`, `build.commit`, `build.branch`, `build.env` and `build.meta_data` applied. The message defaults to the parent build's, the commit to `HEAD` and the branch to the target pipeline's default branch.
+- The child runs its pipeline's own steps, as a submission without YAML does, with `build.message`, `build.commit`, `build.branch`, `build.env` and `build.meta_data` applied. The message defaults to the step's label, the commit to `HEAD` and the branch to the target pipeline's default branch.
 - The child's environment carries `BUILDKITE_TRIGGERED_FROM_BUILD_ID`, `BUILDKITE_TRIGGERED_FROM_BUILD_NUMBER` and `BUILDKITE_TRIGGERED_FROM_BUILD_PIPELINE_SLUG`, and its source is `trigger_job`.
 - A synchronous step's job waits in `triggered` and finishes with exit status 0 when the child passes and 1 when it ends any other way, so its dependents follow the usual dependency rules. An asynchronous step's job finishes with exit status 0 as soon as the child exists, and the child's outcome never changes it.
 - Canceling a synchronous step's job, or its build, cancels the child build. An asynchronous step's child is left running.
@@ -28,4 +28,6 @@ These differ from Buildkite:
 
 - A chain of triggered builds stops at the operator's trigger depth limit, `THRESH_TRIGGER_DEPTH_LIMIT` on the reactor, 10 by default: a trigger step in a build that many triggers deep fails with a reason naming the limit. Buildkite documents no such limit.
 - The child is a submitted build, so it takes what submission takes (`internal/domain/build` `Submitter`): its pipeline's steps must be command, block, input, trigger and wait steps that always run, one job each.
-- `label` and `soft_fail` behave as on any step; Buildkite's per-trigger permission checks don't apply, since every pipeline of a deployment belongs to its one organization.
+- A step without a label gives its child the parent build's message.
+- `concurrency` is refused on a trigger step, whose job runs no agent to hold a slot; Buildkite lists no concurrency attributes for trigger steps.
+- `soft_fail` and `retry` behave as on any step: a retried trigger step's job creates a new child build. Buildkite's per-trigger permission checks don't apply, since every pipeline of a deployment belongs to its one organization.

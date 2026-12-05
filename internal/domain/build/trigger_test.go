@@ -28,8 +28,10 @@ type triggered struct {
 type triggers struct {
 	job       build.TriggerJob
 	pipelines map[string]config.Pipeline
-	// stale makes each write fail with build.ErrStale.
-	stale    bool
+	// stale is how many writes fail with build.ErrStale, each moving the
+	// job to movedTo, as another write that got there first would.
+	stale    int
+	movedTo  state.JobState
 	outcomes []triggered
 	resolved map[string]bool
 }
@@ -56,8 +58,19 @@ func (t *triggers) TriggerJob(_ context.Context, id string) (build.TriggerJob, e
 	return t.job, nil
 }
 
+// moved reports a write another write got to first.
+func (t *triggers) moved() bool {
+	if t.stale == 0 {
+		return false
+	}
+	t.stale--
+	t.job.State = t.movedTo
+	t.job.Version = t.job.Version.Next()
+	return true
+}
+
 func (t *triggers) CreateChild(_ context.Context, child build.NewBuild, _ build.TriggerJob, to state.JobState) error {
-	if t.stale {
+	if t.moved() {
 		return build.ErrStale
 	}
 	t.outcomes = append(t.outcomes, triggered{child: child, to: to})
@@ -65,7 +78,7 @@ func (t *triggers) CreateChild(_ context.Context, child build.NewBuild, _ build.
 }
 
 func (t *triggers) FailTrigger(_ context.Context, _ build.TriggerJob, reason string) error {
-	if t.stale {
+	if t.moved() {
 		return build.ErrStale
 	}
 	t.outcomes = append(t.outcomes, triggered{to: state.JobFinished, reason: reason})
@@ -73,7 +86,10 @@ func (t *triggers) FailTrigger(_ context.Context, _ build.TriggerJob, reason str
 }
 
 func (t *triggers) ResolveTrigger(_ context.Context, id string, passed bool) error {
-	if t.stale {
+	if t.job.State != state.JobTriggered {
+		return nil
+	}
+	if t.moved() {
 		return build.ErrStale
 	}
 	if t.resolved == nil {
@@ -97,7 +113,7 @@ var _ = Describe("running a trigger step", Label(testsupport.Unit, testsupport.R
 			job: build.TriggerJob{
 				ID: "j1", State: state.JobTriggering, Version: state.First,
 				Trigger: pipeline.Trigger{Pipeline: "deploy"},
-				Build:   build.TriggerBuild{ID: "b1", Number: 7, PipelineSlug: "app", Message: "ship it", Commit: "abc"},
+				Build:   build.TriggerBuild{ID: "b1", Number: 7, PipelineSlug: "app", Message: "ship it"},
 			},
 			pipelines: map[string]config.Pipeline{
 				"deploy": {ID: "p2", ClusterID: "c1", Slug: "deploy", DefaultBranch: "main", Steps: "steps:\n  - command: ./deploy\n"},
@@ -108,7 +124,14 @@ var _ = Describe("running a trigger step", Label(testsupport.Unit, testsupport.R
 		t = &build.Triggerer{Store: store, Submitter: &build.Submitter{Store: store, NewID: func() string { n++; return fmt.Sprintf("id%d", n) }}}
 	})
 
-	It("creates a synchronous step's child build, with the parent's message and the target's steps, and leaves the job triggered", func(ctx SpecContext) {
+	It("names the child build after the step's label, as Buildkite's default message", func(ctx SpecContext) {
+		store.job.Label = ":rocket: Deploy"
+		Expect(t.Trigger(ctx, "j1")).To(Succeed())
+		Expect(store.outcomes).To(HaveLen(1))
+		Expect(store.outcomes[0].child.Message).To(Equal(":rocket: Deploy"))
+	})
+
+	It("creates a synchronous step's child build, with the parent's message for a step without a label and the target's steps, and leaves the job triggered", func(ctx SpecContext) {
 		Expect(t.Trigger(ctx, "j1")).To(Succeed())
 		Expect(store.outcomes).To(HaveLen(1))
 		o := store.outcomes[0]
@@ -188,12 +211,26 @@ var _ = Describe("running a trigger step", Label(testsupport.Unit, testsupport.R
 		Expect(store.outcomes).To(BeEmpty())
 	})
 
-	It("treats a job that moved on while it was triggered as done", func(ctx SpecContext) {
-		store.stale = true
+	It("reads a job another write moved on again, and leaves it when it is no longer triggering", func(ctx SpecContext) {
+		store.stale, store.movedTo = 1, state.JobCanceled
 		Expect(t.Trigger(ctx, "j1")).To(Succeed())
-		store.job.Trigger.Pipeline = "nope"
+		Expect(store.outcomes).To(BeEmpty())
+	})
+
+	It("writes again when a write that left the job triggering got there first", func(ctx SpecContext) {
+		store.stale, store.movedTo = 1, state.JobTriggering
 		Expect(t.Trigger(ctx, "j1")).To(Succeed())
+		Expect(store.outcomes).To(HaveLen(1))
+		store.job.State, store.stale, store.movedTo = state.JobTriggered, 1, state.JobTriggered
 		Expect(t.Resolve(ctx, "j1", state.BuildPassed)).To(Succeed())
+		Expect(store.resolved).To(Equal(map[string]bool{"j1": true}))
+	})
+
+	It("returns ErrStale when every attempt loses", func(ctx SpecContext) {
+		store.stale, store.movedTo = 10, state.JobTriggering
+		Expect(t.Trigger(ctx, "j1")).To(MatchError(build.ErrStale))
+		store.job.State, store.movedTo = state.JobTriggered, state.JobTriggered
+		Expect(t.Resolve(ctx, "j1", state.BuildPassed)).To(MatchError(build.ErrStale))
 	})
 
 	It("returns a job it can't read", func(ctx SpecContext) {
@@ -202,6 +239,7 @@ var _ = Describe("running a trigger step", Label(testsupport.Unit, testsupport.R
 
 	DescribeTable("resolves a synchronous step's job with its child's outcome",
 		func(ctx SpecContext, child state.BuildState, passed bool) {
+			store.job.State = state.JobTriggered
 			Expect(t.Resolve(ctx, "j1", child)).To(Succeed())
 			Expect(store.resolved).To(Equal(map[string]bool{"j1": passed}))
 		},

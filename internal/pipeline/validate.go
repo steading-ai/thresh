@@ -145,7 +145,11 @@ func (v *validator) step(path string, st *Step) {
 	if st.Parallelism < 0 {
 		v.errs.add(field(path, "parallelism"), "is %d, want at least 1", st.Parallelism)
 	}
-	if c := st.Concurrency; c != nil {
+	if c := st.Concurrency; c != nil && st.Kind == KindTrigger {
+		// A trigger step's job runs no agent, so no slot would hold it
+		// (step_types/trigger_step.md lists no concurrency attributes).
+		v.errs.add(field(path, "concurrency"), "can't be set on a trigger step, which runs no agent")
+	} else if c != nil {
 		v.concurrency(path, c)
 	}
 	if r := st.Retry; r != nil {

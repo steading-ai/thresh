@@ -212,6 +212,12 @@ var _ = Describe("Validate, of a matrix", labels, func() {
 		Expect(expandErrors(`steps: [{wait: ~, parallelism: 3}]`).Error()).To(Equal("parallelism: can't be set on a wait step, which makes one job"))
 	})
 
+	It("refuses concurrency on a trigger step, which runs no agent to hold a slot", func() {
+		Expect(validate(`steps: [{trigger: t, concurrency: 1, concurrency_group: g}]`, pipeline.Build{}).Error()).
+			To(Equal("steps[0].concurrency: can't be set on a trigger step, which runs no agent"))
+		Expect(validate(`steps: [{trigger: t, retry: {automatic: true}}]`, pipeline.Build{})).To(BeEmpty(), "a trigger step's job may be retried")
+	})
+
 	It("refuses an adjustment that doesn't name exactly the setup's dimensions", func() {
 		Expect(validate(`steps: [{command: a, matrix: {setup: {os: [x], arch: [y]}, adjustments: [{with: {os: x}, skip: true}]}}]`, pipeline.Build{}).Error()).
 			To(Equal(`steps[0].matrix.adjustments[0].with: names the dimensions "os", but an adjustment names exactly the setup's: "arch", "os"`))

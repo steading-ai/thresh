@@ -54,7 +54,7 @@ var _ = Describe("A job's AWS SDK resolving its workload identity", Label(testsu
 		edgeworkload.Register(router, edgeworkload.Options{
 			Jobs: oneJob{},
 			Issuer: &workload.Issuer{STS: adapter.STS{API: client}, Config: workload.Config{
-				RoleARN: "arn:aws:iam::123456789012:role/thresh-job-runner", Bucket: "thresh-local",
+				RoleARN: "arn:aws:iam::123456789012:role/thresh-job-runner", Bucket: "thresh-local", CacheBucket: "thresh-cache",
 			}},
 			Log: log.Discard(),
 		})

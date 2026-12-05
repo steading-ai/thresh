@@ -14,6 +14,8 @@ import (
 // Endpoints are the service endpoints to provision against, as URLs.
 type Endpoints struct {
 	DynamoDB, SQS, S3 string
+	// JobS3 is the S3 endpoint of the buckets jobs reach; S3 when empty.
+	JobS3 string
 }
 
 // Credentials are a static key pair and region for the clients.
@@ -29,14 +31,21 @@ func NewClients(e Endpoints, cr Credentials) Clients {
 		Region:      cr.Region,
 		Credentials: credentials.NewStaticCredentialsProvider(cr.AccessKeyID, cr.SecretAccessKey, ""),
 	}
-	return Clients{
+	s3At := func(endpoint string) *s3.Client {
+		return s3.NewFromConfig(cfg, func(o *s3.Options) {
+			o.BaseEndpoint = aws.String(endpoint)
+			o.UsePathStyle = true
+		})
+	}
+	c := Clients{
 		DynamoDB: dynamodb.NewFromConfig(cfg, func(o *dynamodb.Options) { o.BaseEndpoint = aws.String(e.DynamoDB) }),
 		SQS:      sqs.NewFromConfig(cfg, func(o *sqs.Options) { o.BaseEndpoint = aws.String(e.SQS) }),
-		S3: s3.NewFromConfig(cfg, func(o *s3.Options) {
-			o.BaseEndpoint = aws.String(e.S3)
-			o.UsePathStyle = true
-		}),
+		S3:       s3At(e.S3),
 	}
+	if e.JobS3 != "" {
+		c.JobS3 = s3At(e.JobS3)
+	}
+	return c
 }
 
 // tableWait bounds how long Run waits for a new table to become active.

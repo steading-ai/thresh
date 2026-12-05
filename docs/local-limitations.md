@@ -81,6 +81,14 @@ The local S3 store, versitygw (`docs/adr/0007-local-emulation.md` "S3 store"), w
 
 The deployment epic runs the artifact acceptance specs against a real bucket with the deployed roles before relying on these.
 
+## The cache bucket in Moto
+
+The cache bucket (`defs.Cache`) holds the archives the agent's cache commands upload with a job's STS session. versitygw authenticates only the accounts it was started with and can't take a session Moto's STS issued, so the local stack keeps every bucket a job reaches (`defs.Bucket.JobReached`) in Moto's S3, which accepts any access key and checks no signature (<https://docs.getmoto.org/en/latest/docs/server_mode.html>). The edge's `cache_endpoint_url` points jobs there. Locally, then:
+
+- the job's session policy doesn't confine it to its pipeline's prefix, as [IAM, SigV4 and session policies](#iam-sigv4-and-session-policies) says of every policy;
+- the bucket's lifecycle rules are stored and never run, so an archive never expires, and the cache's expiry path is exercised by deleting an archive instead (`test/e2e/cache_test.go`);
+- Moto's S3 is not the store `docs/adr/0007-local-emulation.md` chose for Thresh's own bucket, so the agent's cache transfers (`cache.blob.*`) are proved against Moto's behaviour, not versitygw's or AWS's. The deployment epic runs the cache e2e spec against a real bucket.
+
 ## SQS FIFO high-throughput mode
 
 ElasticMQ, the local SQS, accepts `DeduplicationScope=messageGroup` and `FifoThroughputLimit=perMessageGroupId` but ignores both (`internal/adapters/emulators`), so it deduplicates across the whole queue where AWS deduplicates per message group (<https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/high-throughput-fifo.html>), and enforces no throughput quota. Thresh's deduplication IDs are stream event IDs (`docs/adr/0003-events-and-deadlines.md`), unique across groups, so the scopes never differ for Thresh; local runs can't show the throughput limit. The deployment epic's `load` run against a real queue covers it.

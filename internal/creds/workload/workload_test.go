@@ -17,7 +17,7 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-var cfg = workload.Config{RoleARN: "arn:aws:iam::123456789012:role/thresh-job-runner", Bucket: "thresh-example"}
+var cfg = workload.Config{RoleARN: "arn:aws:iam::123456789012:role/thresh-job-runner", Bucket: "thresh-example", CacheBucket: "thresh-example-cache"}
 
 // fakeSTS records each AssumeRole and answers a session of the requested
 // duration.
@@ -60,7 +60,7 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 	BeforeEach(func() { testsupport.ForbidNetwork() })
 
 	It("narrows a session to its job with the golden session policy", func() {
-		p, err := workload.Policy(cfg, "01JOBEXAMPLE0000000000000")
+		p, err := workload.Policy(cfg, workload.Job{ID: "01JOBEXAMPLE0000000000000", PipelineID: "01PIPELINEEXAMPLE000000000"})
 		Expect(err).NotTo(HaveOccurred())
 		var got bytes.Buffer
 		Expect(json.Indent(&got, []byte(p), "", "  ")).To(Succeed())
@@ -72,21 +72,22 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 	})
 
 	It("keeps the policy under STS's limit for the longest bucket name and job ID", func() {
-		long := workload.Config{RoleARN: "arn:aws-us-gov:iam::123456789012:role/r", Bucket: strings.Repeat("b", 63)}
-		_, err := workload.Policy(long, strings.Repeat("j", 64))
+		long := workload.Config{RoleARN: "arn:aws-us-gov:iam::123456789012:role/r", Bucket: strings.Repeat("b", 63), CacheBucket: strings.Repeat("c", 63)}
+		_, err := workload.Policy(long, workload.Job{ID: strings.Repeat("j", 64), PipelineID: strings.Repeat("p", 26)})
 		Expect(err).NotTo(HaveOccurred())
 	})
 
 	DescribeTable("refuses a configuration that can't issue sessions",
 		func(c workload.Config) {
 			Expect(c.Validate()).To(MatchError(workload.ErrConfig))
-			_, err := workload.Policy(c, "j")
+			_, err := workload.Policy(c, workload.Job{ID: "j", PipelineID: "p"})
 			Expect(err).To(MatchError(workload.ErrConfig))
 		},
 		Entry("no role", workload.Config{Bucket: "b"}),
 		Entry("a user, not a role", workload.Config{RoleARN: "arn:aws:iam::123456789012:user/u", Bucket: "b"}),
 		Entry("no account", workload.Config{RoleARN: "arn:aws:iam:::role/r", Bucket: "b"}),
-		Entry("no bucket", workload.Config{RoleARN: cfg.RoleARN}),
+		Entry("no bucket", workload.Config{RoleARN: cfg.RoleARN, CacheBucket: "c"}),
+		Entry("no cache bucket", workload.Config{RoleARN: cfg.RoleARN, Bucket: "b"}),
 	)
 
 	DescribeTable("lasts until the job's timeout, at most an hour and at least 15 minutes",
@@ -110,7 +111,7 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 			now time.Time
 			sts *fakeSTS
 			iss *workload.Issuer
-			job = workload.Job{ID: "01JOB", PipelineSlug: "web", QueueKey: "deploy"}
+			job = workload.Job{ID: "01JOB", PipelineID: "01PIPE", PipelineSlug: "web", QueueKey: "deploy"}
 		)
 		BeforeEach(func() {
 			now = time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
@@ -128,7 +129,7 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 			Expect(r.SessionName).To(Equal("thresh-job-01JOB"))
 			Expect(r.Tags).To(Equal(map[string]string{"thresh:job": "01JOB", "thresh:pipeline": "web", "thresh:queue": "deploy"}))
 			Expect(r.Duration).To(Equal(time.Hour))
-			policy, err := workload.Policy(cfg, "01JOB")
+			policy, err := workload.Policy(cfg, workload.Job{ID: "01JOB", PipelineID: "01PIPE"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(r.Policy).To(Equal(policy))
 		})
@@ -151,7 +152,7 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 		It("keeps each job's session apart", func() {
 			a, err := iss.IssueFor(context.Background(), job)
 			Expect(err).NotTo(HaveOccurred())
-			b, err := iss.IssueFor(context.Background(), workload.Job{ID: "01OTHER"})
+			b, err := iss.IssueFor(context.Background(), workload.Job{ID: "01OTHER", PipelineID: "01PIPE"})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(a.AccessKeyID).NotTo(Equal(b.AccessKeyID))
 			Expect(sts.calls[1].SessionName).To(Equal("thresh-job-01OTHER"))

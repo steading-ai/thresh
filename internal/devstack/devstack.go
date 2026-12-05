@@ -92,9 +92,11 @@ func (e Endpoints) Env() []string {
 	}
 }
 
-// Provision returns the endpoints provisioning needs.
+// Provision returns the endpoints provisioning needs. The buckets jobs
+// reach are in Moto, the STS that issues their sessions
+// (defs.Bucket.JobReached).
 func (e Endpoints) Provision() provision.Endpoints {
-	return provision.Endpoints{DynamoDB: e.DynamoDB, SQS: e.SQS, S3: e.S3}
+	return provision.Endpoints{DynamoDB: e.DynamoDB, SQS: e.SQS, S3: e.S3, JobS3: e.STS}
 }
 
 // Credentials returns the credential every local service accepts.

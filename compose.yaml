@@ -407,6 +407,10 @@ services:
       # loopback (docs/local-limitations.md).
       THRESH_WORKLOAD_ROLE_ARN: arn:aws:iam::123456789012:role/thresh-job-runner
       THRESH_WORKLOAD_CREDENTIALS_URL: https://shim-gateway:8443/env/credentials
+      # The cache's archives are in Moto's S3, which accepts the sessions
+      # its STS issues; versitygw can't (docs/local-limitations.md).
+      THRESH_CACHE_ENDPOINT_URL: http://moto:5000
+      THRESH_CACHE_REGION: us-east-1
       # versitygw takes requests by path, not by bucket host name.
       THRESH_S3_PATH_STYLE: "true"
       # When artifacts are uploaded in parts; unset for the defaults.

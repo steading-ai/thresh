@@ -7,6 +7,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/cache"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -56,6 +57,13 @@ var _ = Describe("the queue, bucket and function definitions", Label(testsupport
 		Expect(time.Duration(defs.LogChunks.Days-1)*24*time.Hour).To(BeNumerically("<", items), "the fewest whole days that cover them")
 		Expect(defs.Store.Expiry).To(ContainElement(defs.LogChunks))
 		Expect(defs.LogChunks.Tagging()).To(Equal("thresh-object=log-chunk"))
+	})
+
+	It("expire cache archives no sooner than the entries naming them, in the cache bucket the jobs reach", func() {
+		Expect(time.Duration(defs.CacheBlobs.Days) * 24 * time.Hour).To(Equal(cache.DefaultRetention))
+		Expect(defs.Cache.Expiry).To(ConsistOf(defs.CacheBlobs))
+		Expect(defs.Cache.JobReached).To(BeTrue())
+		Expect(defs.Store.JobReached).To(BeFalse())
 	})
 
 	It("name at least one bucket", func() {

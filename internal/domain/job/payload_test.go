@@ -74,6 +74,21 @@ var _ = Describe("The job payload", Label(testsupport.Unit, testsupport.Op("job.
 			Expect(p.Env).To(HaveKeyWithValue(job.CredentialsTokenVar, "Token bkaj_x"))
 		})
 
+		It("points the agent's cache commands at its pipeline's prefix of the cache store", func() {
+			withStore := withURL
+			withStore.CacheStore = job.CacheStore{Bucket: "thresh-cache", Endpoint: "http://moto:5000", Region: "us-east-1"}
+			spoofed := deploy
+			spoofed.Step.Env = map[string]string{job.CacheStoreURLVar: "s3://elsewhere"}
+			p, err := job.NewPayload(withStore, job.Job{ID: "j1", StepID: "s1", PipelineID: "01PIPE"}, spoofed, "bkaj_x")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.Env).To(HaveKeyWithValue(job.CacheRegistryVar, "~"))
+			Expect(p.Env).To(HaveKeyWithValue(job.CacheStoreURLVar, "s3://thresh-cache/01PIPE?endpoint=http%3A%2F%2Fmoto%3A5000&region=us-east-1&use_path_style=true"))
+			p, err = job.NewPayload(withStore, job.Job{ID: "j1", StepID: "s1", PipelineID: "01PIPE"}, c, "bkaj_x")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.Env).NotTo(HaveKey(job.CacheStoreURLVar), "a queue without workload identity has no credentials for it")
+			Expect(job.CacheStore{Bucket: "b"}.URL("p")).To(Equal("s3://b/p"))
+		})
+
 		It("gives a queue without it no credential variables", func() {
 			p, err := job.NewPayload(withURL, job.Job{ID: "j1", StepID: "s1"}, c, "bkaj_x")
 			Expect(err).NotTo(HaveOccurred())

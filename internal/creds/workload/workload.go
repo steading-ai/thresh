@@ -48,7 +48,10 @@ var (
 
 // Job is what a session is issued for.
 type Job struct {
-	ID           string
+	ID string
+	// PipelineID names the pipeline whose cache prefix the session
+	// reaches.
+	PipelineID   string
 	PipelineSlug string
 	QueueKey     string
 	// TimeoutDue is when the job times out; zero for a job without a
@@ -91,6 +94,9 @@ type Config struct {
 	RoleARN string
 	// Bucket is Thresh's bucket, whose jobs/<jobID>/ prefix is the job's.
 	Bucket string
+	// CacheBucket is the cache's blob store, whose <pipelineID>/ prefix
+	// is the job's pipeline's (docs/security.md "Isolation" item 4).
+	CacheBucket string
 }
 
 // role is the partition and account RoleARN names.
@@ -107,8 +113,8 @@ func (c Config) Validate() error {
 	if _, _, err := c.role(); err != nil {
 		return err
 	}
-	if c.Bucket == "" {
-		return fmt.Errorf("%w: no bucket", ErrConfig)
+	if c.Bucket == "" || c.CacheBucket == "" {
+		return fmt.Errorf("%w: no bucket or no cache bucket", ErrConfig)
 	}
 	return nil
 }
@@ -123,29 +129,33 @@ type statement struct {
 	Condition   map[string]any `json:"Condition,omitempty"`
 }
 
-// Policy is the session policy for jobID. A session's permissions are its
+// Policy is the session policy for j. A session's permissions are its
 // role's intersected with the policy, so the policy allows everything
-// outside Thresh's bucket and parameters, which the role alone decides,
-// and inside them only the job's own: the bucket's jobs/<jobID>/ prefix
-// and the parameters under /thresh/jobs/<jobID>/. The role must grant
-// nothing on Thresh's other resources, its table, queues and keys, which
-// the policy leaves to it (docs/security.md "Workload identity").
-func Policy(c Config, jobID string) (string, error) {
-	partition, account, err := c.role()
-	if err != nil {
+// outside Thresh's buckets and parameters, which the role alone decides,
+// and inside them only the job's own: the bucket's jobs/<jobID>/ prefix,
+// the cache bucket's <pipelineID>/ prefix, and the parameters under
+// /thresh/jobs/<jobID>/. The role must grant nothing on Thresh's other
+// resources, its table, queues and keys, which the policy leaves to it
+// (docs/security.md "Workload identity").
+func Policy(c Config, j Job) (string, error) {
+	if err := c.Validate(); err != nil {
 		return "", err
 	}
-	if c.Bucket == "" {
-		return "", fmt.Errorf("%w: no bucket", ErrConfig)
+	if j.ID == "" || j.PipelineID == "" {
+		return "", fmt.Errorf("%w: job %q of pipeline %q", ErrNotFound, j.ID, j.PipelineID)
 	}
+	partition, account, _ := c.role()
+	jobID := j.ID
 	bucket := "arn:" + partition + ":s3:::" + c.Bucket
+	caches := "arn:" + partition + ":s3:::" + c.CacheBucket
 	params := "arn:" + partition + ":ssm:*:" + account + ":parameter/thresh/"
 	prefix := "jobs/" + jobID + "/"
+	cachePrefix := j.PipelineID + "/"
 	b, err := json.Marshal(struct {
 		Version   string      `json:"Version"`
 		Statement []statement `json:"Statement"`
 	}{"2012-10-17", []statement{
-		{Sid: "OutsideThresh", Effect: "Allow", Action: "*", NotResource: []string{bucket, bucket + "/*", params + "*"}},
+		{Sid: "OutsideThresh", Effect: "Allow", Action: "*", NotResource: []string{bucket, bucket + "/*", caches, caches + "/*", params + "*"}},
 		{
 			Sid: "JobObjects", Effect: "Allow", Resource: bucket + "/" + prefix + "*",
 			Action: []string{"s3:GetObject", "s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"},
@@ -153,6 +163,17 @@ func Policy(c Config, jobID string) (string, error) {
 		{
 			Sid: "JobListing", Effect: "Allow", Action: "s3:ListBucket", Resource: bucket,
 			Condition: map[string]any{"StringLike": map[string]string{"s3:prefix": prefix + "*"}},
+		},
+		{
+			// The agent's cache store reads, writes and refreshes blobs by
+			// copying each onto itself, and needs ListBucket for a missing
+			// blob to read as one rather than as a denial.
+			Sid: "PipelineCache", Effect: "Allow", Resource: caches + "/" + cachePrefix + "*",
+			Action: []string{"s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload", "s3:ListMultipartUploadParts"},
+		},
+		{
+			Sid: "PipelineCacheListing", Effect: "Allow", Action: "s3:ListBucket", Resource: caches,
+			Condition: map[string]any{"StringLike": map[string]string{"s3:prefix": cachePrefix + "*"}},
 		},
 		{
 			// GetParametersByPath is authorized on the path's own ARN, which
@@ -246,7 +267,7 @@ func (i *Issuer) cached(id string) (Session, bool) {
 // expired ones.
 func (i *Issuer) assume(ctx context.Context, j Job) (Session, error) {
 	now := i.now()
-	policy, err := Policy(i.Config, j.ID)
+	policy, err := Policy(i.Config, j)
 	if err != nil {
 		return Session{}, err
 	}

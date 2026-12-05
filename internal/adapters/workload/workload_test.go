@@ -53,9 +53,9 @@ var _ = Describe("Assuming the job-runner role through Moto's STS", Label(testsu
 			Credentials: credentials.NewStaticCredentialsProvider(devstack.AccessKeyID, devstack.SecretAccessKey, ""),
 			HTTPClient:  &http.Client{Transport: rec},
 		}, func(o *sts.Options) { o.BaseEndpoint = aws.String(e.STS) })
-		cfg := workload.Config{RoleARN: "arn:aws:iam::123456789012:role/thresh-job-runner", Bucket: "thresh-local"}
+		cfg := workload.Config{RoleARN: "arn:aws:iam::123456789012:role/thresh-job-runner", Bucket: "thresh-local", CacheBucket: "thresh-cache"}
 		now := time.Now()
-		job := workload.Job{ID: "01WORKLOADSPEC", PipelineSlug: "hello", QueueKey: "deploy", TimeoutDue: now.Add(40 * time.Minute)}
+		job := workload.Job{ID: "01WORKLOADSPEC", PipelineID: "01PIPE", PipelineSlug: "hello", QueueKey: "deploy", TimeoutDue: now.Add(40 * time.Minute)}
 		iss := &workload.Issuer{STS: adapter.STS{API: client}, Config: cfg, Now: func() time.Time { return now }}
 
 		s, err := iss.IssueFor(ctx, job)
@@ -70,7 +70,7 @@ var _ = Describe("Assuming the job-runner role through Moto's STS", Label(testsu
 		Expect(sent.Get("Action")).To(Equal("AssumeRole"))
 		Expect(sent.Get("RoleArn")).To(Equal(cfg.RoleARN))
 		Expect(sent.Get("RoleSessionName")).To(Equal("thresh-job-01WORKLOADSPEC"))
-		policy, err := workload.Policy(cfg, job.ID)
+		policy, err := workload.Policy(cfg, job)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sent.Get("Policy")).To(Equal(policy))
 		Expect(sent.Get("DurationSeconds")).To(Equal("2400"), "the job's 40 minutes left, under the hour docs/security.md allows")

@@ -39,7 +39,7 @@ func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job,
 	if err != nil {
 		return workload.Job{}, false, err
 	}
-	out := workload.Job{ID: j.ID}
+	out := workload.Job{ID: j.ID, PipelineID: j.PipelineID}
 	enabled := false
 	for _, it := range its {
 		k, err := store.KeyOf(it)

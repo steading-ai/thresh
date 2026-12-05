@@ -10,10 +10,16 @@ type Bucket struct {
 	// multipart upload never completed, and removes its parts; 0 for no
 	// such rule.
 	AbortUploadsAfter int
+	// JobReached is set for a bucket jobs reach with their workload
+	// identity's STS sessions. The local stack keeps such a bucket in
+	// Moto, which accepts the sessions it issues, rather than in
+	// versitygw, which can't (docs/local-limitations.md).
+	JobReached bool
 }
 
-// Expiry is a lifecycle rule expiring the objects that carry a tag, a
-// number of whole days after each was created
+// Expiry is a lifecycle rule expiring objects a number of whole days
+// after each was created: those that carry the tag, or every object when
+// TagKey is empty
 // (https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html).
 type Expiry struct {
 	ID       string
@@ -59,5 +65,18 @@ var LogChunks = Expiry{
 // still complete them, long after an artifact's part URLs have expired.
 var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks}, AbortUploadsAfter: 2}
 
+// CacheBlobs expires the cache's archives a retention after each was last
+// written. The agent rewrites an archive it restores by an exact hit, by
+// copying it onto itself, so one in use lives on; an entry whose archive
+// expired is expired by the next restore that misses it
+// (docs/specs/013-cache.md "Blob store transfers"). Its days are the
+// entries' retention, internal/domain/cache.DefaultRetention.
+var CacheBlobs = Expiry{ID: "cache-blobs", Days: 7}
+
+// Cache holds the cache's archives, each named by its digest under its
+// pipeline's ID, the prefix a job's session reaches
+// (docs/security.md "Workload identity"). The agent uploads them itself.
+var Cache = Bucket{Name: "thresh-cache", Expiry: []Expiry{CacheBlobs}, AbortUploadsAfter: 1, JobReached: true}
+
 // Buckets lists every bucket.
-var Buckets = []Bucket{Store}
+var Buckets = []Bucket{Store, Cache}

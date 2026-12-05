@@ -23,7 +23,7 @@ import (
 type oneJob struct{}
 
 func (oneJob) WorkloadJob(_ context.Context, id string) (workload.Job, bool, error) {
-	return workload.Job{ID: id, QueueKey: "deploy"}, true, nil
+	return workload.Job{ID: id, PipelineID: "01PIPE", QueueKey: "deploy"}, true, nil
 }
 
 type fixedIssuer struct{ expires time.Time }

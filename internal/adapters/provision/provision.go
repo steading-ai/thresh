@@ -32,6 +32,9 @@ type Clients struct {
 	DynamoDB *dynamodb.Client
 	SQS      *sqs.Client
 	S3       *s3.Client
+	// JobS3 holds the buckets jobs reach (defs.Bucket.JobReached); S3
+	// when nil.
+	JobS3 *s3.Client
 }
 
 // Changed names one resource a run created or brought into line with its
@@ -63,7 +66,11 @@ func Run(ctx context.Context, c Clients) ([]Changed, error) {
 		}
 	}
 	for _, b := range defs.Buckets {
-		made, err := bucket(ctx, c.S3, b)
+		s3c := c.S3
+		if b.JobReached && c.JobS3 != nil {
+			s3c = c.JobS3
+		}
+		made, err := bucket(ctx, s3c, b)
 		if err != nil {
 			return created, fmt.Errorf("bucket %s: %w", b.Name, err)
 		}
@@ -307,10 +314,23 @@ func isQueueMissing(err error) bool {
 	return errors.As(err, &missing)
 }
 
+// bucket creates b when HeadBucket finds no such bucket. It doesn't rely
+// on CreateBucket's answer alone: in us-east-1 S3 answers 200 to a
+// CreateBucket of a bucket the caller already owns, and Moto does too
+// (https://docs.aws.amazon.com/AmazonS3/latest/API/API_CreateBucket.html).
 func bucket(ctx context.Context, c *s3.Client, b defs.Bucket) (bool, error) {
-	_, err := c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &b.Name})
+	_, err := c.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: &b.Name})
+	var missing *s3types.NotFound
+	switch {
+	case err == nil:
+		return false, expire(ctx, c, b)
+	case !errors.As(err, &missing):
+		return false, err
+	}
+	_, err = c.CreateBucket(ctx, &s3.CreateBucketInput{Bucket: &b.Name})
 	// BucketAlreadyExists means another account owns the name, which on
-	// AWS is a failure; only BucketAlreadyOwnedByYou means it is ours.
+	// AWS is a failure; only BucketAlreadyOwnedByYou means it is ours,
+	// made since the HeadBucket.
 	var owned *s3types.BucketAlreadyOwnedByYou
 	made := err == nil
 	if !made && !errors.As(err, &owned) {
@@ -346,9 +366,12 @@ func expire(ctx context.Context, c LifecycleAPI, b defs.Bucket) error {
 func lifecycle(b defs.Bucket) []s3types.LifecycleRule {
 	var rules []s3types.LifecycleRule
 	for _, e := range b.Expiry {
+		filter := &s3types.LifecycleRuleFilter{Prefix: aws.String("")}
+		if e.TagKey != "" {
+			filter = &s3types.LifecycleRuleFilter{Tag: &s3types.Tag{Key: aws.String(e.TagKey), Value: aws.String(e.TagValue)}}
+		}
 		rules = append(rules, s3types.LifecycleRule{
-			ID: aws.String(e.ID), Status: s3types.ExpirationStatusEnabled,
-			Filter:     &s3types.LifecycleRuleFilter{Tag: &s3types.Tag{Key: aws.String(e.TagKey), Value: aws.String(e.TagValue)}},
+			ID: aws.String(e.ID), Status: s3types.ExpirationStatusEnabled, Filter: filter,
 			Expiration: &s3types.LifecycleExpiration{Days: aws.Int32(int32(e.Days))},
 		})
 	}

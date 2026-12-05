@@ -147,9 +147,14 @@ var _ = Describe("provisioning the local stack", Ordered, Label(testsupport.Inte
 		Expect(err).To(MatchError(And(ContainSubstring("stream"), ContainSubstring("no index runnable"))))
 	})
 
-	It("makes each bucket", func(ctx SpecContext) {
+	It("makes each bucket, a bucket jobs reach in Moto", func(ctx SpecContext) {
+		Expect(c.JobS3).NotTo(BeNil())
 		for _, b := range defs.Buckets {
-			_, err := c.S3.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(b.Name)})
+			at := c.S3
+			if b.JobReached {
+				at = c.JobS3
+			}
+			_, err := at.HeadBucket(ctx, &s3.HeadBucketInput{Bucket: aws.String(b.Name)})
 			Expect(err).NotTo(HaveOccurred(), b.Name)
 		}
 	})

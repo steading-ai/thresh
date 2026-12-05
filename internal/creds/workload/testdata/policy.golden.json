@@ -8,6 +8,8 @@
       "NotResource": [
         "arn:aws:s3:::thresh-example",
         "arn:aws:s3:::thresh-example/*",
+        "arn:aws:s3:::thresh-example-cache",
+        "arn:aws:s3:::thresh-example-cache/*",
         "arn:aws:ssm:*:123456789012:parameter/thresh/*"
       ]
     },
@@ -31,6 +33,28 @@
       "Condition": {
         "StringLike": {
           "s3:prefix": "jobs/01JOBEXAMPLE0000000000000/*"
+        }
+      }
+    },
+    {
+      "Sid": "PipelineCache",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload",
+        "s3:ListMultipartUploadParts"
+      ],
+      "Resource": "arn:aws:s3:::thresh-example-cache/01PIPELINEEXAMPLE000000000/*"
+    },
+    {
+      "Sid": "PipelineCacheListing",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::thresh-example-cache",
+      "Condition": {
+        "StringLike": {
+          "s3:prefix": "01PIPELINEEXAMPLE000000000/*"
         }
       }
     },

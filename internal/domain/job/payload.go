@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"strconv"
 	"strings"
 
@@ -26,7 +27,45 @@ type Org struct {
 	// an https URL; empty when the deployment gives jobs no AWS
 	// credentials (docs/security.md "Workload identity").
 	CredentialsURL string
+	// CacheStore is where the agent keeps the cache's archives, which a
+	// job reaches with its workload identity.
+	CacheStore CacheStore
 }
+
+// CacheStore is the S3 bucket holding the cache's archives
+// (docs/specs/013-cache.md "Blob store transfers").
+type CacheStore struct {
+	Bucket string
+	// Endpoint is the S3 endpoint jobs reach the bucket at, which the URL
+	// then addresses path-style; empty for AWS's own.
+	Endpoint string
+	// Region is the bucket's region; empty to leave it to the job's AWS
+	// configuration.
+	Region string
+}
+
+// URL is the agent's --cache-store-url for a job of pipelineID: the
+// pipeline's prefix of the bucket, the only one its session reaches
+// (docs/security.md "Workload identity").
+func (c CacheStore) URL(pipelineID string) string {
+	q := url.Values{}
+	if c.Region != "" {
+		q.Set("region", c.Region)
+	}
+	if c.Endpoint != "" {
+		q.Set("endpoint", c.Endpoint)
+		q.Set("use_path_style", "true")
+	}
+	u := url.URL{Scheme: "s3", Host: c.Bucket, Path: "/" + pipelineID, RawQuery: q.Encode()}
+	return u.String()
+}
+
+// The variables that point the agent's cache commands at the cluster's
+// default registry and at the pipeline's cache store.
+const (
+	CacheRegistryVar = "BUILDKITE_AGENT_CACHE_REGISTRY"
+	CacheStoreURLVar = "BUILDKITE_AGENT_CACHE_STORE_URL"
+)
 
 // The variables that point the AWS SDKs' container credential provider at
 // the edge's credential endpoint, with the job token
@@ -64,7 +103,8 @@ var required = []string{
 // variables Thresh sets win over a step's, among them a
 // BUILDKITE_AGENT_META_DATA_* variable for each of the queue's tags
 // (targeting.MetaData), and, on a queue with workload identity, the
-// variables that point the AWS SDKs at the credential endpoint. It fails
+// variables that point the AWS SDKs at the credential endpoint and the
+// agent's cache commands at the pipeline's cache store. It fails
 // when the job has no queue, a variable the bootstrap requires would be
 // empty, or the queue has workload identity and the deployment no
 // credential endpoint.
@@ -127,6 +167,10 @@ func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 		}
 		env[CredentialsURIVar] = org.CredentialsURL
 		env[CredentialsTokenVar] = "Token " + token
+		if org.CacheStore.Bucket != "" && j.PipelineID != "" {
+			env[CacheRegistryVar] = "~"
+			env[CacheStoreURLVar] = org.CacheStore.URL(j.PipelineID)
+		}
 	}
 	if len(step.ArtifactPaths) > 0 {
 		env["BUILDKITE_ARTIFACT_PATHS"] = strings.Join(step.ArtifactPaths, ";")

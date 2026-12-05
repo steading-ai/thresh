@@ -30,6 +30,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/annotation"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	domainbuild "github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/cache"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/logs"
@@ -39,6 +40,7 @@ import (
 	"github.com/steading-ai/thresh/internal/edge"
 	edgeannotations "github.com/steading-ai/thresh/internal/edge/annotations"
 	edgeartifacts "github.com/steading-ai/thresh/internal/edge/artifacts"
+	edgecache "github.com/steading-ai/thresh/internal/edge/cache"
 	"github.com/steading-ai/thresh/internal/edge/jobs"
 	"github.com/steading-ai/thresh/internal/edge/lifecycle"
 	edgelogs "github.com/steading-ai/thresh/internal/edge/logs"
@@ -79,6 +81,9 @@ type settings struct {
 	OIDCInsecure      bool     `config:"oidc_insecure_issuer"`
 	WorkloadRole      string   `config:"workload_role_arn"`
 	WorkloadURL       string   `config:"workload_credentials_url"`
+	CacheBucket       string   `config:"cache_bucket"`
+	CacheEndpoint     string   `config:"cache_endpoint_url"`
+	CacheRegion       string   `config:"cache_region"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -106,6 +111,9 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "oidc_insecure_issuer", Default: "false", Usage: "let oidc_issuer be http and name a port, for a local stack only"},
 	{Name: "workload_role_arn", Usage: "the job-runner role a queue with workload identity gives its jobs sessions of, narrowed to each job; with workload_credentials_url, or neither"},
 	{Name: "workload_credentials_url", Usage: "the https URL of the edge's GET /env/credentials that jobs' AWS SDKs read, such as https://ci.example.com/env/credentials; with workload_role_arn, or neither"},
+	{Name: "cache_bucket", Default: defs.Cache.Name, Usage: "the S3 bucket holding the cache's archives, which jobs on queues with workload identity reach"},
+	{Name: "cache_endpoint_url", Usage: "the S3 endpoint jobs reach cache_bucket at, when not AWS's; the cache store URL then addresses it path-style"},
+	{Name: "cache_region", Usage: "cache_bucket's region, named in the cache store URL; empty to leave it to the job's AWS configuration"},
 	{Name: "artifact_part_size_bytes", Default: fmt.Sprint(int64(artifact.DefaultPartSize)), Usage: "the size each part of an artifact's upload is at least, in bytes; from 5 MiB to 2.5 GiB"},
 }}
 
@@ -185,7 +193,7 @@ func checkWorkload(s settings) error {
 	if s.WorkloadRole == "" {
 		return nil
 	}
-	if err := (workload.Config{RoleARN: s.WorkloadRole, Bucket: s.Bucket}).Validate(); err != nil {
+	if err := (workload.Config{RoleARN: s.WorkloadRole, Bucket: s.Bucket, CacheBucket: s.CacheBucket}).Validate(); err != nil {
 		return fmt.Errorf("edge: %w", err)
 	}
 	u, err := url.Parse(s.WorkloadURL)
@@ -250,6 +258,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: uint64(s.LogMaxSize),
 			Timeouts:       job.Timeouts{DefaultMinutes: s.TimeoutDefault, MaximumMinutes: s.TimeoutMaximum},
 			CredentialsURL: s.WorkloadURL,
+			CacheStore:     job.CacheStore{Bucket: s.CacheBucket, Endpoint: s.CacheEndpoint, Region: s.CacheRegion},
 		},
 	}})
 	if s.WorkloadRole != "" {
@@ -259,7 +268,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		}
 		edgeworkload.Register(rt, edgeworkload.Options{
 			Jobs:   items.WorkloadJobs{Table: t},
-			Issuer: &workload.Issuer{STS: roles, Config: workload.Config{RoleARN: s.WorkloadRole, Bucket: s.Bucket}},
+			Issuer: &workload.Issuer{STS: roles, Config: workload.Config{RoleARN: s.WorkloadRole, Bucket: s.Bucket, CacheBucket: s.CacheBucket}},
 		})
 	}
 	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, defs.LogChunks.Tagging())
@@ -283,6 +292,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		Threshold: s.ArtifactThreshold,
 		PartSize:  s.ArtifactPartSize,
 	}})
+	edgecache.Register(rt, edgecache.Options{Cache: &cache.Service{Store: items.Caches{Table: t}, Retention: cache.DefaultRetention}})
 	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})
 	edgeannotations.Register(rt, edgeannotations.Options{Annotations: &annotation.Service{Store: items.Annotations{Table: t}}})
 	edgepipelines.Register(rt, edgepipelines.Options{Uploads: &domainbuild.Uploads{Store: items.Uploads{Table: t}}})

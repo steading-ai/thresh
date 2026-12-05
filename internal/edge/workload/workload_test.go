@@ -34,9 +34,9 @@ func (f jobs) WorkloadJob(_ context.Context, id string) (workload.Job, bool, err
 	}
 	switch id {
 	case "deploy-job":
-		return workload.Job{ID: id, PipelineSlug: "web", QueueKey: "deploy"}, true, nil
+		return workload.Job{ID: id, PipelineID: "01PIPE", PipelineSlug: "web", QueueKey: "deploy"}, true, nil
 	case "plain-job":
-		return workload.Job{ID: id, PipelineSlug: "web", QueueKey: "default"}, false, nil
+		return workload.Job{ID: id, PipelineID: "01PIPE", PipelineSlug: "web", QueueKey: "default"}, false, nil
 	}
 	return workload.Job{}, false, fmt.Errorf("job %s: %w", id, workload.ErrNotFound)
 }

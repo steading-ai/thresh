@@ -367,8 +367,8 @@ type OrgConfig struct {
 }
 
 // SpendingRaised reports whether moving the spending limit from was to
-// now admits spending was refused: a higher limit, or none, where 0 is
-// none.
+// now admits spending the old limit refused: a higher limit, or none,
+// where 0 is none.
 func SpendingRaised(was, now int64) bool {
 	return was > 0 && (now == 0 || now > was)
 }

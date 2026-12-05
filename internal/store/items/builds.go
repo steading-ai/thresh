@@ -234,8 +234,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 	// Every change entering or leaving runnable carries the job it read,
 	// checked before the first transaction commits.
 	for _, c := range p.Jobs {
-		moves := c.BecameReady || (c.From.State == state.JobRunnable && !c.BecameReady)
-		if moves && c.Job.ID != c.ID {
+		if (c.BecameReady || c.From.State == state.JobRunnable) && c.Job.ID != c.ID {
 			return fmt.Errorf("build %s: the plan's change of job %s doesn't carry the job it read", p.BuildID, c.ID)
 		}
 	}

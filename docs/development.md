@@ -82,6 +82,10 @@ An integration suite that needs a profile's services names the profile to `stack
 
 `go run ./internal/tools/devstack up -containers -profile edge -profile api -profile reactor` adds `compose.containers.yaml`, whose reactor provisions each environment as a container running the agent image (`internal/exec/local`) instead of the in-process fake, so a submitted build runs the real agent. The reactor reaches the container runtime through its socket, `/var/run/docker.sock` or `THRESH_DOCKER_SOCKET`, and runs as one replica, since each replica follows the runtime's events for every environment of the run. An environment joins the stack's network, reaches the edge through the gateway shim, reads its acquisition token from moto and clones from the git daemon, and carries the label `thresh.run_id=<project>`. `dev:down` stops the stack's services, removes the environments with that label, which hold the stack's network, and then the stack. `threshctl seed -image "$(cat images/agent/TAG)"` points the seeded queues on the default backend at the image `mise run image:agent` last built. With `-offline` as well, the network is internal, so an environment has no outbound route either.
 
+## Deployment packages
+
+`mise run package` builds each function in `defs.Functions` for `provided.al2023` on arm64 and writes its deployment package to `.thresh/dist/<function>.zip`, printing each package's SHA-256 hash. `internal/tools/lambdazip` builds with `devstack.BuildFlags`, the flags `dev:up` builds the stack's binaries with, and writes each package with `archive/zip`: one entry, `bootstrap`, deflated, mode `0755` and with no time, so one commit always builds the same bytes (`docs/adr/0009-packaging-and-deployment.md` "Reproducible builds"). `mise run package:check` builds every package twice, recompiling everything the second time, and fails naming any package whose hashes differ.
+
 ## The offline rule
 
 After `mise run fetch`, building, linting and every test label run with no network and no AWS credentials (R34 in `docs/requirements.md`). A step that needs the network belongs in `fetch`, never in a build or a test.

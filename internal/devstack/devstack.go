@@ -730,12 +730,18 @@ const daemonRetries = 5
 // BinDir is where Up builds the commands the stack runs.
 func BinDir(root string) string { return filepath.Join(root, ".thresh", "bin") }
 
+// BuildFlags are the go build flags of every binary the stack runs and of
+// every deployment package (docs/adr/0009-packaging-and-deployment.md
+// "Reproducible builds"): no build host paths, no revision, so a commit
+// alone doesn't make Ensure recreate a service, no symbol table or
+// debugging data, and no RPC mode for the deprecated go1.x runtime.
+var BuildFlags = []string{"-trimpath", "-buildvcs=false", "-ldflags=-s -w", "-tags=lambda.norpc"}
+
 // build compiles each of cmds for Linux on the host's architecture, which
 // is the architecture Docker runs containers on by default.
 func build(ctx context.Context, root string, cmds []string) error {
-	// Without the checkout's revision, a binary changes only with its
-	// code, so a commit alone doesn't make Ensure recreate a service.
-	args := []string{"build", "-trimpath", "-buildvcs=false", "-o", BinDir(root) + string(filepath.Separator)}
+	args := append([]string{"build"}, BuildFlags...)
+	args = append(args, "-o", BinDir(root)+string(filepath.Separator))
 	for _, c := range cmds {
 		args = append(args, "./cmd/"+c)
 	}

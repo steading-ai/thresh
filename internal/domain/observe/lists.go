@@ -184,28 +184,39 @@ func (s *Service) Graph(ctx context.Context, l Lister, v Viewer, buildID string)
 	if err != nil {
 		return BuildGraph{}, err
 	}
-	var out BuildGraph
-	for i, n := range g.Graph.Nodes {
-		if n.Removed {
-			continue
-		}
+	jobs := map[dag.ID][]Job{}
+	states := dag.States{}
+	for i := range g.Graph.Nodes {
 		for _, id := range g.Latest[dag.ID(i)] {
 			j, err := s.Store.Job(ctx, id)
 			if err != nil {
 				return BuildGraph{}, err
 			}
+			jobs[dag.ID(i)] = append(jobs[dag.ID(i)], j)
+			// Graph.Dropped asks only whether a job started, which its
+			// exit status doesn't change.
+			states[dag.ID(i)] = append(states[dag.ID(i)], dag.StatusOf(j.State, dag.ExitPassed))
+		}
+	}
+	dropped := func(id dag.ID) bool { return g.Graph.Dropped(id, states) }
+	var out BuildGraph
+	for i := range g.Graph.Nodes {
+		if dropped(dag.ID(i)) {
+			continue
+		}
+		for _, j := range jobs[dag.ID(i)] {
 			out.Jobs = append(out.Jobs, WithReason(j))
 		}
 	}
 	for i, n := range g.Graph.Nodes {
 		from := g.Latest[dag.ID(i)]
-		if len(from) == 0 || n.Removed {
+		if len(from) == 0 || dropped(dag.ID(i)) {
 			continue
 		}
 		seen := map[dag.ID]bool{}
 		var to []string
 		for _, e := range n.Deps {
-			to = append(to, jobsOf(g, e.To, seen)...)
+			to = append(to, jobsOf(g, e.To, seen, dropped)...)
 		}
 		for _, f := range from {
 			for _, t := range to {
@@ -217,9 +228,10 @@ func (s *Service) Graph(ctx context.Context, l Lister, v Viewer, buildID string)
 }
 
 // jobsOf returns the jobs node id stands for: its own, or for a wait
-// step or a group, which have none, those of its dependencies or members.
-func jobsOf(g Graph, id dag.ID, seen map[dag.ID]bool) []string {
-	if seen[id] || int(id) < 0 || int(id) >= len(g.Graph.Nodes) || g.Graph.Nodes[id].Removed {
+// step or a group, which have none, those of its dependencies or members;
+// none for a dropped node.
+func jobsOf(g Graph, id dag.ID, seen map[dag.ID]bool, dropped func(dag.ID) bool) []string {
+	if seen[id] || int(id) < 0 || int(id) >= len(g.Graph.Nodes) || dropped(id) {
 		return nil
 	}
 	seen[id] = true
@@ -229,11 +241,11 @@ func jobsOf(g Graph, id dag.ID, seen map[dag.ID]bool) []string {
 	n := g.Graph.Nodes[id]
 	var out []string
 	for _, m := range n.Members {
-		out = append(out, jobsOf(g, m, seen)...)
+		out = append(out, jobsOf(g, m, seen, dropped)...)
 	}
 	if n.Kind == dag.Wait {
 		for _, e := range n.Deps {
-			out = append(out, jobsOf(g, e.To, seen)...)
+			out = append(out, jobsOf(g, e.To, seen, dropped)...)
 		}
 	}
 	return out

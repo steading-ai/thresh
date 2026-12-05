@@ -1,12 +1,14 @@
 package items_test
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -186,5 +188,76 @@ pipelines:
 		b, err := items.Decode[items.Build](get(ctx, items.BuildKey(out.BuildID)))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(b.State).To(Equal(state.BuildScheduled), "a build runs once one of its jobs does")
+	})
+
+	It("applies an upload whose apply went stale under the items it wrote, and removes them when a later apply rejects it", Label(testsupport.Req(8), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Branch: "main", YAML: "steps:\n  - {key: j, command: j}\n  - wait\n  - {key: last, command: last}\n"})
+		Expect(err).NotTo(HaveOccurred())
+		jobID := out.JobIDs[0]
+		create := func(uuid, pipeline string) build.Upload {
+			GinkgoHelper()
+			up, err := items.Uploads{Table: table}.CreateUpload(ctx, build.Upload{
+				JobID: jobID, UUID: uuid, BuildID: out.BuildID, Digest: uuid, Pipeline: []byte(pipeline),
+				State: build.UploadPending, AcceptedAt: time.Now(),
+			})
+			Expect(err).NotTo(HaveOccurred())
+			return up
+		}
+		// once runs write the first time an apply is about to commit.
+		once := func(write func(context.Context) error) func(context.Context) error {
+			done := false
+			return func(ctx context.Context) error {
+				if done {
+					return nil
+				}
+				done = true
+				return write(ctx)
+			}
+		}
+		bump := func(ctx context.Context) error {
+			_, err := table.Update(ctx, items.BuildGraphKey(out.BuildID), expression.Add(expression.Name("version"), expression.Value(1)), expression.ConditionBuilder{})
+			return err
+		}
+
+		up := create("u1", `{"steps":[{"key":"x","command":"x"},{"key":"y","command":"y"}]}`)
+		apply := &build.Uploads{Store: items.UploadsBeforeCommit(table, once(bump))}
+		Expect(apply.Apply(ctx, jobID, "u1")).To(Succeed())
+		got, err := items.Uploads{Table: table}.Upload(ctx, jobID, "u1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.State).To(Equal(build.UploadApplied))
+		Expect(got.Staged).To(Equal(2))
+		snap, err := items.Builds{Table: table}.Snapshot(ctx, out.BuildID)
+		Expect(err).NotTo(HaveOccurred())
+		var uploaded []string
+		for _, n := range snap.Graph.Nodes {
+			if n.Key == "x" || n.Key == "y" {
+				for _, j := range snap.Jobs[n.ID] {
+					uploaded = append(uploaded, j.ID)
+				}
+			}
+		}
+		var named []string
+		for _, sj := range build.Staged(up, 2) {
+			named = append(named, sj.JobID)
+		}
+		Expect(uploaded).To(ConsistOf(named), "the second apply wrote the first one's items")
+
+		up = create("u2", `{"steps":[{"key":"z","command":"z"}]}`)
+		cancel := func(ctx context.Context) error {
+			if _, err := table.Update(ctx, items.BuildKey(out.BuildID), expression.Set(expression.Name("state"), expression.Value(state.BuildCanceled)), expression.ConditionBuilder{}); err != nil {
+				return err
+			}
+			return bump(ctx)
+		}
+		apply = &build.Uploads{Store: items.UploadsBeforeCommit(table, once(cancel))}
+		Expect(apply.Apply(ctx, jobID, "u2")).To(Succeed())
+		got, err = items.Uploads{Table: table}.Upload(ctx, jobID, "u2")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.State).To(Equal(build.UploadRejected))
+		sj := build.Staged(up, 1)[0]
+		_, err = table.Get(ctx, items.JobKey(sj.JobID), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "the rejected upload's job is gone")
+		_, err = table.Get(ctx, items.StepKey(out.BuildID, sj.StepID), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "and its step")
 	})
 })

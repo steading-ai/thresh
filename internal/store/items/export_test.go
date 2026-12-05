@@ -1,6 +1,10 @@
 package items
 
-import "github.com/steading-ai/thresh/internal/store"
+import (
+	"context"
+
+	"github.com/steading-ai/thresh/internal/store"
+)
 
 // The keys of the guards that keep configuration names unique.
 var (
@@ -14,3 +18,9 @@ type NameGuard struct{ K store.Key }
 
 // Key implements Keyed.
 func (g NameGuard) Key() store.Key { return g.K }
+
+// UploadsBeforeCommit is Uploads on t that runs f in ApplyUpload after it
+// writes the jobs and before it commits them.
+func UploadsBeforeCommit(t *store.Table, f func(context.Context) error) Uploads {
+	return Uploads{Table: t, beforeCommit: f}
+}

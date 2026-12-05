@@ -221,6 +221,39 @@ var _ = Describe("Pipeline uploads", Label(testsupport.Unit, testsupport.Req(8),
 		Expect(store.Applied).To(BeZero())
 	})
 
+	It("names the same jobs when it applies again after another write moved the build", func() {
+		var first []string
+		store.BeforeCommit = func(t *build.UploadTarget) {
+			for id := range store.Staging {
+				first = append(first, id)
+			}
+			// Another upload inserted a step with a job ahead of this one.
+			w := dag.ID(len(t.Graph.Nodes))
+			t.Graph.Nodes = append(t.Graph.Nodes, dag.Node{ID: w, Key: "w", Kind: dag.Command})
+			t.Jobs[w] = []build.Job{{ID: "b1-w", BuildID: "b1", State: state.JobPending, Version: 1, Attempt: 1, UploadOrder: 100}}
+			t.GraphVersion++
+		}
+		got := upload(1, false, map[string]any{"key": "x", "command": "x"}, map[string]any{"key": "y", "command": "y"})
+		Expect(got.State).To(Equal(build.UploadApplied))
+		Expect(first).To(HaveLen(2))
+		t := store.Target("b1")
+		Expect(append(buildtest.JobsOf(t, keyed(t, "x")), buildtest.JobsOf(t, keyed(t, "y"))...)).To(ConsistOf(first))
+		Expect(store.Staging).To(BeEmpty())
+	})
+
+	It("removes the jobs an apply wrote when a later apply rejects the upload", func() {
+		store.BeforeCommit = func(t *build.UploadTarget) {
+			// Another upload took the key x first.
+			t.Graph.Nodes = append(t.Graph.Nodes, dag.Node{ID: dag.ID(len(t.Graph.Nodes)), Key: "x", Kind: dag.Command})
+			t.GraphVersion++
+		}
+		got := upload(1, false, map[string]any{"key": "x", "command": "x"})
+		Expect(got.State).To(Equal(build.UploadRejected))
+		Expect(got.Message).To(ContainSubstring(`"x"`))
+		Expect(store.Staging).To(BeEmpty())
+		Expect(store.Steps).To(BeEmpty())
+	})
+
 	It("cuts a long rejection's message to MaxUploadMessage bytes", func() {
 		steps := make([]map[string]any, 300)
 		for i := range steps {

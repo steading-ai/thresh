@@ -49,10 +49,31 @@ type Node struct {
 	BlockedState         string `json:"blocked_state,omitempty"`
 	// Fields are a block or input step's form fields.
 	Fields []Field `json:"fields,omitempty"`
-	// Removed marks a step an upload with replace took out of the build
-	// before it started: the rules decide nothing for it, and a step that
-	// depends on it finds it passed.
+	// Removed marks a step an upload with replace took out of the build;
+	// it leaves the build while it is Dropped.
 	Removed bool `json:"removed,omitempty"`
+}
+
+// Dropped reports whether step id has left the build: it is Removed, and
+// none of its jobs, nor its steps' for a group, has started, a canceled
+// job counting as one that didn't. A removed step whose job started
+// before the removal landed stays, as the upload would have left it.
+func (g *Graph) Dropped(id ID, s States) bool {
+	n := g.Nodes[id]
+	if !n.Removed {
+		return false
+	}
+	for _, m := range n.Members {
+		if !g.Dropped(m, s) {
+			return false
+		}
+	}
+	for _, st := range s[id] {
+		if !unstarted(st) && st != Blocked && st != Canceled {
+			return false
+		}
+	}
+	return true
 }
 
 // Edge is a dependency on another node.

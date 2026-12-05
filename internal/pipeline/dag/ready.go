@@ -139,6 +139,9 @@ type Evaluation struct {
 	// (command_step.md, "Fast-fail running jobs"). Such a node has no
 	// decision.
 	Cancel []ID
+	// Dropped lists the nodes that have left the build (Graph.Dropped),
+	// whose jobs the caller cancels.
+	Dropped []ID
 
 	jobs map[ID][]Status
 	g    *Graph
@@ -146,9 +149,10 @@ type Evaluation struct {
 
 // Evaluate applies the rules to g's jobs. It decides every node in one
 // pass, so a failure stops all the steps downstream of it at once, and a
-// job it cancels counts as canceled for the steps after it. A removed
-// node is left out: it has no decision, its jobs don't count towards the
-// build's state, and it counts as passed for the steps after it.
+// job it cancels counts as canceled for the steps after it. A dropped
+// node (Graph.Dropped) is left out: it has no decision, its jobs don't
+// count towards the build's state, and it counts as passed for the steps
+// after it.
 //
 // The rules release work, so the caller evaluates only a build that is
 // scheduled, running, failing or blocked: a canceling build's jobs are
@@ -160,16 +164,25 @@ func Evaluate(g *Graph, s States) (*Evaluation, error) {
 		return nil, err
 	}
 	e := &Evaluation{Decisions: map[ID]Decision{}, jobs: map[ID][]Status{}, g: g}
-	// A build is failing once a job has failed; nothing this pass decides
-	// can fail one that the jobs given haven't already.
+	dropped := make([]bool, len(g.Nodes))
+	for id := range g.Nodes {
+		if dropped[id] = g.Dropped(ID(id), s); dropped[id] {
+			e.Dropped = append(e.Dropped, ID(id))
+		}
+	}
+	// A build is failing once a job of a step it keeps has failed; nothing
+	// this pass decides can fail one that the jobs given haven't already.
 	failing := false
-	for _, jobs := range s {
+	for id, jobs := range s {
+		if int(id) < len(g.Nodes) && dropped[id] {
+			continue
+		}
 		failing = failing || slices.ContainsFunc(jobs, failure)
 	}
 	out := make([]outcome, len(g.Nodes))
 	for _, id := range order {
 		n := &g.Nodes[id]
-		if n.Removed {
+		if dropped[id] {
 			out[id] = passed
 			continue
 		}

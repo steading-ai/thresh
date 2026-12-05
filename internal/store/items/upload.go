@@ -11,8 +11,10 @@ import (
 	"slices"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -31,10 +33,17 @@ type Upload struct {
 	State      build.UploadState `dynamodbav:"state"`
 	Message    string            `dynamodbav:"message,omitempty"`
 	AcceptedAt string            `dynamodbav:"accepted_at"`
+	// Staged counts the jobs an apply wrote (build.Upload.Staged).
+	Staged int `dynamodbav:"staged,omitempty"`
 	// Version moves on with every write, as every entity's does, so the
 	// reactor orders an upload's records.
 	Version state.Version `dynamodbav:"version"`
 }
+
+// stagedBy is the attribute naming the upload whose apply wrote a step,
+// job or marker item, so a later apply of the upload may overwrite the
+// item and a rejection may remove it.
+const stagedBy = "staged_by"
 
 // UploadKey is the key of jobID's upload under uuid.
 func UploadKey(jobID, uuid string) store.Key {
@@ -57,6 +66,9 @@ const maxGraphItem = 380 << 10
 // Uploads keeps pipeline uploads on the table: build.UploadStore.
 type Uploads struct {
 	Table *store.Table
+	// beforeCommit, when set, runs in ApplyUpload after it writes the
+	// jobs and before it commits them, as a concurrent write would.
+	beforeCommit func(context.Context) error
 }
 
 var _ build.UploadStore = Uploads{}
@@ -140,7 +152,7 @@ func (u Upload) domain() (build.Upload, error) {
 	}
 	return build.Upload{
 		JobID: u.JobID, UUID: u.UUID, BuildID: u.BuildID, Digest: u.Digest, Replace: u.Replace, Pipeline: raw,
-		State: u.State, Message: u.Message, AcceptedAt: at,
+		State: u.State, Message: u.Message, AcceptedAt: at, Staged: u.Staged,
 	}, nil
 }
 
@@ -158,7 +170,7 @@ func (s Uploads) UploadTarget(ctx context.Context, buildID string) (build.Upload
 	if err != nil {
 		return build.UploadTarget{}, fmt.Errorf("build %s: pipeline %s: %w", buildID, b.PipelineID, err)
 	}
-	cluster, err := Targeting(s).Cluster(ctx, pl.ClusterID)
+	cluster, err := Targeting{Table: s.Table}.Cluster(ctx, pl.ClusterID)
 	if err != nil {
 		return build.UploadTarget{}, err
 	}
@@ -168,13 +180,14 @@ func (s Uploads) UploadTarget(ctx context.Context, buildID string) (build.Upload
 	}, nil
 }
 
-// ApplyUpload implements build.UploadStore. The steps' and jobs' items go
-// first, in transactions of at most store.MaxTxActions, each created only
-// if it doesn't exist, so a repeat after a failure creates what the
-// failure left out and keeps what it wrote. The graph, with a record for
-// each new node, and the upload's state then go in one transaction,
-// conditioned on the graph's version and the upload being pending: until
-// that lands, no evaluation reads the new jobs.
+// ApplyUpload implements build.UploadStore. It records the number of jobs
+// on the upload, then writes the steps' and jobs' items in transactions of
+// at most store.MaxTxActions: each is created, or overwrites the item an
+// earlier apply of the upload wrote while that item's version is the one
+// it was created with. The graph, with a record for each new node, and
+// the upload's state then go in one transaction, conditioned on the
+// graph's version and the upload being pending: until that lands, no
+// evaluation reads the new jobs.
 func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 	gi, err := buildGet[BuildGraph](ctx, s.Table, BuildGraphKey(a.Upload.BuildID))
 	if err != nil {
@@ -199,15 +212,34 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 	if n := len(graph) + len(records); n > maxGraphItem {
 		return fmt.Errorf("%w: the build's graph would take %d bytes; Thresh stores at most %d", build.ErrUploadTooLarge, n, maxGraphItem)
 	}
-	if err := s.createAll(ctx, its); err != nil {
+	key := UploadKey(a.Upload.JobID, a.Upload.UUID)
+	if a.Upload.Staged < len(a.Jobs) {
+		_, err := s.Table.Update(ctx, key,
+			expression.Set(expression.Name("staged"), expression.Value(len(a.Jobs))).Add(expression.Name("version"), expression.Value(1)),
+			expression.Name("state").Equal(expression.Value(build.UploadPending)))
+		if store.Refused(err) {
+			return fmt.Errorf("upload %s of job %s: %w", a.Upload.UUID, a.Upload.JobID, build.ErrUploadSettled)
+		}
+		if err != nil {
+			return err
+		}
+	}
+	for _, it := range its {
+		it[stagedBy] = &types.AttributeValueMemberS{Value: key.PK}
+	}
+	if err := s.writeStaged(ctx, key.PK, its); err != nil {
 		return err
+	}
+	if s.beforeCommit != nil {
+		if err := s.beforeCommit(ctx); err != nil {
+			return err
+		}
 	}
 	next := gi.Version + 1
 	graphItem, err := Encode(BuildGraph{BuildID: gi.BuildID, Version: next, Graph: string(graph), Nodes: nodes})
 	if err != nil {
 		return err
 	}
-	key := UploadKey(a.Upload.JobID, a.Upload.UUID)
 	tx := new(store.Tx).
 		Put(graphItem, expression.Name("version").Equal(expression.Value(a.GraphVersion))).
 		Update(key, expression.Set(expression.Name("state"), expression.Value(build.UploadApplied)).
@@ -224,15 +256,16 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 	return err
 }
 
-// createAll creates every item that doesn't exist yet: in transactions of
+// writeStaged writes its, the items of upload's apply, in transactions of
 // store.MaxTxActions, and one at a time in a transaction that an item
-// already there refused.
-func (s Uploads) createAll(ctx context.Context, its []store.Item) error {
+// refused; an item refused alone is one an evaluation has moved on, which
+// it keeps.
+func (s Uploads) writeStaged(ctx context.Context, upload string, its []store.Item) error {
 	for start := 0; start < len(its); start += store.MaxTxActions {
 		chunk := its[start:min(start+store.MaxTxActions, len(its))]
 		tx := new(store.Tx)
 		for _, it := range chunk {
-			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
+			tx.Put(it, overwritable(upload, it))
 		}
 		err := s.Table.Write(ctx, tx)
 		if !store.Refused(err) {
@@ -242,9 +275,51 @@ func (s Uploads) createAll(ctx context.Context, its []store.Item) error {
 			continue
 		}
 		for _, it := range chunk {
-			if err := s.Table.Create(ctx, it); err != nil && !errors.Is(err, store.ErrExists) {
+			if err := s.Table.Write(ctx, new(store.Tx).Put(it, overwritable(upload, it))); err != nil && !store.Refused(err) {
 				return err
 			}
+		}
+	}
+	return nil
+}
+
+// overwritable is the condition for putting it, an item of upload's
+// apply: the item is absent, or upload's apply wrote it and, for an item
+// with a version, it has the version it was created with.
+func overwritable(upload string, it store.Item) expression.ConditionBuilder {
+	mine := expression.Name(stagedBy).Equal(expression.Value(upload))
+	if v, ok := it["version"]; ok {
+		mine = mine.And(expression.Name("version").Equal(expression.Value(v)))
+	}
+	return expression.AttributeNotExists(expression.Name("pk")).Or(mine)
+}
+
+// DiscardStaged implements build.UploadStore: each staged job, its step and
+// its marker go in one transaction, conditioned on up being pending, up's
+// apply having written them, and the job having the version it was
+// created with.
+func (s Uploads) DiscardStaged(ctx context.Context, up build.Upload, staged []build.StagedJob) error {
+	upload := UploadKey(up.JobID, up.UUID).PK
+	mine := expression.AttributeNotExists(expression.Name("pk")).Or(expression.Name(stagedBy).Equal(expression.Value(upload)))
+	initial, _ := state.Job.Create()
+	pending := expression.Name("state").Equal(expression.Value(build.UploadPending))
+	for _, sj := range staged {
+		tx := new(store.Tx).
+			ConditionCheck(UploadKey(up.JobID, up.UUID), pending).
+			Delete(StepKey(up.BuildID, sj.StepID), mine)
+		j, err := get[Job](ctx, s.Table, JobKey(sj.JobID))
+		switch {
+		case err == nil:
+			tx.Delete(JobKey(sj.JobID), expression.Name(stagedBy).Equal(expression.Value(upload)).
+				And(expression.Name("version").Equal(expression.Value(initial.Version))))
+			if j.WaitReason != "" {
+				tx.Delete(UnplacedJobKey(j.ClusterID, sj.JobID), mine)
+			}
+		case !errors.Is(err, job.ErrNotFound):
+			return err
+		}
+		if err := s.Table.Write(ctx, tx); err != nil && !store.Refused(err) {
+			return err
 		}
 	}
 	return nil

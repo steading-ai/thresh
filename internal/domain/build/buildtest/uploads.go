@@ -31,6 +31,13 @@ type Uploads struct {
 	Applied int
 	// Steps holds every step ApplyUpload wrote, by ID.
 	Steps map[string]build.NewStep
+	// Staging holds the jobs ApplyUpload wrote, by ID, before it found the
+	// graph moved or committed them; DiscardStaged removes them.
+	Staging map[string]build.NewJob
+	// BeforeCommit, when set, runs once in ApplyUpload after it writes the
+	// jobs and before it checks the graph's version, with the build, as a
+	// concurrent write would.
+	BeforeCommit func(*build.UploadTarget)
 }
 
 var _ build.UploadStore = (*Uploads)(nil)
@@ -39,7 +46,7 @@ var _ build.UploadStore = (*Uploads)(nil)
 func NewUploads() *Uploads {
 	return &Uploads{
 		jobs: map[string]build.UploadingJob{}, envs: map[string]string{}, uploads: map[[2]string]build.Upload{},
-		targets: map[string]build.UploadTarget{}, Steps: map[string]build.NewStep{},
+		targets: map[string]build.UploadTarget{}, Steps: map[string]build.NewStep{}, Staging: map[string]build.NewJob{},
 	}
 }
 
@@ -156,19 +163,29 @@ func (s *Uploads) UploadTarget(_ context.Context, buildID string) (build.UploadT
 func (s *Uploads) ApplyUpload(_ context.Context, a build.AppliedUpload) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	t := s.targets[a.Upload.BuildID]
-	if t.GraphVersion != a.GraphVersion {
-		return build.ErrStale
-	}
 	k := [2]string{a.Upload.JobID, a.Upload.UUID}
 	u := s.uploads[k]
 	if u.State != build.UploadPending {
 		return build.ErrUploadSettled
 	}
+	u.Staged = max(u.Staged, len(a.Jobs))
+	s.uploads[k] = u
 	steps := map[string]build.NewStep{}
 	for _, st := range a.Steps {
 		steps[st.ID] = st
 		s.Steps[st.ID] = st
+	}
+	for _, j := range a.Jobs {
+		s.Staging[j.ID] = j
+	}
+	t := s.targets[a.Upload.BuildID]
+	if f := s.BeforeCommit; f != nil {
+		s.BeforeCommit = nil
+		f(&t)
+		s.targets[t.BuildID] = t
+	}
+	if t.GraphVersion != a.GraphVersion {
+		return build.ErrStale
 	}
 	jobs := maps.Clone(t.Jobs)
 	for _, j := range a.Jobs {
@@ -177,12 +194,26 @@ func (s *Uploads) ApplyUpload(_ context.Context, a build.AppliedUpload) error {
 			Attempt: 1, UploadOrder: j.UploadOrder, SoftFail: steps[j.StepID].Step.SoftFail,
 		})
 		s.jobs[j.ID] = build.UploadingJob{ID: j.ID, BuildID: t.BuildID, State: j.State.State, ScheduledAt: a.ScheduledAt}
+		delete(s.Staging, j.ID)
 	}
 	t.Jobs, t.Graph, t.GraphVersion = jobs, a.Graph, t.GraphVersion+1
 	s.targets[t.BuildID] = t
 	u.State = build.UploadApplied
 	s.uploads[k] = u
 	s.Applied++
+	return nil
+}
+
+// DiscardStaged implements build.UploadStore.
+func (s *Uploads) DiscardStaged(_ context.Context, _ build.Upload, staged []build.StagedJob) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, sj := range staged {
+		if _, ok := s.Staging[sj.JobID]; ok {
+			delete(s.Staging, sj.JobID)
+			delete(s.Steps, sj.StepID)
+		}
+	}
 	return nil
 }
 

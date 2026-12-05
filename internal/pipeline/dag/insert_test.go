@@ -121,6 +121,28 @@ var _ = Describe("Inserting an upload", Label(testsupport.Unit, testsupport.Req(
 		Expect(bs.State).To(Equal(state.BuildPassed), "the removed step's pending job doesn't hold the build")
 	})
 
+	It("doesn't count a removed step's canceled jobs as failing the build", func() {
+		g := graphOf("steps:\n  - {key: a, command: a}\n  - {key: b, command: b}\n  - {key: c, command: c, cancel_on_build_failing: true}\n")
+		b := id(g, "b")
+		g.Nodes[b].Removed = true
+		e, err := dag.Evaluate(g, dag.States{id(g, "a"): {dag.Active}, b: {dag.Canceled}, id(g, "c"): {dag.Pending}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.Cancel).To(BeEmpty())
+	})
+
+	It("keeps a removed step whose job started before the removal landed", func() {
+		g := graphOf("steps:\n  - {key: a, command: a}\n  - wait\n  - {key: b, command: b}\n  - {key: c, command: c, depends_on: b}\n")
+		b := id(g, "b")
+		g.Nodes[b].Removed = true
+		e, err := dag.Evaluate(g, dag.States{id(g, "a"): {dag.Passed}, b: {dag.Active}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.Dropped).To(BeEmpty())
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "c"), dag.Defer), "c waits for b, which is running")
+		bs, err := e.Build(state.BuildRunning)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(bs.State).To(Equal(state.BuildRunning))
+	})
+
 	It("counts a removed step as passed for a step that depends on it", func() {
 		g := graphOf("steps:\n  - {key: a, command: a}\n  - {key: b, command: b}\n  - {key: c, command: c, depends_on: b}\n")
 		g.Nodes[id(g, "b")].Removed = true

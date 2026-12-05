@@ -270,11 +270,8 @@ func Decide(s Snapshot) (Plan, error) {
 				}
 			}
 		}
-		for id, jobs := range s.Jobs {
-			if int(id) >= len(s.Graph.Nodes) || !s.Graph.Nodes[id].Removed {
-				continue
-			}
-			for _, j := range jobs {
+		for _, id := range ev.Dropped {
+			for _, j := range s.Jobs[id] {
 				if Cancelable(j.State) {
 					if err := p.Add(j, state.JobCancel); err != nil {
 						return Plan{}, err

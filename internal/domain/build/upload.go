@@ -86,6 +86,27 @@ type Upload struct {
 	State      UploadState
 	Message    string
 	AcceptedAt time.Time
+	// Staged counts the jobs an apply wrote before the upload settled
+	// (Staged), which a rejection removes.
+	Staged int
+}
+
+// StagedJob names a job an apply of an upload writes, and its step.
+type StagedJob struct {
+	StepID, JobID string
+}
+
+// Staged returns the first n jobs an apply of up writes. A job is named
+// by its place in the upload, so every apply of up, whatever the build
+// has gained in between, names the same items.
+func Staged(up Upload, n int) []StagedJob {
+	seed := up.JobID + "/" + up.UUID + "/"
+	out := make([]StagedJob, n)
+	for i := range out {
+		k := fmt.Sprint(i + 1)
+		out[i] = StagedJob{StepID: ids.Derived(up.AcceptedAt, seed+"step/"+k), JobID: ids.Derived(up.AcceptedAt, seed+"job/"+k)}
+	}
+	return out
 }
 
 // UploadRequest is the body of pipeline.upload.
@@ -155,11 +176,17 @@ type UploadStore interface {
 	Upload(ctx context.Context, jobID, uuid string) (Upload, error)
 	// UploadTarget reads the build, strongly consistent.
 	UploadTarget(ctx context.Context, buildID string) (UploadTarget, error)
-	// ApplyUpload writes a. It fails with ErrStale when the graph's
-	// version has moved, ErrUploadSettled when the upload is no longer
-	// pending, and ErrUploadTooLarge when the graph would be too large to
-	// store, writing nothing in that case.
+	// ApplyUpload writes a. It records on the upload how many jobs it
+	// writes (Upload.Staged) before writing them, and may overwrite the
+	// items an earlier apply of the upload wrote that no evaluation has
+	// read. It fails with ErrStale when the graph's version has moved,
+	// ErrUploadSettled when the upload is no longer pending, and
+	// ErrUploadTooLarge when the graph would be too large to store,
+	// writing nothing in that case.
 	ApplyUpload(ctx context.Context, a AppliedUpload) error
+	// DiscardStaged removes the items of staged, jobs that applies of up
+	// wrote and no evaluation has read, and leaves any other item alone.
+	DiscardStaged(ctx context.Context, up Upload, staged []StagedJob) error
 	// SettleUpload moves a pending upload to s with message; an upload
 	// already settled is left as it is.
 	SettleUpload(ctx context.Context, jobID, uuid string, s UploadState, message string) error
@@ -282,7 +309,7 @@ func (u *Uploads) Apply(ctx context.Context, jobID, uuid string) error {
 		}
 		a, problem := plan(up, j, t)
 		if problem != nil {
-			return u.Store.SettleUpload(ctx, jobID, uuid, UploadRejected, clip(problem.Error()))
+			return u.reject(ctx, up, clip(problem.Error()))
 		}
 		err = u.Store.ApplyUpload(ctx, a)
 		switch {
@@ -291,11 +318,23 @@ func (u *Uploads) Apply(ctx context.Context, jobID, uuid string) error {
 		case errors.Is(err, ErrUploadSettled):
 			return nil
 		case errors.Is(err, ErrUploadTooLarge):
-			return u.Store.SettleUpload(ctx, jobID, uuid, UploadRejected, err.Error())
+			return u.reject(ctx, up, err.Error())
 		}
 		return err
 	}
 	return fmt.Errorf("upload %s of job %s: %w after %d attempts", uuid, jobID, ErrStale, attempts)
+}
+
+// reject removes what earlier applies of up wrote, then rejects it with
+// message. A failure in between leaves up pending, so a redelivery
+// removes and rejects again.
+func (u *Uploads) reject(ctx context.Context, up Upload, message string) error {
+	if up.Staged > 0 {
+		if err := u.Store.DiscardStaged(ctx, up, Staged(up, up.Staged)); err != nil {
+			return err
+		}
+	}
+	return u.Store.SettleUpload(ctx, up.JobID, up.UUID, UploadRejected, message)
 }
 
 // plan decides what applying up to t writes, or why it is rejected.
@@ -361,26 +400,29 @@ func plan(up Upload, j UploadingJob, t UploadTarget) (AppliedUpload, error) {
 		}
 	}
 	initial, _ := state.Job.Create()
-	seed := up.JobID + "/" + up.UUID + "/"
+	var specs []*pipeline.Step
+	var at []dag.ID
 	for _, n := range nodes {
 		if !dag.Kind(n.Step.Kind).HasJobs() {
 			continue
 		}
-		specs, err := pipeline.Expand(n.Step)
+		expanded, err := pipeline.Expand(n.Step)
 		if err != nil {
 			return AppliedUpload{}, fmt.Errorf("%s: %w", g.Nodes[n.ID].Path, err)
 		}
-		for _, spec := range specs {
-			order++
-			k := fmt.Sprint(order)
-			step := NewStep{ID: ids.Derived(up.AcceptedAt, seed+"step/"+k), Step: spec.Step}
-			a.Steps = append(a.Steps, step)
-			a.Jobs = append(a.Jobs, NewJob{
-				ID: ids.Derived(up.AcceptedAt, seed+"job/"+k), StepID: step.ID, Node: n.ID, State: initial,
-				ClusterID: t.Pipeline.ClusterID, Placement: targeting.Place(t.Cluster, spec.Step.Agents, pipelineAgents),
-				Priority: cmp.Or(spec.Step.Priority, t.Pipeline.Priority), UploadOrder: order,
-			})
+		for _, spec := range expanded {
+			specs = append(specs, spec.Step)
+			at = append(at, n.ID)
 		}
+	}
+	for i, named := range Staged(up, len(specs)) {
+		order++
+		a.Steps = append(a.Steps, NewStep{ID: named.StepID, Step: specs[i]})
+		a.Jobs = append(a.Jobs, NewJob{
+			ID: named.JobID, StepID: named.StepID, Node: at[i], State: initial,
+			ClusterID: t.Pipeline.ClusterID, Placement: targeting.Place(t.Cluster, specs[i].Agents, pipelineAgents),
+			Priority: cmp.Or(specs[i].Priority, t.Pipeline.Priority), UploadOrder: order,
+		})
 	}
 	return a, nil
 }

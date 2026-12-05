@@ -1,0 +1,32 @@
+// This repository's own hk steps, which the foundation's hk.pkl runs beside
+// its own. A name the foundation already uses is an error.
+import "hk:/Config.pkl"
+
+// Steps hk check and hk fix run.
+steps: Mapping<String, Config.Step | Config.Group> = new {
+    // A change to proto/ that breaks the API main serves fails here.
+    ["buf-breaking"] {
+        glob = List("proto/**/*.proto", "buf.yaml")
+        check = "mise run proto:breaking"
+    }
+    // Every Compose image is pinned by digest (docs/adr/0007-local-emulation.md).
+    ["compose-pins"] {
+        glob = List("compose*.yaml")
+        check = "go run ./internal/tools/pincheck {{files}}"
+    }
+    // Every req: and op: label names a requirement or operation that
+    // exists (R37). It reads the whole module, whichever files are selected;
+    // `mise run trace:strict` also requires each to have a spec.
+    ["tracereq"] {
+        glob = List("**/*.go", "docs/requirements.md", "docs/compatibility/matrix.yaml")
+        check = "go run ./internal/tools/tracereq -q"
+    }
+    // The files the foundation manages match what groundskeeper.toml and
+    // groundskeeper.lock say (docs/development.md, "Foundation").
+    ["gk-check"] {
+        check = "gk check"
+    }
+}
+
+// Steps the pre-commit hook runs before committing.
+pre_commit: Mapping<String, Config.Step | Config.Group> = new {}

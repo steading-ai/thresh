@@ -9,17 +9,14 @@ min_version = "2026.11.14"
 run_auto_install = false
 
 [tools]
-go = "1.27.4"
-buf = "1.75.0"
-hk = "2.15.0"
-golangci-lint = "2.15.0"
+# go, buf, golangci-lint, hk and rumdl come from the foundation's
+# .mise/config.toml (docs/development.md, "Foundation"). A pin here would
+# override it.
 # pkl and docker-compose publish no attestations mise can verify, so their
 # mise.lock entries pin the release archives by SHA-256 only.
 pkl = "0.33.1"
 docker-compose = "5.8.1"
-# rumdl's attestations are signed by GitHub's release identity, which the
-# github backend verifies and the aqua registry rejects.
-"github:rvben/rumdl" = "0.3.10"
+"go:github.com/steading-ai/workshop/foundation/cmd/gk" = "v0.8.0"
 
 [env]
 # Workshop is consumed only through this file proxy, which Workshop's
@@ -51,8 +48,8 @@ description = "Fail when proto/ breaks the API on main"
 run = "if git cat-file -e main:buf.yaml 2>/dev/null; then git archive --format=tar main | buf breaking --against '-#format=tar'; fi"
 
 [tasks.lint]
-description = "Run golangci-lint over the module"
-run = "golangci-lint run ./..."
+description = "Run golangci-lint over the module: the foundation's base, then .golangci.yml"
+run = "golangci-lint run --config .golangci.base.yml ./... && golangci-lint run ./..."
 
 [tasks."lint:probe"]
 description = "Prove depguard refuses the AWS SDK in the domain"

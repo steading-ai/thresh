@@ -1,6 +1,7 @@
-# go tool devtool generate runs buf generate with this file. Every plugin
-# comes from go.mod's tool directives, so generation needs no network once
-# modules are downloaded.
+# Managed by the steading foundation's interfaces component: gk apply
+# rewrites this file, and gk check reports an edit to it. go tool devtool
+# generate runs buf generate with it; every plugin comes from go.mod's tool
+# directives, so generation needs no network once modules are downloaded.
 version: v2
 managed:
   enabled: true

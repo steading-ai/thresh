@@ -1,25 +1,34 @@
-# devtool's configuration (go tool devtool, Workshop's docs/consuming.md).
-# generate runs each generator from the repository root, in order, and
-# check-generated fails when the committed output differs from what they
-# produce.
+# gk:begin tasks
+# devtool's configuration (go tool devtool). Each [[generator]] is one
+# command that generate and check-generated run from the repository root,
+# in order, such as:
+#
+#   [[generator]]
+#   name = "protobuf"
+#   run = ["buf", "generate"]
+# gk:end tasks
+# gk:begin interfaces
+# Go code from the protos under proto, by buf.gen.yaml, then
+# the MCP interface's bytes in interface-footprint.json, within the budgets
+# below. Keep this section after any generator of the repository's that
+# shapes the MCP interface; gk finds the section wherever it is.
 [[generator]]
 name = "protobuf"
 run = ["buf", "generate"]
 
-# The MCP interface's footprint (Workshop's docs/consuming.md, "Budgeting
-# the MCP interface"), measured from thresh mcp --describe.
 [[generator]]
 name = "interface-footprint"
 run = ["go", "tool", "devtool", "footprint", "--describe-cmd", "go run ./cmd/thresh mcp --describe"]
 
-# docs/cli.md and docs/mcp.md, from the same command tree and tools.
-[[generator]]
-name = "native-docs"
-run = ["go", "run", "./internal/tools/nativedocs"]
-
-# The bytes of the MCP interface a model reads before using it, at
-# Workshop's foundation defaults (WR7).
 [footprint]
 total = 40000
 per_tool = 4000
 instructions = 2000
+# gk:end interfaces
+
+# docs/cli.md and docs/mcp.md, from the same command tree and tools. It
+# compiles against gen/, so it runs after the interfaces section's protobuf
+# generator.
+[[generator]]
+name = "native-docs"
+run = ["go", "run", "./internal/tools/nativedocs"]

@@ -1,0 +1,108 @@
+foundation = 'steading'
+version = 'v0.8.0'
+
+[[files]]
+path = '.editorconfig'
+class = 'scaffolded'
+component = 'editor'
+sha256 = 'ef86006675639e91e2cd90ebd3f1e1786a47401d9ac1405fc24b679b0c85c5c5'
+
+[[files]]
+path = '.golangci.base.yml'
+class = 'managed'
+component = 'lint'
+sha256 = '533ce94804b50d00ee0aa2a16a2de397099da4a2f01c5f5c582c281653044205'
+
+[[files]]
+path = '.mise/config.toml'
+class = 'managed'
+component = 'tools'
+sha256 = '9d9f919f8f0922fae9c6eec84a75eeef8146b613374823a8f784913c0d93fa17'
+
+[[files]]
+path = '.mise/tasks/check-generated'
+class = 'managed'
+component = 'tasks'
+sha256 = '027faac7695419adbb94f89678c906b2a4a5222747e41982d1f593ca2c6f7b14'
+
+[[files]]
+path = '.mise/tasks/generate'
+class = 'managed'
+component = 'tasks'
+sha256 = 'a0ff5c22ae3e1aa06ca8d77238d1247dd3662c28719f9777f7c9b15124200cd7'
+
+[[files]]
+path = '.mise/tasks/test'
+class = 'managed'
+component = 'tasks'
+sha256 = 'c1f51e6cdbce16d4efcdc9011f8dcb4aaa7722facec0a19ef202edef783f6a0e'
+
+[[files]]
+path = 'AGENTS.md'
+class = 'managed section'
+component = 'agents'
+section = 'agents'
+sha256 = 'ed14122c7ce88dbdea68564ae28883498eb3b830f47717611d3084e3e0745b24'
+
+[[files]]
+path = 'buf.gen.yaml'
+class = 'managed'
+component = 'interfaces'
+sha256 = '0e2f5067d44a073b607b93101b5d673b015269f21aa5822be600e32c9a58d5a7'
+
+[[files]]
+path = 'buf.yaml'
+class = 'managed section'
+component = 'interfaces'
+section = 'interfaces'
+sha256 = '58aa3799e84132868a06afe118b05a309c6e44fecf6aeb20229507f35a29cd08'
+
+[[files]]
+path = 'devtool.toml'
+class = 'managed section'
+component = 'interfaces'
+section = 'interfaces'
+sha256 = '0c1133ee443b9431f908a404f204f66294439964cfe0d8968b5955fac6939f36'
+
+[[files]]
+path = 'devtool.toml'
+class = 'managed section'
+component = 'tasks'
+section = 'tasks'
+sha256 = '571e9b4605bdc2a6412b8f4ec6abc2f0f3aed279d69b59081b1c31b552baae2c'
+
+[[files]]
+path = 'hk.pkl'
+class = 'managed'
+component = 'checks'
+sha256 = 'a7547f918920b8c4ade4c71cc377f04d2243548ab86aeaf609453bfbc2c56cc7'
+
+[[files]]
+path = 'hk.steps.pkl'
+class = 'scaffolded'
+component = 'checks'
+sha256 = '80ef155c153aa2500da763cd872e92b87148a37548d4bd278517af8c91fe24ed'
+
+[[files]]
+path = 'internal/conformance/conformance_suite_test.go'
+class = 'scaffolded'
+component = 'specs'
+sha256 = '01cc5c8050e91ff38c442fd8cd27440a1992be6e514a0581e0239137c2c2cda5'
+
+[[files]]
+path = 'internal/conformance/conformance_test.go'
+class = 'scaffolded'
+component = 'specs'
+sha256 = '0258a3e00d8c7a25231f47f4c525dd66a42f1fd1bf9195c37b5e32d211b4102f'
+
+[[files]]
+path = 'third_party/steading/surface/v1/error.proto'
+class = 'managed'
+component = 'interfaces'
+sha256 = '7fcf9e822669e8161e9db36a7f617d3daa55af52c8f44013e2d616fd74ca0a1e'
+
+[[files]]
+path = 'third_party/steading/surface/v1/options.proto'
+class = 'managed'
+component = 'interfaces'
+sha256 = 'edbd1779615b580cdf0a4e376843c1af598a28a6b91a6211cea7cd230c06d230'

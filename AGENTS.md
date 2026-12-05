@@ -2,6 +2,7 @@
 
 Thresh is an independent, serverless CI control plane on AWS that the unmodified Buildkite agent talks to, with one disposable execution environment per job. Start with `docs/architecture.md` for the decisions, `docs/requirements.md` for the numbered requirements, and `docs/specs/README.md` for the agent protocol it implements. Don't edit `docs/specs/`: it is a reviewed artifact.
 
+<!-- gk:begin agents -->
 ## Landing work
 
 Each unit of work is a skift node, and its number names the branch. Follow these steps exactly:
@@ -13,6 +14,20 @@ Each unit of work is a skift node, and its number names the branch. Follow these
 5. Never push. Never add a remote.
 
 Acceptance criteria are commands. A node is done when each of its criteria runs and passes, not when the code looks finished.
+
+## Test labels
+
+Specs are Ginkgo and Gomega. Every spec carries a label saying what it needs to run. The foundation defines two, and a repository may define more in its own sections:
+
+- `unit`: never reaches a container runtime;
+- `integration`: needs emulators or other real tools.
+
+Run them with `mise run test -- --label unit` (or `integration`).
+
+## Markdown
+
+One paragraph is one line. Don't wrap prose at any column.
+<!-- gk:end agents -->
 
 ## Layout
 

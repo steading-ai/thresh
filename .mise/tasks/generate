@@ -1,0 +1,3 @@
+#!/bin/sh
+#MISE description="Run the generators devtool.toml lists, in order"
+exec go tool devtool generate "$@"

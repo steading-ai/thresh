@@ -1,0 +1,3 @@
+#!/bin/sh
+#MISE description="Run the specs with a label: mise run test -- --label unit"
+exec go tool devtool test "$@"

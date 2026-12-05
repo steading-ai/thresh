@@ -1,0 +1,10 @@
+foundation = 'steading'
+components = ['editor', 'tools', 'tasks', 'checks', 'lint', 'specs', 'interfaces', 'agents']
+
+[vars]
+describe_cmd = 'go run ./cmd/thresh mcp --describe'
+go_package_prefix = 'github.com/steading-ai/thresh/gen'
+project = 'thresh'
+proto = 'true'
+store_package = 'github.com/steading-ai/thresh/internal/store'
+store_sdk_also = 'internal/adapters/**,internal/shim/**,cmd/shim-*/**,internal/reactor/integration/*_test.go,internal/reactor/handlers/integration/*_test.go'

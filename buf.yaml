@@ -1,6 +1,9 @@
-# The native API's buf workspace (docs/api.md). The lint configuration is
-# the one Workshop's foundation gives a proto-first repository
-# (docs/foundation.md in Workshop), with Workshop's conventions plugin.
+# The native API's buf workspace (docs/api.md). The section between the gk
+# markers is Workshop's foundation's (its interfaces component); the
+# breaking rules and deps after it are Thresh's.
+# gk:begin interfaces
+# Managed by the steading foundation's interfaces component, up to gk:end.
+# The repository adds deps and breaking rules after the section.
 version: v2
 modules:
   - path: proto
@@ -12,15 +15,20 @@ modules:
       # API_FIELD_COMMENT replaces it (Workshop's docs/api-lint.md).
       except:
         - COMMENT_FIELD
-    breaking:
-      use:
-        - FILE
-  # Workshop's surface options, copied at the version go.mod requires.
+  # Workshop's surface options, which gk apply keeps at Workshop's version.
   - path: third_party
     lint:
       use:
         - MINIMAL
 plugins:
   - plugin: ["go", "tool", "buf-plugin-conventions"]
+# gk:end interfaces
+# Thresh's API on main may not break (hk's buf-breaking step). Workshop's
+# surface options under third_party change only with a Workshop release.
+breaking:
+  use:
+    - FILE
+  ignore:
+    - third_party
 deps:
   - buf.build/googleapis/googleapis

@@ -1,0 +1,8 @@
+# Managed by the steading foundation: gk apply rewrites this file. To pin a
+# tool differently, pin it in mise.toml, which mise prefers to this file.
+[tools]
+go = "1.27.4"
+buf = "1.75.0"
+golangci-lint = "2.15.0"
+hk = "2.15.0"
+"github:rvben/rumdl" = "0.3.10"

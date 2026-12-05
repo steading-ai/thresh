@@ -1,0 +1,65 @@
+# Managed by the steading foundation's lint component: gk apply rewrites
+# this file, and gk check reports an edit to it. hk runs golangci-lint with
+# this file, then again with .golangci.yml, which the repository owns.
+version: "2"
+
+run:
+  timeout: 5m
+  allow-parallel-runners: true
+  # Paths in rules are relative to go.mod's directory.
+  relative-path-mode: gomod
+
+linters:
+  default: standard
+  enable:
+    - depguard
+    - gocritic
+    - misspell
+    - revive
+    - unconvert
+    - unparam
+  settings:
+    revive:
+      # Configuring a rule turns revive's default rules off unless this
+      # keeps them.
+      enable-default-rules: true
+      rules:
+        # Ginkgo and Gomega are written as a DSL; every other dot import is
+        # still refused.
+        - name: dot-imports
+          arguments:
+            - allowed-packages:
+                - github.com/onsi/ginkgo/v2
+                - github.com/onsi/gomega
+    depguard:
+      rules:
+        # Specs use Ginkgo and Gomega. Only a suite's bootstrap bridges to
+        # go test, and a fuzz target, which only testing can express.
+        no-testing-package:
+          files:
+            - $test
+            - "!**/*_suite_test.go"
+            - "!**/fuzz_test.go"
+          deny:
+            - pkg: testing$
+              desc: specs use Ginkgo and Gomega; only a *_suite_test.go bootstrap or a fuzz_test.go imports testing
+        # Only the store package calls the database.
+        store-boundary:
+          files:
+            - $all
+            - "!${base-path}/internal/store/**"
+            - "!${base-path}/internal/adapters/**"
+            - "!${base-path}/internal/shim/**"
+            - "!${base-path}/cmd/shim-*/**"
+            - "!${base-path}/internal/reactor/integration/*_test.go"
+            - "!${base-path}/internal/reactor/handlers/integration/*_test.go"
+          deny:
+            - pkg: github.com/aws/aws-sdk-go-v2/service/dynamodb$
+              desc: only github.com/steading-ai/thresh/internal/store and internal/adapters/**,internal/shim/**,cmd/shim-*/**,internal/reactor/integration/*_test.go,internal/reactor/handlers/integration/*_test.go may use github.com/aws/aws-sdk-go-v2/service/dynamodb
+            - pkg: github.com/aws/aws-sdk-go-v2/service/dynamodb/
+              desc: only github.com/steading-ai/thresh/internal/store and internal/adapters/**,internal/shim/**,cmd/shim-*/**,internal/reactor/integration/*_test.go,internal/reactor/handlers/integration/*_test.go may use github.com/aws/aws-sdk-go-v2/service/dynamodb
+
+formatters:
+  enable:
+    - gofmt
+    - goimports

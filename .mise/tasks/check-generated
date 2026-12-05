@@ -1,0 +1,3 @@
+#!/bin/sh
+#MISE description="Fail when generated files differ from what the generators produce"
+exec go tool devtool check-generated "$@"

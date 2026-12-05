@@ -1,42 +1,36 @@
+// Managed by the steading foundation: gk apply rewrites this file, and gk
+// check reports an edit to it. Add this repository's own steps to
+// hk.steps.pkl.
 amends "hk:/Config.pkl"
 import "hk:/Builtins.pkl"
+import "hk.steps.pkl" as repo
 
 // One step per check tool, so hk runs them concurrently and each only when a
-// file it covers is selected. These create the check, fix and pre-commit
-// hooks. There is no remote and no CI: `hk check --all` is the whole check.
+// file it covers is selected.
 steps {
-    // Also checks formatting: .golangci.yml enables gofumpt and goimports.
-    ["golangci-lint"] = Builtins.golangci_lint
+    // golangci-lint can't extend one configuration with another, so it
+    // runs twice: with the lint component's base, then with the
+    // repository's own .golangci.yml, or golangci-lint's defaults when the
+    // repository has none. Without the base, only the second pass runs.
+    ["golangci-lint"] = (Builtins.golangci_lint) {
+        check {
+            command = "{ test ! -f .golangci.base.yml || golangci-lint run --fix=false --config .golangci.base.yml ./...; } && golangci-lint run --fix=false ./..."
+        }
+        fix {
+            command = "{ test ! -f .golangci.base.yml || golangci-lint run --fix --config .golangci.base.yml ./...; } && golangci-lint run --fix ./..."
+        }
+    }
     ["go-vet"] = Builtins.go_vet
     ["buf-lint"] = Builtins.buf_lint
-    // A change to proto/ that breaks the API main serves fails here.
-    ["buf-breaking"] {
-        glob = List("proto/**/*.proto", "buf.yaml")
-        check = "mise run proto:breaking"
-    }
-    // gen/ is what devtool.toml's generators make from proto/ (docs/api.md).
+    ["rumdl"] = Builtins.rumdl
     ["check-generated"] {
-        glob = List("proto/**/*.proto", "buf.yaml", "buf.gen.yaml", "buf.lock", "devtool.toml", "gen/**", "go.mod", "go.sum")
         check = "go tool devtool check-generated"
     }
-    // .rumdl.toml holds the rules and the excluded paths.
-    ["rumdl"] = Builtins.rumdl
-    // Every Compose image is pinned by digest (docs/adr/0007-local-emulation.md).
-    ["compose-pins"] {
-        glob = List("compose*.yaml")
-        check = "go run ./internal/tools/pincheck {{files}}"
-    }
-    // Every req: and op: label names a requirement or operation that
-    // exists (R37). It reads the whole module, whichever files are selected;
-    // `mise run trace:strict` also requires each to have a spec.
-    ["tracereq"] {
-        glob = List("**/*.go", "docs/requirements.md", "docs/compatibility/matrix.yaml")
-        check = "go run ./internal/tools/tracereq -q"
-    }
+    ...repo.steps
 }
 
 hooks {
-    // The gate before a commit: the linters above, then the unit specs.
+    // The gate before a commit: the checks above, then the unit specs.
     ["pre-commit"] {
         fix = true
         stage = true
@@ -44,9 +38,10 @@ hooks {
         steps {
             ["test-unit"] {
                 glob = List("**/*.go", "go.mod", "go.sum")
-                check = "go tool ginkgo -r --label-filter=unit"
-                depends = List("golangci-lint", "go-vet", "buf-lint", "buf-breaking", "check-generated", "rumdl", "compose-pins", "tracereq")
+                check = "go tool devtool test --label unit"
+                depends = List("golangci-lint", "go-vet", "buf-lint", "rumdl", "check-generated")
             }
+            ...repo.pre_commit
         }
     }
 }

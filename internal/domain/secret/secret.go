@@ -18,15 +18,15 @@ import (
 )
 
 var (
-	// ErrUnavailable: the job may not read the key, or there is no such
+	// ErrUnavailable means the job may not read the key, or there is no such
 	// key or job. The cases are answered alike, so a job can't learn which
 	// keys exist where it may not read.
 	ErrUnavailable = errors.New("secret: not found or access denied")
-	// ErrInvalid: a key or value an operator gave breaks a limit.
+	// ErrInvalid means a key or value an operator gave breaks a limit.
 	ErrInvalid = errors.New("secret: invalid key or value")
-	// ErrNotFound: the store or the job store has no such item.
+	// ErrNotFound means the store or the job store has no such item.
 	ErrNotFound = errors.New("secret: not found")
-	// ErrExists: Create found the key already set.
+	// ErrExists means Create found the key already set.
 	ErrExists = errors.New("secret: already exists")
 )
 

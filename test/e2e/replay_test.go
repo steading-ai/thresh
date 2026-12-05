@@ -70,7 +70,7 @@ var _ = Describe("Replaying the agent's own requests", Label(testsupport.E2E, te
 
 		By("the job's one finished transition and one environment", func() {
 			var now devroute.Job
-			get(Default, ctx, "jobs/"+j.ID, &now)
+			get(ctx, Default, "jobs/"+j.ID, &now)
 			Expect(now.Version).To(Equal(r["job.finish"].VersionAfter), "the job moved after its finish")
 			Expect(created(j.ID)).To(Equal(1))
 		})

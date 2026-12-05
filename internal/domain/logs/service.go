@@ -94,8 +94,11 @@ func ChunkKey(jobID string, sequence uint64) string {
 	return fmt.Sprintf("logs/%s/chunks/%010d.gz", jobID, sequence)
 }
 
-// LogKey and IndexKey are a compacted log's object and offset table.
-func LogKey(jobID string) string   { return "logs/" + jobID + ".log.gz" }
+// LogKey is the object holding jobID's compacted log.
+func LogKey(jobID string) string { return "logs/" + jobID + ".log.gz" }
+
+// IndexKey is the object holding the offset table of jobID's compacted
+// log.
 func IndexKey(jobID string) string { return "logs/" + jobID + ".index" }
 
 // Append stores a chunk of jobID's log that envID's agent uploaded: body

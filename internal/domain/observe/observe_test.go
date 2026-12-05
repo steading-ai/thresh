@@ -2,7 +2,6 @@ package observe_test
 
 import (
 	"strings"
-	"testing"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -15,11 +14,6 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
-
-func TestObserve(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "Observe Suite")
-}
 
 var t0 = time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
 

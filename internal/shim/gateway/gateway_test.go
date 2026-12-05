@@ -159,7 +159,7 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 
 	It("streams a REST STREAM response to the client as the handler writes it", Label(testsupport.Req(33)), func(ctx SpecContext) {
 		var event events.APIGatewayProxyRequest
-		serve := lambdahttp.RESTStream(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serve := lambdahttp.RESTStream(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/connect+json")
 			for i, msg := range []string{"one\n", "two\n"} {
 				if i > 0 {
@@ -328,7 +328,7 @@ var _ = Describe("Invoking a function under the emulator", Label(testsupport.Uni
 	It("lets a call give up while it waits for a replica, but not once a replica has taken it", func(ctx SpecContext) {
 		release := make(chan struct{})
 		var calls, finished atomic.Int32
-		replica := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		replica := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			calls.Add(1)
 			<-release
 			finished.Add(1)

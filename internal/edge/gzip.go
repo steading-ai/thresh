@@ -10,9 +10,9 @@ import (
 
 // readBody replaces r's body with its decoded content, gunzipped when its
 // Content-Encoding is gzip (docs/specs/008-job-logs.md), reading no more
-// than max+1 decoded bytes so a body past max is refused before it is
+// than limit+1 decoded bytes so a body past limit is refused before it is
 // read whole. Any other encoding but identity is refused 415.
-func readBody(r *http.Request, max int64) *Error {
+func readBody(r *http.Request, limit int64) *Error {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil
 	}
@@ -22,7 +22,7 @@ func readBody(r *http.Request, max int64) *Error {
 		return &Error{Status: http.StatusUnsupportedMediaType, Message: MsgEncoding}
 	}
 	gzipped := encoding == "gzip"
-	if !gzipped && r.ContentLength > max {
+	if !gzipped && r.ContentLength > limit {
 		return &Error{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
 	}
 	var src io.Reader = r.Body
@@ -33,9 +33,9 @@ func readBody(r *http.Request, max int64) *Error {
 		}
 		src = zr
 	}
-	body, err := io.ReadAll(io.LimitReader(src, max+1))
+	body, err := io.ReadAll(io.LimitReader(src, limit+1))
 	switch {
-	case int64(len(body)) > max:
+	case int64(len(body)) > limit:
 		return &Error{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
 	case err != nil && gzipped:
 		return &Error{Status: http.StatusBadRequest, Message: MsgBadEncoding}
@@ -51,19 +51,19 @@ func readBody(r *http.Request, max int64) *Error {
 }
 
 // readEncoded replaces r's body with its bytes as sent, reading no more
-// than max+1 of them so a body past max is refused before it is read
+// than limit+1 of them so a body past limit is refused before it is read
 // whole.
-func readEncoded(r *http.Request, max int64) *Error {
+func readEncoded(r *http.Request, limit int64) *Error {
 	if r.Body == nil || r.Body == http.NoBody {
 		return nil
 	}
 	defer func() { _ = r.Body.Close() }()
-	if r.ContentLength > max {
+	if r.ContentLength > limit {
 		return &Error{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, max+1))
+	body, err := io.ReadAll(io.LimitReader(r.Body, limit+1))
 	switch {
-	case int64(len(body)) > max:
+	case int64(len(body)) > limit:
 		return &Error{Status: http.StatusRequestEntityTooLarge, Message: MsgTooLarge}
 	case err != nil:
 		return &Error{Status: http.StatusBadRequest, Message: MsgUnreadable}

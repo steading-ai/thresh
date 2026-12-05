@@ -26,9 +26,9 @@ import (
 )
 
 var (
-	// ErrForbidden: the token's job isn't the job the request names.
+	// ErrForbidden means the token's job isn't the job the request names.
 	ErrForbidden = errors.New("oidc: not this credential's job")
-	// ErrNotFound: there is no such job.
+	// ErrNotFound means there is no such job.
 	ErrNotFound = errors.New("oidc: no such job")
 )
 

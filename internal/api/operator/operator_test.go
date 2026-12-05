@@ -3,7 +3,6 @@ package operator
 import (
 	"errors"
 	"fmt"
-	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -21,11 +20,6 @@ import (
 )
 
 var t0 = time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
-
-func TestOperator(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "API Operator Suite")
-}
 
 var _ = Describe("Operator conversions", Label(testsupport.Unit, testsupport.Req(30)), func() {
 	It("carries every configured field of a queue and a pipeline both ways, keeping what the message doesn't hold", func() {

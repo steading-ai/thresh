@@ -43,7 +43,9 @@ func newQueue(bodies ...string) *queue {
 	return q
 }
 
-func (q *queue) GetQueueUrl(_ context.Context, in *sqs.GetQueueUrlInput, _ ...func(*sqs.Options)) (*sqs.GetQueueUrlOutput, error) {
+func (q *queue) GetQueueUrl( //nolint:revive // sqs's client interface names it
+	_ context.Context, in *sqs.GetQueueUrlInput, _ ...func(*sqs.Options),
+) (*sqs.GetQueueUrlOutput, error) {
 	if aws.ToString(in.QueueName) != q.name {
 		return nil, &types.QueueDoesNotExist{}
 	}

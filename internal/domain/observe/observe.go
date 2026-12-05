@@ -21,16 +21,16 @@ import (
 )
 
 var (
-	// ErrNotFound: there is no such job, build, pipeline or artifact, or
+	// ErrNotFound means there is no such job, build, pipeline or artifact, or
 	// the caller may not see it; the two are answered alike, so a caller
 	// can't learn what exists outside its pipelines.
 	ErrNotFound = errors.New("observe: not found")
-	// ErrInvalid: a request that can't be served as it is.
+	// ErrInvalid means a request that can't be served as it is.
 	ErrInvalid = errors.New("observe: invalid request")
-	// ErrBadCursor: a page cursor the store didn't return, which wraps
+	// ErrBadCursor means a page cursor the store didn't return, which wraps
 	// ErrInvalid too.
 	ErrBadCursor = fmt.Errorf("%w: a cursor this list didn't return", ErrInvalid)
-	// ErrNotDownloadable: an artifact whose upload didn't finish, or that
+	// ErrNotDownloadable means an artifact whose upload didn't finish, or that
 	// the job stored somewhere of its own.
 	ErrNotDownloadable = errors.New("observe: the artifact has no download")
 )

@@ -200,14 +200,14 @@ func submit(ctx context.Context, file string) devroute.BuildResponse {
 	id := strings.TrimSpace(threshDev(ctx, "submit", filepath.Join("test", "e2e", "testdata", file)))
 	var b devroute.BuildResponse
 	Eventually(ctx, func(g Gomega) {
-		get(g, ctx, "builds/"+id, &b)
+		get(ctx, g, "builds/"+id, &b)
 		g.Expect(b.State).To(BeElementOf("passed", "failed", "canceled", "skipped", "not_run"))
 	}).WithTimeout(5 * time.Minute).WithPolling(time.Second).Should(Succeed())
 	return b
 }
 
 // get reads path below the development route into v.
-func get(g Gomega, ctx context.Context, path string, v any) {
+func get(ctx context.Context, g Gomega, path string, v any) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.Endpoints.Gateway+devroute.Prefix+path, nil)
 	g.Expect(err).NotTo(HaveOccurred())
 	req.Header.Set("Authorization", "Bearer thresh-dev")

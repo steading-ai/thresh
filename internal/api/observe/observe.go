@@ -264,7 +264,9 @@ func pageStart(token string) (string, error) {
 }
 
 // GetArtifactDownloadUrl implements threshv1connect.ArtifactServiceHandler.
-func (h *Handlers) GetArtifactDownloadUrl(ctx context.Context, req *threshv1.GetArtifactDownloadUrlRequest) (*threshv1.GetArtifactDownloadUrlResponse, error) {
+func (h *Handlers) GetArtifactDownloadUrl( //nolint:revive // the generated handler interface names it after the RPC
+	ctx context.Context, req *threshv1.GetArtifactDownloadUrlRequest,
+) (*threshv1.GetArtifactDownloadUrlResponse, error) {
 	d, err := h.Service.DownloadURL(ctx, h.Viewer(ctx), req.GetBuildId(), req.GetArtifactId())
 	if errors.Is(err, observe.ErrNotDownloadable) {
 		return nil, rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT,

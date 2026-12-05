@@ -16,8 +16,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 )
 
-// StreamsAPI is the part of the DynamoDB Streams client the shim calls.
-type StreamsAPI interface {
+// API is the part of the DynamoDB Streams client the shim calls.
+type API interface {
 	DescribeStream(context.Context, *dynamodbstreams.DescribeStreamInput, ...func(*dynamodbstreams.Options)) (*dynamodbstreams.DescribeStreamOutput, error)
 	GetShardIterator(context.Context, *dynamodbstreams.GetShardIteratorInput, ...func(*dynamodbstreams.Options)) (*dynamodbstreams.GetShardIteratorOutput, error)
 	GetRecords(context.Context, *dynamodbstreams.GetRecordsInput, ...func(*dynamodbstreams.Options)) (*dynamodbstreams.GetRecordsOutput, error)
@@ -43,7 +43,7 @@ type Shim struct {
 	cfg          Config
 	streamArn    string
 	partitionKey string
-	streams      StreamsAPI
+	streams      API
 	sqs          SQSAPI
 	invoker      Invoker
 	log          *slog.Logger
@@ -53,7 +53,7 @@ type Shim struct {
 // New returns the mapping cfg describes, reading the stream streamArn of a
 // table whose partition key attribute is partitionKey. Records with the
 // same partition key are delivered in order, one batch at a time.
-func New(cfg Config, streamArn, partitionKey string, streams StreamsAPI, queue SQSAPI, invoker Invoker, log *slog.Logger) *Shim {
+func New(cfg Config, streamArn, partitionKey string, streams API, queue SQSAPI, invoker Invoker, log *slog.Logger) *Shim {
 	return &Shim{
 		cfg: cfg, streamArn: streamArn, partitionKey: partitionKey,
 		streams: streams, sqs: queue, invoker: invoker, log: log, now: time.Now,

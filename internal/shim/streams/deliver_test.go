@@ -42,7 +42,7 @@ var _ = Describe("delivering a batch", Label(testsupport.Unit, testsupport.Req(3
 	})
 
 	It("resumes from the lowest record a partial failure names, and never redelivers those before it", func(ctx SpecContext) {
-		inv.respond = func(seqs []string) string {
+		inv.respond = func(_ []string) string {
 			if len(inv.Batches()) == 1 {
 				return `{"batchItemFailures":[{"itemIdentifier":"` + seqNum(4) + `"},{"itemIdentifier":"` + seqNum(3) + `"}]}`
 			}
@@ -142,7 +142,7 @@ var _ = Describe("delivering a batch", Label(testsupport.Unit, testsupport.Req(3
 
 	It("discards what remains after a partial failure once the retries are spent", func(ctx SpecContext) {
 		cfg.MaximumRetryAttempts = 1
-		inv.respond = func(seqs []string) string {
+		inv.respond = func(_ []string) string {
 			return `{"batchItemFailures":[{"itemIdentifier":"` + seqNum(4) + `"}]}`
 		}
 		deliver(ctx)

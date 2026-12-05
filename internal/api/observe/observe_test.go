@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"strings"
-	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -29,11 +28,6 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
-
-func TestObserve(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "API Observe Suite")
-}
 
 var t0 = time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
 

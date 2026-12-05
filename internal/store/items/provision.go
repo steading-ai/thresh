@@ -166,8 +166,8 @@ func (s Provisioning) Job(ctx context.Context, id string) (provision.Job, error)
 }
 
 // Queue implements provision.Store.
-func (p Provisioning) Queue(ctx context.Context, id string) (config.Queue, error) {
-	q, err := Config{Table: p.Table}.Queue(ctx, id)
+func (s Provisioning) Queue(ctx context.Context, id string) (config.Queue, error) {
+	q, err := Config{Table: s.Table}.Queue(ctx, id)
 	if errors.Is(err, config.ErrNotFound) {
 		return config.Queue{}, fmt.Errorf("queue %s: %w", id, provision.ErrNotFound)
 	}

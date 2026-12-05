@@ -250,21 +250,21 @@ func (a APITokens) List(ctx context.Context, includeRevoked bool, after string, 
 	}
 }
 
-func (d APIToken) token() (apitoken.Token, error) {
-	scope, err := apitoken.ParseScope(d.Scope)
+func (t APIToken) token() (apitoken.Token, error) {
+	scope, err := apitoken.ParseScope(t.Scope)
 	if err != nil {
 		return apitoken.Token{}, err
 	}
-	t := apitoken.Token{ID: d.ID, Description: d.Description, Scope: scope, Pipelines: d.Pipelines}
+	tok := apitoken.Token{ID: t.ID, Description: t.Description, Scope: scope, Pipelines: t.Pipelines}
 	for _, f := range []struct {
 		dst *time.Time
 		src string
-	}{{&t.ExpiresAt, d.ExpiresAt}, {&t.CreatedAt, d.CreatedAt}, {&t.RevokedAt, d.RevokedAt}} {
+	}{{&tok.ExpiresAt, t.ExpiresAt}, {&tok.CreatedAt, t.CreatedAt}, {&tok.RevokedAt, t.RevokedAt}} {
 		if *f.dst, err = parseTime(f.src); err != nil {
 			return apitoken.Token{}, err
 		}
 	}
-	return t, nil
+	return tok, nil
 }
 
 // withoutKey returns err without the store's wrapping, which names the

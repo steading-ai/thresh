@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"testing"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -34,11 +33,6 @@ import (
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
-
-func TestBuilds(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "API Builds Suite")
-}
 
 var t0 = time.Date(2026, 12, 4, 8, 0, 0, 0, time.UTC)
 

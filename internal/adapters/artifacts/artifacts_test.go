@@ -15,7 +15,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"testing"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -30,11 +29,6 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
-
-func TestArtifacts(t *testing.T) {
-	RegisterFailHandler(Fail)
-	RunSpecs(t, "Artifacts Suite")
-}
 
 // key returns a key no other spec uses.
 func key() string {

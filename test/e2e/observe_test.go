@@ -66,7 +66,7 @@ func running(ctx SpecContext, build string, index int) string {
 	GinkgoHelper()
 	var b devroute.BuildResponse
 	Eventually(ctx, func(g Gomega) {
-		get(g, ctx, "builds/"+build, &b)
+		get(ctx, g, "builds/"+build, &b)
 		g.Expect(len(b.Jobs)).To(BeNumerically(">", index))
 		g.Expect(b.Jobs[index].State).To(Equal("running"))
 	}).WithTimeout(3 * time.Minute).WithPolling(200 * time.Millisecond).Should(Succeed())

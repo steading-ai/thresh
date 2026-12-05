@@ -23,11 +23,11 @@ import (
 type Scenario int
 
 const (
-	// Boots: the environment launches and runs the agent's entry point.
+	// Boots means the environment launches and runs the agent's entry point.
 	Boots Scenario = iota
-	// StaysBooting: the environment launches and never reaches running.
+	// StaysBooting means the environment launches and never reaches running.
 	StaysBooting
-	// FailsToLaunch: the environment can't be started.
+	// FailsToLaunch means the environment can't be started.
 	FailsToLaunch
 )
 

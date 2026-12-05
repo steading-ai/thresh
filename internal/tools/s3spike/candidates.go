@@ -43,7 +43,7 @@ var Candidates = []Candidate{
 	{
 		Name: "garage", License: "AGPL-3.0", Port: 3900,
 		Image: "dxflrs/garage:v2.6.0@sha256:4b5a318fc9fe2fbec5d3af590eeafe05d83492e6411266fa0b9e215c20264013",
-		start: func(dir string, cr creds) ([]string, []string, error) {
+		start: func(dir string, _ creds) ([]string, []string, error) {
 			conf := `metadata_dir = "/var/lib/garage/meta"
 data_dir = "/var/lib/garage/data"
 db_engine = "sqlite"

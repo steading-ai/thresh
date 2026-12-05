@@ -16,13 +16,13 @@ import (
 )
 
 var (
-	// ErrForbidden: the job or build isn't the caller's to reach, or
+	// ErrForbidden means the job or build isn't the caller's to reach, or
 	// doesn't exist; the two are answered alike, so a denial never
 	// reveals whether another build's identifier exists.
 	ErrForbidden = errors.New("metadata: not reachable by this credential")
-	// ErrInvalid: a key or value breaks a limit.
+	// ErrInvalid means a key or value breaks a limit.
 	ErrInvalid = errors.New("metadata: invalid key or value")
-	// ErrNotFound: the build has no value for the key, or the store has
+	// ErrNotFound means the build has no value for the key, or the store has
 	// no such job.
 	ErrNotFound = errors.New("metadata: not found")
 )

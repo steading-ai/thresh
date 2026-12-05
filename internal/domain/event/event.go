@@ -19,13 +19,13 @@ import (
 )
 
 var (
-	// ErrCursor: a cursor that no watch returned, or one of another
+	// ErrCursor means a cursor that no watch returned, or one of another
 	// pipeline's log.
 	ErrCursor = errors.New("event: not a cursor of this log")
-	// ErrExpired: the events after a cursor have expired, so a watch
+	// ErrExpired means the events after a cursor have expired, so a watch
 	// resumed from it would miss some.
 	ErrExpired = errors.New("event: the events after this cursor have expired")
-	// ErrBusy: the log's counter kept changing under the write; the
+	// ErrBusy means the log's counter kept changing under the write; the
 	// write may be tried again.
 	ErrBusy = errors.New("event: the log changed under the write")
 )
@@ -82,7 +82,7 @@ type Store interface {
 	After(ctx context.Context, pipelineID string, after uint64, limit int) ([]Event, error)
 }
 
-// ErrExists: an event with the key is recorded.
+// ErrExists means an event with the key is recorded.
 var ErrExists = errors.New("event: already recorded")
 
 // Log records and reads pipelines' event logs.

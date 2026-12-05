@@ -34,7 +34,10 @@ var _ = Describe("A stack's lock", Label(testsupport.Unit, testsupport.Req(34)),
 				unlock, err := devstack.Lock(ctx, root, "thresh-lock")
 				Expect(err).NotTo(HaveOccurred())
 				n := held.Add(1)
-				for m := most.Load(); n > m && !most.CompareAndSwap(m, n); m = most.Load() {
+				for m := most.Load(); n > m; m = most.Load() {
+					if most.CompareAndSwap(m, n) {
+						break
+					}
 				}
 				time.Sleep(150 * time.Millisecond)
 				held.Add(-1)

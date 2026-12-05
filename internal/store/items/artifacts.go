@@ -241,16 +241,16 @@ func fromArtifact(a artifact.Artifact) Artifact {
 	}
 }
 
-func (x Artifact) domain() (artifact.Artifact, error) {
-	created, err := time.Parse(time.RFC3339, x.CreatedAt)
+func (a Artifact) domain() (artifact.Artifact, error) {
+	created, err := time.Parse(time.RFC3339, a.CreatedAt)
 	if err != nil {
-		return artifact.Artifact{}, fmt.Errorf("items: artifact %s: %w", x.ID, err)
+		return artifact.Artifact{}, fmt.Errorf("items: artifact %s: %w", a.ID, err)
 	}
 	return artifact.Artifact{
-		ID: x.ID, BuildID: x.BuildID, JobID: x.JobID, StepID: x.StepID, BatchID: x.BatchID,
-		Path: x.Path, AbsolutePath: x.AbsolutePath, FileSize: x.FileSize,
-		Sha1Sum: x.Sha1Sum, Sha256Sum: x.Sha256Sum, ContentType: x.ContentType,
-		UploadDestination: x.UploadDestination, URL: x.URL, State: artifact.State(x.State), CreatedAt: created,
-		Key: x.ObjectKey, UploadID: x.UploadID, Parts: x.Parts,
+		ID: a.ID, BuildID: a.BuildID, JobID: a.JobID, StepID: a.StepID, BatchID: a.BatchID,
+		Path: a.Path, AbsolutePath: a.AbsolutePath, FileSize: a.FileSize,
+		Sha1Sum: a.Sha1Sum, Sha256Sum: a.Sha256Sum, ContentType: a.ContentType,
+		UploadDestination: a.UploadDestination, URL: a.URL, State: artifact.State(a.State), CreatedAt: created,
+		Key: a.ObjectKey, UploadID: a.UploadID, Parts: a.Parts,
 	}, nil
 }

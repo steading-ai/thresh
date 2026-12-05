@@ -89,6 +89,20 @@ func (rt *Router) RegisterEncoded(op OperationID, method, pattern string, kinds 
 	rt.mux.Handle(method+" "+Base+pattern, rt.wrap(op, kinds, false, h))
 }
 
+// RegisterRoot is Register for an operation served at the origin's root
+// rather than below Base, such as the workload-identity credential
+// endpoint (docs/security.md "Workload identity"). path takes no
+// wildcards.
+func (rt *Router) RegisterRoot(op OperationID, method, path string, kinds []CredKind, h http.Handler) {
+	if len(kinds) == 0 {
+		panic(fmt.Sprintf("edge: %s registered with no credential kinds", op))
+	}
+	if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, Base+"/") || strings.Contains(path, "{") {
+		panic(fmt.Sprintf("edge: root %s path %q must start with /, take no wildcards and lie outside %s", op, path, Base))
+	}
+	rt.mux.Handle(method+" "+path, rt.wrap(op, kinds, true, h))
+}
+
 // RegisterPublic serves h for method and path, at the origin's root
 // rather than below Base, to any caller: it reads no credential and no
 // body. It is for the documents relying parties read, such as OIDC

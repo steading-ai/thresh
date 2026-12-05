@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"time"
 
@@ -21,8 +22,10 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/secrets"
+	adapterworkload "github.com/steading-ai/thresh/internal/adapters/workload"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/oidc"
+	"github.com/steading-ai/thresh/internal/creds/workload"
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/annotation"
 	"github.com/steading-ai/thresh/internal/domain/artifact"
@@ -43,6 +46,7 @@ import (
 	edgeoidc "github.com/steading-ai/thresh/internal/edge/oidc"
 	edgepipelines "github.com/steading-ai/thresh/internal/edge/pipelines"
 	edgesecrets "github.com/steading-ai/thresh/internal/edge/secrets"
+	edgeworkload "github.com/steading-ai/thresh/internal/edge/workload"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -73,6 +77,8 @@ type settings struct {
 	ArtifactPartSize  int64    `config:"artifact_part_size_bytes"`
 	OIDCIssuer        string   `config:"oidc_issuer"`
 	OIDCInsecure      bool     `config:"oidc_insecure_issuer"`
+	WorkloadRole      string   `config:"workload_role_arn"`
+	WorkloadURL       string   `config:"workload_credentials_url"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -98,6 +104,8 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "artifact_multipart_threshold_bytes", Default: fmt.Sprint(int64(artifact.DefaultThreshold)), Usage: "the size above which an artifact is uploaded in parts, in bytes; from 5 MiB to 5 GiB"},
 	{Name: "oidc_issuer", Usage: "the OIDC issuer, iss: the origin relying parties read /.well-known/openid-configuration from, such as https://ci.example.com; jobs get no OIDC tokens when it is empty"},
 	{Name: "oidc_insecure_issuer", Default: "false", Usage: "let oidc_issuer be http and name a port, for a local stack only"},
+	{Name: "workload_role_arn", Usage: "the job-runner role a queue with workload identity gives its jobs sessions of, narrowed to each job; with workload_credentials_url, or neither"},
+	{Name: "workload_credentials_url", Usage: "the https URL of the edge's GET /env/credentials that jobs' AWS SDKs read, such as https://ci.example.com/env/credentials; with workload_role_arn, or neither"},
 	{Name: "artifact_part_size_bytes", Default: fmt.Sprint(int64(artifact.DefaultPartSize)), Usage: "the size each part of an artifact's upload is at least, in bytes; from 5 MiB to 2.5 GiB"},
 }}
 
@@ -164,6 +172,26 @@ func check(s settings) error {
 	if err := artifact.CheckConfig(s.ArtifactThreshold, s.ArtifactPartSize); err != nil {
 		return fmt.Errorf("edge: %w", err)
 	}
+	return checkWorkload(s)
+}
+
+// checkWorkload refuses half a workload-identity configuration, a role
+// that isn't one, and a credential URL the AWS SDKs won't read: they take
+// an http URL only on a loopback or container address.
+func checkWorkload(s settings) error {
+	if (s.WorkloadRole == "") != (s.WorkloadURL == "") {
+		return errors.New("edge: workload_role_arn and workload_credentials_url go together")
+	}
+	if s.WorkloadRole == "" {
+		return nil
+	}
+	if err := (workload.Config{RoleARN: s.WorkloadRole, Bucket: s.Bucket}).Validate(); err != nil {
+		return fmt.Errorf("edge: %w", err)
+	}
+	u, err := url.Parse(s.WorkloadURL)
+	if err != nil || u.Scheme != "https" || u.Host == "" || u.Path != edgeworkload.Path {
+		return fmt.Errorf("edge: workload_credentials_url must be an https URL whose path is %s, not %q", edgeworkload.Path, s.WorkloadURL)
+	}
 	return nil
 }
 
@@ -220,9 +248,20 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		Org: job.Org{
 			Slug: s.Organization, ChunksMaxSizeBytes: uint64(s.ChunksMaxSize),
 			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: uint64(s.LogMaxSize),
-			Timeouts: job.Timeouts{DefaultMinutes: s.TimeoutDefault, MaximumMinutes: s.TimeoutMaximum},
+			Timeouts:       job.Timeouts{DefaultMinutes: s.TimeoutDefault, MaximumMinutes: s.TimeoutMaximum},
+			CredentialsURL: s.WorkloadURL,
 		},
 	}})
+	if s.WorkloadRole != "" {
+		roles, err := adapterworkload.Open(ctx)
+		if err != nil {
+			return nil, err
+		}
+		edgeworkload.Register(rt, edgeworkload.Options{
+			Jobs:   items.WorkloadJobs{Table: t},
+			Issuer: &workload.Issuer{STS: roles, Config: workload.Config{RoleARN: s.WorkloadRole, Bucket: s.Bucket}},
+		})
+	}
 	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, defs.LogChunks.Tagging())
 	if err != nil {
 		return nil, err

@@ -22,7 +22,19 @@ type Org struct {
 	// Timeouts are the operator's command step timeouts, which cap every
 	// pipeline's (R13).
 	Timeouts Timeouts
+	// CredentialsURL is the edge's workload-identity credential endpoint,
+	// an https URL; empty when the deployment gives jobs no AWS
+	// credentials (docs/security.md "Workload identity").
+	CredentialsURL string
 }
+
+// The variables that point the AWS SDKs' container credential provider at
+// the edge's credential endpoint, with the job token
+// (docs/security.md "Workload identity").
+const (
+	CredentialsURIVar   = "AWS_CONTAINER_CREDENTIALS_FULL_URI"
+	CredentialsTokenVar = "AWS_CONTAINER_AUTHORIZATION_TOKEN"
+)
 
 // ChunksMaxSizeBytes is the log chunk size docs/adr/0008-log-storage.md
 // chooses.
@@ -51,8 +63,11 @@ var required = []string{
 // NewPayload builds j's payload. The step's env comes first, so the
 // variables Thresh sets win over a step's, among them a
 // BUILDKITE_AGENT_META_DATA_* variable for each of the queue's tags
-// (targeting.MetaData). It fails when the job has no queue, or a variable
-// the bootstrap requires would be empty.
+// (targeting.MetaData), and, on a queue with workload identity, the
+// variables that point the AWS SDKs at the credential endpoint. It fails
+// when the job has no queue, a variable the bootstrap requires would be
+// empty, or the queue has workload identity and the deployment no
+// credential endpoint.
 func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 	step := c.Step
 	env := map[string]string{}
@@ -106,6 +121,13 @@ func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 		env[k] = v
 	}
 	maps.Copy(env, targeting.MetaData(c.Queue))
+	if c.Queue.Template.WorkloadIdentity {
+		if org.CredentialsURL == "" {
+			return Payload{}, fmt.Errorf("job %s: queue %s gives its jobs workload identity, and the edge has no credential endpoint", j.ID, c.Queue.Key)
+		}
+		env[CredentialsURIVar] = org.CredentialsURL
+		env[CredentialsTokenVar] = "Token " + token
+	}
 	if len(step.ArtifactPaths) > 0 {
 		env["BUILDKITE_ARTIFACT_PATHS"] = strings.Join(step.ArtifactPaths, ";")
 	}

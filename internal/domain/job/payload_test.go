@@ -53,4 +53,32 @@ var _ = Describe("The job payload", Label(testsupport.Unit, testsupport.Op("job.
 		_, err := job.NewPayload(org, job.Job{ID: "j1"}, bare, "bkaj_x")
 		Expect(err).To(MatchError(ContainSubstring("BUILDKITE_REPO")))
 	})
+
+	Describe("on a queue with workload identity", Label(testsupport.Req(28)), func() {
+		deploy := c
+		deploy.Queue = config.Queue{Key: "deploy", Template: config.Template{WorkloadIdentity: true}}
+		withURL := org
+		withURL.CredentialsURL = "https://ci.example.com/env/credentials"
+
+		It("points the AWS SDKs at the credential endpoint with the job token, over the step's env", func() {
+			spoofed := deploy
+			spoofed.Step.Env = map[string]string{job.CredentialsURIVar: "https://attacker.example/creds"}
+			p, err := job.NewPayload(withURL, job.Job{ID: "j1", StepID: "s1"}, spoofed, "bkaj_x")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.Env).To(HaveKeyWithValue(job.CredentialsURIVar, "https://ci.example.com/env/credentials"))
+			Expect(p.Env).To(HaveKeyWithValue(job.CredentialsTokenVar, "Token bkaj_x"))
+		})
+
+		It("gives a queue without it no credential variables", func() {
+			p, err := job.NewPayload(withURL, job.Job{ID: "j1", StepID: "s1"}, c, "bkaj_x")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.Env).NotTo(HaveKey(job.CredentialsURIVar))
+			Expect(p.Env).NotTo(HaveKey(job.CredentialsTokenVar))
+		})
+
+		It("refuses the job when the deployment has no credential endpoint", func() {
+			_, err := job.NewPayload(org, job.Job{ID: "j1", StepID: "s1"}, deploy, "bkaj_x")
+			Expect(err).To(MatchError(ContainSubstring("no credential endpoint")))
+		})
+	})
 })

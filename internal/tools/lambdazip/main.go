@@ -65,9 +65,11 @@ func run(ctx context.Context, out string, check bool) error {
 
 // env is the environment go runs in: the caller's, with every variable
 // that changes the binary set, since go uses the last of a repeated
-// variable.
+// variable. go reads an empty variable from the user's go env file, so
+// GOENV=off skips that file, and GOROOT's go.env still applies.
 func env() []string {
-	return append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH=arm64", "GOARM64=", "GOEXPERIMENT=", "GOFLAGS=")
+	return append(os.Environ(), "GOENV=off", "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH=arm64",
+		"GOARM64=", "GOEXPERIMENT=", "GOFLAGS=", "GOFIPS140=off")
 }
 
 // gocmd is go with args, run from root in env.
@@ -90,7 +92,7 @@ func toolchain(ctx context.Context, root string) error {
 		return fmt.Errorf("go env GOVERSION: %w", err)
 	}
 	if w, g := strings.TrimSpace(string(want)), strings.TrimSpace(string(got)); w != g {
-		return fmt.Errorf("go is %s, and go.mod's go directive names %s: install it, or let GOTOOLCHAIN select it", g, w)
+		return fmt.Errorf("go is %s, and go.mod's go directive names %s: set GOTOOLCHAIN=%[2]s, or install it", g, w)
 	}
 	return nil
 }

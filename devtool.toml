@@ -5,3 +5,21 @@
 [[generator]]
 name = "protobuf"
 run = ["buf", "generate"]
+
+# The MCP interface's footprint (Workshop's docs/consuming.md, "Budgeting
+# the MCP interface"), measured from thresh mcp --describe.
+[[generator]]
+name = "interface-footprint"
+run = ["go", "tool", "devtool", "footprint", "--describe-cmd", "go run ./cmd/thresh mcp --describe"]
+
+# docs/cli.md and docs/mcp.md, from the same command tree and tools.
+[[generator]]
+name = "native-docs"
+run = ["go", "run", "./internal/tools/nativedocs"]
+
+# The bytes of the MCP interface a model reads before using it, at
+# Workshop's foundation defaults (WR7).
+[footprint]
+total = 40000
+per_tool = 4000
+instructions = 2000

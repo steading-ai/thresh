@@ -163,10 +163,10 @@ var _ = Describe("the development route", Label(testsupport.Unit, testsupport.Re
 		Expect(store.created).To(Equal(1))
 	})
 
-	It("refuses a trigger step with 422, naming the step type", func() {
-		status, body, _ := call("POST", "/dev/v1/builds", "dev-secret", submit("steps:\n  - command: a\n  - trigger: other\n"))
+	It("refuses a step submission doesn't take with 422, naming why", func() {
+		status, body, _ := call("POST", "/dev/v1/builds", "dev-secret", submit("steps:\n  - command: a\n  - command: b\n    parallelism: 2\n"))
 		Expect(status).To(Equal(http.StatusUnprocessableEntity))
-		Expect(body).To(ContainSubstring("a trigger step"))
+		Expect(body).To(ContainSubstring("a matrix or parallel step"))
 		Expect(store.created).To(BeZero())
 	})
 

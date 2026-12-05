@@ -65,6 +65,9 @@ type View struct {
 	Version    state.Version
 	// Cancel is the cancellation recorded on the build, if any.
 	Cancel Cancel
+	// ParentJob is the trigger step's job that created it, empty for a
+	// build nothing triggered.
+	ParentJob string
 }
 
 // Snapshot is a build as the evaluation reads it, strongly consistent.

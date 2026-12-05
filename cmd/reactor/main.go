@@ -70,6 +70,7 @@ type settings struct {
 	TimersRole       string   `config:"timers_role_arn"`
 	ReconcileEvery   int      `config:"reconcile_interval_seconds"`
 	SyntheticURL     string   `config:"synthetic_endpoint"`
+	TriggerDepth     int      `config:"trigger_depth_limit"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -93,6 +94,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which deadline schedules target; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
 	{Name: "reconcile_interval_seconds", Default: "300", Usage: "how often the reconciler runs while any environment is live; at least 60, in whole minutes"},
+	{Name: "trigger_depth_limit", Default: fmt.Sprint(build.DefaultTriggerDepth), Usage: "how many triggered builds deep a chain of trigger steps may go; positive"},
 	{Name: "synthetic_endpoint", Usage: "the load driver's control API (cmd/thresh-load), for queues whose template names the synthetic backend; none when empty"},
 }}
 
@@ -131,6 +133,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, errors.New("reactor: the local backend requires THRESH_RUN_ID")
 	case s.EdgeEndpoint == "":
 		return settings{}, 0, errors.New("reactor: THRESH_EDGE_ENDPOINT is required")
+	case s.TriggerDepth <= 0:
+		return settings{}, 0, fmt.Errorf("reactor: trigger_depth_limit must be positive, got %d", s.TriggerDepth)
 	case s.EnvLifetime <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: env_lifetime_seconds must be positive, got %d", s.EnvLifetime)
 	case s.EnvLifetime > defs.MaxJobRuntime*3600:
@@ -248,7 +252,14 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	evaluator := &build.Evaluator{Store: items.Builds{Table: t}}
 	handlers.DAG(reg, evaluator)
 	handlers.Upload(reg, &build.Uploads{Store: items.Uploads{Table: t}}, evaluator)
-	handlers.Cancel(reg, &cancel.Service{Store: items.Builds{Table: t}}, evaluator)
+	canceler := &cancel.Service{Store: items.Builds{Table: t}}
+	handlers.Cancel(reg, canceler, evaluator)
+	submissions := items.Submissions{Table: t}
+	handlers.Trigger(reg, &build.Triggerer{
+		Store:     items.Triggers{Submissions: submissions},
+		Submitter: &build.Submitter{Store: submissions, NewID: func() string { return ids.ULID(time.Now()) }},
+		MaxDepth:  s.TriggerDepth,
+	}, canceler)
 	handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: t}})
 	handlers.Concurrency(reg, &concurrency.Service{Store: items.Concurrency{Table: t}})
 	handlers.Logs(reg, compactions)

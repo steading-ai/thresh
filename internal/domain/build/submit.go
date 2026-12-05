@@ -103,9 +103,14 @@ type NewBuild struct {
 	// State is the build's state: scheduled, since its pipeline is
 	// parsed already.
 	State state.Versioned[state.BuildState]
-	Graph *dag.Graph
-	Steps []NewStep
-	Jobs  []NewJob
+	// Source is how it was created: SourceTrigger for a trigger step's
+	// child build, empty for a submission.
+	Source string
+	// Parent is the trigger step's job that created it, nil for none.
+	Parent *Parent
+	Graph  *dag.Graph
+	Steps  []NewStep
+	Jobs   []NewJob
 }
 
 // NewStep is a build's step, which acquire reads its job's payload from.
@@ -142,8 +147,9 @@ type SubmitStore interface {
 }
 
 // Submitter creates builds from submitted pipelines (R30): the
-// development route and BuildService.SubmitBuild use it. It accepts
-// command, block and input steps, each with one job, and wait steps.
+// development route and BuildService.SubmitBuild use it, and so does a
+// trigger step's child build. It accepts command, block, input and
+// trigger steps, each with one job, and wait steps.
 type Submitter struct {
 	Store SubmitStore
 	NewID func() string
@@ -156,9 +162,23 @@ type Submitter struct {
 // that doesn't parse, isn't valid, or uses what Submit doesn't accept is
 // refused with an error that matches pipeline.Errors or ErrUnsupported.
 func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error) {
+	b, out, err := u.prepare(ctx, s)
+	if err != nil {
+		return Submitted{}, err
+	}
+	if out.Number, err = u.Store.Create(ctx, b, func(n uint64) (idempotency.Write, error) {
+		return receipt.For(s.Receipt, Created{Build: b, Number: n})
+	}); err != nil {
+		return Submitted{}, err
+	}
+	return out, nil
+}
+
+// prepare resolves s into the build it creates, with its jobs' IDs.
+func (u *Submitter) prepare(ctx context.Context, s Submission) (NewBuild, Submitted, error) {
 	pl, err := u.Store.PipelineSlugged(ctx, s.PipelineSlug)
 	if err != nil {
-		return Submitted{}, fmt.Errorf("pipeline %q: %w", s.PipelineSlug, err)
+		return NewBuild{}, Submitted{}, fmt.Errorf("pipeline %q: %w", s.PipelineSlug, err)
 	}
 	yaml := s.YAML
 	if strings.TrimSpace(yaml) == "" {
@@ -166,35 +186,35 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 	}
 	p, err := pipeline.Parse(strings.NewReader(yaml))
 	if err != nil {
-		return Submitted{}, err
+		return NewBuild{}, Submitted{}, err
 	}
 	if err := supported(p, len(s.MetaData)); err != nil {
-		return Submitted{}, err
+		return NewBuild{}, Submitted{}, err
 	}
 	if n := envBytes(s.Env); n > MaxEnvBytes {
-		return Submitted{}, &Unsupported{Path: "env", Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxEnvBytes)}
+		return NewBuild{}, Submitted{}, &Unsupported{Path: "env", Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxEnvBytes)}
 	}
 	if err := pipeline.Validate(p, pipeline.Build{}); err != nil {
-		return Submitted{}, err
+		return NewBuild{}, Submitted{}, err
 	}
 	pipeline.InheritSecrets(p)
 	inheritEnv(p, s.Env)
 	g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
 	if err != nil {
-		return Submitted{}, err
+		return NewBuild{}, Submitted{}, err
 	}
 	cluster, err := u.Store.Cluster(ctx, pl.ClusterID)
 	if err != nil {
-		return Submitted{}, err
+		return NewBuild{}, Submitted{}, err
 	}
 	pipelineAgents, err := p.Agents()
 	if err != nil {
-		return Submitted{}, err
+		return NewBuild{}, Submitted{}, err
 	}
 	created, _ := state.Build.Create()
 	scheduled, _, err := state.Build.Apply(created, state.BuildSchedule)
 	if err != nil {
-		return Submitted{}, err
+		return NewBuild{}, Submitted{}, err
 	}
 	b := NewBuild{
 		ID: u.NewID(), PipelineID: pl.ID, Commit: s.Commit, Branch: cmp.Or(s.Branch, pl.DefaultBranch), Message: s.Message,
@@ -215,18 +235,17 @@ func (u *Submitter) Submit(ctx context.Context, s Submission) (Submitted, error)
 		}
 		j := NewJob{
 			ID: u.NewID(), StepID: step.ID, Node: dag.ID(i), State: initial, ClusterID: pl.ClusterID,
-			Placement: targeting.Place(cluster, st.Agents, pipelineAgents), Priority: priority, UploadOrder: order,
+			Priority: priority, UploadOrder: order,
+		}
+		// A trigger step's job runs on no queue.
+		if st.Kind != pipeline.KindTrigger {
+			j.Placement = targeting.Place(cluster, st.Agents, pipelineAgents)
 		}
 		b.Steps = append(b.Steps, step)
 		b.Jobs = append(b.Jobs, j)
 		out.JobIDs = append(out.JobIDs, j.ID)
 	}
-	if out.Number, err = u.Store.Create(ctx, b, func(n uint64) (idempotency.Write, error) {
-		return receipt.For(s.Receipt, Created{Build: b, Number: n})
-	}); err != nil {
-		return Submitted{}, err
-	}
-	return out, nil
+	return b, out, nil
 }
 
 func (u *Submitter) now() time.Time {
@@ -236,8 +255,8 @@ func (u *Submitter) now() time.Time {
 	return u.Now()
 }
 
-// supported refuses a pipeline with anything but command, block and input
-// steps of one job each and wait steps, or with more steps and meta-data
+// supported refuses a pipeline with anything but command, block, input and
+// trigger steps of one job each and wait steps, or with more steps and meta-data
 // entries than one transaction creates.
 func supported(p *pipeline.Pipeline, metaData int) error {
 	jobs := 0
@@ -259,8 +278,8 @@ func supported(p *pipeline.Pipeline, metaData int) error {
 		switch {
 		case st.Kind == pipeline.KindWait:
 			continue
-		case st.Kind != pipeline.KindCommand && st.Kind != pipeline.KindBlock && st.Kind != pipeline.KindInput:
-			return &Unsupported{Path: path, Reason: fmt.Sprintf("a %s step; submission takes command, block, input and wait steps only", st.Kind)}
+		case st.Kind != pipeline.KindCommand && st.Kind != pipeline.KindBlock && st.Kind != pipeline.KindInput && st.Kind != pipeline.KindTrigger:
+			return &Unsupported{Path: path, Reason: fmt.Sprintf("a %s step; submission takes command, block, input, trigger and wait steps only", st.Kind)}
 		case st.Matrix != nil || st.Parallelism > 1:
 			return &Unsupported{Path: path, Reason: "a matrix or parallel step; submission takes one job per step"}
 		case st.Skip != nil || len(st.Branches) > 0:

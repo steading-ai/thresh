@@ -188,7 +188,7 @@ steps:
 			Expect(err.Error()).To(ContainSubstring(names))
 			Expect(store.created).To(BeEmpty())
 		},
-		Entry("a trigger step", "steps:\n  - trigger: other\n", "a trigger step"),
+		Entry("a group step", "steps:\n  - group: g\n    steps:\n      - command: a\n", "a group step"),
 		Entry("a dependent step", "steps:\n  - command: a\n    key: a\n  - command: b\n    depends_on: a\n", "dependent"),
 		Entry("a parallel step", "steps:\n  - command: a\n    parallelism: 2\n", "parallel"),
 		Entry("a skipped step", "steps:\n  - command: a\n    skip: true\n  - command: b\n", "skipped"),

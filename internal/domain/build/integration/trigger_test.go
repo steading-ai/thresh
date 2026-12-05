@@ -1,0 +1,233 @@
+package integration_test
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/testkit"
+
+	"github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/pipeline/dag"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/testsupport/stack"
+)
+
+// maxDepth is the deployment's trigger depth limit in these specs.
+const maxDepth = 3
+
+// The use cases are called here as the reactor's handlers call them
+// (internal/reactor/handlers.Trigger), one step at a time;
+// internal/reactor/handlers/integration runs them from the table's stream.
+var _ = Describe("trigger steps run against the table", Label(testsupport.Integration, "trigger", testsupport.Req(20), testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
+	var (
+		table     *store.Table
+		submitter *build.Submitter
+		triggers  *build.Triggerer
+		records   items.Triggers
+		evaluator *build.Evaluator
+	)
+
+	BeforeEach(func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		db := provision.NewClients(e.Provision(), devstack.Credentials()).DynamoDB
+		def := defs.Thresh
+		def.Name = testkit.RunName("thresh-trigger")
+		_, err := provision.EnsureTable(ctx, db, def)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) { Expect(provision.DropTable(ctx, db, def.Name)).To(Succeed()) })
+		table = store.New(db, def.Name)
+
+		svc := &config.Service{Store: items.Config{Table: table}}
+		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "default", Default: true, Template: config.Template{
+			Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"},
+		}}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		for slug, steps := range map[string]string{
+			"app":  "steps:\n  - command: app\n",
+			"leaf": "steps:\n  - command: leaf\n",
+			"self": "steps:\n  - trigger: self\n",
+		} {
+			_, err := svc.CreatePipeline(ctx, config.Pipeline{ClusterID: c.ID, Slug: slug, Repository: "r", DefaultBranch: "main", Steps: steps}, nil)
+			Expect(err).NotTo(HaveOccurred())
+		}
+
+		subs := items.Submissions{Table: table}
+		records = items.Triggers{Submissions: subs}
+		submitter = &build.Submitter{Store: subs, NewID: func() string { return ids.ULID(time.Now()) }}
+		triggers = &build.Triggerer{Store: records, Submitter: submitter, MaxDepth: maxDepth}
+		evaluator = &build.Evaluator{Store: items.Builds{Table: table}}
+	})
+
+	get := func(ctx context.Context, key store.Key) store.Item {
+		GinkgoHelper()
+		it, err := table.Get(ctx, key, true)
+		Expect(err).NotTo(HaveOccurred())
+		return it
+	}
+	buildOf := func(ctx context.Context, id string) items.Build {
+		GinkgoHelper()
+		b, err := items.Decode[items.Build](get(ctx, items.BuildKey(id)))
+		Expect(err).NotTo(HaveOccurred())
+		return b
+	}
+	jobOf := func(ctx context.Context, id string) items.Job {
+		GinkgoHelper()
+		j, err := items.Decode[items.Job](get(ctx, items.JobKey(id)))
+		Expect(err).NotTo(HaveOccurred())
+		return j
+	}
+	nextNumber := func(ctx context.Context, slug string) uint64 {
+		GinkgoHelper()
+		p, err := items.Config{Table: table}.PipelineSlugged(ctx, slug)
+		Expect(err).NotTo(HaveOccurred())
+		it, err := items.Decode[items.Pipeline](get(ctx, items.PipelineKey(p.ID)))
+		Expect(err).NotTo(HaveOccurred())
+		return it.NextBuildNumber
+	}
+
+	// start submits yaml to pipeline slug and evaluates the build, which
+	// moves a first trigger step's job to triggering, returning the build
+	// and its jobs' IDs.
+	start := func(ctx context.Context, slug, yaml string) build.Submitted {
+		GinkgoHelper()
+		out, err := submitter.Submit(ctx, build.Submission{PipelineSlug: slug, Message: "parent message", YAML: yaml})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(evaluator.Evaluate(ctx, out.BuildID)).To(Succeed())
+		return out
+	}
+
+	It("creates exactly one child for a step triggered twice at once, with the parent link", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n    build:\n      env: {STAGE: prod}\n")
+		t := parent.JobIDs[0]
+		Expect(jobOf(ctx, t).State).To(Equal(state.JobTriggering))
+
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		for i := range errs {
+			wg.Go(func() { errs[i] = triggers.Trigger(ctx, t) })
+		}
+		wg.Wait()
+		Expect(errs).To(HaveEach(Succeed()))
+		Expect(triggers.Trigger(ctx, t)).To(Succeed(), "a redelivered record")
+
+		Expect(nextNumber(ctx, "leaf")).To(Equal(uint64(2)), "one child build")
+		j := jobOf(ctx, t)
+		Expect(j.State).To(Equal(state.JobTriggered))
+		child := buildOf(ctx, j.TriggeredBuild)
+		Expect(child.Source).To(Equal(build.SourceTrigger))
+		Expect(child.TriggeredFromBuild).To(Equal(parent.BuildID))
+		Expect(child.TriggeredFromJob).To(Equal(t))
+		Expect(child.TriggerDepth).To(Equal(1))
+		Expect(child.Message).To(Equal("parent message"))
+		Expect(child.Commit).To(Equal("HEAD"))
+		Expect(child.Branch).To(Equal("main"))
+		Expect(child.Env).To(Equal(map[string]string{
+			"STAGE":                                        "prod",
+			"BUILDKITE_TRIGGERED_FROM_BUILD_ID":            parent.BuildID,
+			"BUILDKITE_TRIGGERED_FROM_BUILD_NUMBER":        "1",
+			"BUILDKITE_TRIGGERED_FROM_BUILD_PIPELINE_SLUG": "app",
+		}))
+	})
+
+	It("fails a synchronous step whose child fails, which skips its dependents and fails the build", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n  - wait\n  - command: after\n")
+		t := parent.JobIDs[0]
+		Expect(triggers.Trigger(ctx, t)).To(Succeed())
+		Expect(triggers.Resolve(ctx, t, state.BuildFailed)).To(Succeed())
+		Expect(triggers.Resolve(ctx, t, state.BuildPassed)).To(Succeed(), "a redelivered or late record changes nothing")
+		j := jobOf(ctx, t)
+		Expect(j.State).To(Equal(state.JobFinished))
+		Expect(j.Finish.ExitStatus).To(Equal("1"))
+
+		Expect(evaluator.Evaluate(ctx, parent.BuildID)).To(Succeed())
+		Expect(jobOf(ctx, parent.JobIDs[1]).State).To(Equal(state.JobSkipped))
+		Expect(buildOf(ctx, parent.BuildID).State).To(Equal(state.BuildFailed))
+	})
+
+	It("passes a synchronous step whose child passes, which releases its dependents", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n  - wait\n  - command: after\n")
+		t := parent.JobIDs[0]
+		Expect(triggers.Trigger(ctx, t)).To(Succeed())
+		Expect(triggers.Resolve(ctx, t, state.BuildPassed)).To(Succeed())
+		Expect(jobOf(ctx, t).Finish.ExitStatus).To(Equal("0"))
+		Expect(evaluator.Evaluate(ctx, parent.BuildID)).To(Succeed())
+		Expect(jobOf(ctx, parent.JobIDs[1]).State).To(Equal(state.JobRunnable))
+	})
+
+	It("passes an asynchronous step once its child exists, and its child's failure changes nothing", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n    async: true\n")
+		t := parent.JobIDs[0]
+		Expect(triggers.Trigger(ctx, t)).To(Succeed())
+		j := jobOf(ctx, t)
+		Expect(j.State).To(Equal(state.JobFinished))
+		Expect(j.Finish.ExitStatus).To(Equal("0"))
+		Expect(j.TriggeredBuild).NotTo(BeEmpty())
+		Expect(triggers.Resolve(ctx, t, state.BuildFailed)).To(Succeed())
+		Expect(jobOf(ctx, t).Finish.ExitStatus).To(Equal("0"))
+	})
+
+	It("fails a step whose pipeline doesn't exist when it runs, with the reason", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: nope\n")
+		t := parent.JobIDs[0]
+		Expect(triggers.Trigger(ctx, t)).To(Succeed())
+		j := jobOf(ctx, t)
+		Expect(j.State).To(Equal(state.JobFinished))
+		Expect(j.Finish.ExitStatus).To(Equal("1"))
+		Expect(j.TriggerError).To(Equal(`pipeline "nope" doesn't exist`))
+		Expect(j.TriggeredBuild).To(BeEmpty())
+	})
+
+	It("stops a pipeline that triggers itself at the depth limit, naming it", func(ctx SpecContext) {
+		b := start(ctx, "self", "")
+		chain := []string{b.BuildID}
+		t := b.JobIDs[0]
+		for range maxDepth + 1 {
+			Expect(triggers.Trigger(ctx, t)).To(Succeed())
+			child := jobOf(ctx, t).TriggeredBuild
+			if child == "" {
+				break
+			}
+			chain = append(chain, child)
+			snap, err := items.Builds{Table: table}.Snapshot(ctx, child)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(evaluator.Evaluate(ctx, child)).To(Succeed())
+			t = snap.Jobs[0][0].ID
+		}
+		Expect(chain).To(HaveLen(maxDepth+1), "the submitted build and a child at each depth up to the limit")
+		Expect(buildOf(ctx, chain[maxDepth]).TriggerDepth).To(Equal(maxDepth))
+		j := jobOf(ctx, t)
+		Expect(j.Finish.ExitStatus).To(Equal("1"))
+		Expect(j.TriggerError).To(Equal("the trigger depth limit of 3 builds is reached"))
+	})
+
+	It("writes no child for a job that moved on, as the child and the job's move share one transaction", func(ctx SpecContext) {
+		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n")
+		t := parent.JobIDs[0]
+		seen, err := records.TriggerJob(ctx, t)
+		Expect(err).NotTo(HaveOccurred())
+		Expect((&cancel.Service{Store: items.Builds{Table: table}}).CancelJob(ctx, t, build.Cancel{Reason: "stop"})).To(Succeed())
+		leaf, err := items.Config{Table: table}.PipelineSlugged(ctx, "leaf")
+		Expect(err).NotTo(HaveOccurred())
+
+		child := build.NewBuild{ID: "child", PipelineID: leaf.ID, Graph: &dag.Graph{}, State: state.Versioned[state.BuildState]{State: state.BuildScheduled, Version: state.First}}
+		Expect(records.CreateChild(ctx, child, seen, state.JobTriggered)).To(MatchError(build.ErrStale))
+		Expect(nextNumber(ctx, "leaf")).To(Equal(uint64(1)), "no build number taken")
+		_, err = table.Get(ctx, items.BuildKey("child"), true)
+		Expect(err).To(MatchError(store.ErrNotFound))
+		Expect(jobOf(ctx, t).State).To(Equal(state.JobCanceled))
+	})
+})

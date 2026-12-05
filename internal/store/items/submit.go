@@ -16,6 +16,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
+	"github.com/steading-ai/thresh/internal/pipeline"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
@@ -44,6 +45,12 @@ const submitAttempts = 10
 // steps, its jobs and the unplaced marker of each job no queue matched,
 // and takes its pipeline's next build number, in one transaction.
 func (s Submissions) Create(ctx context.Context, b build.NewBuild, receipt func(number uint64) (idempotency.Write, error)) (uint64, error) {
+	return s.create(ctx, b, receipt, nil)
+}
+
+// create is Create, with also's actions added to the transaction after
+// the build's, when also isn't nil.
+func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(number uint64) (idempotency.Write, error), also func(*store.Tx)) (uint64, error) {
 	items, err := newBuildItems(b)
 	if err != nil {
 		return 0, err
@@ -67,11 +74,16 @@ func (s Submissions) Create(ctx context.Context, b build.NewBuild, receipt func(
 		for _, it := range its {
 			tx.Put(it, expression.AttributeNotExists(expression.Name("pk")))
 		}
-		w, err := receipt(n)
-		if err != nil {
-			return 0, err
+		if receipt != nil {
+			w, err := receipt(n)
+			if err != nil {
+				return 0, err
+			}
+			tx.Receipt(w)
 		}
-		tx.Receipt(w)
+		if also != nil {
+			also(&tx)
+		}
 		err = s.Table.Write(ctx, &tx)
 		var txErr *store.TxError
 		if errors.As(err, &txErr) && txErr.Index == 0 {
@@ -112,11 +124,15 @@ func newBuildItems(b build.NewBuild) (func(n uint64) ([]store.Item, error), erro
 		fixed = append(fixed, it)
 	}
 	return func(n uint64) ([]store.Item, error) {
-		bi, err := Encode(Build{
+		bi := Build{
 			ID: b.ID, PipelineID: b.PipelineID, Number: n, State: b.State.State, Version: b.State.Version,
-			Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: Time(b.CreatedAt), Env: b.Env,
-		})
-		return append([]store.Item{bi}, fixed...), err
+			Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: Time(b.CreatedAt), Env: b.Env, Source: b.Source,
+		}
+		if p := b.Parent; p != nil {
+			bi.TriggeredFromBuild, bi.TriggeredFromJob, bi.TriggerDepth = p.BuildID, p.JobID, p.Depth
+		}
+		it, err := Encode(bi)
+		return append([]store.Item{it}, fixed...), err
 	}, nil
 }
 
@@ -169,7 +185,13 @@ func jobItems(buildID, pipelineID string, scheduledAt, created time.Time, steps 
 			job.SetGroup(st)
 			nodes[j.Node].ConcurrencyGroup = job.ConcurrencyGroup
 		}
-		for _, v := range PlacedJob(job, j.ClusterID, j.Placement) {
+		placed := PlacedJob(job, j.ClusterID, j.Placement)
+		if byID[j.StepID].Step.Kind == pipeline.KindTrigger {
+			// A trigger step's job runs on no queue, so it waits for none.
+			job.ClusterID = j.ClusterID
+			placed = []Keyed{job}
+		}
+		for _, v := range placed {
 			it, err := Encode(v)
 			if err != nil {
 				return nil, err

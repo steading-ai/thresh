@@ -296,13 +296,16 @@ var _ = Describe("Pipeline uploads", Label(testsupport.Unit, testsupport.Req(8),
 		Expect(got.Message).To(And(ContainSubstring("no-such-step-000"), HaveSuffix("…")))
 	})
 
-	It("rejects a key a step of the build already has, and a trigger step", func() {
+	It("rejects a key a step of the build already has", func() {
 		got := upload(1, false, cmd("first"))
 		Expect(got.State).To(Equal(build.UploadRejected))
 		Expect(got.Message).To(ContainSubstring(`"first"`))
-		got = upload(2, false, map[string]any{"trigger": "deploy"})
-		Expect(got.State).To(Equal(build.UploadRejected))
-		Expect(got.Message).To(ContainSubstring("trigger"))
+	})
+
+	It("takes a trigger step, whose target it resolves only when the step runs", func() {
+		Expect(upload(1, false, map[string]any{"key": "t", "trigger": "no-such-pipeline"}).State).To(Equal(build.UploadApplied))
+		t := store.Target("b1")
+		Expect(t.Jobs[keyed(t, "t")]).To(HaveLen(1))
 	})
 
 	It("lets an uploaded step depend on a step of the build by key", func() {

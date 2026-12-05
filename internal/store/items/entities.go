@@ -25,6 +25,14 @@ type Build struct {
 	// Env is the environment it was submitted with, which its steps
 	// already carry.
 	Env map[string]string `dynamodbav:"env,omitempty"`
+	// Source is build.SourceTrigger for a trigger step's child build.
+	Source string `dynamodbav:"source,omitempty"`
+	// TriggeredFromBuild and TriggeredFromJob are the build and the trigger
+	// step's job that created it, and TriggerDepth how deep it is in its
+	// chain of triggered builds; absent for one nothing triggered.
+	TriggeredFromBuild string `dynamodbav:"triggered_from_build_id,omitempty"`
+	TriggeredFromJob   string `dynamodbav:"triggered_from_job_id,omitempty"`
+	TriggerDepth       int    `dynamodbav:"trigger_depth,omitempty"`
 	Canceled
 }
 
@@ -143,7 +151,11 @@ type Job struct {
 	// made by hand.
 	RetryReason string `dynamodbav:"retry_reason,omitempty"`
 	RetryActor  string `dynamodbav:"retry_actor,omitempty"`
-	ScheduledAt string `dynamodbav:"scheduled_at,omitempty"`
+	// TriggeredBuild is the child build a trigger step's job created, and
+	// TriggerError why it created none.
+	TriggeredBuild string `dynamodbav:"triggered_build_id,omitempty"`
+	TriggerError   string `dynamodbav:"trigger_error,omitempty"`
+	ScheduledAt    string `dynamodbav:"scheduled_at,omitempty"`
 	// CreatedAt is when this attempt's item was written. A retry keeps
 	// its job's ScheduledAt but has its own CreatedAt, which its expiry
 	// counts from.

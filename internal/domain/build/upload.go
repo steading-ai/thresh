@@ -369,9 +369,6 @@ func plan(up Upload, j UploadingJob, t UploadTarget) (AppliedUpload, error) {
 	if err != nil {
 		return AppliedUpload{}, err
 	}
-	if err := uploadable(p.Steps, "steps"); err != nil {
-		return AppliedUpload{}, err
-	}
 	removed := map[dag.ID]bool{}
 	if up.Replace {
 		removed = replaced(t, anchor)
@@ -439,22 +436,6 @@ func plan(up Upload, j UploadingJob, t UploadTarget) (AppliedUpload, error) {
 		})
 	}
 	return a, nil
-}
-
-// uploadable refuses a step Thresh can't run: a trigger step.
-func uploadable(steps []*pipeline.Step, path string) error {
-	for i, st := range steps {
-		p := fmt.Sprintf("%s[%d]", path, i)
-		if st.Kind == pipeline.KindTrigger {
-			return &Unsupported{Path: p, Reason: "a trigger step, which Thresh doesn't run"}
-		}
-		if st.Group != nil {
-			if err := uploadable(st.Group.Steps, p+".steps"); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
 }
 
 // replaced returns the steps an upload with replace from the step at

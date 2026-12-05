@@ -239,7 +239,7 @@ var _ = Describe("BuildService and JobService", func() {
 		Entry("YAML that isn't valid", Label(testsupport.Unit, testsupport.Req(30)),
 			pipeline.Errors{{Path: "steps[0].command", Message: "is required"}}, "pipeline_invalid", connect.CodeInvalidArgument, map[string]string{"path": "steps[0].command"}),
 		Entry("a step submission doesn't take", Label(testsupport.Unit, testsupport.Req(30)),
-			&build.Unsupported{Path: "steps[1]", Reason: "a trigger step"}, "pipeline_unsupported", connect.CodeInvalidArgument, map[string]string{"path": "steps[1]"}),
+			&build.Unsupported{Path: "steps[1]", Reason: "a matrix or parallel step"}, "pipeline_unsupported", connect.CodeInvalidArgument, map[string]string{"path": "steps[1]"}),
 	)
 
 	DescribeTable("answers a retry or unblock the use case refuses with its reason",

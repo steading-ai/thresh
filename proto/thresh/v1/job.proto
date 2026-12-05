@@ -98,6 +98,10 @@ enum JobState {
   JOB_STATE_SKIPPED = 18;
   // It could never run, such as when a dependency failed.
   JOB_STATE_BROKEN = 19;
+  // A trigger step's job, creating its child build.
+  JOB_STATE_TRIGGERING = 20;
+  // A synchronous trigger step's job, waiting for its child build to end.
+  JOB_STATE_TRIGGERED = 21;
 }
 
 // JobEdge says one job waits for another.

@@ -174,7 +174,7 @@ var _ = Describe("Random graphs", Label(testsupport.Unit, testsupport.Req(17), t
 					s.react()
 					ran := false
 					for _, id := range ids {
-						if st := s.jobs[id].State; st == state.JobRunnable || st == state.JobCanceling {
+						if st := s.jobs[id].State; st == state.JobRunnable || st == state.JobTriggering || st == state.JobCanceling {
 							s.run(id, rapid.SampledFrom(exits).Draw(t, "exit"))
 							ran = true
 						}

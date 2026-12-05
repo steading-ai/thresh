@@ -96,6 +96,9 @@ const (
 	// Blocking: every dependency is satisfied and the step is a block or
 	// input step, which waits to be unblocked.
 	Blocking Decision = "blocking"
+	// Triggering: every dependency is satisfied and the step is a trigger
+	// step, whose child build the reactor creates.
+	Triggering Decision = "triggering"
 	// DependencyFailed: a dependency failed, didn't run or was canceled,
 	// and nothing allows it.
 	DependencyFailed Decision = "dependency_failed"
@@ -109,6 +112,8 @@ func (d Decision) Event() state.JobEvent {
 		return state.JobDependenciesMet
 	case Blocking:
 		return state.JobBlock
+	case Triggering:
+		return state.JobTrigger
 	case DependencyFailed:
 		return state.JobDependencyFailed
 	}
@@ -234,7 +239,7 @@ func unstarted(s Status) bool { return s == Pending || s == Waiting }
 // after is a pending or waiting job's status once d is carried out.
 func after(d Decision) Status {
 	switch d {
-	case Ready:
+	case Ready, Triggering:
 		return Active
 	case Blocking:
 		return Blocked
@@ -266,6 +271,8 @@ func decide(n *Node, out []outcome) Decision {
 		return DependencyFailed
 	case n.Kind == Block || n.Kind == Input:
 		return Blocking
+	case n.Kind == Trigger:
+		return Triggering
 	}
 	return Ready
 }

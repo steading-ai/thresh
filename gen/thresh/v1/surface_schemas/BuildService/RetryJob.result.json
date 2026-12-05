@@ -77,7 +77,9 @@
                 "lost",
                 "expired",
                 "skipped",
-                "broken"
+                "broken",
+                "triggering",
+                "triggered"
               ]
             },
             {

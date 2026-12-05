@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 48,
-    "model_visible_bytes": 38609,
+    "model_visible_bytes": 38634,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 65,
@@ -109,7 +109,7 @@
       "name_bytes": 17,
       "description_bytes": 96,
       "input_schema_bytes": 335,
-      "output_schema_bytes": 3131,
+      "output_schema_bytes": 3156,
       "model_visible_bytes": 448
     },
     {
@@ -133,7 +133,7 @@
       "name_bytes": 9,
       "description_bytes": 33,
       "input_schema_bytes": 307,
-      "output_schema_bytes": 2515,
+      "output_schema_bytes": 2540,
       "model_visible_bytes": 349
     },
     {
@@ -244,9 +244,9 @@
       "name": "list_jobs",
       "name_bytes": 11,
       "description_bytes": 58,
-      "input_schema_bytes": 798,
-      "output_schema_bytes": 2597,
-      "model_visible_bytes": 867
+      "input_schema_bytes": 823,
+      "output_schema_bytes": 2622,
+      "model_visible_bytes": 892
     },
     {
       "name": "list_pipelines",
@@ -285,7 +285,7 @@
       "name_bytes": 11,
       "description_bytes": 103,
       "input_schema_bytes": 363,
-      "output_schema_bytes": 2700,
+      "output_schema_bytes": 2725,
       "model_visible_bytes": 477
     },
     {
@@ -341,7 +341,7 @@
       "name_bytes": 13,
       "description_bytes": 74,
       "input_schema_bytes": 492,
-      "output_schema_bytes": 2673,
+      "output_schema_bytes": 2698,
       "model_visible_bytes": 579
     },
     {
@@ -381,7 +381,7 @@
       "name_bytes": 14,
       "description_bytes": 79,
       "input_schema_bytes": 681,
-      "output_schema_bytes": 5018,
+      "output_schema_bytes": 5043,
       "model_visible_bytes": 774
     },
     {

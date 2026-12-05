@@ -276,6 +276,21 @@ steps:
 		Expect(bs.State).To(Equal(state.BuildBlocked))
 	})
 
+	It("triggers a trigger step once its dependencies pass, and gates its dependents on its outcome (trigger_step.md)", func() {
+		g := graphOf(`steps: [{command: a, key: a}, wait, {trigger: deploy, key: t}, wait, {command: b, key: b}]`)
+		e := evaluate(g, nil)
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "t"), dag.Defer), "it waits for a, which hasn't run")
+		e = evaluate(g, map[string]dag.Status{"a": dag.Passed})
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "t"), dag.Triggering))
+		Expect(dag.Triggering.Event()).To(Equal(state.JobTrigger))
+		e = evaluate(g, map[string]dag.Status{"a": dag.Passed, "t": dag.Active, "b": dag.Waiting})
+		Expect(e.Decisions).NotTo(HaveKey(id(g, "b")), "a triggered step is active until its child ends")
+		e = evaluate(g, map[string]dag.Status{"a": dag.Passed, "t": dag.Failed})
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.DependencyFailed))
+		e = evaluate(g, map[string]dag.Status{"a": dag.Passed, "t": dag.Passed})
+		Expect(e.Decisions).To(HaveKeyWithValue(id(g, "b"), dag.Ready))
+	})
+
 	It("reports a blocked build's most severe blocked_state (block_step.md L87)", func() {
 		g := graphOf(`steps: [{block: one, key: one, blocked_state: running}, {input: two, key: two, blocked_state: failed}, {input: three, key: three}]`)
 		bs, err := evaluate(g, map[string]dag.Status{"one": dag.Blocked, "two": dag.Blocked, "three": dag.Blocked}).Build(state.BuildScheduled)

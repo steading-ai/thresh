@@ -394,7 +394,7 @@ var JobServiceSurface = surface.Table{
 					Name:  "state",
 					Field: "state",
 					Type:  surface.FlagEnum,
-					Enum:  []string{"pending", "waiting", "blocked", "unblocked", "limiting", "limited", "runnable", "provisioning", "acquired", "running", "finished", "canceling", "canceled", "timing_out", "timed_out", "lost", "expired", "skipped", "broken"},
+					Enum:  []string{"pending", "waiting", "blocked", "unblocked", "limiting", "limited", "runnable", "provisioning", "acquired", "running", "finished", "canceling", "canceled", "timing_out", "timed_out", "lost", "expired", "skipped", "broken", "triggering", "triggered"},
 					Help:  "state, when set, keeps only jobs in that state.",
 				},
 				{

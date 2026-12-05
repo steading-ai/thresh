@@ -321,7 +321,7 @@ thresh jobs list [flags]
       --page-token string     
       --queue-id string       queue_id, when set, keeps only jobs of that queue.
       --schema[=true|false]   print the request's JSON Schema and send nothing
-      --state string          state, when set, keeps only jobs in that state. (one of pending, waiting, blocked, unblocked, limiting, limited, runnable, provisioning, acquired, running, finished, canceling, canceled, timing_out, timed_out, lost, expired, skipped, broken)
+      --state string          state, when set, keeps only jobs in that state. (one of pending, waiting, blocked, unblocked, limiting, limited, runnable, provisioning, acquired, running, finished, canceling, canceled, timing_out, timed_out, lost, expired, skipped, broken, triggering, triggered)
 ```
 
 ### thresh limits get

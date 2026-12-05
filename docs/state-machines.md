@@ -103,6 +103,11 @@ stateDiagram-v2
     waiting --> blocked: block
     blocked --> unblocked: unblock
     pending --> broken: invalid
+    pending --> triggering: trigger
+    waiting --> triggering: trigger
+    triggering --> triggered: child_created
+    triggering --> finished: child_created_async, trigger_failed
+    triggered --> finished: child_ended
     pending --> skipped: dependency_failed
     waiting --> skipped: dependency_failed
     pending --> canceled: cancel
@@ -112,6 +117,8 @@ stateDiagram-v2
     limited --> canceled: cancel
     runnable --> canceled: cancel
     provisioning --> canceled: cancel
+    triggering --> canceled: cancel
+    triggered --> canceled: cancel
     acquired --> canceling: cancel
     running --> canceling: cancel
     runnable --> expired: expire
@@ -152,6 +159,12 @@ Created in `pending`, with effects: none.
 | `waiting` | `block` | `blocked` | none |
 | `blocked` | `unblock` | `unblocked` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `pending` | `invalid` | `broken` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
+| `pending` | `trigger` | `triggering` | none |
+| `waiting` | `trigger` | `triggering` | none |
+| `triggering` | `child_created` | `triggered` | none |
+| `triggering` | `child_created_async` | `finished` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
+| `triggering` | `trigger_failed` | `finished` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
+| `triggered` | `child_ended` | `finished` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `pending` | `dependency_failed` | `skipped` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `waiting` | `dependency_failed` | `skipped` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `pending` | `cancel` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
@@ -161,6 +174,8 @@ Created in `pending`, with effects: none.
 | `limited` | `cancel` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `runnable` | `cancel` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `provisioning` | `cancel` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
+| `triggering` | `cancel` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
+| `triggered` | `cancel` | `canceled` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |
 | `acquired` | `cancel` | `canceling` | `ArmTimer(termination_grace)` |
 | `running` | `cancel` | `canceling` | `ArmTimer(termination_grace)` |
 | `runnable` | `expire` | `expired` | `TerminateEnv`, `RevokeJobToken`, `ReleaseConcurrency`, `NotifyBuild`, `DisarmTimer(accepted_not_started)`, `DisarmTimer(termination_grace)`, `DisarmTimer(job_timeout)`, `DisarmTimer(job_expiry)` |

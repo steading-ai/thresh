@@ -128,6 +128,10 @@ const (
 	JobState_JOB_STATE_SKIPPED JobState = 18
 	// It could never run, such as when a dependency failed.
 	JobState_JOB_STATE_BROKEN JobState = 19
+	// A trigger step's job, creating its child build.
+	JobState_JOB_STATE_TRIGGERING JobState = 20
+	// A synchronous trigger step's job, waiting for its child build to end.
+	JobState_JOB_STATE_TRIGGERED JobState = 21
 )
 
 // Enum value maps for JobState.
@@ -153,6 +157,8 @@ var (
 		17: "JOB_STATE_EXPIRED",
 		18: "JOB_STATE_SKIPPED",
 		19: "JOB_STATE_BROKEN",
+		20: "JOB_STATE_TRIGGERING",
+		21: "JOB_STATE_TRIGGERED",
 	}
 	JobState_value = map[string]int32{
 		"JOB_STATE_UNSPECIFIED":  0,
@@ -175,6 +181,8 @@ var (
 		"JOB_STATE_EXPIRED":      17,
 		"JOB_STATE_SKIPPED":      18,
 		"JOB_STATE_BROKEN":       19,
+		"JOB_STATE_TRIGGERING":   20,
+		"JOB_STATE_TRIGGERED":    21,
 	}
 )
 
@@ -471,7 +479,7 @@ const file_thresh_v1_job_proto_rawDesc = "" +
 	"\x10JOB_TYPE_COMMAND\x10\x01\x12\x11\n" +
 	"\rJOB_TYPE_WAIT\x10\x02\x12\x12\n" +
 	"\x0eJOB_TYPE_BLOCK\x10\x03\x12\x14\n" +
-	"\x10JOB_TYPE_TRIGGER\x10\x04*\xe9\x03\n" +
+	"\x10JOB_TYPE_TRIGGER\x10\x04*\x9c\x04\n" +
 	"\bJobState\x12\x19\n" +
 	"\x15JOB_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11JOB_STATE_PENDING\x10\x01\x12\x15\n" +
@@ -493,7 +501,9 @@ const file_thresh_v1_job_proto_rawDesc = "" +
 	"\x0eJOB_STATE_LOST\x10\x10\x12\x15\n" +
 	"\x11JOB_STATE_EXPIRED\x10\x11\x12\x15\n" +
 	"\x11JOB_STATE_SKIPPED\x10\x12\x12\x14\n" +
-	"\x10JOB_STATE_BROKEN\x10\x13B\x94\x01\n" +
+	"\x10JOB_STATE_BROKEN\x10\x13\x12\x18\n" +
+	"\x14JOB_STATE_TRIGGERING\x10\x14\x12\x17\n" +
+	"\x13JOB_STATE_TRIGGERED\x10\x15B\x94\x01\n" +
 	"\rcom.thresh.v1B\bJobProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +
 	"Thresh::V1b\x06proto3"
 

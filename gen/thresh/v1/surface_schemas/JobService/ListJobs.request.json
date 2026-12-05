@@ -34,7 +34,9 @@
         "lost",
         "expired",
         "skipped",
-        "broken"
+        "broken",
+        "triggering",
+        "triggered"
       ]
     },
     "page_size": {

@@ -133,7 +133,8 @@ func (s *sim) react() {
 	}
 }
 
-// run takes a runnable job through an agent to a finish with exit, and a
+// run takes a runnable job through an agent to a finish with exit, a
+// triggering one through its child build to a finish with exit, and a
 // canceling one to canceled.
 func (s *sim) run(id dag.ID, exit dag.Exit) {
 	GinkgoHelper()
@@ -144,6 +145,10 @@ func (s *sim) run(id dag.ID, exit dag.Exit) {
 		}
 		s.exits[id] = exit
 		s.apply(id, state.JobFinish)
+	case state.JobTriggering:
+		s.apply(id, state.JobChildCreated)
+		s.exits[id] = exit
+		s.apply(id, state.JobChildEnded)
 	case state.JobCanceling:
 		s.apply(id, state.JobFinish)
 	}

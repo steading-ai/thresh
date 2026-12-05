@@ -27,6 +27,10 @@ const (
 	JobExpired      JobState = "expired"
 	JobSkipped      JobState = "skipped"
 	JobBroken       JobState = "broken"
+	// A trigger step's job creates its child build while triggering, and a
+	// synchronous one stays triggered until the child ends.
+	JobTriggering JobState = "triggering"
+	JobTriggered  JobState = "triggered"
 )
 
 // JobEvent is something that happens to a job. The agent sends acquire,
@@ -46,6 +50,17 @@ const (
 	JobUnblock JobEvent = "unblock"
 	// The step is invalid.
 	JobInvalid JobEvent = "invalid"
+	// The step is a trigger step whose dependencies are met.
+	JobTrigger JobEvent = "trigger"
+	// A trigger step's child build was created: a synchronous step waits
+	// for it, and an asynchronous one passes.
+	JobChildCreated      JobEvent = "child_created"
+	JobChildCreatedAsync JobEvent = "child_created_async"
+	// A trigger step's child build couldn't be created: its pipeline
+	// doesn't exist or won't build, or the trigger depth limit is reached.
+	JobTriggerFailed JobEvent = "trigger_failed"
+	// A synchronous trigger step's child build ended.
+	JobChildEnded JobEvent = "child_ended"
 	// The dependencies are met and the step has a concurrency group, so it
 	// needs a slot (R15).
 	JobLimit           JobEvent = "limit"
@@ -108,10 +123,11 @@ var Job = newMachine("job",
 	[]JobState{
 		JobPending, JobWaiting, JobBlocked, JobUnblocked, JobLimiting, JobLimited, JobRunnable,
 		JobProvisioning, JobAcquired, JobRunning, JobFinished, JobCanceling, JobCanceled,
-		JobTimingOut, JobTimedOut, JobLost, JobExpired, JobSkipped, JobBroken,
+		JobTimingOut, JobTimedOut, JobLost, JobExpired, JobSkipped, JobBroken, JobTriggering, JobTriggered,
 	},
 	[]JobEvent{
 		JobWait, JobDependenciesMet, JobDependencyFailed, JobBlock, JobUnblock, JobInvalid,
+		JobTrigger, JobChildCreated, JobChildCreatedAsync, JobTriggerFailed, JobChildEnded,
 		JobLimit, JobSlotUnavailable, JobSlotAcquired, JobCancel, JobExpire, JobReserve,
 		JobRequeue, JobGiveUp, JobAcquire, JobStart, JobStartRefused, JobFinish, JobTimeout, JobTerminationGrace,
 		JobAcceptedNotStarted, JobHeartbeatLoss, JobPing, JobEnvExited, JobEnvTerminated, JobEnvLost,
@@ -127,8 +143,16 @@ var Job = newMachine("job",
 		{From: []JobState{JobPending, JobWaiting}, On: JobBlock, To: JobBlocked},
 		{From: []JobState{JobBlocked}, On: JobUnblock, To: JobUnblocked, Effects: jobEnded},
 		{From: []JobState{JobPending}, On: JobInvalid, To: JobBroken, Effects: jobEnded},
+		// A trigger step runs no agent job and takes no capacity: the
+		// reactor creates its child build, and the child's end resolves a
+		// synchronous one, which finishes with exit status 0 or 1.
+		{From: []JobState{JobPending, JobWaiting}, On: JobTrigger, To: JobTriggering},
+		{From: []JobState{JobTriggering}, On: JobChildCreated, To: JobTriggered},
+		{From: []JobState{JobTriggering}, On: JobChildCreatedAsync, To: JobFinished, Effects: jobEnded},
+		{From: []JobState{JobTriggering}, On: JobTriggerFailed, To: JobFinished, Effects: jobEnded},
+		{From: []JobState{JobTriggered}, On: JobChildEnded, To: JobFinished, Effects: jobEnded},
 		{From: []JobState{JobPending, JobWaiting}, On: JobDependencyFailed, To: JobSkipped, Effects: jobEnded},
-		{From: []JobState{JobPending, JobWaiting, JobBlocked, JobLimiting, JobLimited, JobRunnable, JobProvisioning}, On: JobCancel, To: JobCanceled, Effects: jobEnded},
+		{From: []JobState{JobPending, JobWaiting, JobBlocked, JobLimiting, JobLimited, JobRunnable, JobProvisioning, JobTriggering, JobTriggered}, On: JobCancel, To: JobCanceled, Effects: jobEnded},
 		{From: []JobState{JobAcquired, JobRunning}, On: JobCancel, To: JobCanceling, Effects: jobStopping},
 		// Expiry is armed on becoming runnable, so only a runnable job
 		// expires.

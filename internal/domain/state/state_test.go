@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -14,6 +15,11 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
+
+// triggerEvents finish a trigger step's job, which runs no agent: the
+// server decides its outcome from its child build
+// (docs/compatibility/pipeline-features.md "Trigger steps").
+var triggerEvents = []state.JobEvent{state.JobChildCreatedAsync, state.JobTriggerFailed, state.JobChildEnded}
 
 var _ = Describe("the job machine", Label(testsupport.Unit, testsupport.Req(2), testsupport.Req(1), testsupport.Op("job.finish")), func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
@@ -74,11 +80,26 @@ var _ = Describe("the job machine", Label(testsupport.Unit, testsupport.Req(2), 
 		}
 	})
 
-	It("only reaches finished through finish", func() {
+	It("only reaches finished through finish, or a trigger step's job through its child build", func() {
 		for _, s := range state.Job.States() {
 			for _, e := range state.Job.Events() {
 				if to, _, err := state.Job.Next(s, e); err == nil && to == state.JobFinished {
+					if s == state.JobTriggering || s == state.JobTriggered {
+						Expect(triggerEvents).To(ContainElement(e))
+						continue
+					}
 					Expect(e).To(Equal(state.JobFinish))
+				}
+			}
+		}
+	})
+
+	It("keeps a trigger step's job away from every agent state", func() {
+		agent := []state.JobState{state.JobRunnable, state.JobProvisioning, state.JobAcquired, state.JobRunning, state.JobCanceling, state.JobTimingOut}
+		for _, s := range []state.JobState{state.JobTriggering, state.JobTriggered} {
+			for _, e := range state.Job.Events() {
+				if to, _, err := state.Job.Next(s, e); err == nil {
+					Expect(agent).NotTo(ContainElement(to), "%s --%s--> %s", s, e, to)
 				}
 			}
 		}
@@ -153,7 +174,7 @@ var _ = Describe("every machine under random event sequences", Label(testsupport
 		rapid.Check(GinkgoT(), func(t *rapid.T) {
 			finished := false
 			walk(t, state.Job, func(from state.JobState, e state.JobEvent, to state.JobState) {
-				if e == state.JobFinish && from == state.JobRunning {
+				if e == state.JobFinish && from == state.JobRunning || slices.Contains(triggerEvents, e) {
 					finished = true
 				}
 				if to == state.JobFinished {

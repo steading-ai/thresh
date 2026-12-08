@@ -22,6 +22,10 @@ const (
 	Acceptance  = "acceptance"  // milestone demonstrations
 )
 
+// Docs marks a spec, besides its label above, as one that checks a
+// document of the repository.
+const Docs = "docs"
+
 // Req is the label naming requirement Rn of docs/requirements.md.
 func Req(n int) string { return "req:R" + strconv.Itoa(n) }
 

@@ -310,6 +310,7 @@ func (a *Agent) acquire(ctx context.Context) (job, Behaviour, error) {
 		a.log().Warn("running an unknown behaviour as a failure", "job_id", a.JobID, "error", err.Error())
 		b = Behaviour{Kind: Fail, Exit: 1}
 	}
+	b = b.Attempt(j.Env["BUILDKITE_RETRY_COUNT"])
 	if b.Kind == SlowAcquire {
 		if err := a.wait(ctx, b.Delay); err != nil {
 			return job{}, Behaviour{}, err

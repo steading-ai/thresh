@@ -25,6 +25,8 @@ var _ = Describe("Selecting a behaviour", Label(testsupport.Unit, testsupport.Re
 			synthetic.Behaviour{Kind: synthetic.Fail, Exit: -1, Duration: 2 * time.Second, BytesPerSecond: 500}),
 		Entry("crash after start", "synthetic:crash_after:start",
 			synthetic.Behaviour{Kind: synthetic.CrashAfter, Phase: synthetic.AfterStart, Duration: time.Second, BytesPerSecond: 1000}),
+		Entry("crash after start on the first attempt only", "synthetic:crash_after:start:first",
+			synthetic.Behaviour{Kind: synthetic.CrashAfter, Phase: synthetic.AfterStart, FirstOnly: true, Duration: time.Second, BytesPerSecond: 1000}),
 		Entry("stall", "synthetic:stall_heartbeat",
 			synthetic.Behaviour{Kind: synthetic.StallHeartbeat, Duration: time.Second, BytesPerSecond: 1000}),
 		Entry("duplicate finish", "synthetic:duplicate_finish:0s",
@@ -42,11 +44,22 @@ var _ = Describe("Selecting a behaviour", Label(testsupport.Unit, testsupport.Re
 		Entry("an unknown behaviour", "synthetic:explode", "unknown behaviour explode"),
 		Entry("fail without a status", "synthetic:fail", "needs an exit status"),
 		Entry("an unknown phase", "synthetic:crash_after:upload", "isn't acquire, start or finish"),
+		Entry("a crash with an unknown qualifier", "synthetic:crash_after:start:always", "optionally first"),
 		Entry("a bad duration", "synthetic:normal:soon", "duration soon"),
 		Entry("a rate without a unit", "synthetic:normal:1s:2000", "no bps, kbps or mbps suffix"),
 		Entry("a rate too high", "synthetic:normal:1s:200mbps", "up to 100mbps"),
 		Entry("too many arguments", "synthetic:normal:1s:1kbps:extra", "too many arguments"),
 	)
+
+	It("crashes a first-attempt-only job on its first attempt, and runs its retries as normal ones", func() {
+		b, err := synthetic.Select("synthetic:crash_after:start:first")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.Attempt("0")).To(Equal(b))
+		Expect(b.Attempt("1")).To(Equal(synthetic.Behaviour{Kind: synthetic.Normal, Duration: time.Second, BytesPerSecond: 1000}))
+		always, err := synthetic.Select("synthetic:crash_after:start")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(always.Attempt("1")).To(Equal(always))
+	})
 
 	It("logs numbered lines whose prefixes are the log's first bytes", func() {
 		whole := synthetic.Log("J", 100)

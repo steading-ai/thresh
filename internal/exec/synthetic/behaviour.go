@@ -63,6 +63,9 @@ type Behaviour struct {
 	Exit int
 	// Phase is where a CrashAfter agent stops.
 	Phase Phase
+	// FirstOnly makes a CrashAfter agent stop only on its job's first
+	// attempt; a retry runs as Normal with the defaults (Attempt).
+	FirstOnly bool
 	// Delay is how long a SlowAcquire agent waits before acquiring again.
 	Delay time.Duration
 }
@@ -77,7 +80,7 @@ const (
 //
 //	synthetic:normal[:<duration>[:<rate>]]
 //	synthetic:fail:<exit>[:<duration>[:<rate>]]
-//	synthetic:crash_after:acquire|start|finish
+//	synthetic:crash_after:acquire|start|finish[:first]
 //	synthetic:stall_heartbeat
 //	synthetic:duplicate_finish[:<duration>[:<rate>]]
 //	synthetic:slow_acquire:<delay>[:<duration>[:<rate>]]
@@ -118,8 +121,11 @@ func Select(command string) (Behaviour, error) {
 		}
 		b.Delay, args = d, args[1:]
 	case CrashAfter:
+		if len(args) == 2 && args[1] == "first" {
+			b.FirstOnly, args = true, args[:1]
+		}
 		if len(args) != 1 {
-			return bad("crash_after needs one phase: acquire, start or finish")
+			return bad("crash_after needs one phase, acquire, start or finish, and optionally first")
 		}
 		switch p := Phase(args[0]); p {
 		case AfterAcquire, AfterStart, AfterFinish:
@@ -154,6 +160,16 @@ func Select(command string) (Behaviour, error) {
 		b.BytesPerSecond = r
 	}
 	return b, nil
+}
+
+// Attempt is the behaviour for the attempt whose BUILDKITE_RETRY_COUNT
+// is retries: b, except that a FirstOnly CrashAfter retried runs as
+// Normal with the defaults.
+func (b Behaviour) Attempt(retries string) Behaviour {
+	if b.Kind == CrashAfter && b.FirstOnly && retries != "" && retries != "0" {
+		return Behaviour{Kind: Normal, Duration: DefaultDuration, BytesPerSecond: DefaultBytesPerSecond}
+	}
+	return b
 }
 
 // rate parses a logging rate such as 2kbps.

@@ -1,0 +1,64 @@
+# faults_test.go: ten jobs whose containers are killed at random points.
+# A job its agent had started ends lost, with exit -1, which is retried
+# once.
+steps:
+  - label: victim-01
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-02
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-03
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-04
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-05
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-06
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-07
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-08
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-09
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1
+  - label: victim-10
+    command: sleep 20
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1

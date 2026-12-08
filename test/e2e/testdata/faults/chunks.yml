@@ -1,0 +1,12 @@
+# faults_test.go: 1500 numbered lines over about 30 seconds, so the agent
+# uploads its log in about 30 chunks for the fault proxy to refuse or
+# repeat. faults_test.go's chunkLines is the same output.
+steps:
+  - label: chunks
+    command: |
+      i=1
+      while [ "$i" -le 1500 ]; do
+        printf 'fault line %05d of the chunk scenario\n' "$i"
+        if [ $((i % 50)) -eq 0 ]; then sleep 1; fi
+        i=$((i + 1))
+      done

@@ -1,0 +1,12 @@
+# faults_test.go: a build whose every state change goes through the
+# reactor, run once as delivered and once with every batch delivered
+# twice.
+steps:
+  - label: first
+    command: echo first
+  - label: soft
+    command: exit 3
+    soft_fail: true
+  - wait
+  - label: after
+    command: echo after

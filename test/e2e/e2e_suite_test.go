@@ -39,6 +39,9 @@ type suite struct {
 	Bin string
 	// Recorder is the recording proxy's container.
 	Recorder string
+	// FaultProxy is the fault proxy's container, which faults_test.go
+	// gives rules.
+	FaultProxy string
 	// Events is the file the runtime's container create events for the
 	// stack's environments stream to, one job ID per line.
 	Events string
@@ -63,18 +66,20 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	DeferCleanup(os.RemoveAll, bin)
 	DeferCleanup(expectNoResidue, project)
 	DeferCleanup(devstack.Down, root, project)
-	recorder := project + "-recorder"
-	DeferCleanup(func(ctx context.Context) {
-		out, err := exec.CommandContext(ctx, "docker", "rm", "--force", recorder).CombinedOutput()
-		if err != nil && !strings.Contains(string(out), "No such container") {
-			Fail(fmt.Sprintf("docker rm %s: %v\n%s", recorder, err, out))
-		}
-	})
+	recorder, faultProxy := project+"-recorder", project+"-faultproxy"
+	for _, name := range []string{recorder, faultProxy} {
+		DeferCleanup(func(ctx context.Context) {
+			out, err := exec.CommandContext(ctx, "docker", "rm", "--force", name).CombinedOutput()
+			if err != nil && !strings.Contains(string(out), "No such container") {
+				Fail(fmt.Sprintf("docker rm %s: %v\n%s", name, err, out))
+			}
+		})
+	}
 	events := filepath.Join(bin, "events")
 	followEnvironments(project, events)
 
 	goBuild(ctx, root, bin, nil, "./cmd/thresh-dev", "./cmd/threshctl")
-	goBuild(ctx, root, bin, []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + runtime.GOARCH}, "./test/e2e/recorder")
+	goBuild(ctx, root, bin, []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + runtime.GOARCH}, "./test/e2e/recorder", "./test/faultproxy")
 
 	image, err := os.ReadFile(filepath.Join(root, "images", "agent", "TAG"))
 	Expect(err).NotTo(HaveOccurred(), "no agent image: run mise run image:agent")
@@ -85,10 +90,14 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	seeded := filepath.Join(bin, "config.yaml")
 	Expect(os.WriteFile(seeded, bytes.ReplaceAll(config, []byte("arch: arm64"), []byte("arch: "+runtime.GOARCH)), 0o644)).To(Succeed())
 
-	// The reactor gives every environment the recorder as its edge, which
-	// forwards to the gateway shim (compose.containers.yaml). Compose
-	// reads the variable when it creates the reactor's container.
-	Expect(os.Setenv("THRESH_ENV_EDGE_ENDPOINT", "http://recorder:8080/v3")).To(Succeed())
+	// The reactor gives every environment the fault proxy as its edge,
+	// which forwards to the recorder, which forwards to the gateway shim
+	// (compose.containers.yaml). Compose reads the variable when it
+	// creates the reactor's container.
+	Expect(os.Setenv("THRESH_ENV_EDGE_ENDPOINT", "http://faultproxy:8080/v3")).To(Succeed())
+	// While this file is in the streams shim's container, the shim
+	// delivers every batch twice; faults_test.go creates it.
+	Expect(os.Setenv("THRESH_SHIM_REDELIVER_FILE", redeliverFile)).To(Succeed())
 	// The edge uploads artifacts over 16 MiB in parts of 8 MiB, so
 	// artifacts_test.go's large file takes the multipart path without
 	// gigabytes of data.
@@ -104,15 +113,16 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	// watches a job time out without waiting a real one.
 	Expect(os.Setenv("THRESH_JOB_TIMEOUT_MINUTE_SECONDS", strconv.Itoa(int(timeoutMinute/time.Second)))).To(Succeed())
 	e, err := devstack.Up(ctx, root, project, devstack.Mode{Offline: true, Containers: true}, "edge", "api", "reactor", "timers")
-	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES", "THRESH_STREAM_MAX_SECONDS", "THRESH_DEADLINE_JOB_EXPIRY_SECONDS", "THRESH_JOB_TIMEOUT_MINUTE_SECONDS"} {
+	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_SHIM_REDELIVER_FILE", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES", "THRESH_STREAM_MAX_SECONDS", "THRESH_DEADLINE_JOB_EXPIRY_SECONDS", "THRESH_JOB_TIMEOUT_MINUTE_SECONDS"} {
 		Expect(os.Unsetenv(k)).To(Succeed())
 	}
 	Expect(err).NotTo(HaveOccurred())
 	startRecorder(ctx, project, recorder, filepath.Join(bin, "recorder"))
+	startFaultProxy(ctx, project, faultProxy, filepath.Join(bin, "faultproxy"))
 
 	run(ctx, root, e, filepath.Join(bin, "threshctl"), "seed", "-image", strings.TrimSpace(string(image)), seeded)
 
-	data, err := json.Marshal(suite{Root: root, Endpoints: e, Bin: bin, Recorder: recorder, Events: events})
+	data, err := json.Marshal(suite{Root: root, Endpoints: e, Bin: bin, Recorder: recorder, FaultProxy: faultProxy, Events: events})
 	Expect(err).NotTo(HaveOccurred())
 	return data
 }, func(data []byte) {
@@ -146,6 +156,17 @@ const (
 	probesFile = "/tmp/probes.jsonl"
 )
 
+const (
+	// faultControlPort is the fault proxy's control API's port, in its
+	// container.
+	faultControlPort = "8081"
+	// devToken is the development route's token in compose.yaml.
+	devToken = "thresh-dev"
+	// redeliverFile is the streams shim's redelivery switch, in its
+	// container.
+	redeliverFile = "/tmp/thresh-redeliver"
+)
+
 // startRecorder runs the recorder as the container name, on project's
 // network as "recorder", in the image the gateway shim runs.
 func startRecorder(ctx context.Context, project, name, binary string) {
@@ -156,6 +177,20 @@ func startRecorder(ctx context.Context, project, name, binary string) {
 		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile, "--env", "ARTIFACTS="+artifactsFile, "--env", "CACHE="+cacheFile, "--env", "PROBES="+probesFile,
 		"--entrypoint", "/opt/recorder", image)
 	docker(ctx, "cp", binary, name+":/opt/recorder")
+	docker(ctx, "start", name)
+}
+
+// startFaultProxy runs the fault proxy as the container name, on
+// project's network as "faultproxy", in the image the gateway shim runs,
+// forwarding to the recorder, with no rules.
+func startFaultProxy(ctx context.Context, project, name, binary string) {
+	GinkgoHelper()
+	image := docker(ctx, "inspect", "--format", "{{.Config.Image}}", project+"-shim-gateway-1")
+	docker(ctx, "create", "--name", name,
+		"--network", project+"_default", "--network-alias", "faultproxy",
+		"--env", "UPSTREAM=http://recorder:8080", "--env", "CONTROL_ADDR=:"+faultControlPort, "--env", "DEV_TOKEN="+devToken,
+		"--entrypoint", "/opt/faultproxy", image)
+	docker(ctx, "cp", binary, name+":/opt/faultproxy")
 	docker(ctx, "start", name)
 }
 

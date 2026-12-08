@@ -1,0 +1,4 @@
+# faults_test.go: one job whose requests the fault proxy loses or repeats.
+steps:
+  - label: one-job
+    command: echo "the job ran"

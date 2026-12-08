@@ -109,6 +109,7 @@ This deliberately narrows Buildkite's default, which lets a job token create, re
 - `metadata.get` on a key its own build never set (`docs/specs/011-build-metadata-annotations-steps.md`);
 - a cache miss on peek or retrieve, which must be a `404` with the exact message `Cache entry not found`. A cache policy denial is reported the same way, as a miss (`docs/specs/013-cache.md`).
 - `secrets.get`, which answers every refusal, a key the job may not read or one that doesn't exist, another job's ID or an unknown one, with the same `404` and the message `Secret not found or access denied`, as upstream's servers do (`docs/specs/012-secrets-oidc-repository-credentials.md` "Status codes and error semantics"). That leaks nothing either, because a denial and a miss can't be told apart.
+- `pipeline.upload_status` on its own job for an upload that job never made, which the agent polls through while a change becomes visible (`docs/specs/010-pipeline-uploads.md` "404 while the change is being created").
 
 One consequence is documented, not avoided: `metadata.set_batch` retries every status except `401` and `404` for about 233 s, so a denied cross-build batch fails only after that budget (`docs/specs/011-build-metadata-annotations-steps.md`, retry table).
 
@@ -118,20 +119,20 @@ One consequence is documented, not avoided: `metadata.set_batch` retries every s
 
 `cmd/edge/isolation_integration_test.go` (`mise run test -- --label-filter='integration && isolation'` against `mise run dev:up`) runs every operation that `docs/specs/coverage-manifest.yaml` gives a `job-access-token` credential and `docs/compatibility/matrix.yaml` marks `supported`. It calls each as the pinned agent's API client does, through the stack's edge, from a job running on a synthetic agent. The targets are another job of the same build, a job of another build of the same pipeline, a job of another pipeline, and identifiers that exist nowhere. It reads the list from both files at run time, so a newly supported operation without a row fails the suite; `cmd/edge/isolation_coverage_test.go` flips one operation to `supported` in a copy of the matrix and observes that failure.
 
-A refused row expects one status and `{"message": ...}` body, the same for a target that exists and one that doesn't, and reads the target through the domain layer before and after the attempt: its build snapshot, meta-data, annotations, artifacts, log and cache entry, which must be equal. A job token naming another job's ID answers `403` on every job path, as above. The `404`s listed above are the only other refusals.
+A refused row expects one status and `{"message": ...}` body, the same for a target that exists and one that doesn't, and reads the target through the domain layer before and after the attempt: its build snapshot, meta-data, annotations, artifacts, log, cache entry and pending cache upload, which must be equal. A job token naming another job's ID answers `403` on every job path, as above; a job path that decodes its body before resolving the job answers a malformed body `400` or `422` first, which says nothing of the target. Every target holds what its row asks for, a secret in its pipeline, a committed cache entry and an uncommitted upload, so a refusal is the cross-reference's, never a miss.
 
 The cross-references it asserts as permitted, each by its rule:
 
-- rule 2, with another job of the same build: meta-data set, get, exists and keys through `jobs/{id}/data/*` or `builds/{id}/data/*`; build-scoped annotation create and remove; artifact search; `step.export`, `step.update` and `step.cancel`; and `build.cancel`;
-- rule 4, with a job of another build of the same pipeline: cache peek and retrieve of that job's entry. With a job of another pipeline, cache peek and retrieve miss, and expire, confirm and create act on the caller's own pipeline's scope, leaving the other pipeline's entry unchanged.
+- rule 2, with another job of the same build: meta-data set, get, exists and keys, each read through both `jobs/{id}/data/*` and `builds/{id}/data/*`; build-scoped annotation create and remove; artifact search; `step.export`, also with no `build_id`, which names a step of the caller's own build; `step.update`, `step.cancel` and `build.cancel`. Meta-data set, annotation create and step cancel are also read back through the domain layer;
+- rule 4, with another job of the same build or of another build of the same pipeline: cache peek and retrieve of that job's entry. With a job of another pipeline, cache peek and retrieve miss, commit of its pending upload answers `404` `Cache upload not found`, and expire, confirm and create act on the caller's own pipeline's scope, leaving the other pipeline's entry and upload unchanged.
 
-`agent.stop` and `cache.registry.get` name no object, so they have no cross-reference rows.
+`agent.stop` and `cache.registry.get` name no object, so they have no cross-reference rows; the suite reads the caller's own registry, and its own secret, to show those calls succeed. `thresh.workload_credentials` also takes a job token and names no object, and isn't in the coverage manifest, so no row covers it; [Workload identity](#workload-identity) describes it.
 
 Every operation is also called with three credentials it doesn't accept, each changing nothing:
 
 - a finished job's token, once its environment is terminated, against its own job: `401` and `credential is invalid, expired or revoked`, `finish` included. Before termination, the token is still accepted for `finish` alone, which `internal/edge/jobs` specifies;
 - a malformed job token: the same `401`;
-- an agent token of an environment that holds no job: `401` from a route that takes no agent token. A route that does take one refuses a job the environment doesn't hold as a target: with `401` on `start`, `job.state`, `finish`, log chunks and `pipeline.upload`, where the agent cancels its job on a `401`, with `404` on `pipeline.upload_status`, as for an unknown upload, and with that route's `403` elsewhere.
+- an agent token of an environment that holds no job, each operation with its own expected answer: `401` `this credential kind can't call this operation` from a route that takes no agent token. A route that does take one refuses a job the environment doesn't hold as a target: `401` on `start`, `job.state`, `finish`, log chunks and `pipeline.upload`, where the agent cancels its job on a `401`; `404` on `pipeline.upload_status`, as for an unknown upload, since an agent token is outside the job token's "never `404`"; and that route's `403` elsewhere.
 
 ### Artifact URLs
 

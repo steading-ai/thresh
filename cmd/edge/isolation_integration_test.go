@@ -18,6 +18,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
+	"github.com/steading-ai/thresh/internal/adapters/secrets"
 	"github.com/steading-ai/thresh/internal/compat"
 	"github.com/steading-ai/thresh/internal/creds"
 	domainbuild "github.com/steading-ai/thresh/internal/domain/build"
@@ -26,6 +27,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/logs"
+	"github.com/steading-ai/thresh/internal/domain/secret"
 	domainstate "github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/edge"
 	edgeannotations "github.com/steading-ai/thresh/internal/edge/annotations"
@@ -67,6 +69,9 @@ type target struct {
 	// cacheAddress an entry's address, each made by the target's job.
 	upload, artifact string
 	cacheAddress     cache.Address
+	// cacheUpload is a cache upload the target's job created and never
+	// committed.
+	cacheUpload string
 }
 
 // outcome is what a row expects. A refusal has a status and message, and
@@ -92,12 +97,28 @@ func permitted(rule string) outcome { return outcome{rule: rule} }
 // operation is one supported job-token operation: how the agent calls it
 // against a target, and what each cross-reference expects.
 type operation struct {
-	id   string
-	call func(ctx context.Context, c *api.Client, t target)
+	id string
+	// variant names a second row of one operation, such as another path
+	// form; empty for the first.
+	variant string
+	call    func(ctx context.Context, c *api.Client, t target)
+	// agent is the answer to an agent token of an environment holding no
+	// job: the router's wrong-kind 401 unless the route admits agent
+	// tokens, when it is the route's refusal of a job the environment
+	// doesn't hold.
+	agent outcome
 	// expect is each cross-reference's outcome; one absent isn't
 	// attempted, and selfScoped says why an operation has none.
 	expect     map[string]outcome
 	selfScoped string
+}
+
+// name is the row's Describe text.
+func (o operation) name() string {
+	if o.variant == "" {
+		return o.id
+	}
+	return o.id + " (" + o.variant + ")"
 }
 
 // The refusals the edge answers, each package with its own message.
@@ -114,6 +135,7 @@ var (
 	cacheMiss           = refused(http.StatusNotFound, edgecache.MsgEntryNotFound)
 	cacheNoUpload       = refused(http.StatusNotFound, edgecache.MsgUploadNotFound)
 	invalidCredential   = refused(http.StatusUnauthorized, edge.MsgInvalidCredential)
+	wrongCredential     = refused(http.StatusUnauthorized, edge.MsgWrongCredential)
 )
 
 // The rules of docs/security.md "Isolation" that permit a cross-reference.
@@ -140,6 +162,7 @@ type unchangedState struct {
 	Artifacts   any
 	Log         []byte
 	Cache       any
+	CacheUpload any
 	Errors      []string
 }
 
@@ -179,6 +202,10 @@ func (b bearer) RoundTrip(req *http.Request) (*http.Response, error) {
 	return b.next.RoundTrip(req)
 }
 
+// isolationSecret is the key each pipeline of the suite holds a secret
+// under.
+const isolationSecret = "ISOLATION"
+
 // isolationPipelines seeds pipelines A and B, named by run, in one
 // cluster, so they share its cache registry and differ only in pipeline,
 // on a queue of synthetic agents, which acquire and start their jobs
@@ -217,7 +244,10 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		arts     items.Artifacts
 		logRead  *logs.Service
 		caches   *cache.Service
-		canceler *cancel.Service
+		// cacheStore reads a cache upload, which no use case returns.
+		cacheStore items.Caches
+		jobStore   items.Jobs
+		canceler   *cancel.Service
 
 		// j1 is the job every cross-reference is made from, and finished
 		// a job of its build that has an outcome.
@@ -273,6 +303,15 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		up, err := caches.Create(ctx, t.job, cache.DefaultSlug, cache.Create{Address: t.cacheAddress, Blobs: []cache.Blob{{Algorithm: "sha256", Digest: strings.Repeat("ab", 32), FileSize: 1, Compression: "zip"}}, Platform: "linux/arm64"})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(caches.Commit(ctx, t.job, cache.DefaultSlug, up.ID)).To(Succeed())
+		_, err = caches.Peek(ctx, t.job, cache.DefaultSlug, t.cacheAddress)
+		Expect(err).NotTo(HaveOccurred(), "the target's own entry is a hit")
+		pending, err := caches.Create(ctx, t.job, cache.DefaultSlug, cache.Create{
+			Address:  cache.Address{Paths: []string{"node_modules"}, Key: []cache.KeyPart{{Value: "isolation-pending-" + t.job, Mandatory: true}}},
+			Blobs:    []cache.Blob{{Algorithm: "sha256", Digest: strings.Repeat("ef", 32), FileSize: 1, Compression: "zip"}},
+			Platform: "linux/arm64",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		t.cacheUpload = pending.ID
 	}
 
 	// state reads everything of t a refused request could change.
@@ -306,6 +345,10 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 			s.Cache, err = caches.Peek(ctx, t.job, cache.DefaultSlug, t.cacheAddress)
 			note(err)
 		}
+		if t.cacheUpload != "" {
+			s.CacheUpload, err = cacheStore.Upload(ctx, t.cacheUpload)
+			note(err)
+		}
 		return s
 	}
 
@@ -319,7 +362,8 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		snapshot = func(ctx context.Context, build string) (any, error) { return b.Snapshot(ctx, build) }
 		metadata, notes, arts = items.MetaDataStore{Table: w.table}, items.Annotations{Table: w.table}, items.Artifacts{Table: w.table}
 		logRead = &logs.Service{Store: items.Logs{Table: w.table}, Blobs: bucket}
-		caches = &cache.Service{Store: items.Caches{Table: w.table}, Retention: cache.DefaultRetention}
+		cacheStore = items.Caches{Table: w.table}
+		caches = &cache.Service{Store: cacheStore, Retention: cache.DefaultRetention}
 		canceler = &cancel.Service{Store: b}
 
 		run := strings.ToLower(ids.ULID(time.Now()))
@@ -328,6 +372,7 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		Expect(err).NotTo(HaveOccurred())
 		cfg := items.Config{Table: w.table}
 		Expect((&config.Service{Store: cfg}).Seed(ctx, f)).To(Succeed())
+		pipelineIDs := map[string]string{}
 		Eventually(ctx, func(g Gomega) {
 			for _, slug := range []string{pipelineA, pipelineB} {
 				p, err := cfg.PipelineSlugged(ctx, slug)
@@ -335,8 +380,20 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 				qs, err := cfg.Queues(ctx, p.ClusterID)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(qs).NotTo(BeEmpty())
+				pipelineIDs[slug] = p.ID
 			}
 		}).WithTimeout(10 * time.Second).Should(Succeed())
+
+		// Each pipeline holds the secret the rows ask for, so a refusal
+		// is the cross-reference's, never a missing key's.
+		values, err := secrets.Open(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		vault := &secret.Service{Values: values}
+		for _, slug := range []string{pipelineA, pipelineB} {
+			scope := secret.Scope{Kind: secret.Pipeline, ID: pipelineIDs[slug]}
+			Expect(vault.Put(ctx, scope, isolationSecret, "value-of-"+slug)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) { Expect(vault.Delete(ctx, scope, isolationSecret)).To(Succeed()) })
+		}
 
 		a1 := submit(ctx, pipelineA, "own", "sibling", "spare", "done")
 		a2 := submit(ctx, pipelineA, "other-build")
@@ -352,7 +409,7 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		// Each job runs on its synthetic agent, and a spec acts as the job
 		// with a token issued, as acquire issues one, for the job and the
 		// environment that runs it.
-		jobStore := items.Jobs{Table: w.table}
+		jobStore = items.Jobs{Table: w.table}
 		issue := func(t target) string {
 			GinkgoHelper()
 			var envID string
@@ -381,6 +438,7 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		missingTarget := targets[missing]
 		missingTarget.upload, missingTarget.artifact = uuid.NewString(), ids.ULID(time.Now())
 		missingTarget.cacheAddress = cache.Address{Paths: []string{"node_modules"}, Key: []cache.KeyPart{{Value: "isolation-missing", Mandatory: true}}}
+		missingTarget.cacheUpload = ids.ULID(time.Now())
 		targets[missing] = missingTarget
 
 		// The finished job's token: the job is canceled, its agent
@@ -434,59 +492,91 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		name   string
 		token  func() string
 		target func() target
-		// answers are the refusals the state may get: the router's 401,
-		// or, from a route that admits agent tokens, the route's refusal
-		// of an environment that doesn't hold the job: 401 where the
-		// agent cancels its job on one, and 403 elsewhere.
-		answers []outcome
+		// answer is the refusal op gets with the state.
+		answer func(op operation) outcome
 		// skip is why an operation isn't tried with the state.
 		skip map[string]string
 	}{
 		{
 			name: "a finished job's token", token: func() string { return finishedToken }, target: func() target { return finished },
-			answers: []outcome{invalidCredential},
+			answer: func(operation) outcome { return invalidCredential },
 		},
 		{
 			name: "an agent token of an environment holding no job", token: func() string { return agentToken }, target: func() target { return j1 },
-			answers: []outcome{
-				refused(http.StatusUnauthorized, edge.MsgWrongCredential), refused(http.StatusUnauthorized, jobs.MsgNotYours),
-				refused(http.StatusUnauthorized, edgelogs.MsgNotYours), refused(http.StatusUnauthorized, edgepipelines.MsgNotYours),
-				jobForbidden, artifactForbidden, metaDataForbidden, annotationForbidden, stepForbidden,
-				// An upload status the credential can't reach answers as
-				// an unknown upload does (build.Uploads.Status).
-				refused(http.StatusNotFound, edgepipelines.MsgNotFound),
+			answer: func(op operation) outcome {
+				if op.agent.status == 0 {
+					return wrongCredential
+				}
+				return op.agent
 			},
 			skip: map[string]string{"agent.stop": "an agent token stops its own environment's agent, which names no target"},
 		},
 		{
 			name: "a malformed job token", token: func() string { return "bkaj_isolation-not-a-token" }, target: func() target { return j1 },
-			answers: []outcome{invalidCredential},
+			answer: func(operation) outcome { return invalidCredential },
 		},
 	}
 
 	for _, op := range operations {
-		Describe(op.id+" with a credential it doesn't accept", Label(testsupport.Op(op.id)), func() {
+		Describe(op.name()+" with a credential it doesn't accept", Label(testsupport.Op(op.id)), func() {
 			for _, ts := range tokenStates {
 				if _, skip := ts.skip[op.id]; skip {
 					continue
 				}
-				It(fmt.Sprintf("refuses %s and changes nothing", ts.name), func(ctx SpecContext) {
+				want := ts.answer(op)
+				It(fmt.Sprintf("refuses %s with %d %q and changes nothing", ts.name, want.status, want.message), func(ctx SpecContext) {
 					t := ts.target()
 					c, rec := client(ts.token())
 					before := state(ctx, t)
 					op.call(ctx, c, t)
-					Expect(rec.header.Get("Content-Type")).To(HavePrefix("application/json"), "%s: %d %s", ts.name, rec.status, rec.body)
-					var body map[string]any
-					Expect(json.Unmarshal(rec.body, &body)).To(Succeed(), "%s: %s", ts.name, rec.body)
-					Expect(refused(rec.status, fmt.Sprint(body["message"]))).To(BeElementOf(ts.answers), ts.name)
+					expectRefusal(rec, want, ts.name)
 					Expect(state(ctx, t)).To(Equal(before), "the target is unchanged")
 				})
 			}
 		})
 	}
 
+	It("answers the caller its own secret, so a refused secret row is refused for its job, not a missing key", Label(testsupport.Op("secrets.get")), func(ctx SpecContext) {
+		c, rec := client(j1Token)
+		got, _, err := c.GetSecret(ctx, &api.GetSecretRequest{Key: isolationSecret, JobID: j1.job})
+		Expect(err).NotTo(HaveOccurred(), string(rec.body))
+		Expect(got.Value).To(HavePrefix("value-of-isolation-a-"))
+	})
+
+	It("answers the caller its own cluster's default cache registry", Label(testsupport.Op("cache.registry.get")), func(ctx SpecContext) {
+		c, rec := client(j1Token)
+		_, _, err := c.CacheRegistry(ctx, cache.DefaultSlug)
+		Expect(err).NotTo(HaveOccurred(), string(rec.body))
+		Expect(rec.status).To(Equal(http.StatusOK))
+	})
+
+	// effects show a permitted call did what it was permitted to, through
+	// the domain layer.
+	effects := map[string]func(ctx context.Context, t target){
+		"metadata.set": func(ctx context.Context, t target) {
+			Expect(metadata.Get(ctx, t.build, "isolation")).To(Equal("intruder"))
+		},
+		"metadata.set_batch": func(ctx context.Context, t target) {
+			Expect(metadata.Get(ctx, t.build, "isolation-batch")).To(Equal("intruder"))
+		},
+		"annotations.create": func(ctx context.Context, t target) {
+			Expect(notes.List(ctx, t.build)).To(ContainElement(HaveField("Context", "isolation-intruder")))
+		},
+		"step.cancel": func(ctx context.Context, _ target) {
+			Eventually(ctx, func(g Gomega) {
+				j, err := jobStore.Job(ctx, permittedCancel.job)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(j.State).To(BeElementOf(domainstate.JobCanceling, domainstate.JobCanceled))
+			}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
+		},
+	}
+
+	// The rows run in order. The permitted rows of step.cancel and
+	// build.cancel, last, end jobs of the caller's own build: every row
+	// before them needs its build's state to hold still, and its jobs
+	// running.
 	for _, op := range operations {
-		Describe(op.id, Label(testsupport.Op(op.id)), func() {
+		Describe(op.name(), Label(testsupport.Op(op.id)), func() {
 			for _, k := range crossReferences {
 				want, ok := op.expect[k]
 				if !ok {
@@ -504,6 +594,9 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 						Expect(rec.status).To(Equal(cmpStatus(want)), "%s, permitted by %s: %s", k, want.rule, rec.body)
 						if want.scoped {
 							Expect(state(ctx, t)).To(Equal(before), "the target, outside the caller's scope, is unchanged")
+						}
+						if effect, ok := effects[op.id]; ok && op.variant == "" {
+							effect(ctx, t)
 						}
 						return
 					}
@@ -559,77 +652,83 @@ func isolationOperations(self, spare func() target) []operation {
 		{id: "agent.stop", selfScoped: "the request names no object: a job token reaches only its own environment's agent", call: func(ctx context.Context, c *api.Client, _ target) {
 			_, _ = c.Stop(ctx, &api.AgentStopRequest{})
 		}},
-		{id: "job.start", expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "job.start", agent: refused(http.StatusUnauthorized, jobs.MsgNotYours), expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.StartJob(ctx, &api.Job{ID: t.job, StartedAt: now})
 		}},
-		{id: "job.state", expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "job.state", agent: refused(http.StatusUnauthorized, jobs.MsgNotYours), expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.GetJobState(ctx, t.job)
 		}},
-		{id: "job.finish", expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "job.finish", agent: refused(http.StatusUnauthorized, jobs.MsgNotYours), expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.FinishJob(ctx, &api.Job{ID: t.job, ExitStatus: "0", FinishedAt: now}, nil)
 		}},
-		{id: "job.promise_failure", expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "job.promise_failure", agent: jobForbidden, expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.PromiseFailure(ctx, t.job, &api.JobPromiseFailureRequest{ExitStatus: 42})
 		}},
-		{id: "job.errors.capture", expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "job.errors.capture", agent: jobForbidden, expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.CaptureJobError(ctx, t.job, &api.JobCapturedError{Code: "isolation", Message: "x", Timestamp: time.Now(), IdempotencyKey: ids.ULID(time.Now())})
 		}},
-		{id: "job.update", expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "job.update", agent: jobForbidden, expect: every(jobForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.UpdateJob(ctx, t.job, map[string]string{"timeout": "5"})
 		}},
-		{id: "logs.chunk.upload", expect: every(logForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "logs.chunk.upload", agent: refused(http.StatusUnauthorized, edgelogs.MsgNotYours), expect: every(logForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.UploadChunk(ctx, t.job, &api.Chunk{Data: []byte("intruder\n"), Sequence: 2, Offset: 7, Size: 9})
 		}},
-		{id: "artifacts.batch.create", expect: every(artifactForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "artifacts.batch.create", agent: artifactForbidden, expect: every(artifactForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.CreateArtifacts(ctx, t.job, &api.ArtifactBatch{ID: ids.ULID(time.Now()), Artifacts: []*api.Artifact{{Path: "intruder.txt", AbsolutePath: "/tmp/intruder.txt", GlobPath: "intruder.txt", FileSize: 1, Sha1Sum: strings.Repeat("b", 40), Sha256Sum: strings.Repeat("b", 64)}}})
 		}},
-		{id: "artifacts.batch.update", expect: every(artifactForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "artifacts.batch.update", agent: artifactForbidden, expect: every(artifactForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.UpdateArtifacts(ctx, t.job, []api.ArtifactState{{ID: t.artifact, State: "error"}})
 		}},
-		{id: "artifacts.search", expect: buildScoped(permitted(ruleBuildArtifacts), artifactForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "artifacts.search", agent: artifactForbidden, expect: buildScoped(permitted(ruleBuildArtifacts), artifactForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.SearchArtifacts(ctx, t.build, &api.ArtifactSearchOptions{Query: "*"})
 		}},
-		{id: "pipeline.upload", expect: every(uploadForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "pipeline.upload", agent: refused(http.StatusUnauthorized, edgepipelines.MsgNotYours), expect: every(uploadForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.UploadPipeline(ctx, t.job, &api.PipelineChange{UUID: uuid.NewString(), Pipeline: map[string]any{"steps": []any{map[string]any{"command": "intruder"}}}})
 		}},
-		{id: "pipeline.upload_status", expect: every(uploadForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "pipeline.upload_status", agent: refused(http.StatusNotFound, edgepipelines.MsgNotFound), expect: every(uploadForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.PipelineUploadStatus(ctx, t.job, t.upload)
 		}},
-		{id: "metadata.set", expect: buildScoped(outcome{rule: ruleBuildMetaData, status: http.StatusNoContent}, metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "metadata.set", agent: metaDataForbidden, expect: buildScoped(outcome{rule: ruleBuildMetaData, status: http.StatusNoContent}, metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.SetMetaData(ctx, t.job, &api.MetaData{Key: "isolation", Value: "intruder"})
 		}},
-		{id: "metadata.set_batch", expect: buildScoped(outcome{rule: ruleBuildMetaData, status: http.StatusNoContent}, metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
-			_, _ = c.SetMetaDataBatch(ctx, t.job, &api.MetaDataBatch{Items: []api.MetaData{{Key: "isolation", Value: "intruder"}}})
+		{id: "metadata.set_batch", agent: metaDataForbidden, expect: buildScoped(outcome{rule: ruleBuildMetaData, status: http.StatusNoContent}, metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+			_, _ = c.SetMetaDataBatch(ctx, t.job, &api.MetaDataBatch{Items: []api.MetaData{{Key: "isolation-batch", Value: "intruder"}}})
 		}},
-		{id: "metadata.get", expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "metadata.get", agent: metaDataForbidden, expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.GetMetaData(ctx, "job", t.job, "isolation")
 		}},
-		{id: "metadata.exists", expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "metadata.exists", agent: metaDataForbidden, expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.ExistsMetaData(ctx, "build", t.build, "isolation")
 		}},
-		{id: "metadata.keys", expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "metadata.keys", agent: metaDataForbidden, expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.MetaDataKeys(ctx, "job", t.job)
 		}},
-		{id: "annotations.create", expect: buildScoped(outcome{rule: ruleBuildAnnotation, status: http.StatusNoContent}, annotationForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "metadata.get", variant: "builds/{id}/data", agent: metaDataForbidden, expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+			_, _, _ = c.GetMetaData(ctx, "build", t.build, "isolation")
+		}},
+		{id: "metadata.exists", variant: "jobs/{id}/data", agent: metaDataForbidden, expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+			_, _, _ = c.ExistsMetaData(ctx, "job", t.job, "isolation")
+		}},
+		{id: "metadata.keys", variant: "builds/{id}/data", agent: metaDataForbidden, expect: buildScoped(permitted(ruleBuildMetaData), metaDataForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+			_, _, _ = c.MetaDataKeys(ctx, "build", t.build)
+		}},
+		{id: "annotations.create", agent: annotationForbidden, expect: buildScoped(outcome{rule: ruleBuildAnnotation, status: http.StatusNoContent}, annotationForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.Annotate(ctx, t.job, &api.Annotation{Body: "intruder", Context: "isolation-intruder", Style: "error"})
 		}},
-		{id: "annotations.remove", expect: buildScoped(outcome{rule: ruleBuildAnnotation, status: http.StatusNoContent}, annotationForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "annotations.remove", agent: annotationForbidden, expect: buildScoped(outcome{rule: ruleBuildAnnotation, status: http.StatusNoContent}, annotationForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.AnnotationRemove(ctx, t.job, "isolation", "")
 		}},
-		{id: "step.export", expect: buildScoped(permitted(ruleBuildSteps), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "step.export", agent: stepForbidden, expect: buildScoped(permitted(ruleBuildSteps), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.StepExport(ctx, t.step, &api.StepExportRequest{Attribute: "label", Build: t.build})
 		}},
-		{id: "step.update", expect: buildScoped(permitted(ruleBuildSteps), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "step.export", variant: "no build_id, so the caller's own build", agent: stepForbidden, expect: buildScoped(permitted(ruleBuildSteps), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+			_, _, _ = c.StepExport(ctx, t.step, &api.StepExportRequest{Attribute: "label"})
+		}},
+		{id: "step.update", agent: stepForbidden, expect: buildScoped(permitted(ruleBuildSteps), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _ = c.StepUpdate(ctx, t.step, &api.StepUpdate{IdempotencyUUID: uuid.NewString(), Build: t.build, Attribute: "label", Value: "intruder"})
 		}},
-		{id: "step.cancel", expect: buildScoped(permitted(ruleBuildSteps), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
-			if t.build == self().build {
-				t = spare()
-			}
-			_, _, _ = c.StepCancel(ctx, t.step, &api.StepCancel{Build: t.build})
-		}},
 		{id: "secrets.get", expect: every(noSecret), call: func(ctx context.Context, c *api.Client, t target) {
-			_, _, _ = c.GetSecret(ctx, &api.GetSecretRequest{Key: "ISOLATION", JobID: t.job})
+			_, _, _ = c.GetSecret(ctx, &api.GetSecretRequest{Key: isolationSecret, JobID: t.job})
 		}},
 		{id: "oidc.token", expect: every(oidcForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.OIDCToken(ctx, &api.OIDCTokenRequest{Job: t.job})
@@ -637,10 +736,10 @@ func isolationOperations(self, spare func() target) []operation {
 		{id: "cache.registry.get", selfScoped: "the registry is the token's own cluster's default, scoped by the server to its job's pipeline (rule 4)", call: func(ctx context.Context, c *api.Client, _ target) {
 			_, _, _ = c.CacheRegistry(ctx, cache.DefaultSlug)
 		}},
-		{id: "cache.entry.peek", expect: map[string]outcome{otherBuild: permitted(rulePipelineCache), otherPipeline: cacheMiss}, call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "cache.entry.peek", expect: map[string]outcome{sameBuild: permitted(rulePipelineCache), otherBuild: permitted(rulePipelineCache), otherPipeline: cacheMiss}, call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _, _ = c.CacheEntryPeekExists(ctx, cache.DefaultSlug, api.CacheEntryPeekReq{TargetPaths: t.cacheAddress.Paths, CacheKey: wireKey(t.cacheAddress)})
 		}},
-		{id: "cache.entry.retrieve", expect: map[string]outcome{otherBuild: permitted(rulePipelineCache), otherPipeline: cacheMiss}, call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "cache.entry.retrieve", expect: map[string]outcome{sameBuild: permitted(rulePipelineCache), otherBuild: permitted(rulePipelineCache), otherPipeline: cacheMiss}, call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _, _ = c.CacheEntryRetrieve(ctx, cache.DefaultSlug, api.CacheEntryRetrieveReq{TargetPaths: t.cacheAddress.Paths, CacheKey: wireKey(t.cacheAddress)})
 		}},
 		{id: "cache.entry.expire", expect: map[string]outcome{otherPipeline: cacheScoped}, call: func(ctx context.Context, c *api.Client, t target) {
@@ -653,9 +752,15 @@ func isolationOperations(self, spare func() target) []operation {
 			_, _, _ = c.CacheEntryCreate(ctx, cache.DefaultSlug, api.CacheEntryCreateReq{TargetPaths: t.cacheAddress.Paths, CacheKey: wireKey(t.cacheAddress), Blobs: []api.CacheBlob{{Digest: api.CacheDigest{Algorithm: "sha256", Value: strings.Repeat("cd", 32)}, FileSize: 1, Compression: "zip"}}, Platform: "linux/arm64"})
 		}},
 		{id: "cache.entry.commit", expect: map[string]outcome{otherPipeline: cacheNoUpload}, call: func(ctx context.Context, c *api.Client, t target) {
-			_, _, _ = c.CacheEntryCommit(ctx, cache.DefaultSlug, api.CacheEntryCommitReq{UploadID: t.job})
+			_, _, _ = c.CacheEntryCommit(ctx, cache.DefaultSlug, api.CacheEntryCommitReq{UploadID: t.cacheUpload})
 		}},
-		{id: "build.cancel", expect: buildScoped(permitted(ruleBuildCancel), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+		{id: "step.cancel", agent: stepForbidden, expect: buildScoped(permitted(ruleBuildSteps), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
+			if t.build == self().build {
+				t = spare()
+			}
+			_, _, _ = c.StepCancel(ctx, t.step, &api.StepCancel{Build: t.build})
+		}},
+		{id: "build.cancel", agent: stepForbidden, expect: buildScoped(permitted(ruleBuildCancel), stepForbidden), call: func(ctx context.Context, c *api.Client, t target) {
 			_, _, _ = c.CancelBuild(ctx, t.build)
 		}},
 	}

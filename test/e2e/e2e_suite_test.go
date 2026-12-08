@@ -141,6 +141,9 @@ const (
 	// cacheFile is where the recorder writes every cache registry request
 	// and its answer.
 	cacheFile = "/tmp/cache.jsonl"
+	// probesFile is where the recorder writes the answer to each request
+	// it sent itself, with the pinned agent's API client.
+	probesFile = "/tmp/probes.jsonl"
 )
 
 // startRecorder runs the recorder as the container name, on project's
@@ -150,7 +153,7 @@ func startRecorder(ctx context.Context, project, name, binary string) {
 	image := docker(ctx, "inspect", "--format", "{{.Config.Image}}", project+"-shim-gateway-1")
 	docker(ctx, "create", "--name", name,
 		"--network", project+"_default", "--network-alias", "recorder",
-		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile, "--env", "ARTIFACTS="+artifactsFile, "--env", "CACHE="+cacheFile,
+		"--env", "UPSTREAM=http://shim-gateway:8080", "--env", "RECORDINGS="+replaysFile, "--env", "CHUNKS="+chunksFile, "--env", "ARTIFACTS="+artifactsFile, "--env", "CACHE="+cacheFile, "--env", "PROBES="+probesFile,
 		"--entrypoint", "/opt/recorder", image)
 	docker(ctx, "cp", binary, name+":/opt/recorder")
 	docker(ctx, "start", name)

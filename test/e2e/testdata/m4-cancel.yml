@@ -1,0 +1,21 @@
+# Milestone 4's sibling build (m4_test.go): one job cancels a running
+# step of its build with step cancel, then the build with build cancel. A
+# job token may cancel only its own build (docs/security.md "Isolation",
+# rule 2), so this build cancels itself beside the protocol build.
+steps:
+  - key: victim
+    label: victim
+    command: |
+      trap 'echo saw-cancel; exit 0' TERM
+      sleep 600 &
+      wait
+  - key: canceler
+    label: canceler
+    command: |
+      set -eu
+      until [ "$(buildkite-agent step get state --step victim)" = running ]; do sleep 1; done
+      buildkite-agent step cancel --step victim
+      until [ "$(buildkite-agent step get state --step victim)" != running ]; do sleep 1; done
+      echo "victim=$(buildkite-agent step get state --step victim)"
+      buildkite-agent build cancel
+      sleep 600

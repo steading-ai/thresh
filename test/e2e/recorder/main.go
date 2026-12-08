@@ -9,7 +9,15 @@
 // log chunk an agent uploads, for any job, to CHUNKS, and one per
 // accepted artifact state update to ARTIFACTS.
 //
-//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl ARTIFACTS=/tmp/artifacts.jsonl CACHE=/tmp/cache.jsonl recorder
+// It also sends, with the pinned agent's API client, two requests the
+// agent can't be made to send on cue, and writes each answer to PROBES:
+// token.identity, which only upstream's end-to-end harness calls, with a
+// registering agent's token before it forwards the registration; and
+// dispatch.ping, with a job's agent token as soon as it has forwarded the
+// job's finish, since the agent's own ping after its job races the
+// teardown its job's end starts.
+//
+//	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl ARTIFACTS=/tmp/artifacts.jsonl CACHE=/tmp/cache.jsonl PROBES=/tmp/probes.jsonl recorder
 package main
 
 import (
@@ -23,8 +31,12 @@ import (
 	"os"
 	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
+
+	"github.com/buildkite/agent/v4/api"
+	"github.com/buildkite/agent/v4/logger"
 )
 
 // Replay is one recorded repeat of an agent's request.
@@ -66,6 +78,18 @@ type CacheCall struct {
 	Response json.RawMessage `json:"response"`
 }
 
+// Probe is one request the recorder sent itself: the operation, and the
+// part of the answer a spec checks or the error.
+type Probe struct {
+	Op               string `json:"op"`
+	OrganizationSlug string `json:"organization_slug,omitempty"`
+	Action           string `json:"action,omitempty"`
+	Error            string `json:"error,omitempty"`
+}
+
+// jobCall is the path of an agent's acquire or finish of a job.
+var jobCall = regexp.MustCompile(`^/v3/jobs/([^/]+)/(acquire|finish)$`)
+
 // cacheCall is the path of a cache registry request: the registry, then
 // the operation's path segment, empty for the registry itself.
 var cacheCall = regexp.MustCompile(`^/v3/cache_registries/[^/]+(?:/([a-z]+))?$`)
@@ -83,20 +107,23 @@ const Marker = "thresh-e2e-replay"
 const devToken = "thresh-dev"
 
 func main() {
-	upstream, out, chunks, artifacts, caches := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS"), os.Getenv("CHUNKS"), os.Getenv("ARTIFACTS"), os.Getenv("CACHE")
-	if upstream == "" || out == "" || chunks == "" || artifacts == "" || caches == "" {
-		log.Fatal("recorder: UPSTREAM, RECORDINGS, CHUNKS, ARTIFACTS and CACHE are required")
+	upstream, out, chunks, artifacts, caches, probes := os.Getenv("UPSTREAM"), os.Getenv("RECORDINGS"), os.Getenv("CHUNKS"), os.Getenv("ARTIFACTS"), os.Getenv("CACHE"), os.Getenv("PROBES")
+	if upstream == "" || out == "" || chunks == "" || artifacts == "" || caches == "" || probes == "" {
+		log.Fatal("recorder: UPSTREAM, RECORDINGS, CHUNKS, ARTIFACTS, CACHE and PROBES are required")
 	}
-	r := &recorder{upstream: upstream, out: out, chunks: chunks, artifacts: artifacts, caches: caches, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}}
+	r := &recorder{upstream: upstream, out: out, chunks: chunks, artifacts: artifacts, caches: caches, probes: probes, client: &http.Client{Timeout: 60 * time.Second}, marked: map[string]bool{}, agents: map[string]string{}}
 	log.Fatal((&http.Server{Addr: ":8080", Handler: r, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 type recorder struct {
 	upstream, out, chunks string
 	artifacts, caches     string
-	client                *http.Client
-	mu                    sync.Mutex
-	marked                map[string]bool
+	probes                string
+	// agents holds each acquired job's agent token, by job ID.
+	agents map[string]string
+	client *http.Client
+	mu     sync.Mutex
+	marked map[string]bool
 }
 
 func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -104,6 +131,17 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
+	}
+	if req.Method == http.MethodPost && req.URL.Path == "/v3/register" {
+		r.identity(req)
+	}
+	job := jobCall.FindStringSubmatch(req.URL.Path)
+	if job != nil && job[2] == "acquire" {
+		if token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Token "); ok {
+			r.mu.Lock()
+			r.agents[job[1]] = token
+			r.mu.Unlock()
+		}
 	}
 	status, header, respBody, err := r.send(req.Context(), req, body)
 	if err != nil {
@@ -128,6 +166,9 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		r.append(r.caches, CacheCall{Op: op, Status: status, Request: jsonOrNil(body), Response: jsonOrNil(respBody)})
 	}
+	if job != nil && job[2] == "finish" && status/100 == 2 {
+		r.ping(req, job[1])
+	}
 	if m := repeated.FindStringSubmatch(req.URL.Path); m != nil && status/100 == 2 && r.repeats(m[1], m[2], respBody) {
 		r.repeat(req, body, Replay{Op: "job." + m[2], JobID: m[1], Status: status, Body: jsonOrNil(respBody)})
 	}
@@ -138,6 +179,49 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(respBody)
+}
+
+// identity reads the identity of the registering agent's token and
+// records it.
+func (r *recorder) identity(req *http.Request) {
+	const op = "token.identity"
+	token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Token ")
+	if !ok {
+		r.append(r.probes, Probe{Op: op, Error: "the registration carries no token"})
+		return
+	}
+	id, _, err := r.agentClient(token).GetTokenIdentity(req.Context())
+	if err != nil {
+		r.append(r.probes, Probe{Op: op, Error: err.Error()})
+		return
+	}
+	r.append(r.probes, Probe{Op: op, OrganizationSlug: id.OrganizationSlug})
+}
+
+// ping pings with the agent token that acquired job, whose finish was
+// just forwarded, and records the answer.
+func (r *recorder) ping(req *http.Request, job string) {
+	const op = "dispatch.ping"
+	r.mu.Lock()
+	token, ok := r.agents[job]
+	r.mu.Unlock()
+	if !ok {
+		r.append(r.probes, Probe{Op: op, Error: "no acquire of job " + job + " passed the recorder"})
+		return
+	}
+	p, _, err := r.agentClient(token).Ping(req.Context())
+	if err != nil {
+		r.append(r.probes, Probe{Op: op, Error: err.Error()})
+		return
+	}
+	r.append(r.probes, Probe{Op: op, Action: p.Action})
+}
+
+// agentClient is the pinned agent's API client presenting token. It's
+// left to build its own HTTP client, as only then does it attach the
+// token.
+func (r *recorder) agentClient(token string) *api.Client {
+	return api.NewClient(logger.Discard, api.Config{Endpoint: r.upstream + "/v3/", Token: token, Timeout: r.client.Timeout})
 }
 
 // repeats reports whether op on job is one to repeat, marking the job

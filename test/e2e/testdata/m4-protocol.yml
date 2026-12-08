@@ -1,0 +1,106 @@
+# Milestone 4's protocol build (m4_test.go): every job-side command Thresh
+# supports, run by the real agent, in dependency order. Each command that
+# reads something back prints it for the spec to check. Submission takes
+# no depends_on, so wait steps order them. m4_test.go deletes the gone
+# cache's archive while the block step holds the build, so the restore's
+# digest check fails and the agent expires that entry. The deploy queue's
+# jobs get workload identity, which the cache reaches its store with.
+steps:
+  - key: produce
+    label: produce
+    secrets:
+      M4_TOKEN: DEPLOY_KEY
+    command: |
+      set -eu
+      echo "step-secret=$M4_TOKEN"
+      echo "secret-get=$(buildkite-agent secret get DEPLOY_KEY)"
+      echo "job-token=$BUILDKITE_AGENT_ACCESS_TOKEN"
+      echo "oidc=$(buildkite-agent oidc request-token --audience sts.amazonaws.com)"
+      mkdir -p dist
+      echo "milestone four" > dist/report.txt
+      echo "report-sha256=$(sha256sum dist/report.txt | cut -d' ' -f1)"
+      buildkite-agent artifact upload dist/report.txt
+      buildkite-agent meta-data set release 1.2.3
+      buildkite-agent meta-data set-batch "channel=stable" "flavour=protocol"
+      buildkite-agent annotate "Milestone 4 ran here" --context m4 --style info
+      buildkite-agent annotate "removed again" --context m4-removed
+      buildkite-agent annotation remove --context m4-removed
+      buildkite-agent step update label "produced" --step produce
+      echo "label=$(buildkite-agent step get label --step produce)"
+      echo 10 | buildkite-agent job update timeout
+      buildkite-agent job capture-error m4.example --message "an example captured error"
+      buildkite-agent pipeline upload <<'EOF'
+      steps:
+        - key: dynamic
+          label: dynamic
+          command: echo "dynamic step ran"
+      EOF
+  - wait
+  - key: consume
+    label: consume
+    command: |
+      set -eu
+      buildkite-agent artifact download dist/report.txt .
+      echo "downloaded-sha256=$(sha256sum dist/report.txt | cut -d' ' -f1)"
+      echo "searched-sha256=$(buildkite-agent artifact shasum --sha256 dist/report.txt)"
+      buildkite-agent artifact search dist/report.txt
+      buildkite-agent meta-data exists release
+      echo "release=$(buildkite-agent meta-data get release)"
+      echo "channel=$(buildkite-agent meta-data get channel)"
+      echo "keys-begin"
+      buildkite-agent meta-data keys
+      echo "keys-end"
+  - key: promise
+    label: promise
+    soft_fail:
+      - exit_status: 42
+    command: |
+      buildkite-agent job promise-failure 42 --reason "promised by the milestone"
+      # Outlast the agent's first heartbeat, a minute after it starts.
+      sleep 75
+      exit 0
+  - wait
+  - key: cache-save
+    label: cache-save
+    agents:
+      queue: deploy
+    command: |
+      set -eu
+      thresh-aws-identity
+      cat > cache.yml <<'EOF'
+      caches:
+        - name: m4
+          cache_key: [m4-protocol]
+          target_paths: [m4_cache]
+        - name: gone
+          cache_key: [m4-gone]
+          target_paths: [m4_gone]
+      EOF
+      mkdir -p m4_cache m4_gone
+      echo "cached by the milestone" > m4_cache/marker
+      echo "its archive is deleted before the restore" > m4_gone/marker
+      buildkite-agent cache save --cache-config-file cache.yml --cache-fail-on-error
+  - block: archive deleted
+    key: archive-deleted
+  - key: cache-restore
+    label: cache-restore
+    agents:
+      queue: deploy
+    command: |
+      set -eu
+      cat > cache.yml <<'EOF'
+      caches:
+        - name: m4
+          cache_key: [m4-protocol]
+          target_paths: [m4_cache]
+        - name: gone
+          cache_key: [m4-gone]
+          target_paths: [m4_gone]
+      EOF
+      buildkite-agent cache restore --cache-config-file cache.yml --cache-fail-on-error
+      echo "restored=$(cat m4_cache/marker)"
+      test ! -e m4_gone && echo "gone-not-restored"
+  - wait
+  - key: stop
+    label: stop
+    command: buildkite-agent stop

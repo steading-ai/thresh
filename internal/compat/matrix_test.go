@@ -90,9 +90,7 @@ var _ = Describe("The completeness check", Label(testsupport.Unit, testsupport.R
 
 	It("names an operation the manifest gains", func() {
 		m, manifest := load()
-		manifest.Operations = append(manifest.Operations, struct {
-			ID string `yaml:"id"`
-		}{ID: "jobs.teleport"})
+		manifest.Operations = append(manifest.Operations, compat.Operation{ID: "jobs.teleport"})
 		Expect(compat.Check(m, manifest, root)).To(MatchError("jobs.teleport: in the manifest but not the matrix"))
 	})
 
@@ -128,5 +126,16 @@ var _ = Describe("The completeness check", Label(testsupport.Unit, testsupport.R
 		m, manifest := load()
 		m.Operations[0], m.Operations[1] = m.Operations[1], m.Operations[0]
 		Expect(compat.Check(m, manifest, root)).To(MatchError("the matrix isn't in the manifest's order"))
+	})
+})
+
+var _ = Describe("The supported job-token operations", Label(testsupport.Unit, testsupport.Req(25)), func() {
+	It("are those the manifest lets a job token call, alone or among other kinds, that the matrix supports", func() {
+		m, manifest := load()
+		ops := compat.Supported(manifest, m, compat.JobToken)
+		Expect(ops).To(ContainElements("job.start", "job.finish", "agent.stop", "metadata.set", "cache.entry.peek"), "a list of kinds counts")
+		Expect(ops).NotTo(ContainElements("agent.pause", "repository.access_token"), "inapplicable and third-party operations aren't supported")
+		Expect(ops).NotTo(ContainElement("agent.connect"), "an agent-token operation")
+		Expect(ops).To(HaveLen(33))
 	})
 })

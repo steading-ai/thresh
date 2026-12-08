@@ -40,9 +40,52 @@ type Matrix struct {
 
 // Manifest is the part of the coverage manifest the matrix answers to.
 type Manifest struct {
-	Operations []struct {
-		ID string `yaml:"id"`
-	} `yaml:"operations"`
+	Operations []Operation `yaml:"operations"`
+}
+
+// Operation is one operation of the coverage manifest: its ID and the
+// credential kinds it takes.
+type Operation struct {
+	ID         string      `yaml:"id"`
+	Credential Credentials `yaml:"credential"`
+}
+
+// Credentials are the credential kinds an operation takes, which the
+// manifest gives as one kind or a list of them.
+type Credentials []string
+
+// UnmarshalYAML reads one kind or a list of kinds.
+func (c *Credentials) UnmarshalYAML(n *yaml.Node) error {
+	if n.Kind == yaml.ScalarNode {
+		*c = Credentials{n.Value}
+		return nil
+	}
+	var list []string
+	if err := n.Decode(&list); err != nil {
+		return err
+	}
+	*c = list
+	return nil
+}
+
+// JobToken is the credential kind of a job's token.
+const JobToken = "job-access-token"
+
+// Supported returns the IDs of the manifest's operations that take a
+// credential of kind and whose disposition in m is supported, in the
+// manifest's order.
+func Supported(manifest Manifest, m Matrix, kind string) []string {
+	supported := map[string]bool{}
+	for _, e := range m.Operations {
+		supported[e.ID] = e.Disposition == "supported"
+	}
+	var out []string
+	for _, op := range manifest.Operations {
+		if supported[op.ID] && slices.Contains(op.Credential, kind) {
+			out = append(out, op.ID)
+		}
+	}
+	return out
 }
 
 // IDs returns the manifest's operation IDs in order.
@@ -61,8 +104,8 @@ func LoadMatrix(path string) (Matrix, error) {
 	return m, load(path, &m, true)
 }
 
-// LoadManifest reads the coverage manifest's operation IDs, ignoring its
-// other fields.
+// LoadManifest reads the coverage manifest's operation IDs and
+// credentials, ignoring its other fields.
 func LoadManifest(path string) (Manifest, error) {
 	var m Manifest
 	return m, load(path, &m, false)

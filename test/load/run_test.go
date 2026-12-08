@@ -168,8 +168,8 @@ func (sc *scenario) end(ctx context.Context) []item {
 	}).WithTimeout(4 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 	Eventually(ctx, audit).WithTimeout(2*time.Minute).WithPolling(5*time.Second).Should(Succeed(), "the counters at zero, with no drift")
 
-	allJobs, _ := dump(ctx)
-	created := map[string]time.Time{}
+	allJobs, allEnvs := dump(ctx)
+	created, reserved := map[string]time.Time{}, map[string]time.Time{}
 	for _, j := range allJobs {
 		if slices.Contains(sc.builds, j.BuildID) {
 			mine = append(mine, j)
@@ -178,8 +178,18 @@ func (sc *scenario) end(ctx context.Context) []item {
 			created[j.ID] = t
 		}
 	}
+	for _, env := range allEnvs {
+		if _, ok := created[env.JobID]; !ok || env.ReservedAt == "" {
+			continue
+		}
+		t, err := time.Parse(time.RFC3339Nano, env.ReservedAt)
+		Expect(err).NotTo(HaveOccurred(), "environment %s's reserved_at", env.ID)
+		if r, ok := reserved[env.JobID]; !ok || t.Before(r) {
+			reserved[env.JobID] = t
+		}
+	}
 	peak, samples := sc.mon.Peak()
-	measured = append(measured, report.Scenario{Name: sc.name, From: sc.from, To: time.Now().UTC(), Jobs: len(mine), Peak: peak, Samples: samples, Created: created})
+	measured = append(measured, report.Scenario{Name: sc.name, From: sc.from, To: time.Now().UTC(), Jobs: len(mine), Peak: peak, Samples: samples, Created: created, Reserved: reserved})
 	AddReportEntry("environments at the peak", peak)
 	Expect(samples).To(BeNumerically(">", 0))
 	Expect(peak).To(BeNumerically(">=", minPeak), "the most environments held at once, over %d samples", samples)

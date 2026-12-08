@@ -100,10 +100,40 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	Expect(err).NotTo(HaveOccurred())
 	startFaultProxy(ctx)
 	threshctl(ctx, "seed", filepath.Join(root, "test", "load", "testdata", "config.yaml"))
+	Expect(clockSkew(ctx)).To(BeNumerically("<=", skewTolerance), "the containers' clock against the host's")
 
 	watcher = startWatch(bin)
 	DeferCleanup(watcher.stop)
 }, NodeTimeout(30*time.Minute))
+
+// skewTolerance is how far the containers' clock may be from the host's.
+// A scenario compares the host's times with log lines and items stamped
+// on the containers' clock, so it allows this much either way.
+const skewTolerance = 2 * time.Second
+
+// clockSkew is how far the containers' clock is from the host's: the
+// gateway shim's Date header, which has whole seconds, against the
+// middle of the request on the host, the most of several requests.
+func clockSkew(ctx context.Context) time.Duration {
+	GinkgoHelper()
+	var most time.Duration
+	for range 5 {
+		r, err := http.NewRequestWithContext(ctx, http.MethodGet, e.Gateway+devroute.Prefix+"builds/none", nil)
+		Expect(err).NotTo(HaveOccurred())
+		before := time.Now()
+		res, err := http.DefaultClient.Do(r)
+		Expect(err).NotTo(HaveOccurred())
+		after := time.Now()
+		_ = res.Body.Close()
+		date, err := http.ParseTime(res.Header.Get("Date"))
+		Expect(err).NotTo(HaveOccurred(), "the gateway's Date header")
+		// date truncates the container's time to the second.
+		mid := before.Add(after.Sub(before) / 2)
+		skew := date.Add(500 * time.Millisecond).Sub(mid)
+		most = max(most, skew.Abs())
+	}
+	return most.Round(time.Millisecond)
+}
 
 // The report is written once every scenario ran, whether or not one
 // failed, so a failed run still says what it measured.

@@ -12,7 +12,9 @@ import (
 
 // metered asks DynamoDB for the capacity each call consumes and counts it
 // against the meter the call's context carries (internal/meter). A call
-// that fails returns no consumed capacity, so it counts nothing.
+// that fails returns no consumed capacity, so it counts nothing, though a
+// refused conditional write or a canceled transaction is charged: the
+// count understates the writes that contend.
 type metered struct{ api API }
 
 const total = types.ReturnConsumedCapacityTotal

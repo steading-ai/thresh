@@ -43,6 +43,28 @@ var _ = Describe("The load monitor", Label(testsupport.Unit, testsupport.Req(36)
 		Expect(m.Err()).To(MatchError(And(ContainSubstring("job J has been running at version 4"), ContainSubstring(`"id":"J"`))))
 	})
 
+	It("fails on a runnable job that hasn't moved while every counter stayed below its limit, and not on one waiting behind a full counter", Label(testsupport.Req(16)), func() {
+		full := monitor.Sample{At: t0, Counters: []monitor.Counter{{Name: monitor.Global, InUse: 10, Limit: 10}}}
+		free := func(at time.Time) monitor.Sample {
+			return monitor.Sample{At: at, Counters: []monitor.Counter{{Name: monitor.Global, InUse: 3, Limit: 10}}}
+		}
+		behind := monitor.New(time.Minute)
+		behind.Sample(full)
+		behind.Progress(t0, []monitor.Job{{ID: "R", State: "runnable", Version: 2}})
+		behind.Sample(full)
+		behind.Progress(t0.Add(70*time.Second), []monitor.Job{{ID: "R", State: "runnable", Version: 2}})
+		Expect(behind.Err()).NotTo(HaveOccurred())
+
+		m := monitor.New(time.Minute)
+		m.Sample(full)
+		m.Progress(t0.Add(time.Second), []monitor.Job{{ID: "R", State: "runnable", Version: 2}})
+		m.Sample(free(t0.Add(30 * time.Second)))
+		m.Progress(t0.Add(50*time.Second), []monitor.Job{{ID: "R", State: "runnable", Version: 2}})
+		Expect(m.Err()).NotTo(HaveOccurred())
+		m.Progress(t0.Add(70*time.Second), []monitor.Job{{ID: "R", State: "runnable", Version: 2}})
+		Expect(m.Err()).To(MatchError(ContainSubstring("job R has been runnable at version 2")))
+	})
+
 	It("reports every job and environment that didn't end", Label(testsupport.Req(2)), func() {
 		Expect(monitor.Ended([]monitor.Job{{ID: "J", State: "finished"}, {ID: "L", State: "lost"}}, []monitor.Env{{ID: "E", State: "terminated"}, {ID: "F", State: "failed"}})).To(Succeed())
 		err := monitor.Ended([]monitor.Job{{ID: "J", State: "running"}}, []monitor.Env{{ID: "E", State: "draining"}})

@@ -3,14 +3,12 @@ package load_test
 import (
 	"context"
 	"fmt"
-	"net/http"
 	"slices"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/exec/synthetic"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -54,7 +52,7 @@ func exit(j item) string {
 }
 
 var _ = Describe("Load scenarios", Serial, Label(testsupport.Load, testsupport.Req(36)), func() {
-	It("saturates a global limit of 200 with 600 jobs across 6 pipelines and 3 queues at mixed priorities, never oversubscribing", Label(testsupport.Req(11), testsupport.Req(12), testsupport.Req(14), testsupport.Req(15)), func(ctx SpecContext) {
+	It("saturates a global limit of 200 with 600 jobs across 6 pipelines and 3 queues at mixed priorities, never oversubscribing", Label(testsupport.Req(11), testsupport.Req(12), testsupport.Req(14)), func(ctx SpecContext) {
 		sc := begin("Saturation")
 		queues := []string{"a", "a", "b", "b", "c", "c"}
 		var all []string
@@ -97,14 +95,17 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Load, testsupport.R
 		expectWhole(ctx, all, burstFor)
 
 		By("the streams and timers shims, and the scheduler, invoking nothing for 60 seconds once drained")
+		// The lines carry the containers' clock, which skewTolerance
+		// bounds against the host's.
+		quiet := time.Minute + skewTolerance
 		drained := time.Now()
 		Eventually(ctx, func(g Gomega) {
 			now := time.Now()
-			g.Expect(now.Sub(drained)).To(BeNumerically(">=", time.Minute))
+			g.Expect(now.Sub(drained)).To(BeNumerically(">=", quiet))
 			var busy []report.Line
 			for _, svc := range []string{"shim-streams", "shim-timers", "scheduler"} {
 				for _, l := range serviceLines(ctx, svc) {
-					if l.Time.After(now.Add(-time.Minute)) && slices.Contains([]string{"delivered", "fired", "invocation"}, l.Msg) {
+					if l.Time.After(now.Add(-quiet)) && slices.Contains([]string{"delivered", "fired", "invocation"}, l.Msg) {
 						busy = append(busy, l)
 					}
 				}
@@ -207,22 +208,13 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Load, testsupport.R
 			return peak
 		}).WithTimeout(5 * time.Minute).WithPolling(time.Second).Should(BeNumerically(">=", minPeak))
 
-		// Each small pipeline's first job becomes runnable once the reactor
-		// applies its build, after its item is written; no item keeps when.
-		// ready is the last time the job was seen not yet runnable, a
-		// lower bound, so a round between it and the job becoming runnable
-		// counts against the job.
 		var small []string
-		ready := map[string]time.Time{}
 		for p := 2; p <= 6; p++ {
 			steps := make([]string, 10)
 			for i := range steps {
 				steps[i] = step(normal(10*time.Second), "a", 0)
 			}
-			submitted := time.Now()
-			id := sc.submit(ctx, fmt.Sprintf("load-%d", p), steps)[0]
-			small = append(small, id)
-			ready[id] = notYetRunnable(ctx, id, submitted)
+			small = append(small, sc.submit(ctx, fmt.Sprintf("load-%d", p), steps)[0])
 		}
 		for id, b := range sc.await(ctx, 20*time.Minute) {
 			Expect(b.State).To(Equal("passed"), "build %s", id)
@@ -230,11 +222,19 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Load, testsupport.R
 		sc.end(ctx)
 
 		By("counting, for each small pipeline's first job, the rounds over queue a before its own: at most the aging threshold plus the pipelines eligible (ADR 0005)")
+		// Each small pipeline's first job becomes runnable once the reactor
+		// applies its build, after its item is written, and no item keeps
+		// when. ready is the job's created_at, a lower bound on the
+		// container clock reserved_at is on, so a round between it and the
+		// job becoming runnable counts against the job.
 		jobs, envs := dump(ctx)
-		pipelineOf := map[string]string{}
+		pipelineOf, ready := map[string]string{}, map[string]time.Time{}
 		for _, j := range jobs {
 			if p, ok := sc.pipeline[j.BuildID]; ok {
 				pipelineOf[j.ID] = p
+				t, err := time.Parse(time.RFC3339Nano, j.CreatedAt)
+				Expect(err).NotTo(HaveOccurred())
+				ready[j.ID] = t
 			}
 		}
 		// Every job of the scenario runs on queue a, so each of its
@@ -269,26 +269,6 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Load, testsupport.R
 		}
 	}, SpecTimeout(40*time.Minute))
 })
-
-// notYetRunnable polls job until it is runnable or further on, and
-// returns the start of the last poll that found it before runnable, or
-// since when none did.
-func notYetRunnable(ctx context.Context, job string, since time.Time) time.Time {
-	GinkgoHelper()
-	before := []string{"pending", "waiting", "blocked", "unblocked", "limiting", "limited"}
-	last := since
-	Eventually(ctx, func() bool {
-		at := time.Now()
-		var j devroute.Job
-		dev(ctx, http.MethodGet, "jobs/"+job, nil, &j)
-		if slices.Contains(before, j.State) {
-			last = at
-			return false
-		}
-		return true
-	}).WithTimeout(time.Minute).WithPolling(250*time.Millisecond).Should(BeTrue(), "job %s runnable", job)
-	return last
-}
 
 // reservedEnv is one reservation: the job, its pipeline and when.
 type reservedEnv struct {

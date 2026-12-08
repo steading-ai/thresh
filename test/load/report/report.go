@@ -4,10 +4,13 @@
 //
 //   - edge latency and DynamoDB capacity per operation, from the edge's
 //     "edge request" access lines;
-//   - the time from a job becoming runnable to its environment's first
-//     provisioning request, from the job's created_at, since the
-//     scenarios' steps depend on nothing, and the load driver's
-//     "provision requested" lines;
+//   - the time from a job becoming runnable to its environment's
+//     reservation, which is the wait for capacity, from the job's
+//     created_at, since the scenarios' steps depend on nothing, and the
+//     environment's reserved_at;
+//   - the time from the reservation to the load driver's first
+//     "provision requested" line for the job, admitted or not, which is
+//     the control plane's own latency;
 //   - DynamoDB capacity per invocation of the reactor, scheduler and
 //     timers, from their "invocation" lines;
 //   - the streams handler's lag, from the streams shim's "delivered"
@@ -78,8 +81,9 @@ type Scenario struct {
 	// Peak is the most environments the global counter held in any of
 	// Samples samples.
 	Peak, Samples int
-	// Created is when each of its jobs' items was written, by job ID.
-	Created map[string]time.Time
+	// Created is when each of its jobs' items was written, and Reserved
+	// when its first environment was reserved, by job ID.
+	Created, Reserved map[string]time.Time
 }
 
 // Stats summarise a set of values.
@@ -112,9 +116,10 @@ type Measurements struct {
 	// Edge is each operation's latency in milliseconds; EdgeUnits the
 	// DynamoDB capacity units each of its requests consumed.
 	Edge, EdgeUnits map[string]Stats
-	// Provision is the time in milliseconds from runnable to the first
+	// Queued is the time in milliseconds from runnable to the
+	// reservation; Provision from the reservation to the first
 	// provisioning request, over the jobs the driver was asked for.
-	Provision Stats
+	Queued, Provision Stats
 	// FunctionUnits is the DynamoDB capacity units each invocation of a
 	// function consumed, by function.
 	FunctionUnits map[string]Stats
@@ -190,11 +195,18 @@ func Measure(sc Scenario, lines []Line) Measurements {
 			}
 		}
 	}
-	for job, t := range requested {
+	var queued []float64
+	for job, r := range sc.Reserved {
 		if c, ok := sc.Created[job]; ok {
-			wait = append(wait, float64(t.Sub(c).Milliseconds()))
+			queued = append(queued, float64(r.Sub(c).Milliseconds()))
 		}
 	}
+	for job, t := range requested {
+		if r, ok := sc.Reserved[job]; ok {
+			wait = append(wait, float64(t.Sub(r).Milliseconds()))
+		}
+	}
+	m.Queued = stats(queued)
 	m.Edge, m.EdgeUnits, m.FunctionUnits = summarise(edge), summarise(edgeUnits), summarise(fnUnits)
 	m.StreamLag, m.Provision = stats(lag), stats(wait)
 	if minutes := sc.To.Sub(sc.From).Minutes(); minutes > 0 {
@@ -231,8 +243,8 @@ func Render(w io.Writer, h Header, ms []Measurements) error {
 	}
 	for _, m := range ms {
 		fmt.Fprintf(&b, "\n## %s\n\n", m.Scenario.Name)
-		fmt.Fprintf(&b, "Runnable to first provisioning request: %s ms over %d jobs. Streams handler lag: %s ms over %d batches. Scheduling passes a minute: %.1f.\n\n",
-			pcts(m.Provision), m.Provision.N, pcts(m.StreamLag), m.StreamLag.N, m.PassesPerMinute)
+		fmt.Fprintf(&b, "Runnable to reservation, the wait for capacity: %s ms over %d jobs. Reservation to first provisioning request: %s ms over %d jobs. Streams handler lag: %s ms over %d batches. Scheduling passes a minute: %.1f.\n\n",
+			pcts(m.Queued), m.Queued.N, pcts(m.Provision), m.Provision.N, pcts(m.StreamLag), m.StreamLag.N, m.PassesPerMinute)
 		fmt.Fprintf(&b, "### Edge operations\n\n| Operation | Requests | p50 ms | p95 ms | p99 ms | Mean capacity units |\n|---|---:|---:|---:|---:|---:|\n")
 		for _, op := range sorted(m.Edge) {
 			s := m.Edge[op]

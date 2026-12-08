@@ -96,7 +96,10 @@ const rediscover = 10 * time.Second
 // watchCounters prints a sample of every counter each interval until ctx
 // ends. It finds the counters by scanning the table, at first and then
 // each rediscover, and reads them by key in between, so a sample reads a
-// few items however many the table holds.
+// few items however many the table holds. Configuring a limit writes its
+// counter, so a watch started after the configuration samples every
+// limited counter from the first; a counter configured later is sampled
+// from the next scan.
 func watchCounters(ctx context.Context, c items.Capacity, interval time.Duration, w io.Writer) error {
 	envs, executing := map[capacity.Key]bool{}, map[capacity.Key]bool{}
 	enc := json.NewEncoder(w)

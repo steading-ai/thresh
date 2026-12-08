@@ -44,13 +44,14 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 			`{"time":"`+at(5)+`","msg":"provision requested","job_id":"J","admitted":false}`,
 			`{"time":"`+at(6)+`","msg":"provision requested","job_id":"J","admitted":true}`,
 		)...)
-		sc := report.Scenario{Name: "s", From: t0, To: t0.Add(60 * time.Second), Jobs: 1, Peak: 1, Samples: 3, Created: map[string]time.Time{"J": t0.Add(time.Second)}}
+		sc := report.Scenario{Name: "s", From: t0, To: t0.Add(60 * time.Second), Jobs: 1, Peak: 1, Samples: 3, Created: map[string]time.Time{"J": t0.Add(time.Second)}, Reserved: map[string]time.Time{"J": t0.Add(3 * time.Second)}}
 		m := report.Measure(sc, lines)
 
 		Expect(m.Edge["job.acquire"]).To(And(HaveField("N", 2), HaveField("P50", 10.0), HaveField("P99", 30.0)))
 		Expect(m.Edge["job.finish"].N).To(Equal(1), "the line outside the window is left out")
 		Expect(m.EdgeUnits["job.acquire"].Mean).To(Equal(5.0))
-		Expect(m.Provision).To(And(HaveField("N", 1), HaveField("P50", 4000.0)), "from runnable to the first request, admitted or not")
+		Expect(m.Queued).To(And(HaveField("N", 1), HaveField("P50", 2000.0)), "from runnable to the reservation")
+		Expect(m.Provision).To(And(HaveField("N", 1), HaveField("P50", 2000.0)), "from the reservation to the first request, admitted or not")
 		Expect(m.StreamLag.Max).To(Equal(120.0))
 		Expect(m.PassesPerMinute).To(Equal(1.0))
 		Expect(m.FunctionUnits["scheduler"].Mean).To(Equal(5.0))

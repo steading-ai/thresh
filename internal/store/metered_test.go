@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -35,6 +36,26 @@ var _ = Describe("A metered table", Label(testsupport.Unit, testsupport.Req(36))
 		_, err = t.GetMany(mctx, []store.Key{jobKey(2)}, false)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(m.CapacityUnits()).To(Equal(3.5))
+		Expect(m.Calls()).To(Equal(2))
+	})
+
+	It("counts a transaction's capacity over every table it wrote, and an update's", func(ctx SpecContext) {
+		api := &fakeAPI{
+			transact: func(in *dynamodb.TransactWriteItemsInput) (*dynamodb.TransactWriteItemsOutput, error) {
+				Expect(in.ReturnConsumedCapacity).To(Equal(types.ReturnConsumedCapacityTotal))
+				return &dynamodb.TransactWriteItemsOutput{ConsumedCapacity: []types.ConsumedCapacity{{CapacityUnits: aws.Float64(4)}, {CapacityUnits: aws.Float64(2)}}}, nil
+			},
+			update: func(in *dynamodb.UpdateItemInput) (*dynamodb.UpdateItemOutput, error) {
+				Expect(in.ReturnConsumedCapacity).To(Equal(types.ReturnConsumedCapacityTotal))
+				return &dynamodb.UpdateItemOutput{Attributes: versionItem(2), ConsumedCapacity: &types.ConsumedCapacity{CapacityUnits: aws.Float64(1)}}, nil
+			},
+		}
+		t := store.New(api, "t")
+		mctx, m := meter.Start(ctx)
+		Expect(t.Write(mctx, new(store.Tx).Update(jobKey(1), setState("running"), expression.ConditionBuilder{}))).To(Succeed())
+		_, err := t.Update(mctx, jobKey(1), setState("finished"), expression.ConditionBuilder{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(m.CapacityUnits()).To(Equal(7.0))
 		Expect(m.Calls()).To(Equal(2))
 	})
 

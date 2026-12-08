@@ -1,9 +1,9 @@
 // Package monitor checks a load run's invariants (R36) while it runs and
 // once it ends. While it runs, Sample checks every counter sample against
 // the counter's limit (R11, R12) and Progress finds a job holding an
-// environment that hasn't moved for too long (R1, R2); the first
-// violation is kept, with the
-// items that show it, for the spec to fail on. Once the run ends, Ended
+// environment that hasn't moved for too long, or a runnable one that
+// hasn't while no counter was at its limit (R1, R2, R16); the first
+// violation is kept, with the items that show it, for the spec to fail on. Once the run ends, Ended
 // checks every job and environment ended (R1, R2), and Whole that a log
 // is complete and in order (R10).
 package monitor
@@ -62,7 +62,9 @@ type Monitor struct {
 	first   error
 	peak    int
 	samples int
-	moved   map[string]moved
+	// full is the last sample in which some counter held its limit.
+	full  time.Time
+	moved map[string]moved
 }
 
 // moved is a job's state and version, and when the monitor first saw
@@ -109,6 +111,9 @@ func (m *Monitor) Sample(s Sample) {
 		if c.Name == Global && !c.Executing {
 			m.peak = max(m.peak, c.InUse)
 		}
+		if c.Limit > 0 && c.InUse >= c.Limit {
+			m.full = s.At
+		}
 		if c.Limit > 0 && c.InUse > c.Limit {
 			m.violate(fmt.Errorf("at %s counter %s holds %d over its limit %d: %s", s.At.Format(time.RFC3339Nano), c.Name, c.InUse, c.Limit, dump(c)))
 		}
@@ -116,24 +121,31 @@ func (m *Monitor) Sample(s Sample) {
 }
 
 // holding are the states of a job that holds an environment, which its
-// agent or a deadline moves on. A job in any other state that hasn't
-// ended waits for capacity or for other jobs, as long as they take; Ended
-// finds one that never ended.
+// agent or a deadline moves on. A runnable job waits for capacity, as
+// long as the jobs ahead of it take, so it is stuck only if it waits
+// while no counter is at its limit. A job in any other state that hasn't
+// ended waits for other jobs; Ended finds one that never ended.
 var holding = []state.JobState{state.JobProvisioning, state.JobAcquired, state.JobRunning, state.JobCanceling, state.JobTimingOut}
 
 // Progress checks, at at, that no job in jobs that holds an environment
-// has kept its state and version for longer than the monitor allows.
+// has kept its state and version for longer than the monitor allows, and
+// that no runnable job has while every sample since showed each counter
+// below its limit.
 func (m *Monitor) Progress(at time.Time, jobs []Job) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for _, j := range jobs {
-		if !slices.Contains(holding, state.JobState(j.State)) {
+		runnable := state.JobState(j.State) == state.JobRunnable
+		if !runnable && !slices.Contains(holding, state.JobState(j.State)) {
 			delete(m.moved, j.ID)
 			continue
 		}
 		was, ok := m.moved[j.ID]
 		if !ok || was.state != j.State || was.version != j.Version {
 			m.moved[j.ID] = moved{state: j.State, version: j.Version, since: at}
+			continue
+		}
+		if runnable && (m.samples == 0 || !m.full.Before(was.since)) {
 			continue
 		}
 		if at.Sub(was.since) > m.stuckAfter {

@@ -3,6 +3,8 @@ package streams_test
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -188,6 +190,19 @@ var _ = Describe("delivering a batch", Label(testsupport.Unit, testsupport.Req(3
 		deliver(ctx)
 		Expect(inv.Batches()).To(HaveLen(2))
 		Expect(inv.Batches()[0]).To(Equal(inv.Batches()[1]))
+	})
+
+	It("delivers every batch twice while the redelivery file exists, and once otherwise", func(ctx SpecContext) {
+		cfg.RedeliverFile = filepath.Join(GinkgoT().TempDir(), "redeliver")
+		deliver(ctx)
+		Expect(inv.Batches()).To(HaveLen(1))
+		Expect(os.WriteFile(cfg.RedeliverFile, nil, 0o600)).To(Succeed())
+		deliver(ctx)
+		Expect(inv.Batches()).To(HaveLen(3))
+		Expect(inv.Batches()[1]).To(Equal(inv.Batches()[2]))
+		Expect(os.Remove(cfg.RedeliverFile)).To(Succeed())
+		deliver(ctx)
+		Expect(inv.Batches()).To(HaveLen(4))
 	})
 
 	It("discards records older than the maximum record age without invoking", func(ctx SpecContext) {

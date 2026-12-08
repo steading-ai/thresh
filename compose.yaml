@@ -193,6 +193,9 @@ services:
       FILTER_SORT_KEYS: BUILD,JOB,ENV,AGENT,PIPELINE,QUEUE,UPLOAD,CONFIG
       FILTER_PARTITION_KEYS: CAPACITY#GLOBAL
       DESTINATION_ON_FAILURE: http://sqs:9324/000000000000/thresh-stream-recovery
+      # Empty unless a test sets it: while a file is at this path in the
+      # container, every batch is delivered twice (internal/shim/streams).
+      SHIM_REDELIVER_FILE: ${THRESH_SHIM_REDELIVER_FILE:-}
     depends_on:
       reactor: {condition: service_started}
       dynamodb: {condition: service_healthy}

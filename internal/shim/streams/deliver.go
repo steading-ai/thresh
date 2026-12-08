@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"os"
 	"strings"
 	"time"
 
@@ -101,7 +102,8 @@ func (s *Shim) deliver(ctx context.Context, shardID string, batch []types.Record
 	}
 }
 
-// invoke delivers records once, or twice with RedeliverOnce, reads the last
+// invoke delivers records once, or twice with RedeliverOnce or while
+// RedeliverFile exists, reads the last
 // response, and returns how many invocations completed. An invocation that
 // doesn't complete is retried until it does, without spending a retry, as
 // Lambda retries one it couldn't make; ok is false only when ctx ends.
@@ -117,7 +119,7 @@ func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, in
 		return result{complete: true, functionError: true}, 0, true
 	}
 	deliveries := 1
-	if s.cfg.RedeliverOnce {
+	if s.redeliver() {
 		deliveries = 2
 	}
 	var response []byte
@@ -136,7 +138,22 @@ func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, in
 			}
 		}
 	}
+	if deliveries > 1 {
+		s.log.Info("redelivered", "records", len(records), "deliveries", deliveries)
+	}
 	return s.read(response, records), deliveries, true
+}
+
+// redeliver reports whether a batch is delivered twice.
+func (s *Shim) redeliver() bool {
+	if s.cfg.RedeliverOnce {
+		return true
+	}
+	if s.cfg.RedeliverFile == "" {
+		return false
+	}
+	_, err := os.Stat(s.cfg.RedeliverFile)
+	return err == nil
 }
 
 // read decides what a response means for the records it answers.

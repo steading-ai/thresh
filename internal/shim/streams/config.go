@@ -58,6 +58,10 @@ type Config struct {
 	// twice in a row, and the first response is ignored, as when Lambda
 	// loses a checkpoint.
 	RedeliverOnce bool
+	// RedeliverFile turns RedeliverOnce on for a batch whose delivery
+	// starts while a file exists at this path, so a spec can switch
+	// redelivery on and off in a running shim.
+	RedeliverFile string
 }
 
 // Defaults returns the settings CreateEventSourceMapping applies to a
@@ -111,6 +115,7 @@ const (
 	EnvFunctionResponseTypes      = "FUNCTION_RESPONSE_TYPES"
 	EnvDestinationOnFailure       = "DESTINATION_ON_FAILURE"
 	EnvRedeliverOnce              = "SHIM_REDELIVER_ONCE"
+	EnvRedeliverFile              = "SHIM_REDELIVER_FILE"
 	EnvFilterSortKeys             = "FILTER_SORT_KEYS"
 	EnvFilterPartitionKeys        = "FILTER_PARTITION_KEYS"
 )
@@ -130,6 +135,7 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	c.Table = getenv(EnvEventSourceTable)
 	c.FunctionName = getenv(EnvFunctionName)
 	c.OnFailureQueueURL = getenv(EnvDestinationOnFailure)
+	c.RedeliverFile = getenv(EnvRedeliverFile)
 	if v := getenv(EnvStartingPosition); v != "" {
 		c.StartingPosition = v
 	}

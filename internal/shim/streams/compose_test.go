@@ -2,6 +2,7 @@ package streams_test
 
 import (
 	"os"
+	"regexp"
 	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -59,8 +60,11 @@ var _ = Describe("the reactor profile in compose.yaml", Label(testsupport.Unit, 
 	It("gives the shim defs.ReactorStream's settings, one URL per reactor replica", func() {
 		env := services["shim-streams"].Environment
 		Expect(env).NotTo(BeEmpty())
+		// A variable defaulted to empty is unset in a stack no test
+		// configures, so Compose makes it empty.
+		unsetEmpty := regexp.MustCompile(`\$\{[A-Z0-9_]+:-\}`)
 		got, err := streams.FromEnv(func(k string) string {
-			return strings.ReplaceAll(env[k], "${COMPOSE_PROJECT_NAME}", "p")
+			return unsetEmpty.ReplaceAllString(strings.ReplaceAll(env[k], "${COMPOSE_PROJECT_NAME}", "p"), "")
 		})
 		Expect(err).NotTo(HaveOccurred())
 		want := streams.FromMapping(defs.ReactorStream)

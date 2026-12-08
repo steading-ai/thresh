@@ -44,10 +44,12 @@ type Hit struct {
 	// JobID is the job the request's path names, if any.
 	JobID string `json:"job_id,omitempty"`
 	// Status is the upstream's answer to a request the proxy forwarded,
-	// and Copies its answers to Duplicate's copies; 0 is no answer.
+	// and Copies its answers to the copies Duplicate or DropResponse sent;
+	// 0 is no answer.
 	Status int   `json:"status,omitempty"`
 	Copies []int `json:"copies,omitempty"`
-	// Version is the job's version once the request was forwarded.
+	// Version is the job's version once the request was forwarded, before
+	// any copy of it.
 	Version uint64 `json:"version,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
@@ -60,7 +62,7 @@ func main() {
 	if upstream == "" || control == "" {
 		log.Fatal("faultproxy: UPSTREAM and CONTROL_ADDR are required")
 	}
-	p := &proxy{upstream: upstream, devToken: os.Getenv("DEV_TOKEN"), client: &http.Client{Timeout: 60 * time.Second}, faults: newFaults(Rules{})}
+	p := &proxy{upstream: upstream, devToken: os.Getenv("DEV_TOKEN"), client: newClient(), faults: newFaults(Rules{})}
 	if path := os.Getenv("RULES"); path != "" {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -126,10 +128,21 @@ func (p *proxy) current() *faults {
 	return p.faults
 }
 
-func (p *proxy) record(h Hit) {
+// newClient is the client the proxy forwards with, which hands back a
+// redirect as the upstream answered it.
+func newClient() *http.Client {
+	return &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+}
+
+// record keeps h, unless the rules that acted, f, were replaced since, so
+// a request still in flight when a spec changed the rules isn't counted
+// against the next.
+func (p *proxy) record(f *faults, h Hit) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.hits = append(p.hits, h)
+	if p.faults == f {
+		p.hits = append(p.hits, h)
+	}
 }
 
 func (p *proxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -138,7 +151,8 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	rule, ok := p.current().decide(req.Method, req.URL.Path)
+	f := p.current()
+	rule, ok := f.decide(req.Method, req.URL.Path)
 	if !ok {
 		p.forward(w, req, body)
 		return
@@ -149,7 +163,7 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	switch rule.Action {
 	case DropRequest:
-		p.record(h)
+		p.record(f, h)
 		hangUp(w)
 	case DropResponse:
 		status, _, _, err := p.send(req.Context(), req, body)
@@ -158,26 +172,35 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 			h.Error = err.Error()
 		}
 		p.version(req.Context(), &h)
-		p.record(h)
+		for range rule.Copies {
+			status, _, _, err := p.send(req.Context(), req, body)
+			if err != nil && h.Error == "" {
+				h.Error = err.Error()
+			}
+			h.Copies = append(h.Copies, status)
+		}
+		p.record(f, h)
 		hangUp(w)
 	case Delay:
 		select {
 		case <-time.After(rule.Delay):
 		case <-req.Context().Done():
+			h.Error = "the client left during the delay"
+			p.record(f, h)
 			return
 		}
 		h.Status = p.forward(w, req, body)
-		p.record(h)
+		p.record(f, h)
 	case Status:
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(rule.Status)
 		_, _ = fmt.Fprintf(w, `{"message":"fault proxy rule %s"}`, rule.Name)
 		h.Status = rule.Status
-		p.record(h)
+		p.record(f, h)
 	case Duplicate:
 		h.Status, h.Copies = p.duplicate(w, req, body, rule.Copies)
 		p.version(req.Context(), &h)
-		p.record(h)
+		p.record(f, h)
 	}
 }
 

@@ -103,10 +103,10 @@ func (s *Shim) deliver(ctx context.Context, shardID string, batch []types.Record
 }
 
 // invoke delivers records once, or twice with RedeliverOnce or while
-// RedeliverFile exists, reads the last
-// response, and returns how many invocations completed. An invocation that
-// doesn't complete is retried until it does, without spending a retry, as
-// Lambda retries one it couldn't make; ok is false only when ctx ends.
+// RedeliverFile exists, reads the last response, and returns how many
+// invocations completed. An invocation that doesn't complete is retried
+// until it does, without spending a retry, as Lambda retries one it
+// couldn't make; ok is false only when ctx ends.
 func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, invokes int, ok bool) {
 	e, err := event(s.streamArn, records)
 	if err != nil {

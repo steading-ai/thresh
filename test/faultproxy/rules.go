@@ -20,7 +20,9 @@ const (
 	DropRequest = "drop-request"
 	// DropResponse forwards the request and closes the client's connection
 	// instead of answering, so the server acted and the client sees an
-	// error.
+	// error. With copies, it then sends that many copies of the request,
+	// one after another, as the client's retries would be, before it hangs
+	// up.
 	DropResponse = "drop-response"
 	// Delay waits for the rule's delay, then forwards the request.
 	Delay = "delay"
@@ -61,7 +63,8 @@ type Rule struct {
 	Delay time.Duration `yaml:"delay"`
 	// Status is Status's answer.
 	Status int `yaml:"status"`
-	// Copies is how many copies Duplicate sends besides the request.
+	// Copies is how many copies Duplicate sends besides the request, or
+	// DropResponse sends after it.
 	Copies int `yaml:"copies"`
 }
 
@@ -92,6 +95,9 @@ func (r Rule) check() error {
 	}
 	if !slices.Contains(Actions(), r.Action) {
 		errs = append(errs, fmt.Errorf("action %q isn't one of %v", r.Action, Actions()))
+	}
+	if r.Copies < 0 {
+		errs = append(errs, fmt.Errorf("copies %d is negative", r.Copies))
 	}
 	if r.Times < 0 {
 		errs = append(errs, fmt.Errorf("times %d is negative", r.Times))
@@ -141,8 +147,9 @@ func newFaults(r Rules) *faults {
 
 // decide returns the first rule, in order, that matches the request, has
 // requests left to act on and, when it is probabilistic, wins its draw. A
-// draw is made only for a request the rule matches, so a seed decides the
-// same requests of the same sequence.
+// draw is made only for a request the rule matches, so a seed gives the
+// same draws in the same order; which request gets which draw follows the
+// order requests arrive in.
 func (f *faults) decide(method, path string) (Rule, bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()

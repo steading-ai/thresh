@@ -115,7 +115,7 @@ var _ = Describe("The fault proxy", Label(testsupport.Unit, testsupport.Req(8), 
 			_, _ = w.Write(append([]byte("echo:"), body...))
 		}))
 		DeferCleanup(upstream.Close)
-		p = &proxy{upstream: upstream.URL, devToken: "dev", client: &http.Client{Timeout: 5 * time.Second}, faults: newFaults(Rules{})}
+		p = &proxy{upstream: upstream.URL, devToken: "dev", client: newClient(), faults: newFaults(Rules{})}
 		front = httptest.NewServer(p)
 		DeferCleanup(front.Close)
 		ctl = httptest.NewServer(p.controls())
@@ -180,6 +180,14 @@ var _ = Describe("The fault proxy", Label(testsupport.Unit, testsupport.Req(8), 
 		Expect(err).NotTo(HaveOccurred(), "the retry passes")
 		Expect(resp.StatusCode).To(Equal(http.StatusOK))
 		Expect(received.Load()).To(BeEquivalentTo(2))
+	})
+
+	It("retries a request whose answer it drops with the copies, before hanging up", func() {
+		put("rules: [{name: lost, method: PUT, path: '/finish$', action: drop-response, copies: 2, times: 1}]")
+		_, _, err := call(http.MethodPut, "/v3/jobs/j1/finish", "{}")
+		Expect(err).To(HaveOccurred())
+		Expect(received.Load()).To(BeEquivalentTo(3))
+		Expect(hits()).To(ConsistOf(HaveField("Copies", []int{200, 200})))
 	})
 
 	It("drops a request without forwarding it", func() {

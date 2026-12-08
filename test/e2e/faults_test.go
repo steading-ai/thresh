@@ -16,7 +16,6 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/devroute"
-	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -121,8 +120,9 @@ func answered2xx(requests []edgeRequest, op string, match func(edgeRequest) bool
 	return n
 }
 
-// Every rule draws from a source seeded with the run's random seed, which
-// failures name: `--seed` reproduces the run.
+// Every probabilistic rule and random kill draws from a source seeded with
+// the run's random seed, which a spec records: `--seed` gives the same
+// draws in the same order.
 var _ = Describe("Thresh's invariants under injected faults", Serial, Label(testsupport.E2E, "faults"), func() {
 	var seed uint64
 
@@ -148,12 +148,16 @@ var _ = Describe("Thresh's invariants under injected faults", Serial, Label(test
 
 	Describe("responses lost after Thresh applied the request", Label(testsupport.Req(8), testsupport.Req(9), testsupport.Req(2),
 		testsupport.Op("job.acquire"), testsupport.Op("job.start"), testsupport.Op("job.finish")), func() {
-		It("ends the job with one finished transition once the agent's retries of acquire, start and finish succeed", func(ctx SpecContext) {
+		// The finish Thresh applied ends the job, and the job's end tears
+		// its environment down at once (R1), before the agent's retry,
+		// which waits 2 seconds or more (docs/specs/014); so the proxy
+		// sends the finish again itself while the job's token is live.
+		It("ends the job with one finished transition when the agent retries acquire and start, and the finish is sent again", func(ctx SpecContext) {
 			setFaults(ctx, fmt.Sprintf(`seed: %d
 rules:
   - {name: acquire-lost, method: PUT, path: '^/v3/jobs/[^/]+/acquire$', action: drop-response, times: 1}
   - {name: start-lost, method: PUT, path: '^/v3/jobs/[^/]+/start$', action: drop-response, times: 1}
-  - {name: finish-lost, method: PUT, path: '^/v3/jobs/[^/]+/finish$', action: drop-response, times: 1}
+  - {name: finish-lost, method: PUT, path: '^/v3/jobs/[^/]+/finish$', action: drop-response, copies: 1, times: 1}
 `, seed))
 			b := run(ctx, "faults/one-job.yml", 5*time.Minute)
 			j := onlyJob(b)
@@ -175,10 +179,8 @@ rules:
 			}
 			Expect(answered2xx(requests, "job.acquire", func(r edgeRequest) bool { return r.EnvID == env })).To(BeNumerically(">=", 2), "%+v", logged("job.acquire"))
 			Expect(answered2xx(requests, "job.start", func(r edgeRequest) bool { return r.JobID == j.ID })).To(BeNumerically(">=", 2), "%+v", logged("job.start"))
-			// The finish Thresh applied ended the job, and the job's end
-			// tears its environment down at once (R1), often before the
-			// agent's backed-off retry; a retry that comes is answered 2xx.
-			Expect(logged("job.finish")).NotTo(BeEmpty())
+			Expect(hits["finish-lost"][0].Copies).To(HaveExactElements(BeNumerically("~", 200, 99)), "the finish sent again")
+			Expect(answered2xx(requests, "job.finish", func(r edgeRequest) bool { return r.JobID == j.ID })).To(BeNumerically(">=", 2), "%+v", logged("job.finish"))
 			Expect(logged("job.finish")).To(HaveEach(HaveField("Status", BeNumerically("~", 200, 99))))
 
 			By("no transition after the finish Thresh applied first, and one environment")
@@ -190,22 +192,27 @@ rules:
 	})
 
 	Describe("log chunk uploads refused and repeated", Label(testsupport.Req(10), testsupport.Op("logs.chunk.upload")), func() {
+		// The first two uploads are refused and the next two repeated, so
+		// both faults happen whatever the draws; then a draw repeats 10%
+		// of uploads, and refuses 2/9 of the rest, 20% of all.
 		It("reads the log back byte-identical with 20% of chunk uploads answered 503 and 10% sent twice", func(ctx SpecContext) {
 			setFaults(ctx, fmt.Sprintf(`seed: %d
 rules:
-  - {name: refused, method: POST, path: '^/v3/jobs/[^/]+/chunks$', action: status, status: 503, probability: 0.2}
-  - {name: repeated, method: POST, path: '^/v3/jobs/[^/]+/chunks$', action: duplicate, copies: 1, probability: 0.1}
+  - {name: refused, method: POST, path: '^/v3/jobs/[^/]+/chunks$', action: status, status: 503, times: 2}
+  - {name: repeated, method: POST, path: '^/v3/jobs/[^/]+/chunks$', action: duplicate, copies: 1, times: 2}
+  - {name: repeated-drawn, method: POST, path: '^/v3/jobs/[^/]+/chunks$', action: duplicate, copies: 1, probability: 0.1}
+  - {name: refused-drawn, method: POST, path: '^/v3/jobs/[^/]+/chunks$', action: status, status: 503, probability: 0.2222}
 `, seed))
 			b := run(ctx, "faults/chunks.yml", 5*time.Minute)
 			j := onlyJob(b)
 			Expect(b.State).To(Equal("passed"), "seed %d", seed)
 
 			hits := faultHits(ctx)
-			Expect(hits["refused"]).NotTo(BeEmpty(), "seed %d refused no upload", seed)
-			Expect(hits["repeated"]).NotTo(BeEmpty(), "seed %d repeated no upload", seed)
-			Expect(hits["repeated"]).To(HaveEach(And(HaveField("Status", BeNumerically("~", 200, 99)), HaveField("Copies", HaveEach(BeNumerically("~", 200, 99))))),
+			Expect(hits["refused"]).To(HaveLen(2))
+			Expect(hits["repeated"]).To(HaveLen(2))
+			Expect(append(hits["repeated"], hits["repeated-drawn"]...)).To(HaveEach(And(HaveField("Status", BeNumerically("~", 200, 99)), HaveField("Copies", HaveEach(BeNumerically("~", 200, 99))))),
 				"a repeated chunk is accepted again")
-			GinkgoWriter.Printf("seed %d: %d uploads refused, %d repeated\n", seed, len(hits["refused"]), len(hits["repeated"]))
+			GinkgoWriter.Printf("seed %d: %d uploads refused, %d repeated\n", seed, len(hits["refused"])+len(hits["refused-drawn"]), len(hits["repeated"])+len(hits["repeated-drawn"]))
 			expectLogIntact(ctx, j.ID, chunkLines())
 		}, SpecTimeout(10*time.Minute))
 	})
@@ -226,75 +233,92 @@ rules:
 				g.Expect(originals).To(HaveLen(10))
 			}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Succeed())
 
-			By("killing each job's first container a random 0 to 12 seconds after it appears")
+			By("killing each job's container a random 0 to 12 seconds after the job starts, while it sleeps 20")
 			var (
 				wg     sync.WaitGroup
 				mu     sync.Mutex
 				killed = map[string]string{}
 			)
-			deadline := time.Now().Add(8 * time.Minute)
+			deadline := time.Now().Add(10 * time.Minute)
 			for len(killed) < len(originals) {
-				Expect(time.Now().Before(deadline)).To(BeTrue(), "seed %d: only %d of the jobs' containers appeared", seed, len(killed))
-				for line := range strings.Lines(docker(ctx, "ps", "--all", "--filter", "label="+devstack.RunLabel+"="+s.Endpoints.Project,
-					"--format", `{{.ID}} {{.Label "thresh.job_id"}}`)) {
-					container, job, _ := strings.Cut(strings.TrimSpace(line), " ")
+				Expect(time.Now().Before(deadline)).To(BeTrue(), "seed %d: only %d of the jobs started", seed, len(killed))
+				for _, j := range dumpJobs(ctx, Default) {
 					mu.Lock()
-					_, seen := killed[job]
-					if !seen && slices.Contains(originals, job) {
-						killed[job] = "scheduled"
-						after := time.Duration(rng.Int64N(int64(12 * time.Second)))
-						wg.Go(func() {
-							time.Sleep(after)
-							out, err := exec.CommandContext(ctx, "docker", "kill", container).CombinedOutput()
-							mu.Lock()
-							defer mu.Unlock()
-							if err != nil {
-								killed[job] = "gone before " + after.String() + ": " + strings.TrimSpace(string(out))
-							} else {
-								killed[job] = "killed after " + after.String()
-							}
-						})
-					}
+					_, seen := killed[j.ID]
 					mu.Unlock()
+					if seen || j.State != "running" || !slices.Contains(originals, j.ID) {
+						continue
+					}
+					container := docker(ctx, "ps", "--quiet", "--filter", "label=thresh.job_id="+j.ID)
+					Expect(container).NotTo(BeEmpty(), "running job %s has no container", j.ID)
+					after := time.Duration(rng.Int64N(int64(12 * time.Second)))
+					mu.Lock()
+					killed[j.ID] = "scheduled"
+					mu.Unlock()
+					wg.Go(func() {
+						time.Sleep(after)
+						out, err := exec.CommandContext(ctx, "docker", "kill", container).CombinedOutput()
+						mu.Lock()
+						defer mu.Unlock()
+						killed[j.ID] = "killed after " + after.String()
+						if err != nil {
+							killed[j.ID] = "not killed after " + after.String() + ": " + strings.TrimSpace(string(out))
+						}
+					})
 				}
-				time.Sleep(500 * time.Millisecond)
+				time.Sleep(time.Second)
 			}
 			wg.Wait()
 			GinkgoWriter.Printf("seed %d: %v\n", seed, killed)
+			Expect(killed).To(HaveEach(HavePrefix("killed after")), "seed %d", seed)
 			await(ctx, id, 10*time.Minute)
 
-			By("each killed job ending lost with exit -1 and retried, or ending as its agent left it")
+			By("each killed job ending lost with exit -1, and retried")
 			Eventually(ctx, func(g Gomega) {
 				jobs := dumpJobs(ctx, g)
 				for _, o := range originals {
 					i := slices.IndexFunc(jobs, func(j jobItem) bool { return j.ID == o })
 					g.Expect(i).NotTo(Equal(-1))
 					j := jobs[i]
-					if j.State == "lost" {
-						g.Expect(j.Finish).NotTo(BeNil())
-						g.Expect(j.Finish.ExitStatus).To(Equal("-1"), "job %s", o)
-						g.Expect(slices.ContainsFunc(jobs, func(r jobItem) bool { return r.RetryOf == o })).To(BeTrue(), "lost job %s wasn't retried", o)
-					}
+					g.Expect(j.State).To(Equal("lost"), "job %s, seed %d", o, seed)
+					g.Expect(j.Finish).NotTo(BeNil())
+					g.Expect(j.Finish.ExitStatus).To(Equal("-1"), "job %s", o)
+					g.Expect(slices.ContainsFunc(jobs, func(r jobItem) bool { return r.RetryOf == o })).To(BeTrue(), "lost job %s wasn't retried", o)
 				}
 			}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+			// expectInvariants, after the spec, waits up to 3 minutes for
+			// every environment container to be gone, inside the 5-minute
+			// teardown grace (internal/domain/config/deadlines.go).
 		}, SpecTimeout(20*time.Minute))
 	})
 
 	Describe("reactor batches delivered twice", Label(testsupport.Req(20)), func() {
-		It("ends a build in the same states, with the same counters, as when each batch is delivered once", func(ctx SpecContext) {
+		// A handler that applied a batch's effect twice would show as a
+		// job moved more often, or a counter past the global limit of 2
+		// (testdata/config.yaml); how high a counter rose below the limit
+		// depends on when the samples fell, so the runs aren't compared on
+		// it.
+		It("ends a build in the same states, versions and counters as when each batch is delivered once", func(ctx SpecContext) {
 			type outcome struct {
-				Build    string
+				Build string
+				// Jobs are each job's state, exit status and version, in
+				// the build's order.
 				Jobs     []string
 				Capacity counts
 			}
 			observe := func() outcome {
 				GinkgoHelper()
+				smp := sample(ctx)
 				b := run(ctx, "faults/redeliver.yml", 5*time.Minute)
+				expectSettled(ctx)
+				peak, executing, samples := smp.stop()
+				Expect(samples).To(BeNumerically(">", 0))
+				Expect(peak).To(BeNumerically("<=", 2), "the global counter")
+				Expect(executing).To(BeNumerically("<=", 2), "an executing counter")
 				o := outcome{Build: b.State}
 				for _, j := range b.Jobs {
-					o.Jobs = append(o.Jobs, j.State+" "+j.ExitStatus)
+					o.Jobs = append(o.Jobs, fmt.Sprintf("%s %s v%d", j.State, j.ExitStatus, j.Version))
 				}
-				expectSettled(ctx)
 				c, err := capacity(ctx, false)
 				Expect(err).NotTo(HaveOccurred())
 				o.Capacity = c

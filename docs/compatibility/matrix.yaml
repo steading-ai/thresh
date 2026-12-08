@@ -6,32 +6,44 @@ operations:
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: token identity"
+      - "test/e2e/m4_test.go: reads the identity of each registering agent's token with the pinned agent's API client"
   - id: agent.register
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: register"
+      - "test/e2e/m4_test.go: the milestone run called agent.register"
   - id: agent.connect
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: connects and disconnects, each twice, with 2xx"
+      - "test/e2e/m4_test.go: the milestone run called agent.connect"
   - id: agent.heartbeat
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: records a heartbeat on the token's own environment and answers JSON"
+      - "test/e2e/m4_test.go: the milestone run called agent.heartbeat"
   - id: agent.disconnect
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: connects and disconnects, each twice, with 2xx"
+      - "test/e2e/m4_test.go: the milestone run called agent.disconnect"
   - id: agent.stop
     disposition: supported
     milestone: M4
     owner: t-job-misc
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: drains the environment on stop from the agent or its job, and answers a repeat 2xx"
+      - "test/e2e/m4_test.go: the milestone run called agent.stop"
   - id: agent.pause
     disposition: inapplicable
     milestone: M4
@@ -48,7 +60,9 @@ operations:
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: tells the agent to disconnect on ping, never with a job or pause, and drains the environment"
+      - "test/e2e/m4_test.go: the milestone run called dispatch.ping"
   - id: dispatch.stream_pings
     disposition: excluded
     milestone: M1
@@ -65,42 +79,58 @@ operations:
     disposition: supported
     milestone: M1
     owner: t-edge-job-run
-    tests: []
+    tests:
+      - "internal/edge/jobs/jobs_test.go: acquire"
+      - "test/e2e/m4_test.go: the milestone run called job.acquire"
   - id: job.start
     disposition: supported
     milestone: M1
     owner: t-edge-job-run
-    tests: []
+    tests:
+      - "internal/edge/jobs/jobs_test.go: accepts a start replayed with the same started_at, recording one transition"
+      - "test/e2e/m4_test.go: the milestone run called job.start"
   - id: job.state
     disposition: supported
     milestone: M1
     owner: t-edge-job-run
-    tests: []
+    tests:
+      - "internal/edge/jobs/jobs_test.go: tells the agent canceling through job.state, and running otherwise"
+      - "test/e2e/m4_test.go: the milestone run called job.state"
   - id: job.finish
     disposition: supported
     milestone: M1
     owner: t-edge-job-run
-    tests: []
+    tests:
+      - "internal/edge/jobs/jobs_test.go: completes the job on finish, accepts an identical replay and refuses a different one"
+      - "test/e2e/m4_test.go: the milestone run called job.finish"
   - id: job.promise_failure
     disposition: supported
     milestone: M4
     owner: t-job-misc
-    tests: []
+    tests:
+      - "internal/edge/jobs/self_test.go: job.promise_failure"
+      - "test/e2e/m4_test.go: the milestone run called job.promise_failure"
   - id: job.errors.capture
     disposition: supported
     milestone: M4
     owner: t-job-misc
-    tests: []
+    tests:
+      - "internal/edge/jobs/self_test.go: job.errors.capture"
+      - "test/e2e/m4_test.go: the milestone run called job.errors.capture"
   - id: job.update
     disposition: supported
     milestone: M4
     owner: t-job-misc
-    tests: []
+    tests:
+      - "internal/edge/jobs/self_test.go: job.update"
+      - "test/e2e/m4_test.go: the milestone run called job.update"
   - id: logs.chunk.upload
     disposition: supported
     milestone: M1
     owner: t-logs-ingest
-    tests: []
+    tests:
+      - "internal/edge/logs/logs_test.go: logs.chunk.upload"
+      - "test/e2e/m4_test.go: the milestone run called logs.chunk.upload"
   - id: telemetry.otlp.logs.export
     disposition: external
     milestone: M4
@@ -117,17 +147,23 @@ operations:
     disposition: supported
     milestone: M4
     owner: t-artifacts
-    tests: []
+    tests:
+      - "internal/edge/artifacts/artifacts_test.go: artifacts.batch.create"
+      - "test/e2e/m4_test.go: the milestone run called artifacts.batch.create"
   - id: artifacts.batch.update
     disposition: supported
     milestone: M4
     owner: t-artifacts
-    tests: []
+    tests:
+      - "internal/edge/artifacts/artifacts_test.go: artifacts.batch.update"
+      - "test/e2e/m4_test.go: the milestone run called artifacts.batch.update"
   - id: artifacts.search
     disposition: supported
     milestone: M4
     owner: t-artifacts
-    tests: []
+    tests:
+      - "internal/edge/artifacts/artifacts_test.go: artifacts.search"
+      - "test/e2e/m4_test.go: the milestone run called artifacts.search"
   - id: artifacts.storage.upload
     disposition: external
     milestone: M4
@@ -155,6 +191,7 @@ operations:
       - "internal/edge/pipelines/pipelines_test.go: refuses an upload with another build's job token as 403"
       - "internal/pipeline/dag/insert_test.go: inserts an upload from a step in a group after the group"
       - "cmd/edge/pipelines_integration_test.go: answers three concurrent identical uploads with one 202 and Location, and inserts their 60 steps once, after j"
+      - "test/e2e/m4_test.go: the milestone run called pipeline.upload"
   - id: pipeline.upload_status
     disposition: supported
     milestone: M2
@@ -164,72 +201,99 @@ operations:
       - "internal/edge/pipelines/pipelines_test.go: answers a status request for another job's upload as 403, and for an upload its own job never made as 404"
       - "internal/domain/build/upload_test.go: answers a status request for another job's upload as one for no upload (R25)"
       - "cmd/edge/pipelines_integration_test.go: rejects a pipeline with a cycle, naming its keys, and creates no job"
+      - "test/e2e/m4_test.go: the milestone run called pipeline.upload_status"
   - id: metadata.set
     disposition: supported
     milestone: M4
     owner: t-metadata
-    tests: []
+    tests:
+      - "internal/edge/metadata/metadata_test.go: metadata.set and metadata.get"
+      - "test/e2e/m4_test.go: the milestone run called metadata.set"
   - id: metadata.set_batch
     disposition: supported
     milestone: M4
     owner: t-metadata
-    tests: []
+    tests:
+      - "internal/edge/metadata/metadata_test.go: metadata.set_batch"
+      - "test/e2e/m4_test.go: the milestone run called metadata.set_batch"
   - id: metadata.get
     disposition: supported
     milestone: M4
     owner: t-metadata
-    tests: []
+    tests:
+      - "internal/edge/metadata/metadata_test.go: metadata.set and metadata.get"
+      - "test/e2e/m4_test.go: the milestone run called metadata.get"
   - id: metadata.exists
     disposition: supported
     milestone: M4
     owner: t-metadata
     note: "Every checkout runs meta-data exists for buildkite:git:commit, then set if the key is absent (docs/specs/011-build-metadata-annotations-steps.md, docs/specs/015-compatibility-and-capabilities.md \"Meta\")."
-    tests: []
+    tests:
+      - "internal/edge/metadata/metadata_test.go: answers decodable JSON on job and build paths, with or without keys"
+      - "test/e2e/m4_test.go: the milestone run called metadata.exists"
   - id: metadata.keys
     disposition: supported
     milestone: M4
     owner: t-metadata
-    tests: []
+    tests:
+      - "internal/edge/metadata/metadata_test.go: metadata.exists and metadata.keys"
+      - "test/e2e/m4_test.go: the milestone run called metadata.keys"
   - id: annotations.create
     disposition: supported
     milestone: M4
     owner: t-annotations
-    tests: []
+    tests:
+      - "internal/edge/annotations/annotations_test.go: annotations.create"
+      - "test/e2e/m4_test.go: the milestone run called annotations.create"
   - id: annotations.remove
     disposition: supported
     milestone: M4
     owner: t-annotations
-    tests: []
+    tests:
+      - "internal/edge/annotations/annotations_test.go: annotations.remove"
+      - "test/e2e/m4_test.go: the milestone run called annotations.remove"
   - id: step.export
     disposition: supported
     milestone: M4
     owner: t-steps-api
-    tests: []
+    tests:
+      - "internal/edge/steps/steps_test.go: step.update and step.export"
+      - "test/e2e/m4_test.go: the milestone run called step.export"
   - id: step.update
     disposition: supported
     milestone: M4
     owner: t-steps-api
-    tests: []
+    tests:
+      - "internal/edge/steps/steps_test.go: step.update and step.export"
+      - "test/e2e/m4_test.go: the milestone run called step.update"
   - id: step.cancel
     disposition: supported
     milestone: M4
     owner: t-steps-api
-    tests: []
+    tests:
+      - "internal/edge/steps/steps_test.go: cancels the caller's step and build, answering their IDs"
+      - "test/e2e/m4_test.go: the milestone run called step.cancel"
   - id: build.cancel
     disposition: supported
     milestone: M4
     owner: t-steps-api
-    tests: []
+    tests:
+      - "internal/edge/steps/steps_test.go: cancels the caller's step and build, answering their IDs"
+      - "test/e2e/m4_test.go: the milestone run called build.cancel"
   - id: secrets.get
     disposition: supported
     milestone: M4
     owner: t-secrets
-    tests: []
+    tests:
+      - "internal/edge/secrets/secrets_test.go: secrets.get"
+      - "test/e2e/m4_test.go: the milestone run called secrets.get"
   - id: oidc.token
     disposition: supported
     milestone: M4
     owner: t-oidc
-    tests: []
+    tests:
+      - "internal/edge/oidc/oidc_test.go: oidc.token"
+      - "test/e2e/m4_test.go: the milestone run called oidc.token"
   - id: repository.access_token
     disposition: third-party
     milestone: M4
@@ -252,37 +316,51 @@ operations:
     disposition: supported
     milestone: M4
     owner: t-cache
-    tests: []
+    tests:
+      - "internal/edge/cache/cache_test.go: answers cache.registry.get with the agent-managed store, for ~ and nothing else"
+      - "test/e2e/m4_test.go: the milestone run called cache.registry.get"
   - id: cache.entry.peek
     disposition: supported
     milestone: M4
     owner: t-cache
-    tests: []
+    tests:
+      - "internal/edge/cache/cache_test.go: answers cache.entry.peek's miss with the exact 404, then 200 once committed"
+      - "test/e2e/m4_test.go: the milestone run called cache.entry.peek"
   - id: cache.entry.create
     disposition: supported
     milestone: M4
     owner: t-cache
-    tests: []
+    tests:
+      - "internal/edge/cache/cache_test.go: answers cache.entry.create with an upload ID that cache.entry.commit accepts, twice"
+      - "test/e2e/m4_test.go: the milestone run called cache.entry.create"
   - id: cache.entry.commit
     disposition: supported
     milestone: M4
     owner: t-cache
-    tests: []
+    tests:
+      - "internal/edge/cache/cache_test.go: answers cache.entry.create with an upload ID that cache.entry.commit accepts, twice"
+      - "test/e2e/m4_test.go: the milestone run called cache.entry.commit"
   - id: cache.entry.retrieve
     disposition: supported
     milestone: M4
     owner: t-cache
-    tests: []
+    tests:
+      - "internal/edge/cache/cache_test.go: answers cache.entry.retrieve with an exact hit, a fallback hit naming the stored key, and the exact miss"
+      - "test/e2e/m4_test.go: the milestone run called cache.entry.retrieve"
   - id: cache.entry.expire
     disposition: supported
     milestone: M4
     owner: t-cache
-    tests: []
+    tests:
+      - "internal/edge/cache/cache_test.go: answers cache.entry.expire idempotently, honouring the upload ID"
+      - "test/e2e/m4_test.go: the milestone run called cache.entry.expire"
   - id: cache.entry.confirm
     disposition: supported
     milestone: M4
     owner: t-cache
-    tests: []
+    tests:
+      - "internal/edge/cache/cache_test.go: answers cache.entry.confirm with success, present or not"
+      - "test/e2e/m4_test.go: the milestone run called cache.entry.confirm"
   - id: cache.blob.upload
     disposition: external
     milestone: M4

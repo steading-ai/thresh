@@ -115,6 +115,16 @@ var _ = Describe("The completeness check", Label(testsupport.Unit, testsupport.R
 		Entry("a milestone outside M1 to M5", func(e *compat.Entry) { e.Milestone = "M9" }, `milestone "M9" isn't M1 to M5`),
 	)
 
+	It("names a supported operation with no e2e spec, or no conformance spec", Label(testsupport.Req(7)), func() {
+		m, manifest := load()
+		i := slices.IndexFunc(m.Operations, func(e compat.Entry) bool { return e.ID == "metadata.get" })
+		tests := m.Operations[i].Tests
+		m.Operations[i].Tests = slices.DeleteFunc(slices.Clone(tests), func(t string) bool { return strings.HasPrefix(t, compat.E2EDir) })
+		Expect(compat.Check(m, manifest, root)).To(MatchError(ContainSubstring("metadata.get: is supported but names no e2e spec")))
+		m.Operations[i].Tests = slices.DeleteFunc(slices.Clone(tests), func(t string) bool { return !strings.HasPrefix(t, compat.E2EDir) })
+		Expect(compat.Check(m, manifest, root)).To(MatchError(ContainSubstring("metadata.get: is supported but names no conformance spec")))
+	})
+
 	It("refuses a matrix field it doesn't define", func() {
 		path := filepath.Join(GinkgoT().TempDir(), "matrix.yaml")
 		Expect(os.WriteFile(path, []byte("operations:\n  - id: token.identity\n    tets: []\n"), 0o600)).To(Succeed())

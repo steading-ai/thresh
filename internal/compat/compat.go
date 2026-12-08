@@ -127,15 +127,20 @@ func load(path string, v any, strict bool) error {
 
 var milestone = regexp.MustCompile(`^M[1-5]$`)
 
+// E2EDir holds the specs that run the real pinned agent; a tests entry
+// elsewhere is a conformance spec (R6, R7).
+const E2EDir = "test/e2e/"
+
 // specCitation finds the docs/specs/ files a reason cites.
 var specCitation = regexp.MustCompile(`docs/specs/[0-9A-Za-z._-]+\.md`)
 
 // Check reports every way the matrix fails the manifest: an operation
 // either lists that the other lacks, an entry out of the manifest's order or
 // repeated, a disposition outside Dispositions(), a milestone outside M1 to
-// M5, an empty owner, a non-supported entry whose reason cites no
-// docs/specs/ file that exists under root, and a tests entry that doesn't
-// name a spec (checkTest).
+// M5, an empty owner, a supported entry without both a conformance and an
+// e2e tests entry, a non-supported entry whose reason cites no docs/specs/
+// file that exists under root, and a tests entry that doesn't name a spec
+// (checkTest).
 func Check(m Matrix, manifest Manifest, root string) error {
 	var errs []error
 	ids := manifest.IDs()
@@ -186,6 +191,20 @@ func checkEntry(e Entry, root string) []error {
 		}
 	}
 	if e.Disposition == "supported" {
+		var conformance, e2e bool
+		for _, t := range e.Tests {
+			if strings.HasPrefix(t, E2EDir) {
+				e2e = true
+			} else {
+				conformance = true
+			}
+		}
+		if !conformance {
+			fail("is supported but names no conformance spec outside %s", E2EDir)
+		}
+		if !e2e {
+			fail("is supported but names no e2e spec in %s, run with the real agent", E2EDir)
+		}
 		return errs
 	}
 	if e.Reason == "" {

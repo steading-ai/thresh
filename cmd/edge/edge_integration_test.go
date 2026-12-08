@@ -41,6 +41,13 @@ type wiredEdge struct {
 // services running.
 func wire(ctx SpecContext, profiles ...string) wiredEdge {
 	GinkgoHelper()
+	return wireWith(ctx, nil, profiles...)
+}
+
+// wireWith is wire with adjust applied to the edge's settings, when not
+// nil, before they are checked.
+func wireWith(ctx SpecContext, adjust func(*settings), profiles ...string) wiredEdge {
+	GinkgoHelper()
 	e := stack.Use(ctx, profiles...)
 	for _, kv := range e.Env() {
 		k, v, _ := strings.Cut(kv, "=")
@@ -52,6 +59,10 @@ func wire(ctx SpecContext, profiles ...string) wiredEdge {
 		PingInterval: 10, Heartbeat: 60, JobStatus: 5, ChunksInterval: 1,
 		ChunksMaxSize: job.ChunksMaxSizeBytes, LogMaxSize: 1 << 30, Bucket: defs.Store.Name, S3PathStyle: true,
 		ArtifactExpiry: 3600, ArtifactThreshold: artifact.DefaultThreshold, ArtifactPartSize: artifact.DefaultPartSize,
+		TimeoutMinute: 60,
+	}
+	if adjust != nil {
+		adjust(&s)
 	}
 	Expect(check(s)).To(Succeed())
 	router, err := build(ctx, s)

@@ -112,7 +112,26 @@ This deliberately narrows Buildkite's default, which lets a job token create, re
 
 One consequence is documented, not avoided: `metadata.set_batch` retries every status except `401` and `404` for about 233 s, so a denied cross-build batch fails only after that budget (`docs/specs/011-build-metadata-annotations-steps.md`, retry table).
 
-**Every node that adds an agent-edge or native-API operation includes at least one negative-authorization acceptance criterion: a wrong credential kind, another job's token, an expired or revoked token, or an insufficient scope.** `thresh#74` adds the suite that runs those negatives across every job-scoped operation (R25).
+**Every node that adds an agent-edge or native-API operation includes at least one negative-authorization acceptance criterion: a wrong credential kind, another job's token, an expired or revoked token, or an insufficient scope.** [Isolation evidence](#isolation-evidence) runs those negatives across every job-scoped operation (R25).
+
+### Isolation evidence
+
+`cmd/edge/isolation_integration_test.go` (`mise run test -- --label-filter='integration && isolation'` against `mise run dev:up`) runs every operation that `docs/specs/coverage-manifest.yaml` gives a `job-access-token` credential and `docs/compatibility/matrix.yaml` marks `supported`. It calls each as the pinned agent's API client does, through the stack's edge, from a job running on a synthetic agent. The targets are another job of the same build, a job of another build of the same pipeline, a job of another pipeline, and identifiers that exist nowhere. It reads the list from both files at run time, so a newly supported operation without a row fails the suite; `cmd/edge/isolation_coverage_test.go` flips one operation to `supported` in a copy of the matrix and observes that failure.
+
+A refused row expects one status and `{"message": ...}` body, the same for a target that exists and one that doesn't, and reads the target through the domain layer before and after the attempt: its build snapshot, meta-data, annotations, artifacts, log and cache entry, which must be equal. A job token naming another job's ID answers `403` on every job path, as above. The `404`s listed above are the only other refusals.
+
+The cross-references it asserts as permitted, each by its rule:
+
+- rule 2, with another job of the same build: meta-data set, get, exists and keys through `jobs/{id}/data/*` or `builds/{id}/data/*`; build-scoped annotation create and remove; artifact search; `step.export`, `step.update` and `step.cancel`; and `build.cancel`;
+- rule 4, with a job of another build of the same pipeline: cache peek and retrieve of that job's entry. With a job of another pipeline, cache peek and retrieve miss, and expire, confirm and create act on the caller's own pipeline's scope, leaving the other pipeline's entry unchanged.
+
+`agent.stop` and `cache.registry.get` name no object, so they have no cross-reference rows.
+
+Every operation is also called with three credentials it doesn't accept, each changing nothing:
+
+- a finished job's token, once its environment is terminated, against its own job: `401` and `credential is invalid, expired or revoked`, `finish` included. Before termination, the token is still accepted for `finish` alone, which `internal/edge/jobs` specifies;
+- a malformed job token: the same `401`;
+- an agent token of an environment that holds no job: `401` from a route that takes no agent token. A route that does take one refuses a job the environment doesn't hold as a target: with `401` on `start`, `job.state`, `finish`, log chunks and `pipeline.upload`, where the agent cancels its job on a `401`, with `404` on `pipeline.upload_status`, as for an unknown upload, and with that route's `403` elsewhere.
 
 ### Artifact URLs
 

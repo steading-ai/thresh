@@ -25,16 +25,17 @@ type Options struct {
 // any of the 4xx ones and shows the message (docs/specs/010-pipeline-uploads.md
 // "pipeline.upload").
 const (
-	MsgNotYours = "this credential can't upload a pipeline for that job: run the upload in the job the token belongs to, while it is running"
-	MsgBody     = "the request body isn't the pipeline change the agent sends"
-	MsgReused   = "this upload's uuid was already used for a different pipeline"
-	MsgTooLarge = "the pipeline is larger than Thresh takes in one upload: split it into several"
-	MsgNotFound = "this job has no pipeline upload with that uuid"
-	MsgInternal = "internal error"
+	MsgNotYours  = "this credential can't upload a pipeline for that job: run the upload in the job the token belongs to, while it is running"
+	MsgBody      = "the request body isn't the pipeline change the agent sends"
+	MsgReused    = "this upload's uuid was already used for a different pipeline"
+	MsgTooLarge  = "the pipeline is larger than Thresh takes in one upload: split it into several"
+	MsgNotFound  = "this job has no pipeline upload with that uuid"
+	MsgForbidden = "this credential can't reach that job's pipeline uploads"
+	MsgInternal  = "internal error"
 )
 
 // Messages lists the message constants, for the suffix spec.
-var Messages = []string{MsgNotYours, MsgBody, MsgReused, MsgTooLarge, MsgNotFound, MsgInternal}
+var Messages = []string{MsgNotYours, MsgForbidden, MsgBody, MsgReused, MsgTooLarge, MsgNotFound, MsgInternal}
 
 // retryAfter is the seconds the agent waits before polling an upload
 // that is still pending.
@@ -73,6 +74,10 @@ type wireStatus struct {
 }
 
 func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
+	if p, _ := edge.PrincipalOf(r); p.OtherJob(r.PathValue("id")) {
+		edge.WriteError(w, http.StatusForbidden, MsgForbidden)
+		return
+	}
 	var in struct {
 		UUID     string          `json:"uuid"`
 		Pipeline json.RawMessage `json:"pipeline"`
@@ -115,6 +120,10 @@ func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handler) status(w http.ResponseWriter, r *http.Request) {
+	if p, _ := edge.PrincipalOf(r); p.OtherJob(r.PathValue("id")) {
+		edge.WriteError(w, http.StatusForbidden, MsgForbidden)
+		return
+	}
 	up, err := h.o.Uploads.Status(r.Context(), uploader(r), r.PathValue("id"), r.PathValue("uuid"))
 	switch {
 	case errors.Is(err, build.ErrNotFound):

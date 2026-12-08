@@ -277,7 +277,7 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 			Expect(store.transitions["job-1"]).To(Equal(1))
 		})
 
-		It("refuses another job's token, a revoked token, and another environment's agent token with 401",
+		It("refuses another job's token with 403, and a revoked token and another environment's agent token with 401",
 			Label(testsupport.Op("job.start"), testsupport.Op("job.state"), testsupport.Op("job.finish"), testsupport.Req(24), testsupport.Req(25)), func() {
 				other := acquire(agentToken("env-2"), "job-2").Token
 				calls := []struct{ method, path, body string }{
@@ -286,7 +286,7 @@ var _ = Describe("The job operations", Label(testsupport.Unit), func() {
 					{http.MethodPut, "/jobs/job-1/finish", finishBody},
 				}
 				for _, c := range calls {
-					Expect(do(c.method, c.path, other, c.body).Code).To(Equal(http.StatusUnauthorized), "other job's token on "+c.path)
+					Expect(do(c.method, c.path, other, c.body).Code).To(Equal(http.StatusForbidden), "other job's token on "+c.path)
 					Expect(do(c.method, c.path, agentToken("env-2"), c.body).Code).To(Equal(http.StatusUnauthorized), "other env's agent token on "+c.path)
 				}
 				Expect(svc.RevokeAgentToken(ctx, "env-1")).To(Succeed())

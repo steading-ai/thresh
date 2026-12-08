@@ -30,20 +30,21 @@ type Options struct {
 // is a 4xx and only a failure to store it is a 5xx
 // (docs/specs/008-job-logs.md "Retry").
 const (
-	MsgNotYours = "this credential isn't for this job"
-	MsgQuery    = "sequence, offset and size must be unsigned decimal integers"
-	MsgBadChunk = "the chunk isn't gzip of size bytes"
-	MsgInactive = "the job takes no log chunks in its state"
-	MsgTooLarge = "the chunk is over the largest chunk, or the log over its maximum size or number of chunks"
-	MsgRange    = "the sequence or offset is out of range"
-	MsgBusy     = "the chunk is being stored by another request; send it again"
-	MsgConflict = "another chunk is stored under this sequence"
-	MsgEncoding = "the chunk's encoding must be gzip or identity"
-	MsgInternal = "internal error"
+	MsgNotYours  = "this credential isn't for this job"
+	MsgForbidden = "this credential can't reach that job's log"
+	MsgQuery     = "sequence, offset and size must be unsigned decimal integers"
+	MsgBadChunk  = "the chunk isn't gzip of size bytes"
+	MsgInactive  = "the job takes no log chunks in its state"
+	MsgTooLarge  = "the chunk is over the largest chunk, or the log over its maximum size or number of chunks"
+	MsgRange     = "the sequence or offset is out of range"
+	MsgBusy      = "the chunk is being stored by another request; send it again"
+	MsgConflict  = "another chunk is stored under this sequence"
+	MsgEncoding  = "the chunk's encoding must be gzip or identity"
+	MsgInternal  = "internal error"
 )
 
 // Messages lists the message constants, for the suffix spec.
-var Messages = []string{MsgNotYours, MsgQuery, MsgBadChunk, MsgInactive, MsgTooLarge, MsgRange, MsgBusy, MsgConflict, MsgEncoding, MsgInternal}
+var Messages = []string{MsgNotYours, MsgForbidden, MsgQuery, MsgBadChunk, MsgInactive, MsgTooLarge, MsgRange, MsgBusy, MsgConflict, MsgEncoding, MsgInternal}
 
 type handler struct {
 	o   Options
@@ -63,8 +64,8 @@ func Register(rt *edge.Router, o Options) {
 func (h *handler) upload(w http.ResponseWriter, r *http.Request) {
 	p, _ := edge.PrincipalOf(r)
 	jobID := r.PathValue("id")
-	if p.Kind == edge.JobAccessToken && p.JobID != jobID {
-		edge.WriteError(w, http.StatusUnauthorized, MsgNotYours)
+	if p.OtherJob(jobID) {
+		edge.WriteError(w, http.StatusForbidden, MsgForbidden)
 		return
 	}
 	q := r.URL.Query()

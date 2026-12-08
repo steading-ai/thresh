@@ -75,7 +75,7 @@ func Register(rt *edge.Router, o Options) {
 func own(w http.ResponseWriter, r *http.Request) (envID, jobID string, ok bool) {
 	p, _ := edge.PrincipalOf(r)
 	jobID = r.PathValue("id")
-	if p.Kind == edge.JobAccessToken && p.JobID != jobID {
+	if p.OtherJob(jobID) {
 		edge.WriteError(w, http.StatusForbidden, MsgForbidden)
 		return "", "", false
 	}
@@ -190,20 +190,8 @@ func (h *handlers) failOwn(w http.ResponseWriter, r *http.Request, op string, er
 	}
 }
 
-// target returns the job the path names and the credential's environment,
-// refusing a job token for another job.
-func target(w http.ResponseWriter, r *http.Request) (envID, jobID string, ok bool) {
-	p, _ := edge.PrincipalOf(r)
-	jobID = r.PathValue("id")
-	if p.Kind == edge.JobAccessToken && p.JobID != jobID {
-		edge.WriteError(w, http.StatusUnauthorized, MsgNotYours)
-		return "", "", false
-	}
-	return p.EnvID, jobID, true
-}
-
 func (h *handlers) acquire(w http.ResponseWriter, r *http.Request) {
-	envID, jobID, ok := target(w, r)
+	envID, jobID, ok := own(w, r)
 	if !ok {
 		return
 	}
@@ -241,7 +229,7 @@ type startRequest struct {
 }
 
 func (h *handlers) start(w http.ResponseWriter, r *http.Request) {
-	envID, jobID, ok := target(w, r)
+	envID, jobID, ok := own(w, r)
 	if !ok {
 		return
 	}
@@ -258,7 +246,7 @@ func (h *handlers) start(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *handlers) state(w http.ResponseWriter, r *http.Request) {
-	envID, jobID, ok := target(w, r)
+	envID, jobID, ok := own(w, r)
 	if !ok {
 		return
 	}
@@ -279,7 +267,7 @@ type finishRequest struct {
 }
 
 func (h *handlers) finish(w http.ResponseWriter, r *http.Request) {
-	envID, jobID, ok := target(w, r)
+	envID, jobID, ok := own(w, r)
 	if !ok {
 		return
 	}

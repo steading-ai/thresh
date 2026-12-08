@@ -123,8 +123,8 @@ var _ = Describe("logs.chunk.upload", Label(testsupport.Unit, testsupport.Req(10
 		Expect(upload(token, "job-1", "sequence=1&offset=5&size=5", []byte("plain"), "br").Code).To(Equal(http.StatusUnsupportedMediaType))
 	})
 
-	It("refuses another job's token, and an agent token of an environment the job isn't bound to, with 401", Label(testsupport.Req(25)), func() {
-		Expect(chunk(jobToken("env-2", "job-2"), 1, 0, "x").Code).To(Equal(http.StatusUnauthorized))
+	It("refuses another job's token with 403, and an agent token of an environment the job isn't bound to with 401", Label(testsupport.Req(25)), func() {
+		Expect(chunk(jobToken("env-2", "job-2"), 1, 0, "x").Code).To(Equal(http.StatusForbidden))
 		Expect(chunk(agentToken("env-2"), 1, 0, "x").Code).To(Equal(http.StatusUnauthorized))
 		Expect(store.chunks).To(BeEmpty())
 

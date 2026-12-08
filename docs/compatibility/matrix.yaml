@@ -152,7 +152,7 @@ operations:
       - "internal/domain/build/upload_test.go: rejects an upload of 501 steps, naming the limit"
       - "internal/domain/build/upload_test.go: with replace, removes the steps that haven't started, whose jobs the next evaluation cancels"
       - "internal/edge/pipelines/pipelines_test.go: answers three concurrent identical uploads with the same 202 and Location, and makes one change"
-      - "internal/edge/pipelines/pipelines_test.go: refuses an upload with another build's job token as 401"
+      - "internal/edge/pipelines/pipelines_test.go: refuses an upload with another build's job token as 403"
       - "internal/pipeline/dag/insert_test.go: inserts an upload from a step in a group after the group"
       - "cmd/edge/pipelines_integration_test.go: answers three concurrent identical uploads with one 202 and Location, and inserts their 60 steps once, after j"
   - id: pipeline.upload_status
@@ -161,7 +161,7 @@ operations:
     owner: t-pipeline-upload
     tests:
       - "internal/edge/pipelines/pipelines_test.go: reports a pending upload with a Retry-After, then its outcome"
-      - "internal/edge/pipelines/pipelines_test.go: answers a status request for another job's upload as 404"
+      - "internal/edge/pipelines/pipelines_test.go: answers a status request for another job's upload as 403, and for an upload its own job never made as 404"
       - "internal/domain/build/upload_test.go: answers a status request for another job's upload as one for no upload (R25)"
       - "cmd/edge/pipelines_integration_test.go: rejects a pipeline with a cycle, naming its keys, and creates no job"
   - id: metadata.set

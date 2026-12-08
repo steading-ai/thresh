@@ -33,6 +33,13 @@ type Principal struct {
 	FinishOnly bool
 }
 
+// OtherJob reports whether p is a job token of a job other than jobID,
+// which every job-path handler denies with 403 (docs/security.md
+// "Isolation").
+func (p Principal) OtherJob(jobID string) bool {
+	return p.Kind == JobAccessToken && p.JobID != jobID
+}
+
 type principalKey struct{}
 
 // PrincipalOf returns the principal the router resolved for r.

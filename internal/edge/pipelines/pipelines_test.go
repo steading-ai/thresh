@@ -219,9 +219,9 @@ var _ = Describe("pipeline.upload and pipeline.upload_status", Label(testsupport
 	})
 
 	Describe("isolation", Label(testsupport.Req(25)), func() {
-		It("refuses an upload with another build's job token as 401", func() {
+		It("refuses an upload with another build's job token as 403", func() {
 			resp, err := client("b2-k").UploadPipeline(ctx, "b1-j", change(uuid1, "x"))
-			Expect(status(resp, err)).To(Equal(http.StatusUnauthorized))
+			Expect(status(resp, err)).To(Equal(http.StatusForbidden))
 			Expect(store.Creates).To(BeZero())
 		})
 
@@ -232,14 +232,14 @@ var _ = Describe("pipeline.upload and pipeline.upload_status", Label(testsupport
 			Expect(status(resp, err)).To(Equal(http.StatusUnauthorized))
 		})
 
-		It("answers a status request for another job's upload as 404", func() {
+		It("answers a status request for another job's upload as 403, and for an upload its own job never made as 404", func() {
 			_, err := client("b2-k").UploadPipeline(ctx, "b2-k", change(uuid2, "x"))
 			Expect(err).NotTo(HaveOccurred())
 			mine := client("b1-j")
 			_, resp, err := mine.PipelineUploadStatus(ctx, "b1-j", uuid2)
 			Expect(status(resp, err)).To(Equal(http.StatusNotFound))
 			_, resp, err = mine.PipelineUploadStatus(ctx, "b2-k", uuid2)
-			Expect(status(resp, err)).To(Equal(http.StatusNotFound))
+			Expect(status(resp, err)).To(Equal(http.StatusForbidden))
 		})
 	})
 })

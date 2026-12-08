@@ -203,13 +203,13 @@ pipelines:
 		Expect(msg).To(ContainSubstring("limit of 500 per upload"))
 	})
 
-	It("refuses an upload with another job's token as 401, and answers a status request for another job's upload as 404", Label(testsupport.Req(25)), func(ctx SpecContext) {
+	It("refuses an upload or a status request with another job's token as 403, and answers one for an upload its own job never made as 404", Label(testsupport.Req(25)), func(ctx SpecContext) {
 		other, err := w.tokens.IssueJob(ctx, "env-other", "job-of-another-build")
 		Expect(err).NotTo(HaveOccurred())
 		code, _, _ := send(ctx, http.MethodPost, "/jobs/"+jobID+"/pipelines?async=true", other, body("9e0f1a2b-3c4d-4e5f-8a6b-7c8d9e0f1a2b", map[string]any{"command": "x"}))
-		Expect(code).To(Equal(http.StatusUnauthorized))
+		Expect(code).To(Equal(http.StatusForbidden))
 		code, _, _ = send(ctx, http.MethodGet, "/jobs/"+jobID+"/pipelines/3e1a5b7c-9d2f-4a6b-8c0d-1e2f3a4b5c6d", other, nil)
-		Expect(code).To(Equal(http.StatusNotFound))
+		Expect(code).To(Equal(http.StatusForbidden))
 		code, _, _ = send(ctx, http.MethodGet, "/jobs/"+jobID+"/pipelines/0b1c2d3e-4f5a-4b6c-8d7e-8f9a0b1c2d3e", token, nil)
 		Expect(code).To(Equal(http.StatusNotFound))
 	})

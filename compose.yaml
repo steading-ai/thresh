@@ -135,7 +135,9 @@ services:
       # local backend needs a container runtime the emulator doesn't
       # have.
       THRESH_BACKEND: fake
-      THRESH_EDGE_ENDPOINT: http://shim-gateway:8080/v3
+      # The edge as environments reach it; a load test's fault proxy
+      # stands in front of it.
+      THRESH_EDGE_ENDPOINT: ${THRESH_ENV_EDGE_ENDPOINT:-http://shim-gateway:8080/v3}
       # Where a job's ended log is sent to be compacted; the compactor
       # profile consumes it (docs/development.md).
       THRESH_COMPACTION_QUEUE_URL: http://sqs:9324/000000000000/thresh-log-compaction
@@ -467,6 +469,10 @@ services:
     environment:
       <<: *aws
       THRESH_LOAD_LISTEN: ":8090"
+      # How fast the driver admits environments; synthetic.DefaultLimits
+      # unless a load test sets them.
+      THRESH_LOAD_RATE: ${THRESH_LOAD_RATE:-50}
+      THRESH_LOAD_BURST: ${THRESH_LOAD_BURST:-100}
     ports: ["127.0.0.1::8090"]
     healthcheck:
       test: ["CMD", "/opt/thresh/bin/thresh-load", "--healthcheck"]

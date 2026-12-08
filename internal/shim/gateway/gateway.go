@@ -92,6 +92,15 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// invoked logs one invocation of route's function for r, which started
+// at start; a stream's is logged as it starts.
+func (g *Gateway) invoked(r *http.Request, route routes.Route, start time.Time) {
+	if g.Log != nil {
+		g.Log.Info(r.Context(), "invoked", "function", route.Function, "route", route.Method+" "+route.Path,
+			"method", r.Method, "duration_ms", g.now().Sub(start).Milliseconds())
+	}
+}
+
 // response is a buffered function response, decoded.
 type response struct {
 	status  int
@@ -125,6 +134,7 @@ func (g *Gateway) buffered(w http.ResponseWriter, r *http.Request, route routes.
 		err error
 	}
 	done := make(chan result, 1)
+	start := g.now()
 	go func() {
 		out, err := inv.Invoke(ctx, payload)
 		done <- result{out, err}
@@ -132,7 +142,9 @@ func (g *Gateway) buffered(w http.ResponseWriter, r *http.Request, route routes.
 	var res result
 	select {
 	case res = <-done:
+		g.invoked(r, route, start)
 	case <-ctx.Done():
+		g.invoked(r, route, start)
 		if r.Context().Err() == nil {
 			reply(w, http.StatusGatewayTimeout, msgTimeout)
 		}
@@ -180,6 +192,7 @@ func (g *Gateway) stream(w http.ResponseWriter, r *http.Request, route routes.Ro
 	// The handler returns once it has sent its metadata; until then the
 	// idle and duration limits apply to it too.
 	ready := make(chan started, 1)
+	g.invoked(r, route, g.now())
 	go func() {
 		resp, err := h(ctx, event)
 		ready <- started{resp, err}

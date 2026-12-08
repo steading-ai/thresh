@@ -138,10 +138,23 @@ func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, in
 			}
 		}
 	}
+	s.log.Info("delivered", "function", s.cfg.FunctionName, "records", len(records), "deliveries", deliveries, "lag_ms", lag(records, time.Now()).Milliseconds())
 	if deliveries > 1 {
 		s.log.Info("redelivered", "records", len(records), "deliveries", deliveries)
 	}
 	return s.read(response, records), deliveries, true
+}
+
+// lag is how long before now the oldest of records was written to the
+// stream, as its ApproximateCreationDateTime says; 0 when none says.
+func lag(records []types.Record, now time.Time) time.Duration {
+	var d time.Duration
+	for _, r := range records {
+		if r.Dynamodb != nil && r.Dynamodb.ApproximateCreationDateTime != nil {
+			d = max(d, now.Sub(*r.Dynamodb.ApproximateCreationDateTime))
+		}
+	}
+	return d
 }
 
 // redeliver reports whether a batch is delivered twice.

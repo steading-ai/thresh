@@ -121,11 +121,13 @@ func (d *Driver) Provision(spec exec.EnvSpec) (exec.Handle, error) {
 		return exec.Handle{}, errors.New("synthetic: a spec needs an environment ID and a job ID")
 	}
 	if ok, wait := d.bucket.Take(); !ok {
+		d.o.Log.Info("provision requested", "env_id", spec.ID, "job_id", spec.JobID, "admitted", false)
 		if wait < 0 {
 			return exec.Handle{}, &exec.CapacityError{Reason: "rate limit admits no requests"}
 		}
 		return exec.Handle{}, &exec.CapacityError{Retryable: true, RetryAfter: wait, Reason: "rate limited"}
 	}
+	d.o.Log.Info("provision requested", "env_id", spec.ID, "job_id", spec.JobID, "admitted", true)
 	ctx, cancel := context.WithCancel(context.Background())
 	e := &environment{handle: exec.Handle{EnvID: spec.ID, Ref: "synthetic-" + spec.ID}, cancel: cancel}
 	d.envs[spec.ID] = e

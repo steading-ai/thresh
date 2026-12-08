@@ -124,6 +124,7 @@ func (s *Shim) Once(ctx context.Context) (int, error) {
 		return len(out.Messages), err
 	}
 	s.invocations.Add(1)
+	s.log.Info("invoked", "queue", s.cfg.Queue, "function", s.cfg.FunctionName, "messages", len(out.Messages))
 	response, err := s.invoke.Invoke(ctx, payload)
 	switch {
 	case err != nil:

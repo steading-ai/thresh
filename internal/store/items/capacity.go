@@ -221,3 +221,54 @@ func number(v types.AttributeValue) (int, error) {
 	}
 	return strconv.Atoi(n.Value)
 }
+
+// Counter is one capacity counter as stored: whose it is, whether it
+// counts executing jobs rather than environments, how many it holds, and
+// its limit, zero for none.
+type Counter struct {
+	Key       capacity.Key
+	Executing bool
+	InUse     int
+	Limit     int
+}
+
+// Counters reads the environment counters at envs and the executing
+// counters at executing, strongly consistent, by key rather than by
+// scanning the table. A counter that doesn't exist is left out.
+func (c Capacity) Counters(ctx context.Context, envs, executing []capacity.Key) ([]Counter, error) {
+	keys := make([]store.Key, 0, len(envs)+len(executing))
+	for _, k := range envs {
+		keys = append(keys, CapacityKey(k))
+	}
+	for _, k := range executing {
+		keys = append(keys, ExecutingKey(k))
+	}
+	its, err := c.Table.GetMany(ctx, keys, true)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]Counter, 0, len(its))
+	for _, it := range its {
+		k, err := store.KeyOf(it)
+		if err != nil {
+			return nil, err
+		}
+		v, err := Decode[struct {
+			InUse int `dynamodbav:"in_use"`
+			Limit int `dynamodbav:"limit"`
+		}](it)
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", k, err)
+		}
+		s, executing := strings.CutPrefix(k.PK, "EXECUTING#")
+		if !executing {
+			s = strings.TrimPrefix(k.PK, "CAPACITY#")
+		}
+		key, ok := parseScope(s)
+		if !ok {
+			return nil, fmt.Errorf("%s isn't a capacity counter", k)
+		}
+		out = append(out, Counter{Key: key, Executing: executing, InUse: v.InUse, Limit: v.Limit})
+	}
+	return out, nil
+}

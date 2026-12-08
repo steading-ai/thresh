@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -43,6 +45,7 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 		Entry("secret delete without a key", "secret", "delete", "-pipeline", "p"),
 		Entry("dump with an argument", "dump", "extra"),
 		Entry("capacity with an argument", "capacity", "extra"),
+		Entry("capacity both watching and auditing", "capacity", "-watch", "1s", "-audit"),
 	)
 
 	It("fails a file it can't read before reaching any table", func() {
@@ -110,5 +113,23 @@ var _ = Describe("threshctl seed against the stack", Label(testsupport.Integrati
 		Expect(counted.Environments).NotTo(HaveKey("global"))
 		Expect(counted.Drift).To(ConsistOf("environments global: stored 0, expected 1"))
 		Expect(stderr.String()).To(ContainSubstring("1 counters drifted"))
+
+		By("watching prints the counters with their limits, a line each interval, until stopped")
+		watchCtx, stop := context.WithTimeout(ctx, 1200*time.Millisecond)
+		defer stop()
+		stdout.Reset()
+		stderr.Reset()
+		Expect(run(watchCtx, []string{"capacity", "-watch", "300ms", "-table", def.Name}, strings.NewReader(""), &stdout, &stderr)).To(Equal(0), stderr.String())
+		lines := slices.Collect(strings.Lines(stdout.String()))
+		Expect(len(lines)).To(BeNumerically(">=", 3))
+		var watched struct {
+			Counters []struct {
+				Name  string `json:"name"`
+				InUse int    `json:"in_use"`
+				Limit int    `json:"limit"`
+			} `json:"counters"`
+		}
+		Expect(json.Unmarshal([]byte(lines[0]), &watched)).To(Succeed())
+		Expect(watched.Counters).To(ContainElement(And(HaveField("Name", "global"), HaveField("InUse", 0), HaveField("Limit", 10))))
 	})
 })

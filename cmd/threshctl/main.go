@@ -3,7 +3,7 @@
 //	threshctl seed [-image ref] [-table name] file
 //	threshctl secret put (-cluster name | -pipeline slug) [-table name] key < value
 //	threshctl secret delete (-cluster name | -pipeline slug) [-table name] key
-//	threshctl capacity [-audit] [-table name]
+//	threshctl capacity [-audit | -watch interval] [-table name]
 //
 // seed brings the operator configuration in the table into line with a
 // YAML file (internal/domain/config, File), creating and updating but
@@ -17,7 +17,9 @@
 //
 // capacity prints the stored capacity counters as one JSON object; with
 // -audit it recounts them from the environments and jobs and fails when
-// any has drifted (internal/domain/capacity, Audit).
+// any has drifted (internal/domain/capacity, Audit); with -watch it
+// prints every counter with its limit, one JSON line each interval, until
+// interrupted.
 //
 // Each reaches the table and Parameter Store the AWS SDK's environment
 // names; with no AWS_ENDPOINT_URL_DYNAMODB set, it uses the checkout's
@@ -54,7 +56,7 @@ var errUsage = errors.New("usage: threshctl seed [-image ref] [-table name] file
 	"       threshctl dump [-table name]\n" +
 	"       threshctl secret put (-cluster name | -pipeline slug) [-table name] key < value\n" +
 	"       threshctl secret delete (-cluster name | -pipeline slug) [-table name] key\n" +
-	"       threshctl capacity [-audit] [-table name]")
+	"       threshctl capacity [-audit | -watch interval] [-table name]")
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) > 0 && args[0] == "secret" {

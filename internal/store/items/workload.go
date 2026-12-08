@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+
 	"github.com/steading-ai/thresh/internal/creds/workload"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
@@ -19,7 +22,7 @@ var _ workload.Jobs = WorkloadJobs{}
 
 // WorkloadJob implements workload.Jobs: the job, its pipeline's slug, its
 // queue's key and whether the queue gives its jobs workload identity, and
-// when it times out, its start's receive time plus its timeout.
+// when it times out.
 func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job, bool, error) {
 	it, err := w.Table.Get(ctx, JobKey(id), true)
 	if errors.Is(err, store.ErrNotFound) {
@@ -64,12 +67,29 @@ func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job,
 	if out.QueueKey == "" {
 		return workload.Job{}, false, fmt.Errorf("items: job %s's queue %s: %w", id, j.QueueID, workload.ErrNotFound)
 	}
-	if j.TimeoutMinutes > 0 && j.StartReceivedAt != "" {
-		started, err := parseTime(j.StartReceivedAt)
-		if err != nil {
-			return workload.Job{}, false, err
-		}
-		out.TimeoutDue = started.Add(time.Duration(j.TimeoutMinutes) * time.Minute)
+	due, err := timeoutDue(it, j)
+	if err != nil {
+		return workload.Job{}, false, err
 	}
+	out.TimeoutDue = due
 	return out, enabled, nil
+}
+
+// timeoutDue is when job j, as the item it, times out: its armed
+// job_timeout deadline's due time, which job.Service sets at the start
+// and at each job update. A started job with a timeout and no armed
+// deadline has timed out already, so its start's receive time stands for
+// a time passed; any other job has no timeout.
+func timeoutDue(it map[string]types.AttributeValue, j Job) (time.Time, error) {
+	if v, ok := it[state.JobTimeoutTimer.DueAttribute()]; ok {
+		s, ok := v.(*types.AttributeValueMemberS)
+		if !ok {
+			return time.Time{}, fmt.Errorf("items: %s of job %s is not a string", state.JobTimeoutTimer.DueAttribute(), j.ID)
+		}
+		return time.Parse(state.DueLayout, s.Value)
+	}
+	if j.TimeoutMinutes > 0 && j.StartReceivedAt != "" {
+		return parseTime(j.StartReceivedAt)
+	}
+	return time.Time{}, nil
 }

@@ -1,0 +1,7 @@
+# Milestone 2, uploaded: one step of three parallel jobs, each printing
+# its index.
+steps:
+  - key: shard
+    label: shard
+    parallelism: 3
+    command: env | grep '^BUILDKITE_PARALLEL_JOB'

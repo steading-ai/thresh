@@ -1,0 +1,7 @@
+# Milestone 2, submitted: a job that outlives its one-minute timeout. The
+# e2e stack's timeout minute is shorter than a real one
+# (docs/development.md "End to end").
+steps:
+  - label: slow
+    timeout_in_minutes: 1
+    command: echo started; sleep 600

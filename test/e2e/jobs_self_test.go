@@ -10,14 +10,16 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-// extendPipeline outlives its one-minute timeout by extending it to three.
+// extendPipeline outlives its one-minute timeout by extending it to
+// ten. The suite's minute is timeoutMinute, so the sleep outlasts one
+// minute and not ten.
 const extendPipeline = `steps:
   - label: extend
     timeout_in_minutes: 1
     command: |
       set -eu
-      echo 3 | buildkite-agent job update timeout
-      sleep 90
+      echo 10 | buildkite-agent job update timeout
+      sleep 60
 `
 
 // promisePipeline promises a failure, then a different one, which is

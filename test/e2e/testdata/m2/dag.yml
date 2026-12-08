@@ -1,0 +1,18 @@
+# Milestone 2, uploaded: depends_on, and a wait with continue_on_failure
+# that lets the step after it run once a step before it has failed.
+steps:
+  - key: build
+    label: build
+    command: echo built
+  - key: dep
+    label: dep
+    depends_on: build
+    command: echo after-build
+  - key: broken
+    label: broken
+    command: exit 2
+  - wait: ~
+    continue_on_failure: true
+  - key: after
+    label: after
+    command: echo ran-after-failure

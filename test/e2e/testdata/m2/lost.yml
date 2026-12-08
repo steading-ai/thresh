@@ -1,0 +1,11 @@
+# Milestone 2, submitted: the first attempt runs until m2_test.go kills
+# its container; the retry its exit -1 makes passes at once.
+steps:
+  - label: doomed
+    command: |
+      if [ "$BUILDKITE_RETRY_COUNT" = 0 ]; then echo started; sleep 600; fi
+      echo retried
+    retry:
+      automatic:
+        - exit_status: -1
+          limit: 1

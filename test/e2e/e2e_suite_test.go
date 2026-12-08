@@ -100,8 +100,11 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	// A job no environment acquires expires jobExpiry after its
 	// creation, so m3_test.go waits one out; the timers profile fires it.
 	Expect(os.Setenv("THRESH_DEADLINE_JOB_EXPIRY_SECONDS", strconv.Itoa(int(jobExpiry/time.Second)))).To(Succeed())
+	// A minute of a job's timeout lasts timeoutMinute, so m2_test.go
+	// watches a job time out without waiting a real one.
+	Expect(os.Setenv("THRESH_JOB_TIMEOUT_MINUTE_SECONDS", strconv.Itoa(int(timeoutMinute/time.Second)))).To(Succeed())
 	e, err := devstack.Up(ctx, root, project, devstack.Mode{Offline: true, Containers: true}, "edge", "api", "reactor", "timers")
-	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES", "THRESH_STREAM_MAX_SECONDS", "THRESH_DEADLINE_JOB_EXPIRY_SECONDS"} {
+	for _, k := range []string{"THRESH_ENV_EDGE_ENDPOINT", "THRESH_ARTIFACT_MULTIPART_THRESHOLD_BYTES", "THRESH_ARTIFACT_PART_SIZE_BYTES", "THRESH_STREAM_MAX_SECONDS", "THRESH_DEADLINE_JOB_EXPIRY_SECONDS", "THRESH_JOB_TIMEOUT_MINUTE_SECONDS"} {
 		Expect(os.Unsetenv(k)).To(Succeed())
 	}
 	Expect(err).NotTo(HaveOccurred())

@@ -1,0 +1,13 @@
+# Milestone 2, submitted: the first step uploads a step, which lands
+# before the wait, so the last step runs after it.
+steps:
+  - label: generate
+    command: |
+      buildkite-agent pipeline upload <<'YAML'
+      steps:
+        - label: inserted
+          command: echo inserted
+      YAML
+  - wait
+  - label: last
+    command: echo last

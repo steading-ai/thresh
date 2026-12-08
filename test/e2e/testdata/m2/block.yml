@@ -1,0 +1,7 @@
+# Milestone 2, submitted: a block step thresh-dev unblocks.
+steps:
+  - label: before
+    command: echo before
+  - block: Approve
+  - label: released
+    command: echo released

@@ -1,0 +1,7 @@
+# Milestone 2, submitted: a synchronous trigger of m2-child, whose steps
+# test/e2e/testdata/config.yaml seeds.
+steps:
+  - label: trigger
+    trigger: m2-child
+    build:
+      message: triggered by m2

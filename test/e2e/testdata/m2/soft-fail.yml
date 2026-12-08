@@ -1,0 +1,8 @@
+# Milestone 2, submitted: a soft-failed exit doesn't fail the build.
+steps:
+  - label: soft
+    command: exit 4
+    soft_fail:
+      - exit_status: 4
+  - label: hard
+    command: echo fine

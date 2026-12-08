@@ -1,0 +1,8 @@
+# Milestone 2, submitted: exit 255 is retried once, in a new environment.
+steps:
+  - label: agent-error
+    command: exit 255
+    retry:
+      automatic:
+        - exit_status: 255
+          limit: 1

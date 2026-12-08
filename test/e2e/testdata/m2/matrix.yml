@@ -1,0 +1,13 @@
+# Milestone 2, uploaded: a 2x2 matrix whose mac/amd64 combination is
+# skipped, so three jobs run.
+steps:
+  - key: matrix
+    label: matrix
+    command: echo combination
+    matrix:
+      setup:
+        os: [linux, mac]
+        arch: [amd64, arm64]
+      adjustments:
+        - with: {os: mac, arch: amd64}
+          skip: true

@@ -1,6 +1,7 @@
 # The e2e stack's operator configuration: the hello pipeline thresh-dev
 # submits to, whose jobs' OIDC tokens may name sts.amazonaws.com, and
-# another whose secrets hello's jobs may not read, on the default queue
+# another whose secrets hello's jobs may not read, and m2-child, which
+# Milestone 2's trigger step builds, on the default queue
 # and a deploy queue whose jobs get workload identity, under a global
 # limit of 2 environments. The suite replaces each queue's image with the
 # one images/agent/TAG names.
@@ -38,3 +39,11 @@ pipelines:
     cluster: default
     repository: git://git/fixture.git
     default_branch: main
+  - slug: m2-child
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+    steps: |
+      steps:
+        - label: child
+          command: env | grep '^BUILDKITE_TRIGGERED_FROM_BUILD'

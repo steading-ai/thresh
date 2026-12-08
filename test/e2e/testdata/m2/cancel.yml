@@ -1,0 +1,4 @@
+# Milestone 2, submitted: a job that runs until thresh-dev cancels it.
+steps:
+  - label: long
+    command: echo started; sleep 600

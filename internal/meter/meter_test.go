@@ -15,23 +15,27 @@ import (
 )
 
 var _ = Describe("Meter", Label(testsupport.Unit, testsupport.Req(36)), func() {
-	It("totals the calls counted against the context that carries it", func() {
+	It("totals the calls counted against the context that carries it, read and written apart", func() {
 		ctx, m := meter.Start(context.Background())
-		meter.Add(ctx, 1)
-		meter.Add(ctx, 2.5)
-		Expect(m.CapacityUnits()).To(Equal(3.5))
-		Expect(m.Calls()).To(Equal(2))
+		meter.Read(ctx, 1)
+		meter.Write(ctx, 2.5)
+		meter.Read(ctx, 0.5)
+		Expect(m.CapacityUnits()).To(Equal(4.0))
+		Expect(m.ReadUnits()).To(Equal(1.5))
+		Expect(m.WriteUnits()).To(Equal(2.5))
+		Expect(m.Calls()).To(Equal(3))
 	})
 
 	It("ignores a call counted against a context without a meter", func() {
-		meter.Add(context.Background(), 1)
+		meter.Read(context.Background(), 1)
+		meter.Write(context.Background(), 1)
 	})
 
 	It("logs each invocation with its function, its capacity and its error", func() {
 		var buf bytes.Buffer
 		log := slog.New(slog.NewJSONHandler(&buf, nil))
 		h := meter.Invocation(log.InfoContext, "reactor", func(ctx context.Context, n int) (int, error) {
-			meter.Add(ctx, float64(n))
+			meter.Write(ctx, float64(n))
 			return n, errors.New("partial")
 		})
 		res, err := h(context.Background(), 3)
@@ -40,6 +44,6 @@ var _ = Describe("Meter", Label(testsupport.Unit, testsupport.Req(36)), func() {
 		var line map[string]any
 		Expect(json.Unmarshal(buf.Bytes(), &line)).To(Succeed())
 		Expect(line).To(And(HaveKeyWithValue("msg", "invocation"), HaveKeyWithValue("function", "reactor"),
-			HaveKeyWithValue("dynamodb_calls", 1.0), HaveKeyWithValue("capacity_units", 3.0), HaveKeyWithValue("error", "partial"), HaveKey("duration_ms")))
+			HaveKeyWithValue("dynamodb_calls", 1.0), HaveKeyWithValue("capacity_units", 3.0), HaveKeyWithValue("read_units", 0.0), HaveKeyWithValue("write_units", 3.0), HaveKeyWithValue("error", "partial"), HaveKey("duration_ms")))
 	})
 })

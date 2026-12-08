@@ -224,7 +224,7 @@ func serviceLines(ctx context.Context, service string) []report.Line {
 }
 
 // measuredServices are the services whose lines the report reads.
-var measuredServices = []string{"edge", "reactor", "scheduler", "timers", "thresh-load", "shim-gateway", "shim-streams", "shim-sqs-scheduler", "shim-sqs-timers", "shim-timers"}
+var measuredServices = []string{"edge", "reactor", "scheduler", "timers", "thresh-load", "shim-gateway", "shim-streams", "shim-sqs-scheduler", "shim-sqs-timers", "shim-timers", "compactor", "shim-sqs-compactor"}
 
 // writeReport measures every scenario that ran and writes
 // docs/load/report.md.

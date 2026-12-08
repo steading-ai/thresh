@@ -93,7 +93,7 @@ var _ = BeforeSuite(func(ctx SpecContext) {
 	for k, v := range stackEnv {
 		Expect(os.Setenv(k, v)).To(Succeed())
 	}
-	e, err = devstack.Up(ctx, root, project, devstack.Mode{Offline: true}, "edge", "api", "reactor", "timers", "synthetic")
+	e, err = devstack.Up(ctx, root, project, devstack.Mode{Offline: true}, "edge", "api", "reactor", "timers", "compactor", "synthetic")
 	for k := range stackEnv {
 		Expect(os.Unsetenv(k)).To(Succeed())
 	}

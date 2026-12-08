@@ -17,6 +17,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/meter"
 	"github.com/steading-ai/thresh/internal/reactor/handlers"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -49,7 +50,7 @@ func main() {
 		lg.Error(ctx, "compactor stopped", "error", err.Error())
 		os.Exit(1)
 	}
-	lambda.Start(handlers.Compact(svc, lg))
+	lambda.Start(meter.Invocation(lg.Info, "compactor", handlers.Compact(svc, lg)))
 }
 
 // wire reads the settings and wires the log service to the store and the

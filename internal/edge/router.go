@@ -169,7 +169,7 @@ func (rt *Router) wrap(op OperationID, kinds []CredKind, decode bool, h http.Han
 func (rt *Router) access(r *http.Request, op OperationID, status int, start time.Time, p Principal, m *meter.Meter) {
 	attrs := []any{"method", r.Method, "op", string(op), "status", status, "duration_ms", time.Since(start).Milliseconds()}
 	if m != nil {
-		attrs = append(attrs, "dynamodb_calls", m.Calls(), "capacity_units", m.CapacityUnits())
+		attrs = append(attrs, "dynamodb_calls", m.Calls(), "capacity_units", m.CapacityUnits(), "read_units", m.ReadUnits(), "write_units", m.WriteUnits())
 	}
 	if p.Kind != "" {
 		attrs = append(attrs, "credential", string(p.Kind), "env_id", p.EnvID)

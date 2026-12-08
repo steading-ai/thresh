@@ -27,7 +27,7 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 		var lines []report.Line
 		lines = append(lines, parse("edge",
 			`START RequestId: 1 Version: $LATEST`,
-			`{"time":"`+at(1)+`","msg":"edge request","op":"job.acquire","status":200,"duration_ms":10,"capacity_units":4}`,
+			`{"time":"`+at(1)+`","msg":"edge request","op":"job.acquire","status":200,"duration_ms":10,"capacity_units":4,"read_units":1,"write_units":3}`,
 			`{"time":"`+at(2)+`","msg":"edge request","op":"job.acquire","status":200,"duration_ms":30,"capacity_units":6}`,
 			`{"time":"`+at(3)+`","msg":"edge request","op":"job.finish","status":200,"duration_ms":20,"capacity_units":8}`,
 			`{"time":"`+at(100)+`","msg":"edge request","op":"job.finish","status":200,"duration_ms":999}`,
@@ -38,7 +38,7 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 		lines = append(lines, parse("shim-timers", `{"time":"`+at(4)+`","msg":"fired","target":"arn:timers"}`)...)
 		lines = append(lines, parse("scheduler",
 			`{"time":"`+at(2)+`","msg":"scheduling pass","queue":"q"}`,
-			`{"time":"`+at(3)+`","msg":"invocation","function":"scheduler","capacity_units":5}`,
+			`{"time":"`+at(3)+`","msg":"invocation","function":"scheduler","duration_ms":40,"capacity_units":5,"read_units":2,"write_units":3}`,
 		)...)
 		lines = append(lines, parse("thresh-load",
 			`{"time":"`+at(5)+`","msg":"provision requested","job_id":"J","admitted":false}`,
@@ -50,11 +50,17 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 		Expect(m.Edge["job.acquire"]).To(And(HaveField("N", 2), HaveField("P50", 10.0), HaveField("P99", 30.0)))
 		Expect(m.Edge["job.finish"].N).To(Equal(1), "the line outside the window is left out")
 		Expect(m.EdgeUnits["job.acquire"].Mean).To(Equal(5.0))
+		Expect(m.EdgeRead["job.acquire"]).To(And(HaveField("N", 1), HaveField("Mean", 1.0)))
+		Expect(m.EdgeWrite["job.acquire"].Mean).To(Equal(3.0))
 		Expect(m.Queued).To(And(HaveField("N", 1), HaveField("P50", 2000.0)), "from runnable to the reservation")
 		Expect(m.Provision).To(And(HaveField("N", 1), HaveField("P50", 2000.0)), "from the reservation to the first request, admitted or not")
 		Expect(m.StreamLag.Max).To(Equal(120.0))
 		Expect(m.PassesPerMinute).To(Equal(1.0))
 		Expect(m.FunctionUnits["scheduler"].Mean).To(Equal(5.0))
+		Expect(m.FunctionRead["scheduler"].Mean).To(Equal(2.0))
+		Expect(m.FunctionWrite["scheduler"].Mean).To(Equal(3.0))
+		Expect(m.FunctionDuration["scheduler"].Mean).To(Equal(40.0))
+		Expect(m.StreamRecords).To(Equal(3))
 		Expect(m.Invocations).To(Equal(map[string]map[string]int{
 			"gateway": {"edge": 2}, "streams": {"reactor": 1}, "sqs": {"scheduler": 1}, "timers": {"arn:timers": 1},
 		}))

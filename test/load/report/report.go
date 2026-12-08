@@ -114,15 +114,20 @@ func stats(vs []float64) Stats {
 type Measurements struct {
 	Scenario Scenario
 	// Edge is each operation's latency in milliseconds; EdgeUnits the
-	// DynamoDB capacity units each of its requests consumed.
-	Edge, EdgeUnits map[string]Stats
+	// DynamoDB capacity units each of its requests consumed, and
+	// EdgeRead and EdgeWrite those it read and wrote.
+	Edge, EdgeUnits, EdgeRead, EdgeWrite map[string]Stats
 	// Queued is the time in milliseconds from runnable to the
 	// reservation; Provision from the reservation to the first
 	// provisioning request, over the jobs the driver was asked for.
 	Queued, Provision Stats
 	// FunctionUnits is the DynamoDB capacity units each invocation of a
-	// function consumed, by function.
-	FunctionUnits map[string]Stats
+	// function consumed, by function, FunctionRead and FunctionWrite
+	// those it read and wrote, and FunctionDuration its duration in
+	// milliseconds.
+	FunctionUnits, FunctionRead, FunctionWrite, FunctionDuration map[string]Stats
+	// StreamRecords is the records the streams shim delivered.
+	StreamRecords int
 	// StreamLag is the streams handler's lag in milliseconds, per batch.
 	StreamLag Stats
 	// PassesPerMinute is the scheduler's passes over the scenario's
@@ -148,6 +153,7 @@ func str(f map[string]any, k string) string {
 func Measure(sc Scenario, lines []Line) Measurements {
 	m := Measurements{Scenario: sc, Invocations: map[string]map[string]int{}}
 	edge, edgeUnits, fnUnits := map[string][]float64{}, map[string][]float64{}, map[string][]float64{}
+	edgeRead, edgeWrite, fnRead, fnWrite, fnDuration := map[string][]float64{}, map[string][]float64{}, map[string][]float64{}, map[string][]float64{}, map[string][]float64{}
 	var lag, wait []float64
 	passes := 0
 	requested := map[string]time.Time{}
@@ -171,12 +177,30 @@ func Measure(sc Scenario, lines []Line) Measurements {
 			if u, ok := num(f, "capacity_units"); ok {
 				edgeUnits[op] = append(edgeUnits[op], u)
 			}
+			if u, ok := num(f, "read_units"); ok {
+				edgeRead[op] = append(edgeRead[op], u)
+			}
+			if u, ok := num(f, "write_units"); ok {
+				edgeWrite[op] = append(edgeWrite[op], u)
+			}
 		case l.Msg == "invocation":
 			if u, ok := num(f, "capacity_units"); ok {
 				fnUnits[str(f, "function")] = append(fnUnits[str(f, "function")], u)
 			}
+			if u, ok := num(f, "read_units"); ok {
+				fnRead[str(f, "function")] = append(fnRead[str(f, "function")], u)
+			}
+			if u, ok := num(f, "write_units"); ok {
+				fnWrite[str(f, "function")] = append(fnWrite[str(f, "function")], u)
+			}
+			if d, ok := num(f, "duration_ms"); ok {
+				fnDuration[str(f, "function")] = append(fnDuration[str(f, "function")], d)
+			}
 		case l.Msg == "delivered":
 			count("streams", str(f, "function"))
+			if n, ok := num(f, "records"); ok {
+				m.StreamRecords += int(n)
+			}
 			if d, ok := num(f, "lag_ms"); ok {
 				lag = append(lag, d)
 			}
@@ -208,6 +232,8 @@ func Measure(sc Scenario, lines []Line) Measurements {
 	}
 	m.Queued = stats(queued)
 	m.Edge, m.EdgeUnits, m.FunctionUnits = summarise(edge), summarise(edgeUnits), summarise(fnUnits)
+	m.EdgeRead, m.EdgeWrite = summarise(edgeRead), summarise(edgeWrite)
+	m.FunctionRead, m.FunctionWrite, m.FunctionDuration = summarise(fnRead), summarise(fnWrite), summarise(fnDuration)
 	m.StreamLag, m.Provision = stats(lag), stats(wait)
 	if minutes := sc.To.Sub(sc.From).Minutes(); minutes > 0 {
 		m.PassesPerMinute = float64(passes) / minutes
@@ -243,12 +269,12 @@ func Render(w io.Writer, h Header, ms []Measurements) error {
 	}
 	for _, m := range ms {
 		fmt.Fprintf(&b, "\n## %s\n\n", m.Scenario.Name)
-		fmt.Fprintf(&b, "Runnable to reservation, the wait for capacity: %s ms over %d jobs. Reservation to first provisioning request: %s ms over %d jobs. Streams handler lag: %s ms over %d batches. Scheduling passes a minute: %.1f.\n\n",
-			pcts(m.Queued), m.Queued.N, pcts(m.Provision), m.Provision.N, pcts(m.StreamLag), m.StreamLag.N, m.PassesPerMinute)
-		fmt.Fprintf(&b, "### Edge operations\n\n| Operation | Requests | p50 ms | p95 ms | p99 ms | Mean capacity units |\n|---|---:|---:|---:|---:|---:|\n")
+		fmt.Fprintf(&b, "Runnable to reservation, the wait for capacity: %s ms over %d jobs. Reservation to first provisioning request: %s ms over %d jobs. Streams handler lag: %s ms over %d batches of %d records in all. Scheduling passes a minute: %.1f.\n\n",
+			pcts(m.Queued), m.Queued.N, pcts(m.Provision), m.Provision.N, pcts(m.StreamLag), m.StreamLag.N, m.StreamRecords, m.PassesPerMinute)
+		fmt.Fprintf(&b, "### Edge operations\n\n| Operation | Requests | p50 ms | p95 ms | p99 ms | Mean capacity units | Mean read units | Mean write units |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
 		for _, op := range sorted(m.Edge) {
 			s := m.Edge[op]
-			fmt.Fprintf(&b, "| `%s` | %d | %.0f | %.0f | %.0f | %.2f |\n", nameOr(op, "unrouted"), s.N, s.P50, s.P95, s.P99, m.EdgeUnits[op].Mean)
+			fmt.Fprintf(&b, "| `%s` | %d | %.0f | %.0f | %.0f | %.2f | %.2f | %.2f |\n", nameOr(op, "unrouted"), s.N, s.P50, s.P95, s.P99, m.EdgeUnits[op].Mean, m.EdgeRead[op].Mean, m.EdgeWrite[op].Mean)
 		}
 		fmt.Fprintf(&b, "\n### Function invocations\n\n| Shim | Function | Invocations |\n|---|---|---:|\n")
 		for _, shim := range sorted(m.Invocations) {
@@ -256,10 +282,10 @@ func Render(w io.Writer, h Header, ms []Measurements) error {
 				fmt.Fprintf(&b, "| %s | `%s` | %d |\n", shim, fn, m.Invocations[shim][fn])
 			}
 		}
-		fmt.Fprintf(&b, "\n### DynamoDB capacity per invocation\n\n| Function | Invocations | Mean capacity units | p99 capacity units |\n|---|---:|---:|---:|\n")
+		fmt.Fprintf(&b, "\n### DynamoDB capacity per invocation\n\n| Function | Invocations | Mean capacity units | p99 capacity units | Mean read units | Mean write units | Mean ms | p95 ms |\n|---|---:|---:|---:|---:|---:|---:|---:|\n")
 		for _, fn := range sorted(m.FunctionUnits) {
-			s := m.FunctionUnits[fn]
-			fmt.Fprintf(&b, "| `%s` | %d | %.2f | %.2f |\n", fn, s.N, s.Mean, s.P99)
+			s, d := m.FunctionUnits[fn], m.FunctionDuration[fn]
+			fmt.Fprintf(&b, "| `%s` | %d | %.2f | %.2f | %.2f | %.2f | %.0f | %.0f |\n", fn, s.N, s.Mean, s.P99, m.FunctionRead[fn].Mean, m.FunctionWrite[fn].Mean, d.Mean, d.P95)
 		}
 	}
 	_, err := io.WriteString(w, b.String())

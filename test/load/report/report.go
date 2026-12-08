@@ -1,0 +1,275 @@
+// Package report measures a load run from the local stack's logs and
+// writes the measurements as docs/load/report.md (R36). Every figure comes
+// from a line some process logged while a scenario ran:
+//
+//   - edge latency and DynamoDB capacity per operation, from the edge's
+//     "edge request" access lines;
+//   - the time from a job becoming runnable to its environment's first
+//     provisioning request, from the job's created_at, since the
+//     scenarios' steps depend on nothing, and the load driver's
+//     "provision requested" lines;
+//   - DynamoDB capacity per invocation of the reactor, scheduler and
+//     timers, from their "invocation" lines;
+//   - the streams handler's lag, from the streams shim's "delivered"
+//     lines;
+//   - scheduling passes a minute, from the scheduler's "scheduling pass"
+//     lines;
+//   - Lambda invocations per function, from the gateway shim's and the
+//     SQS shims' "invoked" lines, the streams shim's "delivered" lines and
+//     the timers shim's "fired" lines.
+package report
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
+	"math"
+	"slices"
+	"sort"
+	"strings"
+	"time"
+)
+
+// Line is one JSON log line of a service.
+type Line struct {
+	Service string
+	Time    time.Time
+	Msg     string
+	Fields  map[string]any
+}
+
+// Parse reads service's log, keeping the JSON lines that carry a time and
+// a message and skipping the rest, such as the Lambda emulator's own.
+func Parse(service string, r io.Reader) ([]Line, error) {
+	var out []Line
+	sc := bufio.NewScanner(r)
+	sc.Buffer(make([]byte, 1<<20), 1<<20)
+	for sc.Scan() {
+		text := sc.Bytes()
+		if len(text) == 0 || text[0] != '{' {
+			continue
+		}
+		var f map[string]any
+		if json.Unmarshal(text, &f) != nil {
+			continue
+		}
+		at, _ := f["time"].(string)
+		t, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil {
+			continue
+		}
+		msg, _ := f["msg"].(string)
+		if msg == "" {
+			msg, _ = f["message"].(string)
+		}
+		out = append(out, Line{Service: service, Time: t, Msg: msg, Fields: f})
+	}
+	return out, sc.Err()
+}
+
+// Scenario is one scenario's run: its window, and what the spec saw.
+type Scenario struct {
+	Name string
+	// From and To bound the lines that are the scenario's.
+	From, To time.Time
+	Jobs     int
+	// Peak is the most environments the global counter held in any of
+	// Samples samples.
+	Peak, Samples int
+	// Created is when each of its jobs' items was written, by job ID.
+	Created map[string]time.Time
+}
+
+// Stats summarise a set of values.
+type Stats struct {
+	N                  int
+	P50, P95, P99, Max float64
+	Mean               float64
+}
+
+func stats(vs []float64) Stats {
+	if len(vs) == 0 {
+		return Stats{}
+	}
+	s := slices.Clone(vs)
+	slices.Sort(s)
+	pct := func(p float64) float64 {
+		i := int(math.Ceil(p*float64(len(s)))) - 1
+		return s[max(0, min(i, len(s)-1))]
+	}
+	var sum float64
+	for _, v := range s {
+		sum += v
+	}
+	return Stats{N: len(s), P50: pct(0.50), P95: pct(0.95), P99: pct(0.99), Max: s[len(s)-1], Mean: sum / float64(len(s))}
+}
+
+// Measurements are one scenario's figures.
+type Measurements struct {
+	Scenario Scenario
+	// Edge is each operation's latency in milliseconds; EdgeUnits the
+	// DynamoDB capacity units each of its requests consumed.
+	Edge, EdgeUnits map[string]Stats
+	// Provision is the time in milliseconds from runnable to the first
+	// provisioning request, over the jobs the driver was asked for.
+	Provision Stats
+	// FunctionUnits is the DynamoDB capacity units each invocation of a
+	// function consumed, by function.
+	FunctionUnits map[string]Stats
+	// StreamLag is the streams handler's lag in milliseconds, per batch.
+	StreamLag Stats
+	// PassesPerMinute is the scheduler's passes over the scenario's
+	// minutes.
+	PassesPerMinute float64
+	// Invocations is each function's invocations, by the shim that made
+	// them: "gateway", "streams", "sqs" or "timers".
+	Invocations map[string]map[string]int
+}
+
+func num(f map[string]any, k string) (float64, bool) {
+	v, ok := f[k].(float64)
+	return v, ok
+}
+
+func str(f map[string]any, k string) string {
+	v, _ := f[k].(string)
+	return v
+}
+
+// Measure computes sc's measurements from lines, keeping those in its
+// window.
+func Measure(sc Scenario, lines []Line) Measurements {
+	m := Measurements{Scenario: sc, Invocations: map[string]map[string]int{}}
+	edge, edgeUnits, fnUnits := map[string][]float64{}, map[string][]float64{}, map[string][]float64{}
+	var lag, wait []float64
+	passes := 0
+	requested := map[string]time.Time{}
+	count := func(shim, function string) {
+		if m.Invocations[shim] == nil {
+			m.Invocations[shim] = map[string]int{}
+		}
+		m.Invocations[shim][function]++
+	}
+	for _, l := range lines {
+		if l.Time.Before(sc.From) || l.Time.After(sc.To) {
+			continue
+		}
+		f := l.Fields
+		switch {
+		case l.Msg == "edge request":
+			op := str(f, "op")
+			if d, ok := num(f, "duration_ms"); ok {
+				edge[op] = append(edge[op], d)
+			}
+			if u, ok := num(f, "capacity_units"); ok {
+				edgeUnits[op] = append(edgeUnits[op], u)
+			}
+		case l.Msg == "invocation":
+			if u, ok := num(f, "capacity_units"); ok {
+				fnUnits[str(f, "function")] = append(fnUnits[str(f, "function")], u)
+			}
+		case l.Msg == "delivered":
+			count("streams", str(f, "function"))
+			if d, ok := num(f, "lag_ms"); ok {
+				lag = append(lag, d)
+			}
+		case l.Msg == "invoked" && l.Service == "shim-gateway":
+			count("gateway", str(f, "function"))
+		case l.Msg == "invoked":
+			count("sqs", str(f, "function"))
+		case l.Msg == "fired":
+			count("timers", str(f, "target"))
+		case l.Msg == "scheduling pass":
+			passes++
+		case l.Msg == "provision requested":
+			job := str(f, "job_id")
+			if t, ok := requested[job]; !ok || l.Time.Before(t) {
+				requested[job] = l.Time
+			}
+		}
+	}
+	for job, t := range requested {
+		if c, ok := sc.Created[job]; ok {
+			wait = append(wait, float64(t.Sub(c).Milliseconds()))
+		}
+	}
+	m.Edge, m.EdgeUnits, m.FunctionUnits = summarise(edge), summarise(edgeUnits), summarise(fnUnits)
+	m.StreamLag, m.Provision = stats(lag), stats(wait)
+	if minutes := sc.To.Sub(sc.From).Minutes(); minutes > 0 {
+		m.PassesPerMinute = float64(passes) / minutes
+	}
+	return m
+}
+
+func summarise(by map[string][]float64) map[string]Stats {
+	out := make(map[string]Stats, len(by))
+	for k, vs := range by {
+		out[k] = stats(vs)
+	}
+	return out
+}
+
+// Header is what the report says about the run as a whole.
+type Header struct {
+	Commit  string
+	Machine string
+	At      time.Time
+	Command string
+}
+
+// Render writes the report.
+func Render(w io.Writer, h Header, ms []Measurements) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Load report\n\n")
+	fmt.Fprintf(&b, "Generated by `%s` at %s from commit `%s`, on %s. The run regenerates this file; `docs/load/README.md` says what each figure is measured from.\n\n", h.Command, h.At.UTC().Format(time.RFC3339), h.Commit, h.Machine)
+	fmt.Fprintf(&b, "| Scenario | Jobs | Peak environments | Samples | Duration |\n|---|---:|---:|---:|---:|\n")
+	for _, m := range ms {
+		sc := m.Scenario
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %s |\n", sc.Name, sc.Jobs, sc.Peak, sc.Samples, sc.To.Sub(sc.From).Round(time.Second))
+	}
+	for _, m := range ms {
+		fmt.Fprintf(&b, "\n## %s\n\n", m.Scenario.Name)
+		fmt.Fprintf(&b, "Runnable to first provisioning request: %s ms over %d jobs. Streams handler lag: %s ms over %d batches. Scheduling passes a minute: %.1f.\n\n",
+			pcts(m.Provision), m.Provision.N, pcts(m.StreamLag), m.StreamLag.N, m.PassesPerMinute)
+		fmt.Fprintf(&b, "### Edge operations\n\n| Operation | Requests | p50 ms | p95 ms | p99 ms | Mean capacity units |\n|---|---:|---:|---:|---:|---:|\n")
+		for _, op := range sorted(m.Edge) {
+			s := m.Edge[op]
+			fmt.Fprintf(&b, "| `%s` | %d | %.0f | %.0f | %.0f | %.2f |\n", nameOr(op, "unrouted"), s.N, s.P50, s.P95, s.P99, m.EdgeUnits[op].Mean)
+		}
+		fmt.Fprintf(&b, "\n### Function invocations\n\n| Shim | Function | Invocations |\n|---|---|---:|\n")
+		for _, shim := range sorted(m.Invocations) {
+			for _, fn := range sorted(m.Invocations[shim]) {
+				fmt.Fprintf(&b, "| %s | `%s` | %d |\n", shim, fn, m.Invocations[shim][fn])
+			}
+		}
+		fmt.Fprintf(&b, "\n### DynamoDB capacity per invocation\n\n| Function | Invocations | Mean capacity units | p99 capacity units |\n|---|---:|---:|---:|\n")
+		for _, fn := range sorted(m.FunctionUnits) {
+			s := m.FunctionUnits[fn]
+			fmt.Fprintf(&b, "| `%s` | %d | %.2f | %.2f |\n", fn, s.N, s.Mean, s.P99)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+func pcts(s Stats) string {
+	if s.N == 0 {
+		return "none measured"
+	}
+	return fmt.Sprintf("p50 %.0f, p95 %.0f, p99 %.0f, max %.0f", s.P50, s.P95, s.P99, s.Max)
+}
+
+func nameOr(s, or string) string {
+	if s == "" {
+		return or
+	}
+	return s
+}
+
+func sorted[V any](m map[string]V) []string {
+	keys := slices.Collect(maps.Keys(m))
+	sort.Strings(keys)
+	return keys
+}

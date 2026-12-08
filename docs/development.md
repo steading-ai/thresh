@@ -109,7 +109,7 @@ Specs are Ginkgo and Gomega. Each carries one label from `AGENTS.md`, and a task
 | `mise run test:unit` | `unit` | nothing; specs call `testsupport.ForbidNetwork` to stay off the network |
 | `mise run test:integration` | `integration` | the Compose stack (`mise run dev:up`); the agent image specs and the container backend's token spec need `mise run image:agent` |
 | `mise run test:e2e` | `e2e` | the agent image (`mise run image:agent`); it starts its own stack |
-| `mise run test:load` | `load` | the Compose stack |
+| `mise run test:load` | `load` | nothing more; `test/load` starts its own stack |
 
 ### End to end
 
@@ -131,6 +131,10 @@ mise run test:e2e -- --label-filter='faults' --seed=<seed>
 `internal/testsupport` holds the label constants and the `Req` and `Op` helpers for the `req:R<n>` and `op:<id>` labels.
 
 `go run ./internal/tools/tracereq` reports which specs cover each requirement of `docs/requirements.md` and each operation of `docs/compatibility/matrix.yaml`, by their `req:` and `op:` labels; a label on a container covers the specs inside it (R37). `-o json` prints the report as JSON, and `-q` prints only problems. It fails on a malformed label or one naming an ID that doesn't exist, and `hk` runs it that way on every commit. `mise run trace:strict` also fails while a requirement, or an operation whose disposition is `supported`, has no spec; milestone nodes and the final acceptance run it. tracereq reads labels from the syntax tree, evaluating constants, variables and helpers such as `testsupport.Req`; a label built from something only known at run time, such as a parameter, isn't seen.
+
+### Load
+
+`mise run test:load` runs the specs labelled `load`: the log storage measurement in `internal/store`, which records its figures in ADR 0008, and the load suite in `test/load`. The suite starts its own offline stack with the synthetic profile under a `testkit.RunName` project, runs four scenarios of at least 200 environments each while a monitor checks the capacity counters and every job, writes `docs/load/report.md`, and removes the stack. It takes about 30 minutes; keep the host awake through it, since a host that sleeps leaves the emulators' request signatures expired. `docs/load/README.md` describes the scenarios, the invariants and the measurements. The `unit` run `hk` makes leaves load specs out.
 
 ## Workshop and the file proxy
 

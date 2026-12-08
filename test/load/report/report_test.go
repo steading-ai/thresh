@@ -1,0 +1,66 @@
+package report_test
+
+import (
+	"strings"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/test/load/report"
+)
+
+var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36)), func() {
+	BeforeEach(testsupport.ForbidNetwork)
+
+	t0 := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	at := func(s int) string { return t0.Add(time.Duration(s) * time.Second).Format(time.RFC3339Nano) }
+	parse := func(service string, lines ...string) []report.Line {
+		GinkgoHelper()
+		out, err := report.Parse(service, strings.NewReader(strings.Join(lines, "\n")))
+		Expect(err).NotTo(HaveOccurred())
+		return out
+	}
+
+	It("measures a scenario from the lines in its window, skipping lines that aren't JSON", func() {
+		var lines []report.Line
+		lines = append(lines, parse("edge",
+			`START RequestId: 1 Version: $LATEST`,
+			`{"time":"`+at(1)+`","msg":"edge request","op":"job.acquire","status":200,"duration_ms":10,"capacity_units":4}`,
+			`{"time":"`+at(2)+`","msg":"edge request","op":"job.acquire","status":200,"duration_ms":30,"capacity_units":6}`,
+			`{"time":"`+at(3)+`","msg":"edge request","op":"job.finish","status":200,"duration_ms":20,"capacity_units":8}`,
+			`{"time":"`+at(100)+`","msg":"edge request","op":"job.finish","status":200,"duration_ms":999}`,
+		)...)
+		lines = append(lines, parse("shim-gateway", `{"time":"`+at(1)+`","msg":"invoked","function":"edge"}`, `{"time":"`+at(2)+`","msg":"invoked","function":"edge"}`)...)
+		lines = append(lines, parse("shim-streams", `{"time":"`+at(2)+`","msg":"delivered","function":"reactor","records":3,"lag_ms":120}`)...)
+		lines = append(lines, parse("shim-sqs-scheduler", `{"time":"`+at(2)+`","msg":"invoked","function":"scheduler","messages":1}`)...)
+		lines = append(lines, parse("shim-timers", `{"time":"`+at(4)+`","msg":"fired","target":"arn:timers"}`)...)
+		lines = append(lines, parse("scheduler",
+			`{"time":"`+at(2)+`","msg":"scheduling pass","queue":"q"}`,
+			`{"time":"`+at(3)+`","msg":"invocation","function":"scheduler","capacity_units":5}`,
+		)...)
+		lines = append(lines, parse("thresh-load",
+			`{"time":"`+at(5)+`","msg":"provision requested","job_id":"J","admitted":false}`,
+			`{"time":"`+at(6)+`","msg":"provision requested","job_id":"J","admitted":true}`,
+		)...)
+		sc := report.Scenario{Name: "s", From: t0, To: t0.Add(60 * time.Second), Jobs: 1, Peak: 1, Samples: 3, Created: map[string]time.Time{"J": t0.Add(time.Second)}}
+		m := report.Measure(sc, lines)
+
+		Expect(m.Edge["job.acquire"]).To(And(HaveField("N", 2), HaveField("P50", 10.0), HaveField("P99", 30.0)))
+		Expect(m.Edge["job.finish"].N).To(Equal(1), "the line outside the window is left out")
+		Expect(m.EdgeUnits["job.acquire"].Mean).To(Equal(5.0))
+		Expect(m.Provision).To(And(HaveField("N", 1), HaveField("P50", 4000.0)), "from runnable to the first request, admitted or not")
+		Expect(m.StreamLag.Max).To(Equal(120.0))
+		Expect(m.PassesPerMinute).To(Equal(1.0))
+		Expect(m.FunctionUnits["scheduler"].Mean).To(Equal(5.0))
+		Expect(m.Invocations).To(Equal(map[string]map[string]int{
+			"gateway": {"edge": 2}, "streams": {"reactor": 1}, "sqs": {"scheduler": 1}, "timers": {"arn:timers": 1},
+		}))
+
+		var out strings.Builder
+		Expect(report.Render(&out, report.Header{Commit: "abc123", Machine: "a test machine", At: t0, Command: "mise run test:load"}, []report.Measurements{m})).To(Succeed())
+		Expect(out.String()).To(And(ContainSubstring("from commit `abc123`, on a test machine"), ContainSubstring("| s | 1 | 1 | 3 | 1m0s |"),
+			ContainSubstring("| `job.acquire` | 2 | 10 | 30 | 30 | 5.00 |"), ContainSubstring("| gateway | `edge` | 2 |")))
+	})
+})

@@ -1,0 +1,30 @@
+# Load tests
+
+The load suite in `test/load` pushes hundreds of environments through Thresh on one machine and checks its invariants as it goes (R36). Its environments are synthetic agents in the load driver (`cmd/thresh-load`, `internal/exec/synthetic`): goroutines that speak the real agent protocol to the edge through the gateway shim and run no job process. The suite proves invariants and records measurements; it sets no performance target for AWS.
+
+## Running it
+
+```bash
+mise run test:load
+```
+
+The suite starts its own offline stack, with the edge, api, reactor, timers and synthetic profiles, seeds `test/load/testdata/config.yaml` (a global limit of 200 environments over three synthetic queues, and six pipelines), runs the four scenarios one after another, writes `docs/load/report.md`, and removes the stack. It takes about 30 minutes and needs the downloads `mise run fetch` keeps; it reaches no network. Load specs carry the `load` label, so the `unit` run that `hk` makes leaves them out. The fault proxy (`test/faultproxy`) is every synthetic agent's edge, in front of the gateway shim, with no rules except in the chaos scenario.
+
+## Scenarios
+
+| Scenario | What it submits | What it shows |
+|---|---|---|
+| Saturation | 600 jobs across 6 pipelines and 3 queues, at priorities 0 to 2 | no counter exceeds its limit; every job passes, with its log whole |
+| Burst and drain | 400 jobs at once, then none | the stack returns to no environment, and the streams shim, the timers shim and the scheduler invoke nothing for 60 seconds (R17) |
+| Chaos | 250 jobs: 10% crash after start on their first attempt, 5% stall their heartbeats, 5% finish twice, behind an edge answering 2% of requests 503 | a crashed job is lost with exit -1 and passes on its automatic retry; a stalled one is lost with exit -1; a job that finished twice is recorded once; one environment acts for each job (R8, R9, R20, R21) |
+| Fairness | one pipeline floods 1,000 jobs, then five submit 10 each | each small pipeline's first job is reserved within ADR 0005's bound, the aging threshold plus the pipelines eligible, 16 rounds of queue a after it becomes runnable (R16); fair share serves the small pipelines first, in the order they submitted |
+
+Every scenario must hold at least 200 environments at once.
+
+## Invariants
+
+The monitor (`test/load/monitor`) samples every capacity counter each 500 ms through `threshctl capacity -watch` and fails the scenario on the first counter over its limit (R11, R12). Each 15 seconds it reads every job, and fails on one holding an environment, from provisioning until it ends, whose state and version haven't changed for 6 minutes (R1, R2); a job waiting for capacity waits as long as the jobs ahead of it take. Once a scenario's builds end, every job must have ended and every environment be terminated or failed, `threshctl capacity -audit` must find no environment counted and no drift, and each normal job's stored log must be the one its agent wrote (R10).
+
+## Measurements
+
+`docs/load/report.md` gives, for each scenario, the edge's latency and DynamoDB capacity per operation, the time from a job becoming runnable to its first provisioning request, the DynamoDB capacity per reactor, scheduler and timers invocation, the streams handler's lag, scheduling passes a minute, and the Lambda invocations each shim made per function. The `test/load/report` package documentation says which log line each comes from. The figures describe the local stack, whose emulators and Lambda runtime emulator differ from AWS (`docs/local-limitations.md`); they compare runs on one machine, not deployments.

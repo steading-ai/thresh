@@ -1,0 +1,59 @@
+# The load suite's operator configuration (internal/domain/config, File):
+# a global limit of 200 environments over three synthetic queues, whose
+# environments are synthetic agents in the load driver (cmd/thresh-load),
+# and six pipelines. Queue a takes the whole global limit, so one queue can
+# hold 200 environments; b and c take 100 each, so their limits bind too.
+global:
+  environments: 200
+
+clusters:
+  - name: default
+    queues:
+      - key: a
+        default: true
+        backend: synthetic
+        image: synthetic
+        milli_cpu: 100
+        memory_mib: 64
+        arch: arm64
+        limit: 200
+      - key: b
+        backend: synthetic
+        image: synthetic
+        milli_cpu: 100
+        memory_mib: 64
+        arch: arm64
+        limit: 100
+      - key: c
+        backend: synthetic
+        image: synthetic
+        milli_cpu: 100
+        memory_mib: 64
+        arch: arm64
+        limit: 100
+
+pipelines:
+  - slug: load-1
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+  - slug: load-2
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+  - slug: load-3
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+  - slug: load-4
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+  - slug: load-5
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main
+  - slug: load-6
+    cluster: default
+    repository: git://git/fixture.git
+    default_branch: main

@@ -71,7 +71,7 @@ Specs are Ginkgo. Every spec carries one of these labels:
 - `unit`: no container runtime;
 - `integration`: runs against the emulators in the Compose stack;
 - `e2e`: runs the real pinned agent;
-- `load`: synthetic agents at scale;
+- `load`: synthetic agents at scale, run with `mise run test:load` (`docs/load/README.md`);
 - `acceptance`: milestone demonstrations.
 
 Every spec also names the requirement and the protocol operation it covers, with the labels `req:R<n>` (from `docs/requirements.md`) and `op:<operation id>` (from `docs/specs/coverage-manifest.yaml`), for example `Label("unit", "req:R9", "op:job.acquire")`.

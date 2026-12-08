@@ -99,6 +99,13 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_DEFAULT_MINUTES": "-1"}))).To(MatchError(ContainSubstring("job_timeout_default_minutes")))
 	})
 
+	It("counts a minute of a job's timeout as 60 seconds unless a development stack shortens it, and refuses one of no seconds (R23)", Label(testsupport.Req(23)), func() {
+		testsupport.ForbidNetwork()
+		Expect(load(nil).TimeoutMinute).To(Equal(60))
+		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_MINUTE_SECONDS": "20"}))).To(Succeed())
+		Expect(check(load(map[string]string{"THRESH_JOB_TIMEOUT_MINUTE_SECONDS": "0"}))).To(MatchError(ContainSubstring("job_timeout_minute_seconds must be positive")))
+	})
+
 	It("presigns artifact URLs for an hour at most, and refuses a multipart threshold or part size S3 can't honour", Label(testsupport.Req(7)), func() {
 		testsupport.ForbidNetwork()
 		s := load(nil)

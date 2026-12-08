@@ -1,6 +1,7 @@
 package job
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,11 +42,11 @@ func EffectiveTimeout(step int, pipeline, org Timeouts) int {
 
 // timeoutDue is when a job started at started, with a timeout of minutes,
 // times out; zero for a job with none.
-func timeoutDue(started time.Time, minutes int) time.Time {
+func (s *Service) timeoutDue(started time.Time, minutes int) time.Time {
 	if minutes <= 0 {
 		return time.Time{}
 	}
-	return started.Add(time.Duration(minutes) * time.Minute)
+	return started.Add(time.Duration(minutes) * cmp.Or(s.Minute, time.Minute))
 }
 
 // MaxTimeoutMinutes is the longest timeout a job may be given, a year,
@@ -106,7 +107,7 @@ func (s *Service) Rearm(ctx context.Context, envID, jobID string, minutes int) e
 		capped := EffectiveTimeout(minutes, Timeouts{MaximumMinutes: j.TimeoutCapMinutes}, Timeouts{MaximumMinutes: s.Org.Timeouts.MaximumMinutes})
 		var due time.Time
 		if j.State == state.JobRunning {
-			due = timeoutDue(j.StartReceivedAt, capped)
+			due = s.timeoutDue(j.StartReceivedAt, capped)
 		}
 		err = s.Store.Retime(ctx, j, capped, due)
 		if !errors.Is(err, ErrStale) {

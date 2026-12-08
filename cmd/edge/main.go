@@ -75,6 +75,7 @@ type settings struct {
 	LogMaxSize        int64    `config:"log_max_size_bytes"`
 	TimeoutDefault    int      `config:"job_timeout_default_minutes"`
 	TimeoutMaximum    int      `config:"job_timeout_maximum_minutes"`
+	TimeoutMinute     int      `config:"job_timeout_minute_seconds"`
 	Bucket            string   `config:"bucket"`
 	S3PathStyle       bool     `config:"s3_path_style"`
 	ArtifactEndpoint  string   `config:"artifact_endpoint_url"`
@@ -106,6 +107,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns and the edge takes no more chunks, in bytes"},
 	{Name: "job_timeout_default_minutes", Default: "0", Usage: "the timeout, in minutes, of a command step that neither it nor its pipeline sets; 0 for none"},
 	{Name: "job_timeout_maximum_minutes", Default: "0", Usage: "the longest timeout, in minutes, any command step takes, whatever it or its pipeline sets; 0 for none, and at most the longest job timeout an environment's lifetime leaves room for"},
+	{Name: "job_timeout_minute_seconds", Default: "60", Usage: "how many seconds one minute of a job's timeout lasts; positive, and 60 except on a development stack whose specs watch a job time out"},
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks, artifacts and the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact URLs it presigns name, when environments reach S3 at another address than the edge does"},
@@ -167,6 +169,8 @@ func check(s settings) error {
 		return fmt.Errorf("edge: log_max_size_bytes must be positive, got %d", s.LogMaxSize)
 	case s.TimeoutDefault < 0:
 		return fmt.Errorf("edge: job_timeout_default_minutes must be 0 or more, got %d", s.TimeoutDefault)
+	case s.TimeoutMinute <= 0:
+		return fmt.Errorf("edge: job_timeout_minute_seconds must be positive, got %d", s.TimeoutMinute)
 	case s.TimeoutMaximum < 0 || s.TimeoutMaximum > defs.MaxJobTimeout:
 		return fmt.Errorf("edge: job_timeout_maximum_minutes must be from 0 to %d, got %d", defs.MaxJobTimeout, s.TimeoutMaximum)
 	case s.ChunksMaxSize <= 0:
@@ -264,6 +268,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	jobs.Register(rt, jobs.Options{Jobs: &job.Service{
 		Store:  items.Jobs{Table: t},
 		Tokens: svc,
+		Minute: time.Duration(s.TimeoutMinute) * time.Second,
 		Org: job.Org{
 			Slug: s.Organization, ChunksMaxSizeBytes: uint64(s.ChunksMaxSize),
 			ChunksIntervalSeconds: s.ChunksInterval, LogMaxSizeBytes: uint64(s.LogMaxSize),

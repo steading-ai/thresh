@@ -16,6 +16,10 @@ type Service struct {
 	Org    Org
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
+	// Minute is how long one minute of a job's timeout lasts; time.Minute
+	// when zero. A development stack shortens it so a spec can see a job
+	// time out without waiting real minutes (docs/development.md).
+	Minute time.Duration
 }
 
 func (s *Service) now() time.Time {
@@ -154,7 +158,7 @@ func (s *Service) Start(ctx context.Context, envID, jobID, startedAt string) err
 		case j.State == state.JobAcquired:
 			// The timeout counts from the accepted start.
 			now := s.now()
-			err = s.transition(ctx, j, state.JobStart, Fields{StartedAt: startedAt, StartReceivedAt: now, TimeoutDue: timeoutDue(now, j.TimeoutMinutes)})
+			err = s.transition(ctx, j, state.JobStart, Fields{StartedAt: startedAt, StartReceivedAt: now, TimeoutDue: s.timeoutDue(now, j.TimeoutMinutes)})
 		case j.State == state.JobCanceling:
 			err = s.transition(ctx, j, state.JobStartRefused, Fields{})
 			if err == nil {

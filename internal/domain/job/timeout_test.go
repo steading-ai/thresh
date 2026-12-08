@@ -276,6 +276,22 @@ var _ = Describe("A job's timeout", Label(testsupport.Unit, testsupport.Req(2), 
 		Expect(st.deadlines[state.JobTimeoutTimer].due).To(Equal(st.now.Add(20 * time.Minute)))
 	})
 
+	It("counts each minute as the service's Minute, at the start and at a Rearm", func(ctx SpecContext) {
+		s.Minute = 20 * time.Second
+		st.j = job.Job{ID: "K", EnvID: "E", State: state.JobProvisioning, Version: 3}
+		st.deadlines = map[state.TimerKind]deadline{}
+		_, err := s.Acquire(ctx, "E", "K")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Start(ctx, "E", "K", "2026-12-04T09:00:00Z")).To(Succeed())
+		Expect(st.deadlines[state.JobTimeoutTimer].due).To(Equal(st.now.Add(20 * time.Second)))
+		Expect(s.Rearm(ctx, "E", "K", 3)).To(Succeed())
+		Expect(st.deadlines[state.JobTimeoutTimer].due).To(Equal(st.now.Add(time.Minute)))
+		st.due(ctx, d, 59*time.Second)
+		Expect(st.j.State).To(Equal(state.JobRunning))
+		st.due(ctx, d, time.Second)
+		Expect(st.j.State).To(Equal(state.JobTimingOut))
+	})
+
 	It("takes a Rearm of an acquired job when the job starts", func(ctx SpecContext) {
 		st.j = job.Job{ID: "K", EnvID: "E", State: state.JobProvisioning, Version: 3}
 		st.deadlines = map[state.TimerKind]deadline{}

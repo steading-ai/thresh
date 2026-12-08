@@ -13,9 +13,10 @@
 // agent can't be made to send on cue, and writes each answer to PROBES:
 // token.identity, which only upstream's end-to-end harness calls, with a
 // registering agent's token before it forwards the registration; and
-// dispatch.ping, with a job's agent token as soon as it has forwarded the
-// job's finish, since the agent's own ping after its job races the
-// teardown its job's end starts.
+// dispatch.ping, with the agent token of a job whose command holds
+// PingMarker, once it has forwarded and repeated the job's finish, since
+// the agent's own ping after its job races the teardown its job's end
+// starts.
 //
 //	UPSTREAM=http://shim-gateway:8080 RECORDINGS=/tmp/replays.jsonl CHUNKS=/tmp/chunks.jsonl ARTIFACTS=/tmp/artifacts.jsonl CACHE=/tmp/cache.jsonl PROBES=/tmp/probes.jsonl recorder
 package main
@@ -87,6 +88,13 @@ type Probe struct {
 	Error            string `json:"error,omitempty"`
 }
 
+// PingMarker, in a job's command, makes the job one the recorder pings
+// for.
+const PingMarker = "thresh-e2e-ping"
+
+// probeTimeout bounds each request the recorder sends itself.
+const probeTimeout = 30 * time.Second
+
 // jobCall is the path of an agent's acquire or finish of a job.
 var jobCall = regexp.MustCompile(`^/v3/jobs/([^/]+)/(acquire|finish)$`)
 
@@ -119,7 +127,8 @@ type recorder struct {
 	upstream, out, chunks string
 	artifacts, caches     string
 	probes                string
-	// agents holds each acquired job's agent token, by job ID.
+	// agents holds the agent token of each acquired job to ping for, by
+	// job ID.
 	agents map[string]string
 	client *http.Client
 	mu     sync.Mutex
@@ -134,14 +143,6 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 	}
 	if req.Method == http.MethodPost && req.URL.Path == "/v3/register" {
 		r.identity(req)
-	}
-	job := jobCall.FindStringSubmatch(req.URL.Path)
-	if job != nil && job[2] == "acquire" {
-		if token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Token "); ok {
-			r.mu.Lock()
-			r.agents[job[1]] = token
-			r.mu.Unlock()
-		}
 	}
 	status, header, respBody, err := r.send(req.Context(), req, body)
 	if err != nil {
@@ -166,11 +167,20 @@ func (r *recorder) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 		}
 		r.append(r.caches, CacheCall{Op: op, Status: status, Request: jsonOrNil(body), Response: jsonOrNil(respBody)})
 	}
-	if job != nil && job[2] == "finish" && status/100 == 2 {
-		r.ping(req, job[1])
-	}
 	if m := repeated.FindStringSubmatch(req.URL.Path); m != nil && status/100 == 2 && r.repeats(m[1], m[2], respBody) {
 		r.repeat(req, body, Replay{Op: "job." + m[2], JobID: m[1], Status: status, Body: jsonOrNil(respBody)})
+	}
+	if job := jobCall.FindStringSubmatch(req.URL.Path); job != nil && status/100 == 2 {
+		switch {
+		case job[2] == "acquire" && bytes.Contains(respBody, []byte(PingMarker)):
+			if token, ok := strings.CutPrefix(req.Header.Get("Authorization"), "Token "); ok {
+				r.mu.Lock()
+				r.agents[job[1]] = token
+				r.mu.Unlock()
+			}
+		case job[2] == "finish":
+			r.ping(req, job[1])
+		}
 	}
 	for k, vs := range header {
 		for _, v := range vs {
@@ -190,7 +200,9 @@ func (r *recorder) identity(req *http.Request) {
 		r.append(r.probes, Probe{Op: op, Error: "the registration carries no token"})
 		return
 	}
-	id, _, err := r.agentClient(token).GetTokenIdentity(req.Context())
+	ctx, cancel := probeContext(req)
+	defer cancel()
+	id, _, err := r.agentClient(token).GetTokenIdentity(ctx)
 	if err != nil {
 		r.append(r.probes, Probe{Op: op, Error: err.Error()})
 		return
@@ -199,22 +211,30 @@ func (r *recorder) identity(req *http.Request) {
 }
 
 // ping pings with the agent token that acquired job, whose finish was
-// just forwarded, and records the answer.
+// just forwarded, when the job is one to ping for, and records the answer.
 func (r *recorder) ping(req *http.Request, job string) {
-	const op = "dispatch.ping"
 	r.mu.Lock()
 	token, ok := r.agents[job]
+	delete(r.agents, job)
 	r.mu.Unlock()
 	if !ok {
-		r.append(r.probes, Probe{Op: op, Error: "no acquire of job " + job + " passed the recorder"})
 		return
 	}
-	p, _, err := r.agentClient(token).Ping(req.Context())
+	const op = "dispatch.ping"
+	ctx, cancel := probeContext(req)
+	defer cancel()
+	p, _, err := r.agentClient(token).Ping(ctx)
 	if err != nil {
 		r.append(r.probes, Probe{Op: op, Error: err.Error()})
 		return
 	}
 	r.append(r.probes, Probe{Op: op, Action: p.Action})
+}
+
+// probeContext outlives req, so an agent dropping its connection doesn't
+// cancel a probe its request set off.
+func probeContext(req *http.Request) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(req.Context()), probeTimeout)
 }
 
 // agentClient is the pinned agent's API client presenting token. It's

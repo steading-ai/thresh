@@ -40,6 +40,8 @@ steps:
     label: consume
     command: |
       set -eu
+      # thresh-e2e-ping: the recorder pings with this job's agent token once
+      # its finish goes through.
       buildkite-agent artifact download dist/report.txt .
       echo "downloaded-sha256=$(sha256sum dist/report.txt | cut -d' ' -f1)"
       echo "searched-sha256=$(buildkite-agent artifact shasum --sha256 dist/report.txt)"

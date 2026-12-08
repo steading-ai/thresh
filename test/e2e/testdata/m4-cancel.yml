@@ -7,13 +7,16 @@ steps:
     label: victim
     command: |
       trap 'echo saw-cancel; exit 0' TERM
+      buildkite-agent meta-data set victim-trapping 1
       sleep 600 &
       wait
   - key: canceler
     label: canceler
     command: |
       set -eu
-      until [ "$(buildkite-agent step get state --step victim)" = running ]; do sleep 1; done
+      # The victim's step reads running from its start, before its
+      # command has set the trap, so wait for the command's own signal.
+      until buildkite-agent meta-data exists victim-trapping; do sleep 1; done
       buildkite-agent step cancel --step victim
       until [ "$(buildkite-agent step get state --step victim)" != running ]; do sleep 1; done
       echo "victim=$(buildkite-agent step get state --step victim)"

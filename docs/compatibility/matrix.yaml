@@ -6,6 +6,7 @@ operations:
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
+    note: "The agent runtime never calls it; only upstream's end-to-end harness does (docs/specs/002-authentication-and-credentials.md). Its e2e spec reads it through the pinned agent's API client, api.Client, which the e2e suite's recorder calls with each registering agent's token."
     tests:
       - "internal/edge/lifecycle/lifecycle_test.go: token identity"
       - "test/e2e/m4_test.go: reads the identity of each registering agent's token with the pinned agent's API client"
@@ -60,9 +61,10 @@ operations:
     disposition: supported
     milestone: M1
     owner: t-edge-lifecycle
+    note: "An acquire-job agent pings only after its job, after a random jitter of up to the ping interval, while its job's end has already started the environment's teardown, so the agent's own ping reaches the edge only sometimes. Its e2e spec pings through the pinned agent's API client, api.Client, which the e2e suite's recorder calls with a marked job's agent token once the job's finish has gone through."
     tests:
       - "internal/edge/lifecycle/lifecycle_test.go: tells the agent to disconnect on ping, never with a job or pause, and drains the environment"
-      - "test/e2e/m4_test.go: the milestone run called dispatch.ping"
+      - "test/e2e/m4_test.go: tells the consume job's agent to disconnect when it pings after its finish, with the pinned agent's API client"
   - id: dispatch.stream_pings
     disposition: excluded
     milestone: M1

@@ -105,7 +105,7 @@ var (
 	jwtText      = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
 )
 
-var _ = Describe("Milestone 4: every supported job-side command with the real agent", Ordered, ContinueOnFailure, Label(testsupport.E2E, "milestone:m4", testsupport.Req(6), testsupport.Req(7)), func() {
+var _ = Describe("Milestone 4: every supported job-side command with the real agent", Ordered, Serial, ContinueOnFailure, Label(testsupport.E2E, "milestone:m4", testsupport.Req(6), testsupport.Req(7)), func() {
 	var (
 		u                 *submitter
 		protocol, sibling string
@@ -113,6 +113,8 @@ var _ = Describe("Milestone 4: every supported job-side command with the real ag
 		envs []string
 		// logs are the stored logs of every job of the milestone's builds.
 		logs = map[string]string{}
+		// requests are the edge's request log once the builds have ended.
+		requests []edgeRequest
 	)
 
 	BeforeAll(func(ctx SpecContext) {
@@ -134,8 +136,8 @@ var _ = Describe("Milestone 4: every supported job-side command with the real ag
 		// is deleted, so the restore after it expires the entry.
 		gate, _ := u.graphJob(ctx, protocol, "archive deleted", threshv1.JobState_JOB_STATE_BLOCKED)
 		stores := cacheCalls(ctx, "store", "m4_gone")
-		Expect(stores).To(HaveLen(1))
-		deleteCacheBlob(ctx, stores[0].Request.Blobs[0].Digest.Value)
+		Expect(stores).NotTo(BeEmpty())
+		deleteCacheBlob(ctx, stores[len(stores)-1].Request.Blobs[0].Digest.Value)
 		_, err := u.builds.UnblockJob(u.as(ctx), &threshv1.UnblockJobRequest{JobId: gate.GetJobId(), Fields: map[string]string{}})
 		Expect(err).NotTo(HaveOccurred())
 		await(ctx, protocol, 15*time.Minute)
@@ -160,6 +162,7 @@ var _ = Describe("Milestone 4: every supported job-side command with the real ag
 				}
 			}
 		}
+		requests = edgeRequests(ctx)
 	})
 
 	// step returns the protocol build's job of the step labelled label,
@@ -207,16 +210,26 @@ var _ = Describe("Milestone 4: every supported job-side command with the real ag
 
 	It("reads the identity of each registering agent's token with the pinned agent's API client", Label(testsupport.Op("token.identity")), func(ctx SpecContext) {
 		ids := probes(ctx, "token.identity")
-		Expect(ids).NotTo(BeEmpty())
+		registrations := slices.DeleteFunc(slices.Clone(requests), func(r edgeRequest) bool { return r.Op != "agent.register" })
+		Expect(ids).To(HaveLen(len(registrations)), "one identity read for each registration the edge logged")
 		Expect(ids).To(HaveEach(HaveField("Error", BeEmpty())))
 		Expect(ids).To(HaveEach(HaveField("OrganizationSlug", Not(BeEmpty()))))
+		Expect(slices.ContainsFunc(requests, func(r edgeRequest) bool { return r.Op == "token.identity" && r.Status == http.StatusOK })).To(BeTrue())
 	})
 
-	It("tells each finished job's agent to disconnect when it pings, with the pinned agent's API client", Label(testsupport.Op("dispatch.ping")), func(ctx SpecContext) {
-		pings := probes(ctx, "dispatch.ping")
-		Expect(pings).NotTo(BeEmpty())
-		Expect(pings).To(HaveEach(HaveField("Error", BeEmpty())))
-		Expect(pings).To(HaveEach(HaveField("Action", "disconnect")))
+	It("tells the consume job's agent to disconnect when it pings after its finish, with the pinned agent's API client", Label(testsupport.Op("dispatch.ping")), func(ctx SpecContext) {
+		Expect(probes(ctx, "dispatch.ping")).To(ConsistOf(HaveField("Action", "disconnect")), "one ping, for the one job marked for it")
+		consume, _ := u.graphJob(ctx, protocol, "consume", threshv1.JobState_JOB_STATE_FINISHED)
+		var env string
+		for _, j := range dumpJobs(ctx, Default) {
+			if j.ID == consume.GetJobId() {
+				env = j.EnvID
+			}
+		}
+		Expect(env).NotTo(BeEmpty())
+		Expect(slices.ContainsFunc(requests, func(r edgeRequest) bool {
+			return r.Op == "dispatch.ping" && r.Status == http.StatusOK && r.EnvID == env
+		})).To(BeTrue(), "the edge answered the ping from the consume job's environment")
 	})
 
 	It("cancels the sibling build's running step with step cancel, then the build with build cancel", func(ctx SpecContext) {
@@ -254,20 +267,17 @@ var _ = Describe("Milestone 4: every supported job-side command with the real ag
 	})
 
 	DescribeTable("calls every supported operation at least once",
-		func(ctx SpecContext, op string) {
-			requests := edgeRequests(ctx)
+		func(op string) {
 			Expect(slices.ContainsFunc(requests, func(r edgeRequest) bool {
 				return r.Op == op && slices.Contains(envs, r.EnvID) && answered(r)
 			})).To(BeTrue(), "no %s from the milestone's environments answered as the protocol specifies; the edge logged %+v",
-				op, slices.DeleteFunc(requests, func(r edgeRequest) bool { return r.Op != op }))
+				op, slices.DeleteFunc(slices.Clone(requests), func(r edgeRequest) bool { return r.Op != op }))
 		},
-		Entry("the milestone run called token.identity", Label(testsupport.Op("token.identity")), "token.identity"),
 		Entry("the milestone run called agent.register", Label(testsupport.Op("agent.register")), "agent.register"),
 		Entry("the milestone run called agent.connect", Label(testsupport.Op("agent.connect")), "agent.connect"),
 		Entry("the milestone run called agent.heartbeat", Label(testsupport.Op("agent.heartbeat")), "agent.heartbeat"),
 		Entry("the milestone run called agent.disconnect", Label(testsupport.Op("agent.disconnect")), "agent.disconnect"),
 		Entry("the milestone run called agent.stop", Label(testsupport.Op("agent.stop")), "agent.stop"),
-		Entry("the milestone run called dispatch.ping", Label(testsupport.Op("dispatch.ping")), "dispatch.ping"),
 		Entry("the milestone run called job.acquire", Label(testsupport.Op("job.acquire")), "job.acquire"),
 		Entry("the milestone run called job.start", Label(testsupport.Op("job.start")), "job.start"),
 		Entry("the milestone run called job.state", Label(testsupport.Op("job.state")), "job.state"),

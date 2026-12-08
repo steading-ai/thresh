@@ -23,6 +23,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/meter"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -97,7 +98,7 @@ func main() {
 		logger.Error("timers stopped", "error", err.Error())
 		os.Exit(1)
 	}
-	lambda.Start(d.HandleSQS)
+	lambda.Start(meter.Invocation(logger.InfoContext, "timers", d.HandleSQS))
 }
 
 // load reads the settings and the deadlines writers arm, before anything

@@ -41,6 +41,7 @@ import (
 	"github.com/steading-ai/thresh/internal/exec/local"
 	"github.com/steading-ai/thresh/internal/exec/synthetic"
 	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/meter"
 	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/reactor/handlers"
 	"github.com/steading-ai/thresh/internal/store"
@@ -109,7 +110,7 @@ func main() {
 		log.New("reactor").Error(context.Background(), "reactor stopped", "error", err.Error())
 		os.Exit(1)
 	}
-	lambda.Start(r.Handle)
+	lambda.Start(meter.Invocation(log.New("reactor").Info, "reactor", r.Handle))
 }
 
 // load reads the settings and the global limit, before anything reaches

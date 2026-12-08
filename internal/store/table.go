@@ -72,9 +72,11 @@ type Table struct {
 	deadlines Deadlines
 }
 
-// New returns the table named name, reached through api.
+// New returns the table named name, reached through api. Every call asks
+// for the capacity it consumes, and counts it against the meter its
+// context carries (internal/meter).
 func New(api API, name string) *Table {
-	return &Table{api: api, name: name}
+	return &Table{api: metered{api}, name: name}
 }
 
 // Options configures Open.

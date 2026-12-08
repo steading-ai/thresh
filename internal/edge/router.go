@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/steading-ai/workshop/log"
+
+	"github.com/steading-ai/thresh/internal/meter"
 )
 
 // OperationID is a dotted operation ID of
@@ -114,7 +116,7 @@ func (rt *Router) RegisterPublic(op OperationID, method, path string, h http.Han
 	rt.mux.Handle(method+" "+path, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
-		defer func() { rt.access(r, op, sw.code(), start, Principal{}) }()
+		defer func() { rt.access(r, op, sw.code(), start, Principal{}, nil) }()
 		h.ServeHTTP(sw, r)
 	}))
 }
@@ -127,7 +129,7 @@ func (rt *Router) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if _, pattern := rt.mux.Handler(r); pattern == "" || path.Clean(escaped) != escaped {
 		start := time.Now()
 		WriteError(w, http.StatusNotFound, MsgNotFound)
-		rt.access(r, "", http.StatusNotFound, start, Principal{})
+		rt.access(r, "", http.StatusNotFound, start, Principal{}, nil)
 		return
 	}
 	rt.mux.ServeHTTP(w, r)
@@ -140,7 +142,9 @@ func (rt *Router) wrap(op OperationID, kinds []CredKind, decode bool, h http.Han
 		start := time.Now()
 		sw := &statusWriter{ResponseWriter: w}
 		var p Principal
-		defer func() { rt.access(r, op, sw.code(), start, p) }()
+		ctx, m := meter.Start(r.Context())
+		r = r.WithContext(ctx)
+		defer func() { rt.access(r, op, sw.code(), start, p, m) }()
 		var e *Error
 		if p, e = rt.authenticate(r, op, kinds); e != nil {
 			e.Write(sw)
@@ -160,8 +164,13 @@ func (rt *Router) wrap(op OperationID, kinds []CredKind, decode bool, h http.Han
 }
 
 // access logs one request: never its body, query or credential (R27).
-func (rt *Router) access(r *http.Request, op OperationID, status int, start time.Time, p Principal) {
+// With m, it logs the DynamoDB calls the request made and the capacity
+// units they consumed.
+func (rt *Router) access(r *http.Request, op OperationID, status int, start time.Time, p Principal, m *meter.Meter) {
 	attrs := []any{"method", r.Method, "op", string(op), "status", status, "duration_ms", time.Since(start).Milliseconds()}
+	if m != nil {
+		attrs = append(attrs, "dynamodb_calls", m.Calls(), "capacity_units", m.CapacityUnits())
+	}
 	if p.Kind != "" {
 		attrs = append(attrs, "credential", string(p.Kind), "env_id", p.EnvID)
 		if p.JobID != "" {

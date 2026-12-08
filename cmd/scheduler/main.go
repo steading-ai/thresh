@@ -26,6 +26,7 @@ import (
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/exec/local"
+	"github.com/steading-ai/thresh/internal/meter"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -61,7 +62,7 @@ func main() {
 		logger.Error("scheduler stopped", "error", err.Error())
 		os.Exit(1)
 	}
-	lambda.Start(h.Handle)
+	lambda.Start(meter.Invocation(logger.InfoContext, "scheduler", h.Handle))
 }
 
 // load reads and checks the settings.

@@ -35,14 +35,15 @@ func expectInvariants(ctx context.Context) {
 	}).WithTimeout(3 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 	expectSettled(ctx)
 	Eventually(ctx, func(g Gomega) {
+		jobs := dumpJobs(ctx, g)
 		builds := slices.Clone(tracked)
-		for _, j := range dumpJobs(ctx, g) {
+		for _, j := range jobs {
 			if j.TriggeredBuild != "" && slices.Contains(builds, j.BuildID) && !slices.Contains(builds, j.TriggeredBuild) {
 				builds = append(builds, j.TriggeredBuild)
 			}
 		}
 		seen := 0
-		for _, j := range dumpJobs(ctx, g) {
+		for _, j := range jobs {
 			if slices.Contains(builds, j.BuildID) {
 				seen++
 				g.Expect(state.Job.Terminal(state.JobState(j.State))).To(BeTrue(), "job %s of build %s is %s", j.ID, j.BuildID, j.State)

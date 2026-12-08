@@ -166,6 +166,17 @@ func containers(ctx context.Context, job string) []string {
 	return environments(ctx, local.LabelJobID, job)
 }
 
+// removed waits until no environment container of job is left, retrying
+// a docker ps that fails.
+func removed(ctx SpecContext, job string) {
+	GinkgoHelper()
+	Eventually(ctx, func(g Gomega) {
+		out, err := exec.CommandContext(ctx, "docker", "ps", "--all", "--quiet", "--filter", "label="+local.LabelJobID+"="+job).CombinedOutput()
+		g.Expect(err).NotTo(HaveOccurred(), string(out))
+		g.Expect(strings.TrimSpace(string(out))).To(BeEmpty())
+	}).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(Succeed())
+}
+
 var _ = Describe("Milestone 2: real Buildkite pipelines end to end", Serial, Label(testsupport.E2E, "milestone:m2"), func() {
 	var u *submitter
 
@@ -244,7 +255,7 @@ var _ = Describe("Milestone 2: real Buildkite pipelines end to end", Serial, Lab
 			build := u.m2(ctx, "block.yml", false)
 			block, _ := u.graphJob(ctx, build, "Approve", threshv1.JobState_JOB_STATE_BLOCKED)
 			jobs, _ := u.graph(ctx, build)
-			Expect(one(jobs, "released").GetState()).NotTo(Equal(threshv1.JobState_JOB_STATE_FINISHED))
+			Expect(one(jobs, "released").GetState()).To(BeElementOf(threshv1.JobState_JOB_STATE_PENDING, threshv1.JobState_JOB_STATE_WAITING), "the step after the block waits for it")
 			threshDev(ctx, "unblock", block.GetJobId())
 			u.buildState(ctx, build, threshv1.BuildState_BUILD_STATE_PASSED)
 			jobs, _ = u.graph(ctx, build)
@@ -294,7 +305,7 @@ var _ = Describe("Milestone 2: real Buildkite pipelines end to end", Serial, Lab
 			u.graphJob(ctx, build, "long", threshv1.JobState_JOB_STATE_CANCELED)
 			js := attempts(ctx, build, 1)
 			Expect(js[0].Finish.SignalReason).To(Equal("cancel"))
-			Eventually(ctx, func() []string { return containers(ctx, job.GetJobId()) }).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(BeEmpty())
+			removed(ctx, job.GetJobId())
 		}, SpecTimeout(10*time.Minute))
 
 	It("times out a job that outlives timeout_in_minutes",
@@ -303,8 +314,8 @@ var _ = Describe("Milestone 2: real Buildkite pipelines end to end", Serial, Lab
 			job, _ := u.graphJob(ctx, build, "slow", threshv1.JobState_JOB_STATE_RUNNING)
 			began := time.Now()
 			u.graphJob(ctx, build, "slow", threshv1.JobState_JOB_STATE_TIMED_OUT)
-			Expect(time.Since(began)).To(BeNumerically("<", 5*time.Minute), "the shortened minute, not ten real ones")
-			Eventually(ctx, func() []string { return containers(ctx, job.GetJobId()) }).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(BeEmpty())
+			Expect(time.Since(began)).To(BeNumerically("<", time.Minute), "a minute of the suite's, timeoutMinute, not a real one")
+			removed(ctx, job.GetJobId())
 		}, SpecTimeout(10*time.Minute))
 
 	It("loses a job whose container is killed, with exit -1, and retries it once by an exit_status -1 rule",
@@ -334,7 +345,6 @@ var _ = Describe("Milestone 2: real Buildkite pipelines end to end", Serial, Lab
 			Expect(trigger.GetType()).To(Equal(threshv1.JobType_JOB_TYPE_TRIGGER))
 			child := trigger.GetTriggeredBuildId()
 			Expect(child).NotTo(BeEmpty())
-			track(child)
 			u.buildState(ctx, child, threshv1.BuildState_BUILD_STATE_PASSED)
 			j, _ := u.graphJob(ctx, child, "child", threshv1.JobState_JOB_STATE_FINISHED)
 			Expect(string(output(ctx, j.GetJobId()))).To(ContainSubstring("BUILDKITE_TRIGGERED_FROM_BUILD_ID=" + build + "\n"))

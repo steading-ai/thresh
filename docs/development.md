@@ -187,6 +187,10 @@ The api profile's function serves the development submission route under `/dev/v
 
 The api profile's function serves every procedure through the gateway, behind native API token authentication (`docs/security.md`, "Native API token"). `go run ./cmd/thresh-dev bootstrap-token --scopes operate` writes the first operator token into the current stack's table, or `THRESH_PROJECT`'s, and prints it once (`--scopes read --pipeline <slug>` issues a read token restricted to that pipeline); present it as `Authorization: Bearer <token>`, and issue every other token with `OperatorService.CreateToken`.
 
+## Terraform inputs
+
+`contrib/terraform/defs.json` is the Terraform module's copy of what `internal/infra/defs` declares: the table and its indexes, the buckets, queues, event-source mappings, functions and routes (ADR 0009, "One source of truth"). `internal/tools/tfdefs` writes it as one of `devtool.toml`'s generators, so a change to `defs` needs `mise run generate`, and `mise run check-generated`, an `hk` step, fails until it has run. A function's timeout is in the file only where Thresh's code depends on it; the module sets the rest.
+
 ## Adding a package
 
 `.golangci.yml` enforces the boundaries in `docs/architecture.md` with depguard:

@@ -1,0 +1,419 @@
+{
+  "buckets": [
+    {
+      "abort_uploads_after_days": 2,
+      "expiry": [
+        {
+          "days": 3,
+          "id": "log-chunks",
+          "tag_key": "thresh-object",
+          "tag_value": "log-chunk"
+        }
+      ],
+      "job_reached": false,
+      "name": "thresh"
+    },
+    {
+      "abort_uploads_after_days": 1,
+      "expiry": [
+        {
+          "days": 8,
+          "id": "cache-blobs"
+        }
+      ],
+      "job_reached": true,
+      "name": "thresh-cache"
+    }
+  ],
+  "functions": [
+    {
+      "name": "edge",
+      "timeout_seconds": 30
+    },
+    {
+      "name": "api"
+    },
+    {
+      "name": "reactor"
+    },
+    {
+      "name": "scheduler",
+      "timeout_seconds": 60
+    },
+    {
+      "name": "timers"
+    },
+    {
+      "name": "compactor",
+      "timeout_seconds": 300
+    }
+  ],
+  "ingress": {
+    "http_api_timeout_seconds": 30,
+    "max_payload_bytes": 10485760,
+    "routes": [
+      {
+        "function": "edge",
+        "integration": "http-api-v2",
+        "method": "ANY",
+        "path": "/v3/{proxy+}"
+      },
+      {
+        "function": "edge",
+        "integration": "http-api-v2",
+        "method": "GET",
+        "path": "/.well-known/{proxy+}"
+      },
+      {
+        "function": "edge",
+        "integration": "http-api-v2",
+        "method": "GET",
+        "path": "/env/credentials"
+      },
+      {
+        "function": "api",
+        "integration": "http-api-v2",
+        "method": "ANY",
+        "path": "$default"
+      },
+      {
+        "function": "api",
+        "integration": "rest-stream",
+        "mapping": "stream",
+        "method": "ANY",
+        "path": "/{proxy+}"
+      }
+    ],
+    "stream_idle_seconds": 300,
+    "stream_max_seconds": 900
+  },
+  "job_runner_role": "thresh-job-runner",
+  "queue_mappings": [
+    {
+      "batch_size": 10,
+      "function": "scheduler",
+      "queue": "thresh-scheduling.fifo",
+      "report_batch_item_failures": true
+    },
+    {
+      "batch_size": 10,
+      "function": "timers",
+      "queue": "thresh-timers",
+      "report_batch_item_failures": true
+    },
+    {
+      "batch_size": 1,
+      "function": "compactor",
+      "queue": "thresh-log-compaction",
+      "report_batch_item_failures": true
+    }
+  ],
+  "queues": [
+    {
+      "fifo": true,
+      "high_throughput": false,
+      "name": "thresh-scheduling-dlq.fifo"
+    },
+    {
+      "dead_letter": "thresh-scheduling-dlq.fifo",
+      "fifo": true,
+      "high_throughput": true,
+      "max_receives": 5,
+      "name": "thresh-scheduling.fifo",
+      "visibility_timeout_seconds": 360
+    },
+    {
+      "fifo": false,
+      "high_throughput": false,
+      "name": "thresh-timers"
+    },
+    {
+      "fifo": false,
+      "high_throughput": false,
+      "name": "thresh-stream-recovery"
+    },
+    {
+      "fifo": false,
+      "high_throughput": false,
+      "name": "thresh-log-compaction-dlq"
+    },
+    {
+      "dead_letter": "thresh-log-compaction-dlq",
+      "fifo": false,
+      "high_throughput": false,
+      "max_receives": 5,
+      "name": "thresh-log-compaction",
+      "visibility_timeout_seconds": 1800
+    }
+  ],
+  "stream_mappings": [
+    {
+      "batch_size": 100,
+      "bisect_batch_on_function_error": true,
+      "filter_criteria": [
+        "{\"dynamodb\":{\"Keys\":{\"sk\":{\"S\":[\"BUILD\",\"JOB\",\"ENV\",\"AGENT\",\"PIPELINE\",\"QUEUE\",\"UPLOAD\",\"CONFIG\"]}}}}",
+        "{\"dynamodb\":{\"Keys\":{\"pk\":{\"S\":[\"CAPACITY#GLOBAL\"]}}}}"
+      ],
+      "function": "reactor",
+      "maximum_batching_window_in_seconds": 0,
+      "maximum_record_age_in_seconds": -1,
+      "maximum_retry_attempts": 5,
+      "on_failure": "thresh-stream-recovery",
+      "parallelization_factor": 10,
+      "report_batch_item_failures": true,
+      "starting_position": "TRIM_HORIZON",
+      "table": "thresh"
+    }
+  ],
+  "table": {
+    "indexes": [
+      {
+        "name": "by_parent",
+        "partition_key": "parent_pk",
+        "sort_key": "parent_sk"
+      },
+      {
+        "name": "runnable",
+        "partition_key": "runnable_pk",
+        "sort_key": "runnable_sk"
+      },
+      {
+        "name": "runnable_pipeline",
+        "partition_key": "runnable_ppk",
+        "sort_key": "runnable_sk"
+      },
+      {
+        "name": "limited",
+        "partition_key": "limited_pk",
+        "sort_key": "limited_sk"
+      },
+      {
+        "name": "runnable_age",
+        "partition_key": "runnable_pk",
+        "sort_key": "runnable_at"
+      },
+      {
+        "name": "due",
+        "partition_key": "due_pk",
+        "sort_key": "next_due"
+      },
+      {
+        "name": "live_envs",
+        "partition_key": "live_pk",
+        "sort_key": "reconciled_at"
+      }
+    ],
+    "items": [
+      {
+        "item": "organization config",
+        "partition_key": "ORG",
+        "sort_key": "CONFIG"
+      },
+      {
+        "item": "cluster",
+        "partition_key": "CLUSTER#<clusterID>",
+        "sort_key": "CLUSTER"
+      },
+      {
+        "item": "cluster name",
+        "partition_key": "ORG",
+        "sort_key": "CLUSTERNAME#<name>"
+      },
+      {
+        "item": "queue",
+        "partition_key": "QUEUE#<queueID>",
+        "sort_key": "QUEUE"
+      },
+      {
+        "item": "queue key",
+        "partition_key": "CLUSTER#<clusterID>",
+        "sort_key": "QUEUEKEY#<key>"
+      },
+      {
+        "item": "pipeline",
+        "partition_key": "PIPELINE#<pipelineID>",
+        "sort_key": "PIPELINE"
+      },
+      {
+        "item": "pipeline slug",
+        "partition_key": "ORG",
+        "sort_key": "PIPELINESLUG#<slug>"
+      },
+      {
+        "item": "capacity counter",
+        "partition_key": "CAPACITY#<scope>",
+        "sort_key": "COUNTER"
+      },
+      {
+        "item": "fair share",
+        "partition_key": "SHARE#<queueID>",
+        "sort_key": "PIPELINE#<pipelineID>"
+      },
+      {
+        "item": "executing counter",
+        "partition_key": "EXECUTING#<scope>",
+        "sort_key": "COUNTER"
+      },
+      {
+        "item": "concurrency group",
+        "partition_key": "CONCURRENCY#<group>",
+        "sort_key": "COUNTER"
+      },
+      {
+        "item": "activity shard",
+        "partition_key": "ACTIVITY#<0-15>",
+        "sort_key": "COUNTER"
+      },
+      {
+        "item": "build",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "BUILD"
+      },
+      {
+        "item": "step",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "STEP#<stepID>"
+      },
+      {
+        "item": "build graph",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "GRAPH"
+      },
+      {
+        "item": "job",
+        "partition_key": "JOB#<jobID>",
+        "sort_key": "JOB"
+      },
+      {
+        "item": "captured error",
+        "partition_key": "JOB#<jobID>",
+        "sort_key": "ERROR#<idempotency key>"
+      },
+      {
+        "item": "unplaced job",
+        "partition_key": "CLUSTER#<clusterID>",
+        "sort_key": "UNPLACED#<jobID>"
+      },
+      {
+        "item": "environment",
+        "partition_key": "ENV#<envID>",
+        "sort_key": "ENV"
+      },
+      {
+        "item": "agent registration",
+        "partition_key": "AGENT#<agentID>",
+        "sort_key": "AGENT"
+      },
+      {
+        "item": "credential",
+        "partition_key": "CRED#<sha256 of token>",
+        "sort_key": "CRED"
+      },
+      {
+        "item": "credential reference",
+        "partition_key": "ENV#<envID>",
+        "sort_key": "CRED#<kind>#<sha256 of token>"
+      },
+      {
+        "item": "live agent token",
+        "partition_key": "ENV#<envID>",
+        "sort_key": "LIVE#agent"
+      },
+      {
+        "item": "native API token",
+        "partition_key": "TOKEN#<tokenID>",
+        "sort_key": "TOKEN"
+      },
+      {
+        "item": "log",
+        "partition_key": "LOG#<jobID>",
+        "sort_key": "LOG"
+      },
+      {
+        "item": "log chunk",
+        "partition_key": "LOG#<jobID>",
+        "sort_key": "CHUNK#<n10 sequence>"
+      },
+      {
+        "item": "log order marker",
+        "partition_key": "LOG#<jobID>",
+        "sort_key": "UNORDERED"
+      },
+      {
+        "item": "event log",
+        "partition_key": "EVENTS#<pipelineID>",
+        "sort_key": "LAST"
+      },
+      {
+        "item": "event",
+        "partition_key": "EVENTS#<pipelineID>",
+        "sort_key": "EVENT#<n10 sequence>"
+      },
+      {
+        "item": "event key",
+        "partition_key": "EVENTS#<pipelineID>",
+        "sort_key": "KEY#<kind>#<subjectID>#<version>"
+      },
+      {
+        "item": "artifact",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "ARTIFACT#<artifactID>"
+      },
+      {
+        "item": "artifact batch",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "ARTIFACTBATCH#<batchID>"
+      },
+      {
+        "item": "meta-data entry",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "META#<key>"
+      },
+      {
+        "item": "annotation",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "ANNOTATION#<scope>#<context>"
+      },
+      {
+        "item": "annotation body part",
+        "partition_key": "BUILD#<buildID>",
+        "sort_key": "ANNOTATIONPART#<n>#<scope>#<context>"
+      },
+      {
+        "item": "cache entry",
+        "partition_key": "CACHE#<clusterID>#<registry>#<pipelineID>",
+        "sort_key": "ENTRY#<paths hash>#<value hash>/…/"
+      },
+      {
+        "item": "cache upload",
+        "partition_key": "CACHEUPLOAD#<uploadID>",
+        "sort_key": "CACHEUPLOAD"
+      },
+      {
+        "item": "pipeline upload",
+        "partition_key": "UPLOAD#<jobID>#<uuid>",
+        "sort_key": "UPLOAD"
+      },
+      {
+        "item": "idempotency receipt",
+        "partition_key": "RECEIPT#<principal>#<key>",
+        "sort_key": "RECEIPT"
+      },
+      {
+        "item": "spending ledger",
+        "partition_key": "SPEND#<yyyy-mm>",
+        "sort_key": "LEDGER"
+      },
+      {
+        "item": "spending reservation",
+        "partition_key": "SPEND#<yyyy-mm>",
+        "sort_key": "RESERVATION#<envID>"
+      }
+    ],
+    "name": "thresh",
+    "partition_key": "pk",
+    "sort_key": "sk",
+    "stream_view": "NEW_AND_OLD_IMAGES",
+    "ttl_attribute": "expires_at"
+  }
+}

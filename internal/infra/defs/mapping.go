@@ -122,3 +122,10 @@ var TimersQueue = QueueMapping{
 	BatchSize:               10,
 	ReportBatchItemFailures: true,
 }
+
+// StreamMappings are every event-source mapping that reads the table's
+// stream.
+var StreamMappings = []EventSourceMapping{ReactorStream}
+
+// QueueMappings are every event-source mapping that reads a queue.
+var QueueMappings = []QueueMapping{SchedulingQueue, TimersQueue, LogCompactionQueue}

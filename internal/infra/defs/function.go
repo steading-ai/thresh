@@ -11,6 +11,9 @@ type Function struct {
 	// flight; a shim sends each replica, by its container name, at most
 	// one at a time.
 	LocalReplicas int
+	// Timeout is the function's timeout in seconds where Thresh's code
+	// depends on it, and zero where nothing does.
+	Timeout int
 }
 
 // Functions lists every function. The replica counts are caps chosen for
@@ -19,10 +22,10 @@ type Function struct {
 // per active FIFO message group, and the request-serving functions one per
 // request in flight. Locally, work beyond the cap waits in the shim.
 var Functions = []Function{
-	{Name: "edge", LocalReplicas: 8},
+	{Name: "edge", LocalReplicas: 8, Timeout: EdgeTimeout},
 	{Name: "api", LocalReplicas: 2},
 	{Name: "reactor", LocalReplicas: 10},
-	{Name: "scheduler", LocalReplicas: 4},
+	{Name: "scheduler", LocalReplicas: 4, Timeout: SchedulerTimeout},
 	{Name: "timers", LocalReplicas: 2},
-	{Name: "compactor", LocalReplicas: 1},
+	{Name: "compactor", LocalReplicas: 1, Timeout: CompactorTimeout},
 }

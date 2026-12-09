@@ -37,3 +37,10 @@ run = ["go", "run", "./internal/tools/nativedocs"]
 # go tool devtool test then accepts.
 [test]
 labels = ["e2e", "load", "acceptance"]
+
+# contrib/terraform/defs.json, the Terraform module's copy of
+# internal/infra/defs (docs/adr/0009-packaging-and-deployment.md, "One
+# source of truth").
+[[generator]]
+name = "terraform-defs"
+run = ["go", "run", "./internal/tools/tfdefs"]

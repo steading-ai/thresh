@@ -34,7 +34,8 @@ var _ = Describe("The citation check", labels, func() {
 			"The interval is 60 seconds ([ADR 0002](adr/0002-execution-model.md)).\n\n"+
 			"The edge defaults to 5 ([`cmd/edge`](../cmd/edge/main.go)).\n\n"+
 			"Edge requests are `R = 1,000 × 1.2` a second.\n\n"+
-			"Text with only `code 42` and no figure.") + source
+			"Text with only `code 42` and no figure.\n\n"+
+			"S3 and EC2 hold the logs, as ADR 0008 and R17 say.") + source
 		Expect(Check(doc, []string{"saturation"})).To(BeEmpty())
 	})
 
@@ -59,12 +60,26 @@ var _ = Describe("The citation check", labels, func() {
 		Expect(Check(analysis("Concurrency is 1,000 ([a blog](https://example.com/limits.md)).")+source, nil)).To(ContainElement(HaveField("Why", "a figure with no source")))
 	})
 
+	It("checks each table cell and each sentence on its own", func() {
+		problems := Check(analysis("| `job.acquire` | 1.7 a second | `J = 1.67` |\n\n"+
+			"Concurrency is 1,000.[^lambda] The burst is 5,000.")+source, nil)
+		Expect(problems).To(HaveLen(2*len(Sections)), "two in each section")
+		Expect(problems).To(ContainElements(HaveField("Text", "1.7 a second"), HaveField("Text", "The burst is 5,000.")))
+	})
+
+	It("takes no comparison for a formula, no report link without a scenario, and finds numbers spelled out", func() {
+		for _, body := range []string{"Writes are 5,000 a second, `>= 4,000`.", "Reads are 12 a job ([report](load/report.md)).", "Chunks are two thirds of the writes."} {
+			Expect(Check(analysis(body), []string{"saturation"})).To(ContainElement(HaveField("Why", "a figure with no source")), body)
+		}
+		Expect(Check(analysis("See [the report](load/report.md)."), nil)).To(ContainElement(HaveField("Why", "a link to the report names no scenario")))
+	})
+
 	It("finds a footnote with no definition", func() {
 		Expect(Check(analysis("Burst is 1,000.[^missing]"), nil)).To(ContainElement(HaveField("Why", "footnote missing has no definition")))
 	})
 
 	It("makes GitHub's anchors", func() {
-		Expect(Anchors("# Load report\n## Burst and drain\n### Edge operations\n")).To(Equal([]string{"load-report", "burst-and-drain", "edge-operations"}))
+		Expect(Anchors("# Load report\n## Burst and drain\n### Edge operations\n### Edge operations\n")).To(Equal([]string{"load-report", "burst-and-drain", "edge-operations", "edge-operations-1"}))
 	})
 
 	It("passes docs/capacity.md", func() {

@@ -74,6 +74,6 @@ Specs are Ginkgo. Every spec carries one of these labels:
 - `load`: synthetic agents at scale, run with `mise run test:load` (`docs/load/README.md`);
 - `acceptance`: milestone demonstrations.
 
-A `unit` spec that checks a document of the repository also carries `docs`, so `go tool ginkgo -r --label-filter='unit && docs'` runs those alone; `internal/tools/citecheck` checks that every figure in `docs/capacity.md`'s analysis carries its source.
+A `unit` spec that checks a document of the repository also carries `docs`, so `go tool ginkgo -r --label-filter='unit && docs'` runs those alone; `internal/tools/citecheck` checks that every figure in `docs/capacity.md`'s analysis carries its source. `internal/tools/capmodel` computes that analysis's tables from `docs/load/report.md`: rerun `go run ./internal/tools/capmodel` after regenerating the report.
 
 Every spec also names the requirement and the protocol operation it covers, with the labels `req:R<n>` (from `docs/requirements.md`) and `op:<operation id>` (from `docs/specs/coverage-manifest.yaml`), for example `Label("unit", "req:R9", "op:job.acquire")`.

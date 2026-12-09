@@ -51,7 +51,7 @@ The scenario is [Saturation](load/report.md#saturation), `N = 600` jobs. Read an
 
 Log chunks dominate: they are four fifths of the edge's requests and of its read units, since each upload reads the chunks either side of it ([ADR 0008](adr/0008-log-storage.md)). A job that writes less often than once a second cuts both in proportion, and so does a longer `chunks_interval_seconds`. Shorter jobs raise only the once-a-job rows: at `D = 60` seconds, `J = 16.7`, and those rows grow tenfold.
 
-**Chunk size.** The scenarios' chunks are small, and every one is stored in DynamoDB. A chunk up to 7 KiB stays in DynamoDB, whose writes are rounded up to the next 1 KB,[^ddb-wru] so chunks of 7 KiB take `E × 7 = 7000` write units a second for their items alone ([ADR 0008](adr/0008-log-storage.md)), past a new table's 4,000.[^ddb-ondemand] A deployment whose chunks are larger than 7 KiB stores each in S3 as well, one PUT a chunk ([ADR 0008](adr/0008-log-storage.md)): `E × 1 = 1000` PUTs a second, which costs `1000 × 3600 × $0.005 / 1000 = $18.00` for 1,000 job-hours[^s3-price] and meets S3's 3,500 writes a second per prefix at `E = 3500`.[^s3-perf] ADR 0008 tabulates the monthly cost of each chunk size and storage option ([ADR 0008](adr/0008-log-storage.md)).
+**Chunk size.** The scenarios' chunks are small, and every one is stored in DynamoDB. A chunk up to 7 KiB stays in DynamoDB, whose writes are rounded up to the next 1 KB,[^ddb-wru] so chunks of 7 KiB take at least `E × 7 = 7000` write units a second for their items alone, more with the item's other attributes ([ADR 0008](adr/0008-log-storage.md)), past a new table's 4,000.[^ddb-ondemand] A deployment whose chunks are larger than 7 KiB stores each in S3 as well, one PUT a chunk ([ADR 0008](adr/0008-log-storage.md)): `E × 1 = 1000` PUTs a second, which costs `1000 × 3600 × $0.005 / 1000 = $18.00` for 1,000 job-hours[^s3-price] and meets S3's 3,500 writes a second per prefix at `E = 3500`.[^s3-perf] ADR 0008 tabulates the monthly cost of each chunk size and storage option ([ADR 0008](adr/0008-log-storage.md)).
 
 ## Bottlenecks
 
@@ -105,7 +105,7 @@ At launch a new table's start comes before its quota: past its 4,000 writes or 1
 
 ## Quota requests
 
-At the model's `E = 1000` environments and the scenario's small chunks no default above binds, so a deployment needs no increase to run the model; chunks of more than 3 KiB would take past a new table's 4,000 write units a second (`E × 4 = 4000`),[^ddb-wru][^ddb-ondemand] as the workload model's chunk size says. Before launch it needs:
+At the model's `E = 1000` environments and the scenario's small chunks no default above binds, so a deployment needs no increase to run the model; chunks of about 3 KiB, with their item's other attributes, would take a new table's 4,000 write units a second (`E × 4 = 4000`),[^ddb-wru][^ddb-ondemand] as the workload model's chunk size says. Before launch it needs:
 
 - **A new account's Lambda concurrency raised to the default 1,000:** "Concurrent executions" in the Service Quotas console for Lambda, which AWS raises with usage on a new account.[^lambda-limits]
 - **Warm throughput on the table,** if the workload model's write units, or its chunks' at the deployment's chunk size, exceed 4,000 a second,[^ddb-ondemand] since a new table starts there; it is a table setting, not a Service Quotas request.
@@ -118,7 +118,7 @@ With no work, a deployment holds no environments, runs no function, and arms no 
 | Item | Price | Idle a month |
 |---|---|---:|
 | The KMS signing key | $1 a key a month[^kms-price] | `1 × $1 = $1.00` |
-| Alarms on the stream recovery queue and the scheduling dead-letter queue ([ADR 0003](adr/0003-events-and-deadlines.md)) and the log compaction dead-letter queue ([ADR 0009](adr/0009-packaging-and-deployment.md)) | $0.10 an alarm metric a month, ten free[^cw-alarm] | `3 alarms ≤ 10 free = $0` |
+| Alarms on the stream recovery queue and the scheduling dead-letter queue ([ADR 0003](adr/0003-events-and-deadlines.md)) and the log compaction dead-letter queue ([ADR 0009](adr/0009-packaging-and-deployment.md)) | $0.10 an alarm metric a month, ten free for the whole account[^cw-alarm] | `3 alarms ≤ 10 free = $0` |
 | DynamoDB storage of what the table keeps | $0.25 a GB-month, the first 25 GB free[^ddb-price] | `$0` up to 25 GB[^ddb-price] |
 | S3 storage of compacted logs and artifacts | $0.023 a GB-month, the first 50 TB[^s3-price] | by what is kept |
 | CloudWatch Logs storage of the functions' logs | $0.03 a GB-month[^cwl-price] | by what is kept |

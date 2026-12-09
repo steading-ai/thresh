@@ -50,16 +50,16 @@ func (m Model) workload() string {
 		case "reactor", "timers":
 			perJob = fmt.Sprintf("`%d / N + %.1f = %.2f`: the scenario's, and at most one more for each of the job's heartbeats past the scenario's, as each adds a stream record and a heartbeat-loss message ([ADR 0003](adr/0003-events-and-deadlines.md)), %s", f.Invocations, extra, float64(f.Invocations)/n+extra, m.src())
 		case "compactor":
-			perJob = fmt.Sprintf("`1`, a compaction each job that ends, of `%.0f` seconds for the model's 600 chunks ([ADR 0008](adr/0008-log-storage.md)); units from %s, whose shorter jobs took %.0f ms", compactorSeconds, m.src(), f.Ms)
+			perJob = fmt.Sprintf("`1`, a compaction each job that ends, of `%.0f` seconds for the model's 600 chunks ([ADR 0008](adr/0008-log-storage.md)); units from %s, whose jobs wrote `%d / N = %.1f` chunks and took %.0f ms, the reads scaled to 600 chunks (`600 / %.1f = %.1f`)", compactorSeconds, m.src(), m.Sc.Edge["logs.chunk.upload"].Requests, float64(m.Sc.Edge["logs.chunk.upload"].Requests)/float64(m.Sc.Jobs), f.Ms, float64(m.Sc.Edge["logs.chunk.upload"].Requests)/float64(m.Sc.Jobs), m.ChunkScale())
 		default:
 			perJob = fmt.Sprintf("`%d / N = %.2f`, %s", f.Invocations, float64(f.Invocations)/n, m.src())
 		}
-		seconds := f.Ms / 1000
+		seconds, read := f.Ms/1000, f.Read
 		if fn == "compactor" {
-			seconds = compactorSeconds
+			seconds, read = compactorSeconds, f.Read*m.ChunkScale()
 		}
 		fmt.Fprintf(&b, "| `%s` | %s | `%s` | `%s × %.2f = %s` | `%s × %.2f = %s` | `%s × %.3f = %s` |\n", fn, perJob,
-			eq(m.Inv[fn]), num(m.Inv[fn]), f.Read, num(m.FRead[fn]), num(m.Inv[fn]), f.Write, num(m.FWrite[fn]), num(m.Inv[fn]), seconds, num(m.FConc[fn]))
+			eq(m.Inv[fn]), num(m.Inv[fn]), read, num(m.FRead[fn]), num(m.Inv[fn]), f.Write, num(m.FWrite[fn]), num(m.Inv[fn]), seconds, num(m.FConc[fn]))
 	}
 	fmt.Fprintf(&b, "| **With the edge** | | `%s` | `reads = %s` | `writes = %s` | `concurrency = %s` |\n\n", eq(m.Invocations), num(m.Reads), num(m.Writes), num(m.Concurrency))
 
@@ -110,7 +110,7 @@ func (m Model) headroom() string {
 		fmt.Fprintf(&b, "| %s%s | `%s = %s` | `%s / %s = %s` | %s |\n", l.Name, source, l.Model, num(l.Use), num(l.Use), num(l.Max), pct(ratio), at)
 	}
 	first, hard := m.first()
-	fmt.Fprintf(&b, "\n**As environments grow, the first quota reached is \"%s\",** at about `E = %s` environments of these jobs; it is adjustable.[^%s] ", first.Name, num(E*first.Max/first.Use), first.Source)
+	fmt.Fprintf(&b, "\n**As environments grow, the first quota reached is \"%s\",** at about `E = %s` environments of these jobs; it is adjustable.[^%s] Its order among the next few rests on the local stack's latencies and units, so the measurement plan settles which comes first. ", first.Name, num(E*first.Max/first.Use), first.Source)
 	fmt.Fprintf(&b, "**The first limit no quota request lifts is the global counter's partition,** at `J = %s` jobs a second whatever the number of environments: jobs of `D = E / J = %.1f` seconds at the model's environments.[^%s] The month's spending ledger meets the same bound, and transaction conflicts and retries bring the real ceiling lower ([`docs/data-model.md`](data-model.md)). The change that lifts it is sharding the counter and the ledger, the fallback [ADR 0005](adr/0005-capacity-and-scheduling.md) leaves open.\n", num(m.J*hard.Max/hard.Use), E/(m.J*hard.Max/hard.Use), hard.Source)
 	return b.String()
 }

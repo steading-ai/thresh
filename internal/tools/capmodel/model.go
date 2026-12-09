@@ -146,7 +146,12 @@ func Build(sc Scenario) (Model, error) {
 			// The scenario's jobs write fewer chunks than the model's.
 			seconds = compactorSeconds
 		}
-		m.FRead[fn], m.FWrite[fn], m.FConc[fn] = m.Inv[fn]*f.Read, m.Inv[fn]*f.Write, m.Inv[fn]*seconds
+		read := f.Read
+		if fn == "compactor" {
+			// A compaction reads its chunks, so its reads grow with them.
+			read *= m.ChunkScale()
+		}
+		m.FRead[fn], m.FWrite[fn], m.FConc[fn] = m.Inv[fn]*read, m.Inv[fn]*f.Write, m.Inv[fn]*seconds
 		m.Invocations += m.Inv[fn]
 		m.Reads += m.FRead[fn]
 		m.Writes += m.FWrite[fn]
@@ -154,6 +159,12 @@ func Build(sc Scenario) (Model, error) {
 	}
 	m.Invocations += m.R
 	return m, nil
+}
+
+// ChunkScale is the model's chunks a job over the scenario's.
+func (m Model) ChunkScale() float64 {
+	perJob := float64(m.Sc.Edge["logs.chunk.upload"].Requests) / float64(m.Sc.Jobs)
+	return D * chunksInterval / perJob
 }
 
 func compareFloat(a, b float64) int {

@@ -33,8 +33,8 @@ The scenario is [Saturation](load/report.md#saturation), `N = 600` jobs. Read an
 | `reactor` | `6573 / N + 9.0 = 19.95`: the scenario's, and at most one more for each of the job's heartbeats past the scenario's, as each adds a stream record and a heartbeat-loss message ([ADR 0003](adr/0003-events-and-deadlines.md)), [Saturation](load/report.md#saturation) | `= 33.3` | `33.3 × 5.86 = 195` | `33.3 × 4.65 = 155` | `33.3 × 0.180 = 5.99` |
 | `scheduler` | `1033 / N = 1.72`, [Saturation](load/report.md#saturation) | `= 2.87` | `2.87 × 10.27 = 29.5` | `2.87 × 10.71 = 30.7` | `2.87 × 0.282 = 0.81` |
 | `timers` | `1123 / N + 9.0 = 10.87`: the scenario's, and at most one more for each of the job's heartbeats past the scenario's, as each adds a stream record and a heartbeat-loss message ([ADR 0003](adr/0003-events-and-deadlines.md)), [Saturation](load/report.md#saturation) | `= 18.1` | `18.1 × 1.45 = 26.3` | `18.1 × 0.35 = 6.34` | `18.1 × 0.006 = 0.11` |
-| `compactor` | `1`, a compaction each job that ends, of `2` seconds for the model's 600 chunks ([ADR 0008](adr/0008-log-storage.md)); units from [Saturation](load/report.md#saturation), whose shorter jobs took 131 ms | `= 1.67` | `1.67 × 3.32 = 5.53` | `1.67 × 4.00 = 6.67` | `1.67 × 2.000 = 3.33` |
-| **With the edge** | | `= 1282` | `reads = 4709` | `writes = 1304` | `concurrency = 131` |
+| `compactor` | `1`, a compaction each job that ends, of `2` seconds for the model's 600 chunks ([ADR 0008](adr/0008-log-storage.md)); units from [Saturation](load/report.md#saturation), whose jobs wrote `36944 / N = 61.6` chunks and took 131 ms, the reads scaled to 600 chunks (`600 / 61.6 = 9.7`) | `= 1.67` | `1.67 × 32.35 = 53.9` | `1.67 × 4.00 = 6.67` | `1.67 × 2.000 = 3.33` |
+| **With the edge** | | `= 1282` | `reads = 4757` | `writes = 1304` | `concurrency = 131` |
 
 | Other work | Source | A second |
 |---|---|---:|
@@ -51,7 +51,7 @@ The scenario is [Saturation](load/report.md#saturation), `N = 600` jobs. Read an
 
 Log chunks dominate: they are four fifths of the edge's requests and of its read units, since each upload reads the chunks either side of it ([ADR 0008](adr/0008-log-storage.md)). A job that writes less often than once a second cuts both in proportion, and so does a longer `chunks_interval_seconds`. Shorter jobs raise only the once-a-job rows: at `D = 60` seconds, `J = 16.7`, and those rows grow tenfold.
 
-**Chunk size.** The scenarios' chunks are small, and every one is stored in DynamoDB. A deployment whose chunks are larger than 7 KiB stores each in S3 as well, one PUT a chunk ([ADR 0008](adr/0008-log-storage.md)): `E × 1 = 1000` PUTs a second, which costs `1000 × 3600 × $0.005 / 1000 = $18.00` for 1,000 job-hours[^s3-price] and meets S3's 3,500 writes a second per prefix at `E = 3500`.[^s3-perf] ADR 0008 tabulates the monthly cost of each chunk size and storage option ([ADR 0008](adr/0008-log-storage.md)).
+**Chunk size.** The scenarios' chunks are small, and every one is stored in DynamoDB. A chunk up to 7 KiB stays in DynamoDB, whose writes are rounded up to the next 1 KB,[^ddb-wru] so chunks of 7 KiB take `E × 7 = 7000` write units a second for their items alone ([ADR 0008](adr/0008-log-storage.md)), past a new table's 4,000.[^ddb-ondemand] A deployment whose chunks are larger than 7 KiB stores each in S3 as well, one PUT a chunk ([ADR 0008](adr/0008-log-storage.md)): `E × 1 = 1000` PUTs a second, which costs `1000 × 3600 × $0.005 / 1000 = $18.00` for 1,000 job-hours[^s3-price] and meets S3's 3,500 writes a second per prefix at `E = 3500`.[^s3-perf] ADR 0008 tabulates the monthly cost of each chunk size and storage option ([ADR 0008](adr/0008-log-storage.md)).
 
 ## Bottlenecks
 
@@ -59,9 +59,9 @@ Each limit the model meets, with its default:
 
 - **DynamoDB, per table on demand:** 40,000 read request units and 40,000 write request units a second, adjustable.[^ddb-quotas] There is no account-level throughput quota for on-demand tables.[^ddb-quotas]
 - **DynamoDB, a new on-demand table:** sustains 4,000 writes and 12,000 reads a second before it has seen more, and then twice its previous peak at once.[^ddb-ondemand] Warm throughput raises that start.[^ddb-ondemand]
-- **DynamoDB, per partition:** 3,000 read units and 1,000 write units a second.[^ddb-partition] A hot item can't spread, so the item's partition is its limit. Every reservation and release writes the global counter and the month's spending ledger in a transaction, at 2 write units an item a write,[^ddb-tx] so each item takes `2 × 2 × J = 6.67` write units a second ([ADR 0005](adr/0005-capacity-and-scheduling.md)). The reconciler's sweep adds a write to the ledger every 300 seconds, which doesn't move the figure ([ADR 0003](adr/0003-events-and-deadlines.md)). The per-queue counters see at most that.
+- **DynamoDB, per partition:** 3,000 read units and 1,000 write units a second.[^ddb-partition] A hot item can't spread, so the item's partition is its limit. Every reservation and release writes the global counter and the month's spending ledger in a transaction, at 2 write units an item a write,[^ddb-tx] so each item takes `2 × 2 × J = 6.67` write units a second ([ADR 0005](adr/0005-capacity-and-scheduling.md)). ADR 0005 has the reconciler's sweep revise each running environment's estimate in the ledger ([ADR 0005](adr/0005-capacity-and-scheduling.md)), which nothing does yet ("Spending" below); once it does, a sweep every 300 seconds adds `E / 300 = 3.33` ledger writes a second ([ADR 0003](adr/0003-events-and-deadlines.md)), at most `2 × 3.33 = 6.67` write units if each is transactional,[^ddb-tx] so the ledger's item would take `6.67 + 6.67 = 13.3`. The per-queue counters see at most that.
 - **DynamoDB Streams:** at most 2 readers a shard.[^ddb-quotas] The reactor's event-source mapping is one.
-- **Lambda concurrency:** 1,000 concurrent executions an account and region, adjustable, and less for a new account until AWS raises it.[^lambda-limits] Each function scales by 1,000 execution environments every 10 seconds,[^lambda-scaling] so an edge that needs `concurrency` environments reaches them within one step. Synchronous invocations are limited to 10 a second per environment, 10 times the concurrency.[^lambda-limits]
+- **Lambda concurrency:** 1,000 concurrent executions an account and region, adjustable, and less for a new account until AWS raises it.[^lambda-limits] Each event function scales by 1,000 execution environments every 10 seconds;[^lambda-scaling] the page doesn't say whether that covers the edge's synchronous invocations, which the measurement plan's ramp shows. Synchronous invocations are limited to 10 a second per environment, 10 times the concurrency.[^lambda-limits]
 - **Lambda event-source mappings:** a DynamoDB stream is read one batch at a time per shard unless the parallelization factor, at most 10, says more;[^lambda-ddb] the reactor's is 10 ([`internal/infra/defs`](../internal/infra/defs/mapping.go)). An SQS FIFO queue's mapping runs at most one invocation per message group at once,[^lambda-sqs] and the scheduling queue's group is the Thresh queue, so passes run one at a time per queue, as ADR 0005 requires ([ADR 0005](adr/0005-capacity-and-scheduling.md)). A pass takes up to 10 messages for its queue ([`internal/infra/defs`](../internal/infra/defs/mapping.go)), so a queue whose passes can't keep up batches its messages into fewer passes and waits longer for a reservation rather than failing.
 - **API Gateway:** 10,000 requests a second with a burst of 5,000, an account and region, shared by the HTTP API and the REST API,[^apigw-limits] the rate adjustable and the burst not. An HTTP API integration times out at 30 seconds, not adjustable.[^apigw-http]
 - **SQS FIFO:** without high-throughput mode, 300 transactions a second per API action per partition, or 3,000 messages a second batched;[^sqs-quotas] a message group hashes to one partition.[^sqs-htfifo] The timers and compaction queues are standard queues ([`internal/infra/defs`](../internal/infra/defs/queue.go)).
@@ -80,12 +80,12 @@ The ratio of the model to each limit, at the model's `E = 1000` environments of 
 |---|---|---:|---:|
 | One Thresh queue's scheduling passes, one at a time ([ADR 0003](adr/0003-events-and-deadlines.md)) | `seconds of passes a second = 0.81` | `0.81 / 1.00 = 81%` | `J = 1.67 / 0.80918 = 2.06` jobs a second |
 | Stream readers a shard[^ddb-quotas] | `the reactor's mapping = 1.00` | `1.00 / 2.00 = 50%` | doesn't grow |
-| A new table's start, reads[^ddb-ondemand] | `reads = 4709` | `4709 / 12000 = 39%` | `E = 1000 / 0.3924 = 2548` |
+| A new table's start, reads[^ddb-ondemand] | `reads = 4757` | `4757 / 12000 = 40%` | `E = 1000 / 0.3964 = 2522` |
 | A new table's start, writes[^ddb-ondemand] | `writes = 1304` | `1304 / 4000 = 33%` | `E = 1000 / 0.3259 = 3069` |
 | Lambda concurrency, every function[^lambda-limits] | `concurrency = 131` | `131 / 1000 = 13%` | `E = 1000 / 0.1305 = 7662` |
 | API Gateway account rate[^apigw-limits] | `edge requests = 1226` | `1226 / 10000 = 12%` | `E = 1000 / 0.1226 = 8156` |
 | Lambda synchronous invocations[^lambda-limits] | `edge requests = 1226` | `1226 / 10000 = 12%` | `E = 1000 / 0.1226 = 8156` |
-| DynamoDB table, read units[^ddb-quotas] | `reads = 4709` | `4709 / 40000 = 12%` | `E = 1000 / 0.1177 = 8495` |
+| DynamoDB table, read units[^ddb-quotas] | `reads = 4757` | `4757 / 40000 = 12%` | `E = 1000 / 0.1189 = 8408` |
 | DynamoDB table, write units[^ddb-quotas] | `writes = 1304` | `1304 / 40000 = 3.3%` | `E = 1000 / 0.0326 = 30686` |
 | Scheduling queue sends, one queue's partition[^sqs-quotas] | `scheduler invocations = 2.87` | `2.87 / 300 = 0.96%` | `J = 1.67 / 0.00956 = 174` jobs a second |
 | Global counter's partition, write units[^ddb-partition] | `counter writes = 6.67` | `6.67 / 1000 = 0.67%` | `J = 1.67 / 0.00667 = 250` jobs a second |
@@ -95,7 +95,7 @@ The ratio of the model to each limit, at the model's `E = 1000` environments of 
 | KMS ECC requests[^kms-rps] | `signs = 1.67` | `1.67 / 1000 = 0.17%` | `J = 1.67 / 0.00167 = 1000` jobs a second |
 | `CreateSchedule`[^scheduler-quotas] | `schedules created = 6.67` | `6.67 / 5000 = 0.13%` | `J = 1.67 / 0.00133 = 1250` jobs a second |
 
-**As environments grow, the first quota reached is "Lambda concurrency, every function",** at about `E = 7662` environments of these jobs; it is adjustable.[^lambda-limits] **The first limit no quota request lifts is the global counter's partition,** at `J = 250` jobs a second whatever the number of environments: jobs of `D = E / J = 4.0` seconds at the model's environments.[^ddb-partition] The month's spending ledger meets the same bound, and transaction conflicts and retries bring the real ceiling lower ([`docs/data-model.md`](data-model.md)). The change that lifts it is sharding the counter and the ledger, the fallback [ADR 0005](adr/0005-capacity-and-scheduling.md) leaves open.
+**As environments grow, the first quota reached is "Lambda concurrency, every function",** at about `E = 7662` environments of these jobs; it is adjustable.[^lambda-limits] Its order among the next few rests on the local stack's latencies and units, so the measurement plan settles which comes first. **The first limit no quota request lifts is the global counter's partition,** at `J = 250` jobs a second whatever the number of environments: jobs of `D = E / J = 4.0` seconds at the model's environments.[^ddb-partition] The month's spending ledger meets the same bound, and transaction conflicts and retries bring the real ceiling lower ([`docs/data-model.md`](data-model.md)). The change that lifts it is sharding the counter and the ledger, the fallback [ADR 0005](adr/0005-capacity-and-scheduling.md) leaves open.
 
 <!-- end of capmodel:headroom -->
 
@@ -105,10 +105,10 @@ At launch a new table's start comes before its quota: past its 4,000 writes or 1
 
 ## Quota requests
 
-At the model's `E = 1000` environments no default above binds, so a deployment needs no increase to run the model. Before launch it needs:
+At the model's `E = 1000` environments and the scenario's small chunks no default above binds, so a deployment needs no increase to run the model; chunks of more than 3 KiB would take past a new table's 4,000 write units a second (`E × 4 = 4000`),[^ddb-wru][^ddb-ondemand] as the workload model's chunk size says. Before launch it needs:
 
 - **A new account's Lambda concurrency raised to the default 1,000:** "Concurrent executions" in the Service Quotas console for Lambda, which AWS raises with usage on a new account.[^lambda-limits]
-- **Warm throughput on the table,** if the workload model's write units exceed 4,000 a second,[^ddb-ondemand] since a new table starts there; it is a table setting, not a Service Quotas request.
+- **Warm throughput on the table,** if the workload model's write units, or its chunks' at the deployment's chunk size, exceed 4,000 a second,[^ddb-ondemand] since a new table starts there; it is a table setting, not a Service Quotas request.
 - **For headroom past the model,** the increases in order of the headroom table: the table's on-demand throughput, "Throttle quota per account, per Region across HTTP APIs, REST APIs, WebSocket APIs, and WebSocket callback APIs" (`L-8A5B8E43`) for API Gateway,[^apigw-limits] and Lambda's "Concurrent executions".[^lambda-limits] The DynamoDB page doesn't name the table quotas' console entries,[^ddb-quotas] so the request names them as the page does: read and write request units per table.
 
 ## Idle cost
@@ -118,14 +118,14 @@ With no work, a deployment holds no environments, runs no function, and arms no 
 | Item | Price | Idle a month |
 |---|---|---:|
 | The KMS signing key | $1 a key a month[^kms-price] | `1 × $1 = $1.00` |
-| The log compaction dead-letter queue's alarm ([ADR 0009](adr/0009-packaging-and-deployment.md)) | $0.10 an alarm metric a month, ten free[^cw-alarm] | `1 × $0.10 = $0.10` |
+| Alarms on the stream recovery queue and the scheduling dead-letter queue ([ADR 0003](adr/0003-events-and-deadlines.md)) and the log compaction dead-letter queue ([ADR 0009](adr/0009-packaging-and-deployment.md)) | $0.10 an alarm metric a month, ten free[^cw-alarm] | `3 alarms ≤ 10 free = $0` |
 | DynamoDB storage of what the table keeps | $0.25 a GB-month, the first 25 GB free[^ddb-price] | `$0` up to 25 GB[^ddb-price] |
 | S3 storage of compacted logs and artifacts | $0.023 a GB-month, the first 50 TB[^s3-price] | by what is kept |
 | CloudWatch Logs storage of the functions' logs | $0.03 a GB-month[^cwl-price] | by what is kept |
 | Lambda, API Gateway, Scheduler, STS, Parameter Store standard parameters | per request or invocation;[^lambda-price][^apigw-price][^scheduler-price] STS charges nothing;[^sts-price] standard parameters cost nothing[^ssm-price] | `$0` |
 | The Lambda event-source mappings' polling of the SQS queues | SQS requests, the first million each month free[^sqs-price] | measured on AWS: no AWS page gives the polling rate |
 
-The idle cost is `$1.00 + $0.10 = $1.10` a month and storage, plus the SQS polling the measurement plan measures. The custom domain's DNS zone, if the deployment owns one, is outside this analysis.
+The idle cost is `1 × $1 = $1.00` a month and storage, plus the SQS polling the measurement plan measures. The custom domain's DNS zone, if the deployment owns one, is outside this analysis.
 
 ## Running cost
 
@@ -141,13 +141,13 @@ The control plane's cost for 1,000 job-hours (`E × 1 = 1000` environment-hours)
 | Lambda duration, the compactor at 512 MB ([ADR 0008](adr/0008-log-storage.md)) | `3.33 × 3600 × 0.500 = 6000` GB-s | $0.0000133334 a GB-second, Arm[^lambda-price] | `$0.08` |
 | Lambda duration, the reactor, scheduler and timers at 128 MB, Lambda's default[^lambda-memory] | `6.90 × 3600 × 0.125 = 3107` GB-s | $0.0000133334 a GB-second, Arm[^lambda-price] | `$0.04` |
 | DynamoDB write units | `1304 × 3600 = 4.69 million` | $0.625 a million[^ddb-price] | `$2.93` |
-| DynamoDB read units | `4709 × 3600 = 16.95 million` | $0.125 a million[^ddb-price] | `$2.12` |
+| DynamoDB read units | `4757 × 3600 = 17.13 million` | $0.125 a million[^ddb-price] | `$2.14` |
 | SQS requests, the timers and compaction queues | `(21.7 + 1.67) × 3 × 3600 = 252000` | $0.40 a million, standard[^sqs-standard] | `$0.10` |
 | SQS requests, the scheduling queue | `2.87 × 3 × 3600 = 30990` | $0.50 a million, FIFO[^sqs-price] | `$0.02` |
 | KMS `Sign` | `1.67 × 3600 = 6000` | $0.15 for 10,000 asymmetric requests[^kms-price] | `$0.09` |
 | S3 PUT-class requests, compaction | `4 × 1.67 × 3600 = 24000` | $0.005 for 1,000[^s3-price] | `$0.12` |
 
-**About `$12.28` for 1,000 job-hours** at the scenario's chunks (`4.41 + 0.92 + 1.44 + 0.08 + 0.04 + 2.93 + 2.12 + 0.10 + 0.02 + 0.09 + 0.12 = 12.28`).
+**About `$12.30` for 1,000 job-hours** at the scenario's chunks (`4.41 + 0.92 + 1.44 + 0.08 + 0.04 + 2.93 + 2.14 + 0.10 + 0.02 + 0.09 + 0.12 = 12.30`).
 
 <!-- end of capmodel:cost -->
 
@@ -161,7 +161,7 @@ The deployment epic's AWS-side load run confirms or refutes each row above. It r
 |---|---|---|
 | Edge requests by operation (`R`) | API Gateway's `Count` per route | each of the workload model's rows within 10% |
 | DynamoDB read and write units | the meter with `ReturnConsumedCapacity` `INDEXES`, and the table's `ConsumedReadCapacityUnits` and `ConsumedWriteCapacityUnits` | each within 20% of the workload model's; the write units set the warm throughput |
-| Hot items | DynamoDB `ThrottledRequests` and Contributor Insights on the counter and ledger items | no throttling; the counter's write units within 20% of `6.67` |
+| Hot items | DynamoDB `ThrottledRequests` and Contributor Insights on the counter and ledger items | no throttling; the counter's write units within 20% of the headroom table's |
 | Lambda concurrency and duration per function | `ConcurrentExecutions` and `Duration` per function | each within 25% of the workload model's concurrency, which then prices the running cost's durations |
 | Reactor lag | the mapping's `IteratorAge` | p99 under the local stack's ([Saturation](load/report.md#saturation)) |
 | Scheduling | scheduler invocations and their `Duration`, and the time from reservation to provisioning request | invocations within 10% of the workload model's; one queue's seconds of passes a second under one |
@@ -201,7 +201,7 @@ A queue the limit refused waits for an event to schedule it again. An environmen
 [^ddb-tx]: DynamoDB transactions, <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/transaction-apis.html>, read 2026-12-08: each item in a transaction takes two write capacity units, one to prepare and one to commit.
 [^ddb-price]: DynamoDB on-demand pricing, <https://aws.amazon.com/dynamodb/pricing/on-demand/>, read 2026-12-08, with the `us-east-1` figures from the AWS Price List API's AmazonDynamoDB offer: $0.625 a million write request units, $0.125 a million read request units, $0.25 a GB-month with 25 GB free; GetRecords by a Lambda trigger is not charged.
 [^lambda-limits]: Lambda quotas, <https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html>, read 2026-12-08: 1,000 concurrent executions, adjustable, reduced for new accounts; each execution environment serves up to 10 requests a second.
-[^lambda-scaling]: Lambda scaling behavior, <https://docs.aws.amazon.com/lambda/latest/dg/scaling-behavior.html>, read 2026-12-08: each function scales by 1,000 execution environments every 10 seconds, for synchronous and event-source invocations alike.
+[^lambda-scaling]: Lambda scaling behavior, <https://docs.aws.amazon.com/lambda/latest/dg/scaling-behavior.html>, read 2026-12-08: "for each Event Function, your concurrency scaling rate is 1,000 execution environment instances every 10 seconds"; the page doesn't define an event function or name invocation types.
 [^lambda-ddb]: Lambda with DynamoDB, <https://docs.aws.amazon.com/lambda/latest/dg/with-ddb.html>, read 2026-12-08: a parallelization factor from 1, the default, to 10.
 [^lambda-sqs]: Lambda scaling with SQS, <https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html>, read 2026-12-08: a FIFO queue's concurrent invocations are capped by its number of message group IDs.
 [^lambda-memory]: Lambda memory, <https://docs.aws.amazon.com/lambda/latest/dg/configuration-memory.html>, read 2026-12-08: 128 MB is the default and the lowest setting.
@@ -213,7 +213,8 @@ A queue the limit refused waits for an event to schedule it again. An environmen
 [^sqs-htfifo]: SQS high throughput for FIFO queues, <https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/high-throughput-fifo.html>, read 2026-12-08: a message's partition is chosen by hashing its message group ID.
 [^sqs-price]: SQS pricing, <https://aws.amazon.com/sqs/pricing/>, read 2026-12-08, with the FIFO price from the AWS Price List API's AWSQueueService offer, since the page's table didn't render: $0.50 a million FIFO requests, a 64 KB chunk of payload billed as a request, the first million requests a month free.
 [^sqs-standard]: SQS pricing in the AWS Price List API's AWSQueueService offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AWSQueueService/current/us-east-1/index.json>, read 2026-12-08: $0.40 a million standard requests for the first 100 billion a month.
-[^cw-alarm]: CloudWatch pricing, <https://aws.amazon.com/cloudwatch/pricing/>, and the CloudWatch billing guide, <https://docs.aws.amazon.com/AmazonCloudWatch/latest/monitoring/cloudwatch_billing.html>, read 2026-12-08: a standard-resolution alarm costs $0.10 an alarm metric a month, ten free.
+[^cw-alarm]: CloudWatch pricing, <https://aws.amazon.com/cloudwatch/pricing/>, and the price as AWS's Automated Security Response solution quotes it, <https://docs.aws.amazon.com/solutions/latest/automated-security-response-on-aws/cost.html>, read 2026-12-08: $0.10 a standard-resolution alarm metric a month; the free tier includes 10 alarm metrics for standard-resolution alarms that list their metrics directly.
+[^ddb-wru]: DynamoDB read and write operations, <https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/read-write-operations.html>, read 2026-12-08: one write unit is one write of an item up to 1 KB, and item sizes for writes are rounded up to the next 1 KB multiple.
 [^scheduler-quotas]: EventBridge Scheduler quotas, <https://docs.aws.amazon.com/scheduler/latest/UserGuide/scheduler-quotas.html>, read 2026-12-08: in `us-east-1` `CreateSchedule` 5,000 and `DeleteSchedule` 1,000 a second, 1,000 invocations a second, 10,000,000 schedules counting completed one-time schedules not deleted after completion.
 [^scheduler-price]: EventBridge pricing, <https://aws.amazon.com/eventbridge/pricing/>, read 2026-12-08: Scheduler costs $1.00 a million invocations after 14 million free a month.
 [^s3-perf]: S3 performance, <https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html>, read 2026-12-08: at least 3,500 PUT, COPY, POST or DELETE and 11,000 GET or HEAD requests a second per partitioned prefix.

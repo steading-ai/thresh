@@ -818,7 +818,7 @@ var OperatorServiceSurface = surface.Table{
 					Name:  "queue-id",
 					Field: "queue_id",
 					Type:  surface.FlagString,
-					Help:  "queue_id, when set, keeps only that queue's environments.",
+					Help:  "queue_id, when set, keeps only that queue's environments; a queue there is none of lists none.",
 				},
 				{
 					Name:  "live",

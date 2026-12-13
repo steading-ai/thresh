@@ -5,7 +5,7 @@
   "description": "ListEnvironmentsRequest selects a page of environments.",
   "properties": {
     "queue_id": {
-      "description": "queue_id, when set, keeps only that queue's environments.",
+      "description": "queue_id, when set, keeps only that queue's environments; a queue there is none of lists none.",
       "type": "string"
     },
     "live": {

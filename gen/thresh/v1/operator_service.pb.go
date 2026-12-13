@@ -2280,7 +2280,8 @@ func (x *GetEnvironmentResponse) GetEnvironment() *Environment {
 // ListEnvironmentsRequest selects a page of environments.
 type ListEnvironmentsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// queue_id, when set, keeps only that queue's environments.
+	// queue_id, when set, keeps only that queue's environments; a queue there
+	// is none of lists none.
 	QueueId string `protobuf:"bytes,1,opt,name=queue_id,json=queueId,proto3" json:"queue_id,omitempty"`
 	// live is always taken as true: only environments that haven't ended are
 	// listed, since no index lists those that have. GetEnvironment reads an

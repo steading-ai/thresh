@@ -111,7 +111,7 @@ var envStates = map[state.EnvState]threshv1.EnvironmentState{
 	state.EnvFailed:       threshv1.EnvironmentState_ENVIRONMENT_STATE_FAILED,
 }
 
-// Environment is e.
+// Environment is e, as the API answers it.
 func Environment(e agent.Env) *threshv1.Environment {
 	return &threshv1.Environment{
 		EnvironmentId: e.ID, JobId: e.JobID, QueueId: e.QueueID, State: envStates[e.State], AgentId: e.AgentID,

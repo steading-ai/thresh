@@ -236,7 +236,7 @@ thresh environments list [flags]
       --live[=true|false]     live is always taken as true: only environments that haven't ended are listed, since no index lists those that have. GetEnvironment reads an environment that has ended.
       --page-size string      
       --page-token string     
-      --queue-id string       queue_id, when set, keeps only that queue's environments.
+      --queue-id string       queue_id, when set, keeps only that queue's environments; a queue there is none of lists none.
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
 

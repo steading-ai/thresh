@@ -139,23 +139,15 @@ func (c Config) QueueUse(ctx context.Context, id string) (config.QueueUse, error
 // hold, from every live_envs partition.
 func (c Config) liveJobs(ctx context.Context, queue string) ([]string, error) {
 	var out []string
-	for shard := range LiveShards {
-		its, err := c.Table.IndexAll(ctx, "live_envs", "live_pk", fmt.Sprintf("LIVE#%d", shard))
-		if err != nil {
-			return nil, err
+	err := liveEnvs(ctx, c.Table, queue, func(it store.Item) error {
+		e, err := Decode[Environment](it)
+		if e.JobID != "" {
+			out = append(out, e.JobID)
 		}
-		for _, it := range its {
-			e, err := Decode[Environment](it)
-			if err != nil {
-				return nil, err
-			}
-			if e.QueueID == queue && e.JobID != "" && !state.Env.Terminal(e.State) {
-				out = append(out, e.JobID)
-			}
-		}
-	}
+		return err
+	})
 	slices.Sort(out)
-	return out, nil
+	return out, err
 }
 
 // maxShares bounds the fair-share items a queue's delete removes in its

@@ -50,6 +50,8 @@ var _ = Describe("Terminating an environment through the native API", Label(test
 		Expect(again).To(BeComparableTo(first, protocmp.Transform()))
 
 		By("seeing it terminated and its job lost")
+		// The reactor tears a draining environment down at once, so a later
+		// read may already find it terminated: draining is the answer above.
 		Eventually(ctx, func(g Gomega) {
 			got, err := operator.GetEnvironment(as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: envID})
 			g.Expect(err).NotTo(HaveOccurred())

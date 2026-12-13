@@ -461,7 +461,8 @@ message GetEnvironmentResponse {
 
 // ListEnvironmentsRequest selects a page of environments.
 message ListEnvironmentsRequest {
-  // queue_id, when set, keeps only that queue's environments.
+  // queue_id, when set, keeps only that queue's environments; a queue there
+  // is none of lists none.
   string queue_id = 1;
   // live is always taken as true: only environments that haven't ended are
   // listed, since no index lists those that have. GetEnvironment reads an

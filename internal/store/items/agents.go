@@ -52,25 +52,40 @@ func agentEnv(it store.Item) (agent.Env, error) {
 }
 
 // Live implements agent.Store, from every live_envs partition. The index
-// can lag the environment's item, so one that has ended since is left out.
+// lags the environment's item, so an environment listed may be a state
+// behind, or have ended since.
 func (a Agents) Live(ctx context.Context, queueID string) ([]agent.Env, error) {
 	var out []agent.Env
+	err := liveEnvs(ctx, a.Table, queueID, func(it store.Item) error {
+		e, err := agentEnv(it)
+		out = append(out, e)
+		return err
+	})
+	return out, err
+}
+
+// liveEnvs hands each environment item in the live_envs index, of queue
+// queueID when it isn't empty, to f.
+func liveEnvs(ctx context.Context, t *store.Table, queueID string, f func(store.Item) error) error {
 	for shard := range LiveShards {
-		its, err := a.Table.IndexAll(ctx, "live_envs", "live_pk", fmt.Sprintf("LIVE#%d", shard))
+		its, err := t.IndexAll(ctx, "live_envs", "live_pk", fmt.Sprintf("LIVE#%d", shard))
 		if err != nil {
-			return nil, err
+			return err
 		}
 		for _, it := range its {
-			e, err := agentEnv(it)
+			e, err := Decode[Environment](it)
 			if err != nil {
-				return nil, err
+				return err
 			}
-			if (queueID == "" || e.QueueID == queueID) && !state.Env.Terminal(e.State) {
-				out = append(out, e)
+			if queueID != "" && e.QueueID != queueID {
+				continue
+			}
+			if err := f(it); err != nil {
+				return err
 			}
 		}
 	}
-	return out, nil
+	return nil
 }
 
 // Job implements agent.Store, with a strongly consistent read.

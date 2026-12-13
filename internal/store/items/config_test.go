@@ -226,19 +226,37 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 			Expect(refs(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #1, which hasn't ended"}))
 		})
 
-		It("refuses a pipeline whose next build number counts a build the index doesn't list", func(ctx SpecContext) {
-			add(ctx, items.PipelineKey(p.ID), "next_build_number", 1)
+		It("refuses a pipeline whose next build number counts a build the index doesn't list, until retention could have removed it", func(ctx SpecContext) {
+			submitted := time.Now()
+			Expect(table.Write(ctx, new(store.Tx).Update(items.PipelineKey(p.ID),
+				expression.Set(expression.Name("next_build_number"), expression.Value(2)).
+					Set(expression.Name("last_build_at"), expression.Value(items.Time(submitted))), expression.ConditionBuilder{}))).To(Succeed())
 			Expect(refs(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #1, which isn't listed yet"}))
+
+			later := &config.Service{Store: items.Config{Table: table, Now: func() time.Time { return submitted.Add(items.IndexLag) }}, Secrets: noSecrets{}}
+			Expect(later.DeletePipeline(ctx, p.ID, nil)).To(Succeed(), "past the index's lag, an unlisted number is a build retention removed")
 		})
 
-		It("deletes a queue whose pipelines left more fair-share items than one transaction takes", func(ctx SpecContext) {
-			for i := range 150 {
+		DescribeTable("deletes a queue whose pipelines left fair-share items, however many transactions they take",
+			func(ctx SpecContext, n int) {
+				for i := range n {
+					add(ctx, items.ShareKey(q.ID, fmt.Sprint("p", i)), "runnable", 0)
+				}
+				Expect(svc.DeleteQueue(ctx, q.ID, nil)).To(Succeed())
+				shares, err := table.Range(ctx, items.SharePartition(q.ID), "PIPELINE#")
+				Expect(err).NotTo(HaveOccurred())
+				Expect(shares).To(BeEmpty())
+			},
+			Entry("90, in the queue's own", 90), Entry("91", 91), Entry("99", 99), Entry("150", 150), Entry("200", 200),
+		)
+
+		It("keeps a queue whose fair-share item counts an environment", func(ctx SpecContext) {
+			for i := range 95 {
 				add(ctx, items.ShareKey(q.ID, fmt.Sprint("p", i)), "runnable", 0)
 			}
-			Expect(svc.DeleteQueue(ctx, q.ID, nil)).To(Succeed())
-			shares, err := table.Range(ctx, items.SharePartition(q.ID), "PIPELINE#")
-			Expect(err).NotTo(HaveOccurred())
-			Expect(shares).To(BeEmpty())
+			add(ctx, items.ShareKey(q.ID, "p0"), "envs", 1)
+			Expect(svc.DeleteQueue(ctx, q.ID, nil)).To(MatchError(config.ErrStale))
+			Expect(svc.Queue(ctx, q.ID)).To(Equal(q))
 		})
 
 		It("counts a cluster's children through concurrent creates", func(ctx SpecContext) {

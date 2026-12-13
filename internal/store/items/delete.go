@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/steading-ai/workshop/idempotency"
@@ -168,17 +169,23 @@ const maxShares = store.MaxTxActions - 10
 // one child of its cluster, whose default it stops being.
 func (c Config) DeleteQueue(ctx context.Context, u config.QueueUse, receipt idempotency.Write) error {
 	q := u.Queue
-	none := expression.AttributeNotExists(expression.Name("pk")).Or(expression.Name("runnable").LessThanEqual(expression.Value(0)))
+	// A share item with no runnable job and no environment; one a
+	// reservation counts an environment in again keeps the queue.
+	envs := expression.Name("envs")
+	none := expression.AttributeNotExists(expression.Name("pk")).Or(
+		expression.Name("runnable").LessThanEqual(expression.Value(0)).
+			And(expression.AttributeNotExists(envs).Or(envs.LessThanEqual(expression.Value(0)))))
 	shares := u.Shares
 	for len(shares) > maxShares {
+		n := min(len(shares)-maxShares, store.MaxTxActions)
 		tx := new(store.Tx)
-		for _, p := range shares[:store.MaxTxActions] {
+		for _, p := range shares[:n] {
 			tx.Delete(ShareKey(q.ID, p), none)
 		}
 		if err := deleted(c.Table.Write(ctx, tx)); err != nil {
 			return err
 		}
-		shares = shares[store.MaxTxActions:]
+		shares = shares[n:]
 	}
 	cluster := expression.Add(childCount, expression.Value(-1))
 	clusterCond := present
@@ -198,10 +205,18 @@ func (c Config) DeleteQueue(ctx context.Context, u config.QueueUse, receipt idem
 	return deleted(c.Table.Write(ctx, tx.Receipt(receipt)))
 }
 
+// IndexLag bounds how long the by_parent index takes to list a build
+// after its submission; DynamoDB propagates to a global secondary index
+// within a fraction of a second under normal conditions
+// (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GSI.html#GSI.Writes).
+const IndexLag = time.Minute
+
 // PipelineUse implements config.Store. Its builds are read from the
 // by_parent index, every one, since one that hasn't ended may be old.
-// The index can lag, so a number below the next build number that it
-// doesn't list is Unlisted: builds take every number in turn.
+// The index can lag, so while its latest build was submitted within
+// IndexLag, a number below the next build number that the index doesn't
+// list is Unlisted: builds take every number in turn. Past that, an
+// unlisted number is a build that retention removed.
 func (c Config) PipelineUse(ctx context.Context, id string) (config.PipelineUse, error) {
 	p, err := configGet[Pipeline](ctx, c.Table, PipelineKey(id))
 	if err != nil {
@@ -225,7 +240,11 @@ func (c Config) PipelineUse(ctx context.Context, id string) (config.PipelineUse,
 			u.Builds = append(u.Builds, b.Number)
 		}
 	}
-	for n := uint64(1); n < u.NextBuild; n++ {
+	last, err := parseTime(p.LastBuildAt)
+	if err != nil {
+		return config.PipelineUse{}, err
+	}
+	for n := uint64(1); n < u.NextBuild && c.now().Sub(last) < IndexLag; n++ {
 		if !listed[n] {
 			u.Unlisted = append(u.Unlisted, n)
 		}

@@ -76,6 +76,9 @@ type Pipeline struct {
 	Version  state.Version `dynamodbav:"version"`
 	// NextBuildNumber is the number the pipeline's next build takes.
 	NextBuildNumber uint64 `dynamodbav:"next_build_number"`
+	// LastBuildAt is when its latest build was submitted, written with
+	// the number the build took.
+	LastBuildAt string `dynamodbav:"last_build_at,omitempty"`
 	// Limit copies the limit its capacity counter holds, written in the
 	// same transaction; the counter's is the one a reservation checks.
 	Limit int `dynamodbav:"limit,omitempty"`

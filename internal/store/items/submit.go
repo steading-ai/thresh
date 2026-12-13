@@ -65,7 +65,8 @@ func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(
 		n := p.NextBuildNumber
 		var tx store.Tx
 		tx.Update(PipelineKey(b.PipelineID),
-			expression.Set(expression.Name("next_build_number"), expression.Value(n+1)),
+			expression.Set(expression.Name("next_build_number"), expression.Value(n+1)).
+				Set(expression.Name("last_build_at"), expression.Value(Time(b.CreatedAt))),
 			expression.Name("next_build_number").Equal(expression.Value(n)))
 		its, err := items(n)
 		if err != nil {

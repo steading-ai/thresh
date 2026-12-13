@@ -26,8 +26,12 @@ type Cluster struct {
 	// DefaultQueue is the ID of the queue a job with no queue rule
 	// targets, when the cluster has one.
 	DefaultQueue string `dynamodbav:"default_queue,omitempty"`
-	// Children counts its queues and pipelines (childCount).
-	Children *int `dynamodbav:"children,omitempty"`
+	// Children counts its queues and pipelines (childCount), and Counted
+	// says it has from its creation: a cluster created before the count
+	// existed has a count that misses the queues and pipelines created
+	// before it.
+	Children int  `dynamodbav:"children"`
+	Counted  bool `dynamodbav:"children_counted,omitempty"`
 }
 
 // ClusterKey is the key of the cluster id.
@@ -252,7 +256,7 @@ func children[T any](ctx context.Context, t *store.Table, pk string) ([]T, error
 
 // CreateCluster implements config.Store.
 func (c Config) CreateCluster(ctx context.Context, cl config.Cluster, receipt idempotency.Write) error {
-	it, err := Encode(Cluster{ID: cl.ID, Name: cl.Name, Description: cl.Description, Version: cl.Version})
+	it, err := Encode(Cluster{ID: cl.ID, Name: cl.Name, Description: cl.Description, Version: cl.Version, Counted: true})
 	if err != nil {
 		return err
 	}
@@ -375,7 +379,7 @@ func (c Config) CreateQueue(ctx context.Context, q config.Queue, receipt idempot
 	} else {
 		tx.Update(ClusterKey(q.ClusterID), child, present)
 	}
-	err = c.Table.Write(ctx, tx.Receipt(receipt))
+	err = writeChild(ctx, c.Table, tx.Receipt(receipt))
 	switch i, current := cancelled(err); i {
 	case 0, 2:
 		return fmt.Errorf("id %s: %w", q.ID, config.ErrExists)
@@ -488,7 +492,7 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline, receipt i
 	if err != nil {
 		return err
 	}
-	err = c.Table.Write(ctx, new(store.Tx).
+	err = writeChild(ctx, c.Table, new(store.Tx).
 		Put(it, missing).
 		Put(guard(pipelineSlugKey(p.Slug), p.ID), missing).
 		Put(counter(PipelineCapacityKey(p.ID), p.Limit), missing).

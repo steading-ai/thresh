@@ -3,6 +3,7 @@ package items_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strconv"
 	"sync"
 	"time"
@@ -26,6 +27,11 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
+
+// noSecrets is a cluster secrets lister that lists none.
+type noSecrets struct{}
+
+func (noSecrets) ClusterKeys(context.Context, string) ([]string, error) { return nil, nil }
 
 // devFile is the local stack's configuration, relative to this package.
 const devFile = "../../../config/dev.yaml"
@@ -151,6 +157,7 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 			p config.Pipeline
 		)
 		BeforeEach(func(ctx SpecContext) {
+			svc.Secrets = noSecrets{}
 			var err error
 			c, err = svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
 			Expect(err).NotTo(HaveOccurred())
@@ -193,7 +200,7 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 			put(ctx, items.Environment{ID: "e1", JobID: "j1", QueueID: q.ID, State: state.EnvBound, Version: state.First, LivePK: items.LivePK("e1"), ReconciledAt: items.Time(time.Now())})
 			add(ctx, items.ShareKey(q.ID, p.ID), "runnable", 2)
 			Expect(refs(svc.DeleteQueue(ctx, q.ID, nil))).To(Equal([]string{
-				"1 environments that haven't ended, holding job j1",
+				"1 environment that hasn't ended, holding job j1",
 				"2 runnable jobs of pipeline " + p.ID,
 			}))
 			Expect(svc.Queue(ctx, q.ID)).To(Equal(q))
@@ -217,6 +224,39 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 			add(ctx, items.PipelineKey(p.ID), "next_build_number", 1)
 			Expect(cfg.DeletePipeline(ctx, u, nil)).To(MatchError(config.ErrStale))
 			Expect(refs(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #1, which hasn't ended"}))
+		})
+
+		It("refuses a pipeline whose next build number counts a build the index doesn't list", func(ctx SpecContext) {
+			add(ctx, items.PipelineKey(p.ID), "next_build_number", 1)
+			Expect(refs(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #1, which isn't listed yet"}))
+		})
+
+		It("deletes a queue whose pipelines left more fair-share items than one transaction takes", func(ctx SpecContext) {
+			for i := range 150 {
+				add(ctx, items.ShareKey(q.ID, fmt.Sprint("p", i)), "runnable", 0)
+			}
+			Expect(svc.DeleteQueue(ctx, q.ID, nil)).To(Succeed())
+			shares, err := table.Range(ctx, items.SharePartition(q.ID), "PIPELINE#")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(shares).To(BeEmpty())
+		})
+
+		It("counts a cluster's children through concurrent creates", func(ctx SpecContext) {
+			var wg sync.WaitGroup
+			for i := range 8 {
+				wg.Go(func() {
+					defer GinkgoRecover()
+					_, err := svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: fmt.Sprint("q", i), Template: t}, nil)
+					Expect(err).NotTo(HaveOccurred())
+				})
+			}
+			wg.Wait()
+			it, err := table.Get(ctx, items.ClusterKey(c.ID), true)
+			Expect(err).NotTo(HaveOccurred())
+			cl, err := items.Decode[items.Cluster](it)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cl.Children).To(Equal(10), "linux, web and the eight")
+			Expect(cl.Counted).To(BeTrue())
 		})
 	})
 

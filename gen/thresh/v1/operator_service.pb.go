@@ -3582,7 +3582,7 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"=\n" +
 	"\x13RevokeTokenResponse\x12&\n" +
-	"\x05token\x18\x01 \x01(\v2\x10.thresh.v1.TokenR\x05token*\xfb\x03\n" +
+	"\x05token\x18\x01 \x01(\v2\x10.thresh.v1.TokenR\x05token*\xbf\x04\n" +
 	"\x13OperatorErrorReason\x12%\n" +
 	"!OPERATOR_ERROR_REASON_UNSPECIFIED\x10\x00\x12m\n" +
 	"$OPERATOR_ERROR_REASON_CONFIG_INVALID\x10\x01\x1aC\xa2\xe7\x18?\n" +
@@ -3590,9 +3590,9 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	" OPERATOR_ERROR_REASON_NAME_TAKEN\x10\x02\x1a?\xa2\xe7\x18;\n" +
 	"7choose another name, or update the existing one instead\x10\x06\x12l\n" +
 	")OPERATOR_ERROR_REASON_GLOBAL_LIMITS_UNSET\x10\x03\x1a=\xa2\xe7\x189\n" +
-	"5set the global environment limit with SetLimits first\x10\t\x12y\n" +
-	"&OPERATOR_ERROR_REASON_STILL_REFERENCED\x10\x04\x1aM\xa2\xe7\x18I\n" +
-	"Eend or remove each reference in metadata, then send the request again\x10\t2\x9f\x02\n" +
+	"5set the global environment limit with SetLimits first\x10\t\x12\xbc\x01\n" +
+	"&OPERATOR_ERROR_REASON_STILL_REFERENCED\x10\x04\x1a\x8f\x01\xa2\xe7\x18\x8a\x01\n" +
+	"\x85\x01wait for or cancel the jobs and builds metadata names, delete the queues, pipelines and secrets it names, then send the request again\x10\t2\x9f\x02\n" +
 	"\x0fCapacityService\x12O\n" +
 	"\tGetLimits\x12\x1b.thresh.v1.GetLimitsRequest\x1a\x1c.thresh.v1.GetLimitsResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12L\n" +
 	"\bGetUsage\x12\x1a.thresh.v1.GetUsageRequest\x1a\x1b.thresh.v1.GetUsageResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12m\n" +

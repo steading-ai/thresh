@@ -63,13 +63,15 @@ var _ = Describe("deleting configuration", Label(testsupport.Unit, testsupport.R
 		mem.uses()[q.ID] = use{inUse: 2, executing: 1, jobs: []string{"j1", "j2"}}
 		err := svc.DeleteQueue(ctx, q.ID, nil)
 		Expect(references(err)).To(Equal([]string{"2 environments that haven't ended, holding job j1, job j2"}))
+		mem.uses()[q.ID] = use{inUse: 1, jobs: []string{"j1"}}
+		Expect(references(svc.DeleteQueue(ctx, q.ID, nil))).To(Equal([]string{"1 environment that hasn't ended, holding job j1"}))
 		Expect(mem.writes).To(BeZero())
 	})
 
 	It("refuses a queue with runnable jobs, naming each pipeline's, or executing jobs with no environment counted", func() {
 		mem.uses()[q.ID] = use{executing: 1, runnable: map[string]int{"p2": 3, "p1": 1, "p3": 0}}
 		Expect(references(svc.DeleteQueue(ctx, q.ID, nil))).To(Equal([]string{
-			"1 jobs executing", "1 runnable jobs of pipeline p1", "3 runnable jobs of pipeline p2",
+			"1 job executing", "1 runnable job of pipeline p1", "3 runnable jobs of pipeline p2",
 		}))
 		Expect(mem.writes).To(BeZero())
 	})
@@ -89,8 +91,21 @@ var _ = Describe("deleting configuration", Label(testsupport.Unit, testsupport.R
 		refs := references(svc.DeletePipeline(ctx, p.ID, nil))
 		Expect(refs).To(HaveLen(12))
 		Expect(refs[0]).To(Equal("build #1, which hasn't ended"))
-		Expect(refs[10:]).To(Equal([]string{"2 more", "1 environments that haven't ended"}))
+		Expect(refs[10:]).To(Equal([]string{"2 more", "1 environment that hasn't ended"}))
 		Expect(mem.writes).To(BeZero())
+	})
+
+	It("refuses a pipeline with a build its index doesn't list yet", func() {
+		mem.uses()[p.ID] = use{unlisted: []uint64{3}}
+		Expect(references(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #3, which isn't listed yet"}))
+	})
+
+	It("refuses a cluster's delete by a service that can't list its secrets", func() {
+		Expect(svc.DeleteQueue(ctx, q.ID, nil)).To(Succeed())
+		Expect(svc.DeletePipeline(ctx, p.ID, nil)).To(Succeed())
+		svc.Secrets = nil
+		Expect(svc.DeleteCluster(ctx, c.ID, nil)).To(MatchError(config.ErrSecretsUnchecked))
+		Expect(svc.Cluster(ctx, c.ID)).To(Equal(c))
 	})
 
 	It("refuses a cluster with queues, pipelines or secrets, and deletes it once they are gone", func() {
@@ -117,8 +132,6 @@ var _ = Describe("deleting configuration", Label(testsupport.Unit, testsupport.R
 
 		lagging.use = config.ClusterUse{Cluster: c, Queues: []string{"linux"}}
 		Expect(references(svc.DeleteCluster(ctx, c.ID, nil))).To(Equal([]string{"queue linux"}), "a cluster created before its children were counted")
-		lagging.use = config.ClusterUse{Cluster: c, Queues: []string{"linux"}, Children: -1, Counted: true}
-		Expect(references(svc.DeleteCluster(ctx, c.ID, nil))).To(Equal([]string{"queue linux"}), "one that has since had an uncounted child deleted")
 	})
 
 	It("refuses an entity that doesn't exist as not found", func() {

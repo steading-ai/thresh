@@ -21,6 +21,22 @@ import (
 // delete is conditioned on none being left.
 var childCount = expression.Name("children")
 
+// writeChild writes tx, which creates a queue or a pipeline and counts it
+// on its cluster's item. Creates in one cluster all write that item, so
+// one a concurrent create cancelled is written again, a few times.
+func writeChild(ctx context.Context, t *store.Table, tx *store.Tx) error {
+	var err error
+	for attempt := range 5 {
+		if err = t.Write(ctx, tx); !conflicted(err) {
+			return err
+		}
+		if err := backoff(ctx, attempt); err != nil {
+			return err
+		}
+	}
+	return err
+}
+
 // idle is the condition that a counter is absent or has nothing in use.
 var idle = expression.AttributeNotExists(expression.Name("pk")).Or(expression.Name(inUse).Equal(expression.Value(0)))
 
@@ -43,10 +59,7 @@ func (c Config) ClusterUse(ctx context.Context, id string) (config.ClusterUse, e
 	if err != nil {
 		return config.ClusterUse{}, err
 	}
-	u := config.ClusterUse{Cluster: cl.domain()}
-	if cl.Children != nil {
-		u.Children, u.Counted = *cl.Children, true
-	}
+	u := config.ClusterUse{Cluster: cl.domain(), Children: cl.Children, Counted: cl.Counted}
 	qs, err := children[Queue](ctx, c.Table, "CLUSTER#"+id)
 	if err != nil {
 		return config.ClusterUse{}, err
@@ -144,8 +157,9 @@ func (c Config) liveJobs(ctx context.Context, queue string) ([]string, error) {
 	return out, nil
 }
 
-// maxShares bounds the fair-share items a queue's delete removes, within
-// a transaction's actions.
+// maxShares bounds the fair-share items a queue's delete removes in its
+// own transaction; it removes the rest first, in transactions of their
+// own, each on the same condition.
 const maxShares = store.MaxTxActions - 10
 
 // DeleteQueue implements config.Store: the queue at the version read, its
@@ -154,8 +168,17 @@ const maxShares = store.MaxTxActions - 10
 // one child of its cluster, whose default it stops being.
 func (c Config) DeleteQueue(ctx context.Context, u config.QueueUse, receipt idempotency.Write) error {
 	q := u.Queue
-	if len(u.Shares) > maxShares {
-		return fmt.Errorf("fair-share items of %d pipelines, more than one delete removes", len(u.Shares))
+	none := expression.AttributeNotExists(expression.Name("pk")).Or(expression.Name("runnable").LessThanEqual(expression.Value(0)))
+	shares := u.Shares
+	for len(shares) > maxShares {
+		tx := new(store.Tx)
+		for _, p := range shares[:store.MaxTxActions] {
+			tx.Delete(ShareKey(q.ID, p), none)
+		}
+		if err := deleted(c.Table.Write(ctx, tx)); err != nil {
+			return err
+		}
+		shares = shares[store.MaxTxActions:]
 	}
 	cluster := expression.Add(childCount, expression.Value(-1))
 	clusterCond := present
@@ -169,8 +192,7 @@ func (c Config) DeleteQueue(ctx context.Context, u config.QueueUse, receipt idem
 		Delete(QueueCapacityKey(q.ID), idle).
 		Delete(ExecutingKey(capacity.Key{Scope: capacity.ScopeQueue, ID: q.ID}), idle).
 		Update(ClusterKey(q.ClusterID), cluster, clusterCond)
-	none := expression.AttributeNotExists(expression.Name("pk")).Or(expression.Name("runnable").LessThanEqual(expression.Value(0)))
-	for _, p := range u.Shares {
+	for _, p := range shares {
 		tx.Delete(ShareKey(q.ID, p), none)
 	}
 	return deleted(c.Table.Write(ctx, tx.Receipt(receipt)))
@@ -178,6 +200,8 @@ func (c Config) DeleteQueue(ctx context.Context, u config.QueueUse, receipt idem
 
 // PipelineUse implements config.Store. Its builds are read from the
 // by_parent index, every one, since one that hasn't ended may be old.
+// The index can lag, so a number below the next build number that it
+// doesn't list is Unlisted: builds take every number in turn.
 func (c Config) PipelineUse(ctx context.Context, id string) (config.PipelineUse, error) {
 	p, err := configGet[Pipeline](ctx, c.Table, PipelineKey(id))
 	if err != nil {
@@ -194,9 +218,16 @@ func (c Config) PipelineUse(ctx context.Context, id string) (config.PipelineUse,
 	if err != nil {
 		return config.PipelineUse{}, err
 	}
+	listed := map[uint64]bool{}
 	for _, b := range builds {
+		listed[b.Number] = true
 		if !state.Build.Terminal(b.State) {
 			u.Builds = append(u.Builds, b.Number)
+		}
+	}
+	for n := uint64(1); n < u.NextBuild; n++ {
+		if !listed[n] {
+			u.Unlisted = append(u.Unlisted, n)
 		}
 	}
 	slices.Sort(u.Builds)

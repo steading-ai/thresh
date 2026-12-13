@@ -59,12 +59,14 @@ type QueueUse struct {
 }
 
 // PipelineUse is a pipeline and what refers to it: its builds that haven't
-// ended, by number, and its environments and executing jobs. NextBuild
-// is the number its next build takes, which the delete is conditioned on,
-// so a build submitted since isn't left without its pipeline.
+// ended, by number, those an index didn't list yet, and its environments
+// and executing jobs. NextBuild is the number its next build takes, which
+// the delete is conditioned on, so a build submitted since isn't left
+// without its pipeline.
 type PipelineUse struct {
 	Pipeline  Pipeline
 	Builds    []uint64
+	Unlisted  []uint64
 	InUse     int
 	Executing int
 	NextBuild uint64
@@ -89,6 +91,14 @@ type Secrets interface {
 	ClusterKeys(ctx context.Context, clusterID string) ([]string, error)
 }
 
+// count is n with the noun's singular or plural.
+func count(n int, one, many string) string {
+	if n == 1 {
+		return "1 " + one
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
 // shown bounds the references a refusal names one by one.
 const shown = 10
 
@@ -106,6 +116,10 @@ func listed[T any](items []T, format func(T) string) []string {
 	return out
 }
 
+// ErrSecretsUnchecked is a cluster's delete by a service that can't list
+// secrets, which refuses it rather than leave a cluster's secrets behind.
+var ErrSecretsUnchecked = errors.New("its secrets can't be listed here")
+
 // DeleteCluster deletes the cluster id, refusing one with queues,
 // pipelines or secrets.
 func (s *Service) DeleteCluster(ctx context.Context, id string, rcpt receipt.Func[struct{}]) error {
@@ -121,13 +135,14 @@ func (s *Service) DeleteCluster(ctx context.Context, id string, rcpt receipt.Fun
 			refs = append(refs, fmt.Sprintf("%d queues or pipelines not listed yet", n))
 		}
 	}
-	if s.Secrets != nil {
-		keys, err := s.Secrets.ClusterKeys(ctx, id)
-		if err != nil {
-			return fmt.Errorf("cluster %s's secrets: %w", id, err)
-		}
-		refs = append(refs, listed(keys, func(k string) string { return "secret " + k })...)
+	if s.Secrets == nil {
+		return fmt.Errorf("cluster %s: %w", id, ErrSecretsUnchecked)
 	}
+	keys, err := s.Secrets.ClusterKeys(ctx, id)
+	if err != nil {
+		return fmt.Errorf("cluster %s's secrets: %w", id, err)
+	}
+	refs = append(refs, listed(keys, func(k string) string { return "secret " + k })...)
 	if len(refs) > 0 {
 		return fmt.Errorf("cluster %s: %w", id, &ReferencedError{References: refs})
 	}
@@ -150,13 +165,13 @@ func (s *Service) DeleteQueue(ctx context.Context, id string, rcpt receipt.Func[
 	}
 	var refs []string
 	if u.InUse > 0 {
-		r := fmt.Sprintf("%d environments that haven't ended", u.InUse)
+		r := count(u.InUse, "environment that hasn't", "environments that haven't") + " ended"
 		if len(u.Jobs) > 0 {
 			r += ", holding " + strings.Join(listed(u.Jobs, func(j string) string { return "job " + j }), ", ")
 		}
 		refs = append(refs, r)
 	} else if u.Executing > 0 {
-		refs = append(refs, fmt.Sprintf("%d jobs executing", u.Executing))
+		refs = append(refs, count(u.Executing, "job", "jobs")+" executing")
 	}
 	pipelines := slices.Sorted(func(yield func(string) bool) {
 		for p, n := range u.Runnable {
@@ -166,7 +181,7 @@ func (s *Service) DeleteQueue(ctx context.Context, id string, rcpt receipt.Func[
 		}
 	})
 	refs = append(refs, listed(pipelines, func(p string) string {
-		return fmt.Sprintf("%d runnable jobs of pipeline %s", u.Runnable[p], p)
+		return count(u.Runnable[p], "runnable job", "runnable jobs") + " of pipeline " + p
 	})...)
 	if len(refs) > 0 {
 		return fmt.Errorf("queue %s: %w", id, &ReferencedError{References: refs})
@@ -189,10 +204,11 @@ func (s *Service) DeletePipeline(ctx context.Context, id string, rcpt receipt.Fu
 		return fmt.Errorf("pipeline %s: %w", id, err)
 	}
 	refs := listed(u.Builds, func(n uint64) string { return fmt.Sprintf("build #%d, which hasn't ended", n) })
+	refs = append(refs, listed(u.Unlisted, func(n uint64) string { return fmt.Sprintf("build #%d, which isn't listed yet", n) })...)
 	if u.InUse > 0 {
-		refs = append(refs, fmt.Sprintf("%d environments that haven't ended", u.InUse))
+		refs = append(refs, count(u.InUse, "environment that hasn't", "environments that haven't")+" ended")
 	} else if u.Executing > 0 {
-		refs = append(refs, fmt.Sprintf("%d jobs executing", u.Executing))
+		refs = append(refs, count(u.Executing, "job", "jobs")+" executing")
 	}
 	if len(refs) > 0 {
 		return fmt.Errorf("pipeline %s: %w", u.Pipeline.Slug, &ReferencedError{References: refs})

@@ -339,7 +339,7 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 			Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
 			r, _ := rpcerror.Reason(err)
 			Expect(r).To(Equal("still_referenced"))
-			Expect(rpcerror.Detail(err).GetNextStep()).NotTo(BeEmpty())
+			Expect(rpcerror.Detail(err).GetNextStep()).To(ContainSubstring("wait for or cancel the jobs"))
 			Expect(rpcerror.Detail(err).GetMetadata()).To(HaveKeyWithValue("references.0", ContainSubstring("job "+job)))
 		}
 		_, err = operator.DeleteCluster(as(ctx, operate), &threshv1.DeleteClusterRequest{ClusterId: cluster})

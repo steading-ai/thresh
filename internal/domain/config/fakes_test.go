@@ -245,7 +245,7 @@ type use struct {
 	inUse, executing int
 	jobs             []string
 	runnable         map[string]int
-	builds           []uint64
+	builds, unlisted []uint64
 }
 
 func (m *memory) uses() map[string]use {
@@ -320,7 +320,7 @@ func (m *memory) PipelineUse(_ context.Context, id string) (config.PipelineUse, 
 		return config.PipelineUse{}, config.ErrNotFound
 	}
 	r := m.uses()[id]
-	return config.PipelineUse{Pipeline: p, Builds: r.builds, InUse: r.inUse, Executing: r.executing}, nil
+	return config.PipelineUse{Pipeline: p, Builds: r.builds, Unlisted: r.unlisted, InUse: r.inUse, Executing: r.executing}, nil
 }
 
 func (m *memory) DeletePipeline(_ context.Context, u config.PipelineUse, _ idempotency.Write) error {

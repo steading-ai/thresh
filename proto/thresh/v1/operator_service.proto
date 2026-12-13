@@ -633,7 +633,7 @@ enum OperatorErrorReason {
 
   // A delete was refused because something still references the entity; metadata references.<n> names each reference.
   OPERATOR_ERROR_REASON_STILL_REFERENCED = 4 [(steading.surface.v1.enum_value) = {
-    next_step: "end or remove each reference in metadata, then send the request again"
+    next_step: "wait for or cancel the jobs and builds metadata names, delete the queues, pipelines and secrets it names, then send the request again"
     default_code: CODE_FAILED_PRECONDITION
   }];
 }

@@ -277,6 +277,9 @@ type Environment struct {
 	AgentID string `dynamodbav:"agent_id,omitempty"`
 	// HeartbeatAt is its agent's last heartbeat.
 	HeartbeatAt string `dynamodbav:"heartbeat_at,omitempty"`
+	// EndedAt is the server's time of the release transaction that ended
+	// it.
+	EndedAt string `dynamodbav:"ended_at,omitempty"`
 	// Holds are the scopes of the capacity counters its reservation
 	// incremented, `GLOBAL`, `QUEUE#<queueID>` and `PIPELINE#<pipelineID>`,
 	// which its end decrements.

@@ -132,7 +132,7 @@ var _ = Describe("Each transition's write", Label(testsupport.Unit, testsupport.
 		a := items.Agents{Table: table(w, state.HeartbeatLossTimer, state.TeardownGraceTimer)}
 		Expect(a.Register(ctx, agent.Env{ID: "E1", State: state.EnvBooting, Version: 3}, state.EnvBound, agent.Agent{ID: "A", EnvID: "E1"})).To(Succeed())
 		Expect(w.touched["ENV#E1"]).To(Equal(of(state.HeartbeatLossTimer, due, epoch)))
-		Expect(a.Transition(ctx, agent.Env{ID: "E2", State: state.EnvBound, Version: 4}, state.EnvDraining)).To(Succeed())
+		Expect(a.Transition(ctx, agent.Env{ID: "E2", State: state.EnvBound, Version: 4}, state.EnvDraining, nil)).To(Succeed())
 		Expect(w.touched["ENV#E2"]).To(ContainElements(append(of(state.TeardownGraceTimer, due, epoch), of(state.HeartbeatLossTimer, due, epoch)...)))
 	})
 

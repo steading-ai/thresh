@@ -144,7 +144,7 @@ var _ = Describe("Jobs in the table", Ordered, Label(testsupport.Integration, te
 		Expect(err).NotTo(HaveOccurred())
 		env, err := items.Agents{Table: table}.Env(ctx, envID)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(items.Agents{Table: table}.Transition(ctx, env, state.EnvDraining)).To(Succeed())
+		Expect(items.Agents{Table: table}.Transition(ctx, env, state.EnvDraining, nil)).To(Succeed())
 		Expect(jobs.Acquire(ctx, j, job.Fields{})).To(MatchError(job.ErrStale))
 	})
 })

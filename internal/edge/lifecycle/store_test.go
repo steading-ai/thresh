@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/steading-ai/workshop/idempotency"
+
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/state"
 )
@@ -85,7 +87,7 @@ func (m *memStore) Register(_ context.Context, env agent.Env, to state.EnvState,
 	return nil
 }
 
-func (m *memStore) Transition(_ context.Context, env agent.Env, to state.EnvState) error {
+func (m *memStore) Transition(_ context.Context, env agent.Env, to state.EnvState, _ idempotency.Write) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	cur := m.envs[env.ID]
@@ -95,6 +97,27 @@ func (m *memStore) Transition(_ context.Context, env agent.Env, to state.EnvStat
 	cur.State, cur.Version = to, cur.Version.Next()
 	m.envs[env.ID] = cur
 	return nil
+}
+
+func (m *memStore) Unchanged(_ context.Context, env agent.Env, _ idempotency.Write) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.envs[env.ID].Version != env.Version {
+		return agent.ErrStale
+	}
+	return nil
+}
+
+func (m *memStore) Live(_ context.Context, queueID string) ([]agent.Env, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var out []agent.Env
+	for _, e := range m.envs {
+		if (queueID == "" || e.QueueID == queueID) && !state.Env.Terminal(e.State) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 func (m *memStore) Connected(_ context.Context, agentID string, connected bool, _ time.Time) error {

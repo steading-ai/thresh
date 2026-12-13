@@ -1,17 +1,22 @@
 // Package agent holds the use cases of an environment's agent: register,
 // connect, heartbeat, ping, disconnect and stop
-// (docs/specs/003-agent-lifecycle.md, docs/specs/004-dispatch-polling.md).
+// (docs/specs/003-agent-lifecycle.md, docs/specs/004-dispatch-polling.md),
+// and an operator's reads and terminate of an environment.
 // An agent belongs to one environment, which runs one job in acquire-job
 // mode (docs/adr/0002-execution-model.md). The package records state; the
 // effects of an environment's transitions are the reactor's (ADR 0003).
 package agent
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
+
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/state"
 )
@@ -24,6 +29,11 @@ type Env struct {
 	Version state.Version
 	// AgentID is the agent its first registration created.
 	AgentID string
+	QueueID string
+	// CreatedAt is when capacity was reserved for it, HeartbeatAt when its
+	// agent last sent a heartbeat, and EndedAt when it terminated or
+	// failed; each is zero before then.
+	CreatedAt, HeartbeatAt, EndedAt time.Time
 }
 
 // Job is what the use cases read of a job.
@@ -59,9 +69,16 @@ type Store interface {
 	// environment keeps its version. It fails with ErrStale when env
 	// moved.
 	Register(ctx context.Context, env Env, to state.EnvState, a Agent) error
-	// Transition moves env to state to, conditioned on env.Version, and
-	// fails with ErrStale when env moved.
-	Transition(ctx context.Context, env Env, to state.EnvState) error
+	// Transition moves env to state to, conditioned on env.Version, with
+	// receipt when it isn't nil, and fails with ErrStale when env moved or
+	// the receipt's key has one already.
+	Transition(ctx context.Context, env Env, to state.EnvState, receipt idempotency.Write) error
+	// Unchanged commits receipt, conditioned on env still being at
+	// env.Version, and fails as Transition does.
+	Unchanged(ctx context.Context, env Env, receipt idempotency.Write) error
+	// Live returns every environment that hasn't ended, of queue queueID
+	// when it isn't empty.
+	Live(ctx context.Context, queueID string) ([]Env, error)
 	// Connected records the agent's connect or disconnect at.
 	Connected(ctx context.Context, agentID string, connected bool, at time.Time) error
 	// Heartbeat records the environment's agent was alive at, and, while
@@ -230,35 +247,78 @@ func (s *Service) Heartbeat(ctx context.Context, envID string) (time.Time, error
 // draining; in any other state the ping changes nothing. The caller tells
 // the agent to disconnect either way.
 func (s *Service) Ping(ctx context.Context, envID string) error {
-	return s.event(ctx, envID, state.EnvPing)
+	_, err := s.event(ctx, envID, state.EnvPing, nil)
+	return err
 }
 
 // Stop starts draining envID. An environment already draining or ended
 // stays as it is.
 func (s *Service) Stop(ctx context.Context, envID string) error {
-	return s.event(ctx, envID, state.EnvStopRequested)
+	_, err := s.event(ctx, envID, state.EnvStopRequested, nil)
+	return err
+}
+
+// Terminate is an operator's stop of envID: it starts draining it, as
+// Stop does, and returns it as the call left it. rcpt's receipt for that
+// is committed with the transition, or, for an environment already
+// draining or ended, which stays as it is, with a check that it hasn't
+// moved since it was read.
+func (s *Service) Terminate(ctx context.Context, envID string, rcpt func(Env) (idempotency.Write, error)) (Env, error) {
+	return s.event(ctx, envID, state.EnvStopRequested, rcpt)
+}
+
+// Environment returns envID, read strongly.
+func (s *Service) Environment(ctx context.Context, envID string) (Env, error) {
+	return s.Store.Env(ctx, envID)
+}
+
+// Live returns every environment that hasn't ended, of queue queueID when
+// it isn't empty, newest first.
+func (s *Service) Live(ctx context.Context, queueID string) ([]Env, error) {
+	envs, err := s.Store.Live(ctx, queueID)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(envs, func(a, b Env) int { return cmp.Compare(b.ID, a.ID) })
+	return envs, nil
 }
 
 // event applies e to envID if its state takes e, rereading when the
-// environment moves under it.
-func (s *Service) event(ctx context.Context, envID string, e state.EnvEvent) error {
+// environment moves under it, and returns the environment as it left it.
+// rcpt, when it isn't nil, is the receipt to commit for that.
+func (s *Service) event(ctx context.Context, envID string, e state.EnvEvent, rcpt func(Env) (idempotency.Write, error)) (Env, error) {
 	for range attempts {
 		env, err := s.Store.Env(ctx, envID)
 		if err != nil {
-			return err
+			return Env{}, err
 		}
 		to, _, err := state.Env.Next(env.State, e)
 		var illegal *state.ErrIllegalTransition
-		if errors.As(err, &illegal) || to == env.State {
-			return nil
+		unchanged := errors.As(err, &illegal) || to == env.State
+		if !unchanged && err != nil {
+			return Env{}, err
 		}
-		if err != nil {
-			return err
+		out := env
+		if !unchanged {
+			out.State, out.Version = to, env.Version.Next()
 		}
-		err = s.Store.Transition(ctx, env, to)
+		var w idempotency.Write
+		if rcpt != nil {
+			if w, err = rcpt(out); err != nil {
+				return Env{}, err
+			}
+		}
+		switch {
+		case unchanged && w == nil:
+			return out, nil
+		case unchanged:
+			err = s.Store.Unchanged(ctx, env, w)
+		default:
+			err = s.Store.Transition(ctx, env, to, w)
+		}
 		if !errors.Is(err, ErrStale) {
-			return err
+			return out, err
 		}
 	}
-	return fmt.Errorf("agent: %s on %s: %w", e, envID, ErrStale)
+	return Env{}, fmt.Errorf("agent: %s on %s: %w", e, envID, ErrStale)
 }

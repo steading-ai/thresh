@@ -9,7 +9,7 @@
       "type": "string"
     },
     "live": {
-      "description": "live, when true, keeps only environments that haven't ended.",
+      "description": "live is always taken as true: only environments that haven't ended are listed, since no index lists those that have. GetEnvironment reads an environment that has ended.",
       "type": "boolean"
     },
     "page_size": {

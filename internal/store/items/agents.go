@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -29,11 +30,47 @@ func (a Agents) Env(ctx context.Context, id string) (agent.Env, error) {
 	if err != nil {
 		return agent.Env{}, err
 	}
+	return agentEnv(it)
+}
+
+// agentEnv is the environment item it.
+func agentEnv(it store.Item) (agent.Env, error) {
 	e, err := Decode[Environment](it)
 	if err != nil {
 		return agent.Env{}, err
 	}
-	return agent.Env{ID: e.ID, JobID: e.JobID, State: e.State, Version: e.Version, AgentID: e.AgentID}, nil
+	out := agent.Env{ID: e.ID, JobID: e.JobID, State: e.State, Version: e.Version, AgentID: e.AgentID, QueueID: e.QueueID}
+	for _, t := range []struct {
+		at   *time.Time
+		from string
+	}{{&out.CreatedAt, e.ReservedAt}, {&out.HeartbeatAt, e.HeartbeatAt}, {&out.EndedAt, e.EndedAt}} {
+		if *t.at, err = parseTime(t.from); err != nil {
+			return agent.Env{}, fmt.Errorf("environment %s: %w", e.ID, err)
+		}
+	}
+	return out, nil
+}
+
+// Live implements agent.Store, from every live_envs partition. The index
+// can lag the environment's item, so one that has ended since is left out.
+func (a Agents) Live(ctx context.Context, queueID string) ([]agent.Env, error) {
+	var out []agent.Env
+	for shard := range LiveShards {
+		its, err := a.Table.IndexAll(ctx, "live_envs", "live_pk", fmt.Sprintf("LIVE#%d", shard))
+		if err != nil {
+			return nil, err
+		}
+		for _, it := range its {
+			e, err := agentEnv(it)
+			if err != nil {
+				return nil, err
+			}
+			if (queueID == "" || e.QueueID == queueID) && !state.Env.Terminal(e.State) {
+				out = append(out, e)
+			}
+		}
+	}
+	return out, nil
 }
 
 // Job implements agent.Store, with a strongly consistent read.
@@ -56,7 +93,6 @@ func (a Agents) Job(ctx context.Context, id string) (agent.Job, error) {
 // update, conditioned on its version, and the agent item's registration
 // attributes, leaving its connection attributes as they are.
 func (a Agents) Register(ctx context.Context, env agent.Env, to state.EnvState, ag agent.Agent) error {
-	version := expression.Name(store.VersionAttribute)
 	envUpdate := expression.Set(expression.Name("agent_id"), expression.Value(ag.ID))
 	if to != env.State {
 		envUpdate = a.Table.Deadlines(envUpdate.Set(expression.Name("state"), expression.Value(to)).
@@ -84,14 +120,42 @@ func (a Agents) Register(ctx context.Context, env agent.Env, to state.EnvState, 
 	return err
 }
 
-// Transition implements agent.Store.
-func (a Agents) Transition(ctx context.Context, env agent.Env, to state.EnvState) error {
-	_, err := a.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) {
-		m.Update = a.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(to)),
-			state.EntityEnvironment, state.Env.Timers(env.State, to))
-	})
+// Transition implements agent.Store. With a receipt it is one
+// transaction, which a receipt already committed for the key cancels.
+func (a Agents) Transition(ctx context.Context, env agent.Env, to state.EnvState, receipt idempotency.Write) error {
+	update := a.Table.Deadlines(expression.Set(expression.Name("state"), expression.Value(to)),
+		state.EntityEnvironment, state.Env.Timers(env.State, to))
+	if receipt != nil {
+		return a.receipted(ctx, env, new(store.Tx).
+			Update(EnvironmentKey(env.ID), update.Set(version, expression.Value(env.Version.Next())), version.Equal(expression.Value(env.Version))).
+			Receipt(receipt))
+	}
+	_, err := a.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) { m.Update = update })
 	var stale store.ErrStale
 	if errors.As(err, &stale) {
+		return fmt.Errorf("environment %s: %w", env.ID, agent.ErrStale)
+	}
+	return err
+}
+
+// Unchanged implements agent.Store.
+func (a Agents) Unchanged(ctx context.Context, env agent.Env, receipt idempotency.Write) error {
+	return a.receipted(ctx, env, new(store.Tx).
+		ConditionCheck(EnvironmentKey(env.ID), version.Equal(expression.Value(env.Version))).
+		Receipt(receipt))
+}
+
+// version is an item's version attribute.
+var version = expression.Name(store.VersionAttribute)
+
+// receipted writes tx, a write of env with a receipt. Its cancellation,
+// by env having moved or by the receipt's key having one, is ErrStale:
+// the use case reads env again, and Workshop's idempotency interceptor
+// answers a request whose receipt is there with it.
+func (a Agents) receipted(ctx context.Context, env agent.Env, tx *store.Tx) error {
+	err := a.Table.Write(ctx, tx)
+	var txErr *store.TxError
+	if errors.As(err, &txErr) && (txErr.Code == store.CodeConditionalCheckFailed || txErr.Retryable()) {
 		return fmt.Errorf("environment %s: %w", env.ID, agent.ErrStale)
 	}
 	return err

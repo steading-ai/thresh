@@ -28,6 +28,7 @@ import (
 	"github.com/steading-ai/thresh/internal/api/operator"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
+	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/annotation"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/cancel"
@@ -162,6 +163,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		Operator: &operator.Handlers{
 			Config: &config.Service{Store: items.Config{Table: t}, Secrets: secretKeys, NewID: newID},
 			Usage:  items.Scheduling{Table: t}, Spending: items.Spending{Table: t},
+			Envs: &agent.Service{Store: items.Agents{Table: t}},
 		},
 	}))
 	var h http.Handler = mux

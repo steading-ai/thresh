@@ -3,6 +3,7 @@ package items_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -10,6 +11,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
 	"github.com/steading-ai/workshop/testkit"
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
@@ -107,7 +109,7 @@ var _ = Describe("Agents in the table", Ordered, Label(testsupport.Integration, 
 		envID, _ := seed(ctx, state.EnvBooting, state.JobProvisioning)
 		env, err := ags.Env(ctx, envID)
 		Expect(err).NotTo(HaveOccurred())
-		Expect(ags.Transition(ctx, env, state.EnvFailed)).To(Succeed())
+		Expect(ags.Transition(ctx, env, state.EnvFailed, nil)).To(Succeed())
 		err = ags.Register(ctx, env, state.EnvBound, agent.Agent{ID: "a-" + envID, EnvID: envID})
 		Expect(errors.Is(err, agent.ErrStale)).To(BeTrue(), "%v", err)
 		_, err = table.Get(ctx, items.AgentKey("a-"+envID), true)
@@ -124,6 +126,69 @@ var _ = Describe("Agents in the table", Ordered, Label(testsupport.Integration, 
 		Expect(err).NotTo(HaveOccurred())
 		err = ags.Register(ctx, env, state.EnvBound, agent.Agent{ID: reg.Agent.ID, EnvID: envB})
 		Expect(errors.Is(err, agent.ErrStale)).To(BeTrue(), "%v", err)
+	})
+
+	It("terminates an environment with its receipt in one write, refusing a second receipt for the key and a stale read", Label(testsupport.Req(22), testsupport.Req(31)), func(ctx SpecContext) {
+		envID, _ := seed(ctx, state.EnvBound, state.JobRunning)
+		env, err := ags.Env(ctx, envID)
+		Expect(err).NotTo(HaveOccurred())
+		receipt := func(id string) idempotency.Write {
+			GinkgoHelper()
+			w, err := store.Receipts{Table: table}.ReceiptWrite(idempotency.Key{Principal: "op", Procedure: "/terminate", RequestID: id}, [32]byte{}, []byte("draining"), time.Now().Add(time.Hour))
+			Expect(err).NotTo(HaveOccurred())
+			return w
+		}
+		Expect(ags.Transition(ctx, env, state.EnvDraining, receipt("r1"))).To(Succeed())
+		got, ok, err := store.Receipts{Table: table}.Lookup(ctx, idempotency.Key{Principal: "op", Procedure: "/terminate", RequestID: "r1"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(got.Response).To(Equal([]byte("draining")))
+
+		Expect(ags.Transition(ctx, env, state.EnvDraining, receipt("r2"))).To(MatchError(agent.ErrStale), "the environment moved")
+		env, err = ags.Env(ctx, envID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ags.Unchanged(ctx, env, receipt("r1"))).To(MatchError(agent.ErrStale), "r1 has its receipt")
+		Expect(ags.Unchanged(ctx, env, receipt("r2"))).To(Succeed())
+		after, err := ags.Env(ctx, envID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after).To(Equal(env), "a receipt alone changes nothing")
+	})
+
+	It("lists environments that haven't ended, of one queue, with the times each has", Label(testsupport.Req(1)), func(ctx SpecContext) {
+		queue := testkit.RunName("queue")
+		at := time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
+		var live []string
+		var ended string
+		for i, s := range []state.EnvState{state.EnvRequested, state.EnvBound, state.EnvDraining, state.EnvTerminated} {
+			id := testkit.RunName(fmt.Sprint("env", i))
+			e := items.Environment{ID: id, JobID: "j" + id, QueueID: queue, State: s, Version: state.First, ReservedAt: items.Time(at), HeartbeatAt: items.Time(at.Add(time.Minute))}
+			if !state.Env.Terminal(s) {
+				e.LivePK, e.ReconciledAt = items.LivePK(id), items.Time(at)
+				live = append(live, id)
+			} else {
+				e.EndedAt, ended = items.Time(at.Add(time.Hour)), id
+			}
+			it, err := items.Encode(e)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
+		other, _ := seed(ctx, state.EnvBound, state.JobRunning)
+		Eventually(ctx, func(g Gomega) {
+			envs, err := ags.Live(ctx, queue)
+			g.Expect(err).NotTo(HaveOccurred())
+			var ids []string
+			for _, e := range envs {
+				ids = append(ids, e.ID)
+				g.Expect(e.QueueID).To(Equal(queue))
+				g.Expect(e.CreatedAt).To(Equal(at))
+				g.Expect(e.HeartbeatAt).To(Equal(at.Add(time.Minute)))
+			}
+			g.Expect(ids).To(ConsistOf(live))
+			g.Expect(ids).NotTo(ContainElement(other))
+		}).Should(Succeed())
+		e, err := ags.Env(ctx, ended)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.EndedAt).To(Equal(at.Add(time.Hour)))
 	})
 
 	It("answers ErrNotFound for a missing environment, job or agent", func(ctx SpecContext) {

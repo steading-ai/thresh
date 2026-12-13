@@ -233,7 +233,7 @@ ListEnvironments returns execution environments, newest first, one page at a tim
 thresh environments list [flags]
 
       --file string           read the whole request as a JSON object from this path, or - for stdin
-      --live[=true|false]     live, when true, keeps only environments that haven't ended.
+      --live[=true|false]     live is always taken as true: only environments that haven't ended are listed, since no index lists those that have. GetEnvironment reads an environment that has ended.
       --page-size string      
       --page-token string     
       --queue-id string       queue_id, when set, keeps only that queue's environments.

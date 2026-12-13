@@ -23,6 +23,7 @@ import (
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/api/request"
+	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/observe"
@@ -40,11 +41,12 @@ type Tokens interface {
 }
 
 // Handlers serves OperatorService and CapacityService. The procedures
-// for environments and secrets answer unimplemented.
+// for secrets answer unimplemented.
 type Handlers struct {
 	threshv1connect.UnimplementedOperatorServiceHandler
 	Tokens   Tokens
 	Config   *config.Service
+	Envs     *agent.Service
 	Usage    capacity.UsageStore
 	Spending spending.Store
 	// Viewer is what the call's token may read; api.Viewer.
@@ -704,7 +706,7 @@ func fail(err error, field string) error {
 			opts = append(opts, rpcerror.WithMetadata("problems."+strconv.Itoa(i), p))
 		}
 		return rpcerror.New(threshv1.OperatorErrorReason_OPERATOR_ERROR_REASON_CONFIG_INVALID, verr.Error(), opts...)
-	case errors.Is(err, config.ErrNotFound):
+	case errors.Is(err, config.ErrNotFound), errors.Is(err, agent.ErrNotFound):
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_NOT_FOUND, err.Error(),
 			rpcerror.WithMetadata("field", field), rpcerror.WithCause(err))
 	case errors.Is(err, config.ErrExists):
@@ -718,7 +720,7 @@ func fail(err error, field string) error {
 			opts = append(opts, rpcerror.WithMetadata("references."+strconv.Itoa(i), r))
 		}
 		return rpcerror.New(threshv1.OperatorErrorReason_OPERATOR_ERROR_REASON_STILL_REFERENCED, err.Error(), opts...)
-	case errors.Is(err, config.ErrStale):
+	case errors.Is(err, config.ErrStale), errors.Is(err, agent.ErrStale):
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_REVISION_CONFLICT, "another write kept changing it; send the request again", rpcerror.WithCause(err))
 	}
 	return rpcerror.From(err)

@@ -1,0 +1,5 @@
+# A job that runs until its environment is terminated under it
+# (environments_test.go).
+steps:
+  - label: hold
+    command: sleep 600

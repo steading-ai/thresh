@@ -400,6 +400,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		s.Table.Deadlines(expression.
 			Set(expression.Name("state"), expression.Value(to)).
 			Set(expression.Name("version"), expression.Value(env.Version.Next())).
+			Set(expression.Name("ended_at"), expression.Value(Time(s.now()))).
 			Remove(expression.Name("live_pk")),
 			state.EntityEnvironment, state.Env.Timers(env.State, to)),
 		expression.Name("state").Equal(expression.Value(env.State)).And(expression.Name("version").Equal(expression.Value(env.Version))))

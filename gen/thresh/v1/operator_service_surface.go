@@ -824,7 +824,7 @@ var OperatorServiceSurface = surface.Table{
 					Name:  "live",
 					Field: "live",
 					Type:  surface.FlagBool,
-					Help:  "live, when true, keeps only environments that haven't ended.",
+					Help:  "live is always taken as true: only environments that haven't ended are listed, since no index lists those that have. GetEnvironment reads an environment that has ended.",
 				},
 				{
 					Name:  "page-size",

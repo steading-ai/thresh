@@ -3,6 +3,7 @@ package operator
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -10,12 +11,15 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/rpcerror"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/internal/api/request"
+	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/spending"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -141,5 +145,24 @@ var _ = Describe("Operator lists and errors", Label(testsupport.Unit, testsuppor
 		n = 0
 		Expect(retry(func() error { n++; return config.ErrStale })).To(MatchError(config.ErrStale))
 		Expect(n).To(Equal(attempts))
+	})
+
+	It("carries every field of an environment, in every state, leaving times it doesn't have unset", Label(testsupport.Req(1)), func() {
+		e := agent.Env{
+			ID: "E1", JobID: "J1", QueueID: "Q1", AgentID: "A1", State: state.EnvDraining, Version: 4,
+			CreatedAt: t0, HeartbeatAt: t0.Add(time.Minute),
+		}
+		Expect(Environment(e)).To(BeComparableTo(&threshv1.Environment{
+			EnvironmentId: "E1", JobId: "J1", QueueId: "Q1", AgentId: "A1", State: threshv1.EnvironmentState_ENVIRONMENT_STATE_DRAINING,
+			CreatedAt: timestamppb.New(t0), HeartbeatAt: timestamppb.New(t0.Add(time.Minute)),
+		}, protocmp.Transform()))
+		seen := map[threshv1.EnvironmentState]bool{}
+		for _, s := range state.Env.States() {
+			got := Environment(agent.Env{State: s}).GetState()
+			Expect(got).NotTo(Equal(threshv1.EnvironmentState_ENVIRONMENT_STATE_UNSPECIFIED), "state %s", s)
+			Expect(got.String()).To(HaveSuffix(strings.ToUpper(string(s))))
+			seen[got] = true
+		}
+		Expect(seen).To(HaveLen(len(threshv1.EnvironmentState_name)-1), "every state the API has, but unspecified")
 	})
 })

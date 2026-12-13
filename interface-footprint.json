@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 48,
-    "model_visible_bytes": 38924,
+    "model_visible_bytes": 39032,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 65,
@@ -228,9 +228,9 @@
       "name": "list_environments",
       "name_bytes": 19,
       "description_bytes": 84,
-      "input_schema_bytes": 502,
+      "input_schema_bytes": 610,
       "output_schema_bytes": 1598,
-      "model_visible_bytes": 605
+      "model_visible_bytes": 713
     },
     {
       "name": "list_job_errors",

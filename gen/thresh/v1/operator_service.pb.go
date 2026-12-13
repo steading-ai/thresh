@@ -2282,7 +2282,9 @@ type ListEnvironmentsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// queue_id, when set, keeps only that queue's environments.
 	QueueId string `protobuf:"bytes,1,opt,name=queue_id,json=queueId,proto3" json:"queue_id,omitempty"`
-	// live, when true, keeps only environments that haven't ended.
+	// live is always taken as true: only environments that haven't ended are
+	// listed, since no index lists those that have. GetEnvironment reads an
+	// environment that has ended.
 	Live          bool   `protobuf:"varint,2,opt,name=live,proto3" json:"live,omitempty"`
 	PageSize      int32  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`

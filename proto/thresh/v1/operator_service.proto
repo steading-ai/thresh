@@ -463,7 +463,9 @@ message GetEnvironmentResponse {
 message ListEnvironmentsRequest {
   // queue_id, when set, keeps only that queue's environments.
   string queue_id = 1;
-  // live, when true, keeps only environments that haven't ended.
+  // live is always taken as true: only environments that haven't ended are
+  // listed, since no index lists those that have. GetEnvironment reads an
+  // environment that has ended.
   bool live = 2;
   int32 page_size = 3 [(steading.surface.v1.field).max_page_size = 100];
   string page_token = 4;

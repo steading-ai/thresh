@@ -38,6 +38,7 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		operator              threshv1connect.OperatorServiceClient
 		capacity              threshv1connect.CapacityServiceClient
 		builds                threshv1connect.BuildServiceClient
+		jobs                  threshv1connect.JobServiceClient
 		seeded                config.GlobalLimits
 	)
 
@@ -73,6 +74,7 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		gateway = e.Gateway
 		c := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, gateway))
 		operator, capacity, builds = threshv1connect.NewOperatorServiceClient(c), threshv1connect.NewCapacityServiceClient(c), threshv1connect.NewBuildServiceClient(c)
+		jobs = threshv1connect.NewJobServiceClient(c)
 	})
 
 	as := func(ctx context.Context, bearer string) context.Context {
@@ -365,6 +367,94 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		_, err = operator.GetCluster(as(ctx, operate), &threshv1.GetClusterRequest{ClusterId: cluster})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
 	}, SpecTimeout(4*time.Minute))
+
+	It("lists a queue's live environments a page at a time, and terminates one, alike when repeated, losing its job and changing nothing once it has ended", Label(testsupport.Req(1), testsupport.Req(22), testsupport.Req(31)), func(ctx SpecContext) {
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+		cl, err := operator.CreateCluster(as(ctx, operate), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: "env-" + suffix}})
+		Expect(err).NotTo(HaveOccurred())
+		q, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{
+			ClusterId: cl.GetCluster().GetClusterId(), Key: "synthetic", ClusterDefault: true,
+			Template: &threshv1.EnvironmentTemplate{Backend: "synthetic", Image: "synthetic", VcpuMillis: 100, MemoryMib: 64, Arch: "arm64"},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		queue := q.GetQueue().GetQueueId()
+		slug := "env-" + suffix
+		_, err = operator.CreatePipeline(as(ctx, operate), &threshv1.CreatePipelineRequest{Pipeline: &threshv1.Pipeline{
+			Slug: slug, ClusterId: cl.GetCluster().GetClusterId(), Repository: "git://git/fixture.git", DefaultBranch: "main",
+			Steps: "steps:\n  - {key: a, command: \"synthetic:normal:3m:1kbps\"}\n  - {key: b, command: \"synthetic:normal:3m:1kbps\"}\n  - {key: c, command: \"synthetic:normal:3m:1kbps\"}\n",
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		b, err := builds.SubmitBuild(as(ctx, submit), &threshv1.SubmitBuildRequest{PipelineSlug: slug, Message: "operator_integration_test.go"})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) {
+			_, err := builds.CancelBuild(as(ctx, submit), &threshv1.CancelBuildRequest{BuildId: b.GetBuild().GetBuildId()})
+			Expect(err).NotTo(HaveOccurred())
+		})
+
+		By("listing the queue's three environments one to a page, newest first, once each holds its running job")
+		var listed []*threshv1.Environment
+		Eventually(ctx, func(g Gomega) {
+			listed = nil
+			token := ""
+			for {
+				page, err := operator.ListEnvironments(as(ctx, operate), &threshv1.ListEnvironmentsRequest{QueueId: queue, PageSize: 1, PageToken: token})
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(len(page.GetEnvironments())).To(BeNumerically("<=", 1))
+				listed = append(listed, page.GetEnvironments()...)
+				if token = page.GetNextPageToken(); token == "" {
+					break
+				}
+			}
+			g.Expect(listed).To(HaveLen(3))
+			for i, e := range listed {
+				g.Expect(e.GetQueueId()).To(Equal(queue))
+				g.Expect(e.GetState()).To(Equal(threshv1.EnvironmentState_ENVIRONMENT_STATE_BOUND))
+				g.Expect(e.GetAgentId()).NotTo(BeEmpty())
+				g.Expect(e.GetCreatedAt()).NotTo(BeNil())
+				if i > 0 {
+					g.Expect(e.GetEnvironmentId() < listed[i-1].GetEnvironmentId()).To(BeTrue(), "newest first")
+				}
+			}
+			for _, e := range listed {
+				j, err := jobs.GetJob(as(ctx, submit), &threshv1.GetJobRequest{JobId: e.GetJobId()})
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(j.GetJob().GetState()).To(Equal(threshv1.JobState_JOB_STATE_RUNNING))
+			}
+		}).WithTimeout(time.Minute).WithPolling(250 * time.Millisecond).Should(Succeed())
+		env := listed[0]
+
+		By("terminating one, answering a repeat of the request alike")
+		term := &threshv1.TerminateEnvironmentRequest{EnvironmentId: env.GetEnvironmentId(), RequestId: ids.ULID(time.Now())}
+		first, err := operator.TerminateEnvironment(as(ctx, operate), term)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(first.GetEnvironment().GetState()).To(Equal(threshv1.EnvironmentState_ENVIRONMENT_STATE_DRAINING))
+		again, err := operator.TerminateEnvironment(as(ctx, operate), term)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again).To(BeComparableTo(first, protocmp.Transform()))
+
+		By("seeing it terminated, its job lost, and its listing gone")
+		var ended *threshv1.Environment
+		Eventually(ctx, func(g Gomega) {
+			got, err := operator.GetEnvironment(as(ctx, operate), &threshv1.GetEnvironmentRequest{EnvironmentId: env.GetEnvironmentId()})
+			g.Expect(err).NotTo(HaveOccurred())
+			ended = got.GetEnvironment()
+			g.Expect(ended.GetState()).To(Equal(threshv1.EnvironmentState_ENVIRONMENT_STATE_TERMINATED))
+			g.Expect(ended.GetEndedAt()).NotTo(BeNil())
+			j, err := jobs.GetJob(as(ctx, submit), &threshv1.GetJobRequest{JobId: env.GetJobId()})
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(j.GetJob().GetState()).To(Equal(threshv1.JobState_JOB_STATE_LOST))
+			page, err := operator.ListEnvironments(as(ctx, operate), &threshv1.ListEnvironmentsRequest{QueueId: queue})
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(page.GetEnvironments()).To(HaveLen(2))
+		}).WithTimeout(time.Minute).WithPolling(250 * time.Millisecond).Should(Succeed())
+
+		By("terminating it again once it has ended, which answers it as it is")
+		late, err := operator.TerminateEnvironment(as(ctx, operate), &threshv1.TerminateEnvironmentRequest{EnvironmentId: env.GetEnvironmentId(), RequestId: ids.ULID(time.Now())})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(late.GetEnvironment()).To(BeComparableTo(ended, protocmp.Transform()))
+		_, err = operator.TerminateEnvironment(as(ctx, operate), &threshv1.TerminateEnvironmentRequest{EnvironmentId: "missing"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+	}, SpecTimeout(3*time.Minute))
 
 	It("refuses a configuration that breaks a rule, listing each problem", func(ctx SpecContext) {
 		_, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{}})

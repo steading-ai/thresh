@@ -297,6 +297,22 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 			Expect(w.waiting).To(BeEmpty())
 		})
 
+		It("arms the month after the one the pass began in, when the pass ends after midnight", func(ctx SpecContext) {
+			calls := 0
+			h.Scheduler.Now = func() time.Time {
+				calls++
+				if calls == 1 {
+					return time.Date(2027, 1, 31, 23, 59, 59, 900_000_000, time.UTC)
+				}
+				return time.Date(2027, 2, 1, 0, 0, 0, 300_000_000, time.UTC)
+			}
+			_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a")}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(calls).To(BeNumerically(">", 1), "the pass read the clock after midnight")
+			Expect(tm.arms).To(Equal([]timers.Fired{{Kind: scheduler.MonthTimer, Entity: "2027-02", Epoch: start.Unix()}}),
+				"refused by January's ledger, so February's start, not March's")
+		})
+
 		It("drops a firing for a month it can't read", func(ctx SpecContext) {
 			w.waiting["a"] = true
 			Expect(disp.Dispatch(ctx, timers.Fired{Kind: scheduler.MonthTimer, Entity: "January", Epoch: 1})).To(Succeed())

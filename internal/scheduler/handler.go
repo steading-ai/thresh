@@ -113,6 +113,9 @@ func (h *Handler) run(ctx context.Context, queue, id string) error {
 	if err := h.Waiting.Wait(ctx, queue); err != nil {
 		return err
 	}
+	// Read before the pass, so a refusal by the month the pass began in
+	// arms the month after it, even when the pass ends after midnight.
+	began := h.Scheduler.now()
 	res, err := h.Scheduler.Pass(ctx, queue)
 	if err != nil {
 		return err
@@ -130,7 +133,7 @@ func (h *Handler) run(ctx context.Context, queue, id string) error {
 		}
 	}
 	if res.Limit == capacity.ScopeSpending {
-		month, start := NextMonth(h.Scheduler.now())
+		month, start := NextMonth(began)
 		if err := h.Timers.Arm(ctx, MonthTimer, month, start.Unix(), start); err != nil {
 			return err
 		}

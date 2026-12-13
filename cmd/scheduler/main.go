@@ -26,6 +26,7 @@ import (
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/exec/local"
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/meter"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
@@ -42,6 +43,7 @@ type settings struct {
 	TimersQueue      string `config:"timers_queue_url"`
 	TimersQueueARN   string `config:"timers_queue_arn"`
 	TimersRole       string `config:"timers_role_arn"`
+	ReconcileEvery   int    `config:"reconcile_interval_seconds"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -53,6 +55,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, where a pass arms the end of its queue's backoff; required"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which a backoff beyond an SQS delay's reach schedules a message to; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
+	{Name: "reconcile_interval_seconds", Default: "300", Usage: "how often the reconciler runs while any build or environment hasn't ended; at least 60, in whole minutes"},
 }}
 
 func main() {
@@ -85,6 +88,9 @@ func load(args []string, getenv func(string) string) (settings, error) {
 		return settings{}, fmt.Errorf("scheduler: aging_rounds must be positive, got %d", s.Aging)
 	case s.Backend != "local" && s.Backend != "fake":
 		return settings{}, fmt.Errorf("scheduler: THRESH_BACKEND must be local or fake, as the reactor's, not %q", s.Backend)
+	case s.ReconcileEvery < 60 || s.ReconcileEvery%60 != 0:
+		// The reconciler's schedule is a rate in whole minutes.
+		return settings{}, fmt.Errorf("scheduler: reconcile_interval_seconds must be a whole number of minutes, at least 60, got %d", s.ReconcileEvery)
 	}
 	return s, nil
 }
@@ -113,7 +119,7 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 	if err != nil {
 		return nil, err
 	}
-	deadlines, _, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole})
+	deadlines, schedules, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole})
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}
@@ -124,6 +130,9 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 		Enqueuer:  q,
 		Waiting:   prov,
 		Timers:    deadlines,
-		Log:       logger,
+		Activity:  func(ctx context.Context) (int, error) { return items.Activity(ctx, t) },
+		Schedules: schedules, ReconcileEvery: time.Duration(s.ReconcileEvery) * time.Second,
+		DeadLetterQueue: defs.SchedulingDLQ.Name,
+		Log:             logger,
 	}, nil
 }

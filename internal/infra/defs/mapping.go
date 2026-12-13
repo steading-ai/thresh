@@ -1,6 +1,9 @@
 package defs
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"strconv"
+)
 
 // EventSourceMapping is a Lambda event-source mapping from a DynamoDB
 // stream to a function, with the parameters
@@ -72,10 +75,25 @@ var ReactorStream = EventSourceMapping{
 	// CONFIG is the organization's configuration, whose spending limit
 	// rising schedules waiting queues.
 	FilterSortKeys: []string{"BUILD", "JOB", "ENV", "AGENT", "PIPELINE", "QUEUE", "UPLOAD", "CONFIG"},
-	// The global environment counter, whose crossing of zero arms and
-	// disarms the reconciler; the other counters share its sort key.
-	FilterPartitionKeys: []string{"CAPACITY#GLOBAL"},
+	// The global environment counter, whose limit rising schedules waiting
+	// queues, and the activity shards, whose changes arm and disarm the
+	// reconciler; the other counters share their sort key.
+	FilterPartitionKeys: append([]string{"CAPACITY#GLOBAL"}, activityPartitions()...),
 }
+
+// activityPartitions are the partition keys of the activity shards,
+// ACTIVITY#0 to ACTIVITY#15 (docs/data-model.md).
+func activityPartitions() []string {
+	out := make([]string, ActivityShards)
+	for n := range out {
+		out[n] = "ACTIVITY#" + strconv.Itoa(n)
+	}
+	return out
+}
+
+// ActivityShards is how many counter shards count the builds and
+// environments that haven't ended.
+const ActivityShards = 16
 
 // QueueMapping is a Lambda event-source mapping from an SQS queue to a
 // function, with the parameters
@@ -112,6 +130,16 @@ var SchedulingQueue = QueueMapping{
 	ReportBatchItemFailures: true,
 }
 
+// SchedulingDeadLetters feeds the scheduling queue's dead letters to the
+// scheduler, which sends each activity check again and drops the rest
+// (docs/adr/0003-events-and-deadlines.md, "Scheduling serialization").
+var SchedulingDeadLetters = QueueMapping{
+	Function:                "scheduler",
+	Queue:                   SchedulingDLQ.Name,
+	BatchSize:               10,
+	ReportBatchItemFailures: true,
+}
+
 // TimersQueue feeds fired deadlines to the timers function, up to 10 at a
 // time, the most one ReceiveMessage returns; each is applied on its own,
 // and one that fails is the only one delivered again
@@ -128,4 +156,4 @@ var TimersQueue = QueueMapping{
 var StreamMappings = []EventSourceMapping{ReactorStream}
 
 // QueueMappings are every event-source mapping that reads a queue.
-var QueueMappings = []QueueMapping{SchedulingQueue, TimersQueue, LogCompactionQueue}
+var QueueMappings = []QueueMapping{SchedulingQueue, SchedulingDeadLetters, TimersQueue, LogCompactionQueue}

@@ -30,6 +30,9 @@ const (
 	// EntityOrgConfig is the organization's configuration, which holds
 	// the spending limit.
 	EntityOrgConfig = "ORG"
+	// EntityActivity is an activity shard, whose count decodes as an int
+	// (docs/adr/0003-events-and-deadlines.md, "Reconciler").
+	EntityActivity = "ACTIVITY"
 )
 
 // DecodeStream decodes a stream image of the item at pk and sk into its
@@ -59,6 +62,16 @@ func DecodeStream(pk, sk string, image map[string]events.DynamoDBAttributeValue)
 		return EntityOrgConfig, config.OrgConfig{SpendingMicros: o.Spending, Version: o.Version}, err
 	}
 	prefix, _, _ := strings.Cut(pk, "#")
+	if prefix == EntityActivity && sk == "COUNTER" {
+		it, err := FromStream(image)
+		if err != nil {
+			return "", nil, err
+		}
+		a, err := Decode[struct {
+			Count int `dynamodbav:"count"`
+		}](it)
+		return EntityActivity, a.Count, err
+	}
 	if prefix != sk {
 		return "", nil, nil
 	}

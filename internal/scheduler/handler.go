@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"strings"
+	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 
@@ -30,7 +32,23 @@ type Handler struct {
 	// Timers arms BackoffTimer for a queue whose pass its backend's
 	// backoff stopped.
 	Timers timers.Timers
-	Log    *slog.Logger
+	// Activity sums the activity shards, strongly consistent, for an
+	// activity check, which arms the reconciler's schedule, every
+	// ReconcileEvery, through Schedules while it is positive, and deletes
+	// the schedule once it is zero.
+	Activity       func(context.Context) (int, error)
+	Schedules      timers.Schedules
+	ReconcileEvery time.Duration
+	// DeadLetterQueue is the name of the scheduling queue's dead-letter
+	// queue, whose messages the handler also receives: an activity check
+	// there is sent to the scheduling queue again with a new
+	// deduplication ID, since one lost could leave the reconciler
+	// disarmed with nothing to arm it, and a scheduling pass is dropped,
+	// since the queue's next event or the reconciler's sweep schedules it
+	// again (docs/adr/0003-events-and-deadlines.md, "Scheduling
+	// serialization").
+	DeadLetterQueue string
+	Log             *slog.Logger
 }
 
 // Handle runs one pass for each queue the batch names, in the order the
@@ -42,6 +60,9 @@ type Handler struct {
 // A message that names no queue is logged and dropped, since retrying it
 // can't succeed.
 func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEventResponse, error) {
+	if len(ev.Records) > 0 && h.deadLetter(ev.Records[0]) {
+		return h.redrive(ctx, ev), nil
+	}
 	var (
 		order []string
 		ids   = map[string][]string{}
@@ -81,6 +102,9 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 // that left nothing a limit, the backend or the index turned away. A pass
 // the backend's backoff stopped arms BackoffTimer for when it ends.
 func (h *Handler) run(ctx context.Context, queue, id string) error {
+	if queue == ActivityGroup {
+		return h.check(ctx)
+	}
 	if err := h.Waiting.Wait(ctx, queue); err != nil {
 		return err
 	}
@@ -109,6 +133,51 @@ func (h *Handler) run(ctx context.Context, queue, id string) error {
 		return fmt.Errorf("the runnable index didn't show pipelines %v", res.Lagging)
 	}
 	return nil
+}
+
+// check is an activity check: it arms the reconciler while any build or
+// environment hasn't ended, and disarms it once none is left. Both are
+// idempotent, so a check repeated changes nothing.
+func (h *Handler) check(ctx context.Context) error {
+	if h.Activity == nil || h.Schedules == nil {
+		return fmt.Errorf("scheduler: an activity check needs the activity shards and the schedules")
+	}
+	n, err := h.Activity(ctx)
+	if err != nil {
+		return err
+	}
+	h.log().InfoContext(ctx, "activity check", "activity", n)
+	if n > 0 {
+		return timers.ArmReconciler(ctx, h.Schedules, h.ReconcileEvery)
+	}
+	return timers.DisarmReconciler(ctx, h.Schedules)
+}
+
+// deadLetter reports whether r came from the dead-letter queue: an
+// event-source mapping delivers one queue's messages in a batch, named by
+// the queue's ARN, whose last part is its name.
+func (h *Handler) deadLetter(r events.SQSMessage) bool {
+	return h.DeadLetterQueue != "" && strings.HasSuffix(r.EventSourceARN, ":"+h.DeadLetterQueue)
+}
+
+// redrive handles a batch of dead letters: each activity check is sent
+// again, deduplicated by its dead letter's message ID, which is new each
+// time a check dead-letters, and reported as a failure if that send
+// fails; any other message is logged and dropped.
+func (h *Handler) redrive(ctx context.Context, ev events.SQSEvent) events.SQSEventResponse {
+	var resp events.SQSEventResponse
+	for _, r := range ev.Records {
+		m, err := Decode(r.Body)
+		if err != nil || m.QueueID != ActivityGroup {
+			h.log().ErrorContext(ctx, "dropping a dead-lettered scheduling message", "message", r.MessageId, "body", r.Body)
+			continue
+		}
+		if err := h.Enqueuer.Enqueue(ctx, ActivityGroup, Dedup(r.MessageId, "redrive")); err != nil {
+			h.log().WarnContext(ctx, "activity check to be sent again", "message", r.MessageId, "error", err.Error())
+			resp.BatchItemFailures = append(resp.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: r.MessageId})
+		}
+	}
+	return resp
 }
 
 func (h *Handler) log() *slog.Logger {

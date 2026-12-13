@@ -2,6 +2,7 @@ package scheduler_test
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"sync"
@@ -297,5 +298,84 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		Expect(err).NotTo(HaveOccurred())
 		Expect(resp.BatchItemFailures).To(BeEmpty())
 		Expect(qa.served).To(HaveLen(1))
+	})
+})
+
+// schedules records the reconciler's schedule as Scheduler keeps it.
+type schedules struct {
+	mu    sync.Mutex
+	every map[string]time.Duration
+	calls int
+}
+
+func (s *schedules) EnsureRate(_ context.Context, name string, every time.Duration, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	s.every[name] = every
+	return nil
+}
+
+func (s *schedules) Delete(_ context.Context, name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls++
+	delete(s.every, name)
+	return nil
+}
+
+var _ = Describe("an activity check", Label(testsupport.Unit, testsupport.Req(17), testsupport.Req(23)), func() {
+	var (
+		activity int
+		sched    *schedules
+		enq      *enqueued
+		w        *waitingSet
+		h        *scheduler.Handler
+	)
+
+	BeforeEach(func() {
+		activity, sched, enq, w = 0, &schedules{every: map[string]time.Duration{}}, &enqueued{}, &waitingSet{waiting: map[string]bool{}}
+		h = &scheduler.Handler{
+			Enqueuer: enq, Waiting: w, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Activity:  func(context.Context) (int, error) { return activity, nil },
+			Schedules: sched, ReconcileEvery: 5 * time.Minute, DeadLetterQueue: "thresh-scheduling-dlq.fifo",
+		}
+	})
+
+	It("keeps the reconciler's schedule while any build or environment hasn't ended, and deletes it once none is, whatever the batch repeats", func(ctx SpecContext) {
+		activity = 2
+		resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", scheduler.ActivityGroup), message("m2", scheduler.ActivityGroup)}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(BeEmpty())
+		Expect(sched.every).To(Equal(map[string]time.Duration{timers.ReconcilerSchedule: 5 * time.Minute}))
+		Expect(sched.calls).To(Equal(1), "a batch's checks run one")
+		Expect(w.waiting).To(BeEmpty(), "a check is no queue")
+
+		activity = 0
+		_, err = h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m3", scheduler.ActivityGroup)}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(sched.every).To(BeEmpty())
+	})
+
+	It("fails its message, to be retried, when the shards can't be read", func(ctx SpecContext) {
+		h.Activity = func(context.Context) (int, error) { return 0, errors.New("throttled") }
+		resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", scheduler.ActivityGroup)}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(Equal([]events.SQSBatchItemFailure{{ItemIdentifier: "m1"}}))
+	})
+
+	It("sends a dead-lettered check again with a new deduplication ID, and drops a dead-lettered pass", func(ctx SpecContext) {
+		dead := func(id, queue string) events.SQSMessage {
+			m := message(id, queue)
+			m.EventSourceARN = "arn:aws:sqs:us-east-1:000000000000:thresh-scheduling-dlq.fifo"
+			return m
+		}
+		activity = 1
+		resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{dead("d1", scheduler.ActivityGroup), dead("d2", "q")}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(BeEmpty())
+		Expect(enq.sent).To(Equal([][2]string{{scheduler.ActivityGroup, scheduler.Dedup("d1", "redrive")}}))
+		Expect(sched.calls).To(BeZero(), "the check runs from the scheduling queue, in its group")
+		Expect(w.waiting).To(BeEmpty())
 	})
 })

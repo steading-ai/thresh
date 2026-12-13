@@ -238,7 +238,12 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 	s.Table.CreateDeadlines(e, state.EntityEnvironment, state.Env.CreateTimers())
 	conflicts, created, ledger := 0, map[capacity.Key]bool{}, false
 	for {
-		err := s.Table.Write(ctx, s.reservation(j, env, e, r, holds, round))
+		tx := s.reservation(j, env, e, r, holds, round)
+		// The environment counts as activity until it ends; its shard
+		// goes last, so the indexes a cancellation is read by stay as
+		// they are (docs/data-model.md, "Reservation transaction").
+		countActivity(tx, env.ID, 1)
+		err := s.Table.Write(ctx, tx)
 		var txErr *store.TxError
 		switch {
 		case err == nil:
@@ -467,8 +472,9 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	if shared {
 		tx.Update(ShareKey(env.QueueID, env.PipelineID), share, expression.Name("envs").GreaterThan(expression.Value(0)))
 	}
+	countActivity(&tx, env.ID, -1)
 	var txErr *store.TxError
-	err = s.Table.Write(ctx, &tx)
+	err = writeRetrying(ctx, s.Table, &tx, conflictRetries)
 	switch {
 	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0:
 		return fmt.Errorf("%w: %w", provision.ErrStale, err)

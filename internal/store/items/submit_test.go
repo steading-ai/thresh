@@ -211,6 +211,50 @@ pipelines:
 		Expect(snap.Graph.Nodes).To(HaveLen(250))
 	})
 
+	It("counts a build as activity in its shard from its creation to its end, and again once a retry reopens it", Label(testsupport.Req(17), testsupport.Req(23)), func(ctx SpecContext) {
+		p, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+		Expect(err).NotTo(HaveOccurred())
+		g, err := dag.New([]dag.Step{{Kind: dag.Command, Key: "a"}}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		created, _ := state.Build.Create()
+		scheduled, _, err := state.Build.Apply(created, state.BuildSchedule)
+		Expect(err).NotTo(HaveOccurred())
+		id := ids.ULID(time.Now())
+		count := func() int {
+			GinkgoHelper()
+			it, err := table.Get(ctx, items.ActivityKey(id), true)
+			if errors.Is(err, store.ErrNotFound) {
+				return 0
+			}
+			Expect(err).NotTo(HaveOccurred())
+			c, err := items.Decode[struct {
+				Count int `dynamodbav:"count"`
+			}](it)
+			Expect(err).NotTo(HaveOccurred())
+			return c.Count
+		}
+		before := count()
+		_, err = items.Submissions{Table: table}.Create(ctx, build.NewBuild{ID: id, PipelineID: p.ID, CreatedAt: time.Now(), State: scheduled, Graph: g}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(count()).To(Equal(before + 1))
+
+		builds := items.Builds{Table: table}
+		move := func(to state.BuildState) {
+			GinkgoHelper()
+			s, err := builds.Snapshot(ctx, id)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(builds.Write(ctx, build.Plan{
+				BuildID: id, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version}, GraphVersion: s.GraphVersion, State: to,
+			})).To(Succeed())
+		}
+		move(state.BuildRunning)
+		Expect(count()).To(Equal(before+1), "a move between live states counts nothing")
+		move(state.BuildFailed)
+		Expect(count()).To(Equal(before))
+		move(state.BuildRunning)
+		Expect(count()).To(Equal(before+1), "a reopened build counts again")
+	})
+
 	It("releases the build's steps when the DAG first evaluates it", func(ctx SpecContext) {
 		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: "steps:\n  - command: a\n  - command: b\n"})
 		Expect(err).NotTo(HaveOccurred())

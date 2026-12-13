@@ -188,3 +188,28 @@ var _ = Describe("the scheduling triggers", Label(testsupport.Unit, testsupport.
 		Expect(len(scheduler.Dedup("x"))).To(BeNumerically("<=", 128))
 	})
 })
+
+var _ = Describe("the activity handler", Label(testsupport.Unit, testsupport.Req(17), testsupport.Req(23)), func() {
+	It("enqueues an activity check, deduplicated by the record, for each shard record whose count changed", func(ctx SpecContext) {
+		p := &passes{dedup: map[string]bool{}}
+		reg := &reactor.Registry{}
+		handlers.Activity(reg, p)
+		shard := func(seq string, old *int, cur int) reactor.Change {
+			c := reactor.Change{Entity: reactor.EntityActivity, Key: reactor.Key{PK: "ACTIVITY#3", SK: "COUNTER"}, Sequence: seq, New: cur}
+			if old != nil {
+				c.Old = *old
+			}
+			return c
+		}
+		dispatch := func(c reactor.Change) {
+			GinkgoHelper()
+			Expect(reg.Dispatch(ctx, c)).To(Succeed())
+		}
+		one, two := 1, 2
+		dispatch(shard("1", nil, 1))
+		dispatch(shard("1", nil, 1))
+		dispatch(shard("2", &one, 2))
+		dispatch(shard("3", &two, 2))
+		Expect(p.queue).To(Equal([]string{scheduler.ActivityGroup, scheduler.ActivityGroup}))
+	})
+})

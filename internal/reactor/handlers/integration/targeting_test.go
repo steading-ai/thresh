@@ -29,6 +29,7 @@ import (
 	"github.com/steading-ai/thresh/internal/shim/streams"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
@@ -135,6 +136,7 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 				Expect(err).NotTo(HaveOccurred())
 				Expect(table.Create(ctx, it)).To(Succeed())
 			}
+			Expect(itemstest.CountActivity(ctx, table, "b")).To(Succeed())
 			Expect(eval.Evaluate(ctx, "b")).To(Succeed())
 		}
 

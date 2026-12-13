@@ -17,6 +17,13 @@ type Enqueuer interface {
 	Enqueue(ctx context.Context, queue, dedup string) error
 }
 
+// ActivityGroup is the message group, and the queue a message names, of
+// an activity check: it reads the activity shards and keeps the
+// reconciler's schedule while any build or environment hasn't ended
+// (docs/adr/0003-events-and-deadlines.md, "Reconciler"). Queue IDs are
+// ULIDs, so no queue is named this.
+const ActivityGroup = "_activity"
+
 // Message is the body of a "schedule queue Q" message.
 type Message struct {
 	QueueID string `json:"queue_id"`

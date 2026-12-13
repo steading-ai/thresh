@@ -34,6 +34,9 @@ const (
 	EntityCapacity Entity = "CAPACITY"
 	// EntityOrgConfig is the organization's configuration.
 	EntityOrgConfig Entity = "ORG"
+	// EntityActivity is a counter shard of the builds and environments
+	// that haven't ended.
+	EntityActivity Entity = "ACTIVITY"
 )
 
 // Key is an item's primary key.
@@ -112,7 +115,7 @@ func Decode(r events.DynamoDBEventRecord, codec Codec) (Change, error) {
 		if entity == "" {
 			continue
 		}
-		if entity != EntityCapacity {
+		if entity != EntityCapacity && entity != EntityActivity {
 			// A counter is no state machine, and carries no version.
 			if *side.version, err = version(side.image); err != nil {
 				return c, fmt.Errorf("%s/%s %s image: %w", pk, sk, side.name, err)

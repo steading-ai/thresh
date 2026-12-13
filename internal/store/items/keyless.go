@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"strings"
-	"time"
 
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -74,22 +72,5 @@ const writeAttempts = 3
 // get past, and reports a failure without the key of any action, which
 // may be a credential's.
 func write(ctx context.Context, t *store.Table, tx *store.Tx) error {
-	var err error
-	for attempt := range writeAttempts {
-		if attempt > 0 {
-			// Outlast the conflicting transaction, which usually clears
-			// within milliseconds.
-			select {
-			case <-ctx.Done():
-				return keyless("writing a credential", err)
-			case <-time.After(time.Duration(10+rand.IntN(40)) * time.Millisecond):
-			}
-		}
-		err = t.Write(ctx, tx)
-		var txErr *store.TxError
-		if !errors.As(err, &txErr) || !txErr.Retryable() {
-			break
-		}
-	}
-	return keyless("writing a credential", err)
+	return keyless("writing a credential", writeRetrying(ctx, t, tx, writeAttempts))
 }

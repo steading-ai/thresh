@@ -17,6 +17,7 @@ import (
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
@@ -40,6 +41,8 @@ var _ = Describe("Spending in the table", Label(testsupport.Integration, "spendi
 		Expect(items.EnsureGlobalCapacity(ctx, table, 10)).To(Succeed())
 		_, err := table.Update(ctx, items.GlobalCapacityKey, expression.Add(expression.Name("in_use"), expression.Value(1)), expression.ConditionBuilder{})
 		Expect(err).NotTo(HaveOccurred())
+		// Its reservation counted it as activity too.
+		Expect(itemstest.CountActivity(ctx, table, "env-old")).To(Succeed())
 		it, err := items.Encode(items.Environment{
 			ID: "env-old", JobID: "gone", State: state.EnvDraining, Version: 3, Holds: []string{"GLOBAL"}, LivePK: items.LivePK("env-old"),
 		})

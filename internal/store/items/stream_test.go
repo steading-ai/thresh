@@ -83,6 +83,20 @@ var _ = Describe("the stream codec", Label(testsupport.Unit, testsupport.Req(20)
 		Expect(entity).To(BeEmpty())
 	})
 
+	It("decodes an activity shard's count, from the shard its ID hashes to", Label(testsupport.Req(17), testsupport.Req(23)), func() {
+		k := items.ActivityKey("01JBUILD")
+		Expect(k).To(Equal(items.ActivityKey("01JBUILD")), "a build's creation and end count in one shard")
+		Expect(k.SK).To(Equal("COUNTER"))
+		Expect(k.PK).To(MatchRegexp(`^ACTIVITY#([0-9]|1[0-5])$`))
+		image := map[string]events.DynamoDBAttributeValue{
+			"pk": events.NewStringAttribute(k.PK), "sk": events.NewStringAttribute(k.SK), "count": events.NewNumberAttribute("3"),
+		}
+		entity, v, err := items.DecodeStream(k.PK, k.SK, image)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entity).To(Equal(items.EntityActivity))
+		Expect(v).To(Equal(3))
+	})
+
 	It("decodes a job's stream image into the job written", func() {
 		j := items.Job{
 			ID: "j1", BuildID: "b1", StepID: "s1", Attempt: 1, State: "finished", Version: 6,

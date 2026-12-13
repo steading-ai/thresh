@@ -31,6 +31,7 @@ import (
 	"github.com/steading-ai/thresh/internal/shim/streams"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
@@ -195,6 +196,9 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 				it, err := items.Encode(v)
 				Expect(err).NotTo(HaveOccurred())
 				Expect(t.Create(ctx, it)).To(Succeed())
+			}
+			if !state.Build.Terminal(buildState) {
+				Expect(itemstest.CountActivity(ctx, t, "b")).To(Succeed())
 			}
 		}
 

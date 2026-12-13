@@ -345,9 +345,17 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		}
 		tx.Update(BuildKey(p.BuildID), bupd, expression.Name("version").Equal(expression.Value(version)))
 		if last {
+			// A build that ends stops counting as activity, and one a
+			// retry reopens counts again.
+			switch was, is := state.Build.Terminal(p.Build.State), state.Build.Terminal(p.State); {
+			case !was && is:
+				countActivity(tx, p.BuildID, -1)
+			case was && !is:
+				countActivity(tx, p.BuildID, 1)
+			}
 			tx.Receipt(p.Receipt)
 		}
-		if err := s.Table.Write(ctx, tx); err != nil {
+		if err := writeRetrying(ctx, s.Table, tx, conflictRetries); err != nil {
 			if store.Refused(err) {
 				return fmt.Errorf("build %s at version %s: %w", p.BuildID, strconv.FormatUint(uint64(version), 10), errors.Join(build.ErrStale, err))
 			}

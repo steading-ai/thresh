@@ -42,6 +42,7 @@ import (
 	"github.com/steading-ai/thresh/internal/shim/streams"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 	"github.com/steading-ai/thresh/internal/timers"
@@ -194,6 +195,8 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 			passes := &inline{h: &sched.Handler{
 				Scheduler: &sched.Scheduler{Store: items.Scheduling{Table: f.table}, Reserver: &provision.Provisioner{Store: prov, NewID: newID}},
 				Waiting:   prov, Log: log,
+				Activity:  func(ctx context.Context) (int, error) { return items.Activity(ctx, f.table) },
+				Schedules: prefixed{sa, prefix}, ReconcileEvery: time.Minute,
 			}}
 			passes.h.Enqueuer = passes
 			f.jobs = &job.Service{Store: items.Jobs{Table: f.table}}
@@ -206,10 +209,7 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 			handlers.Scheduling(reg, passes, prov)
 			handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: f.table}})
 			handlers.Recovery(reg, rec, p)
-			handlers.Reconciler(reg, prefixed{sa, prefix}, func(ctx context.Context) (int, error) {
-				g, err := items.GlobalCapacity(ctx, f.table)
-				return g.InUse, err
-			}, time.Minute)
+			handlers.Activity(reg, passes)
 			cfg := streams.FromMapping(defs.ReactorStream)
 			cfg.OnFailureQueueURL = ""
 			cfg.RedeliverOnce = o.redeliver
@@ -323,6 +323,7 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 				Expect(err).NotTo(HaveOccurred())
 				Expect(f.table.Create(ctx, it)).To(Succeed())
 			}
+			Expect(itemstest.CountActivity(ctx, f.table, "b")).To(Succeed())
 		}
 		const plain = "steps:\n  - key: a\n    command: x\n"
 

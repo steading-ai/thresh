@@ -193,7 +193,7 @@ services:
       MAXIMUM_RECORD_AGE_IN_SECONDS: "-1"
       FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
       FILTER_SORT_KEYS: BUILD,JOB,ENV,AGENT,PIPELINE,QUEUE,UPLOAD,CONFIG
-      FILTER_PARTITION_KEYS: CAPACITY#GLOBAL
+      FILTER_PARTITION_KEYS: CAPACITY#GLOBAL,ACTIVITY#0,ACTIVITY#1,ACTIVITY#2,ACTIVITY#3,ACTIVITY#4,ACTIVITY#5,ACTIVITY#6,ACTIVITY#7,ACTIVITY#8,ACTIVITY#9,ACTIVITY#10,ACTIVITY#11,ACTIVITY#12,ACTIVITY#13,ACTIVITY#14,ACTIVITY#15
       DESTINATION_ON_FAILURE: http://sqs:9324/000000000000/thresh-stream-recovery
       # Empty unless a test sets it: while a file is at this path in the
       # container, every batch is delivered twice (internal/shim/streams).
@@ -241,6 +241,33 @@ services:
       EVENT_SOURCE_QUEUE: thresh-scheduling.fifo
       # Short enough for a receive in flight to finish within the stop
       # grace, so a stopped shim releases what it was handed.
+      SHIM_WAIT_TIME_SECONDS: "5"
+      FUNCTION_NAME: scheduler
+      FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-scheduler-{n}:8080/2015-03-31/functions/function/invocations
+      FUNCTION_REPLICAS: "4"
+      BATCH_SIZE: "10"
+      FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
+    healthcheck:
+      test: ["CMD", "/opt/thresh/bin/shim-sqs", "-healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      scheduler: {condition: service_started}
+      sqs: {condition: service_healthy}
+
+  shim-sqs-scheduler-dlq:
+    # The scheduling queue's dead letters, which the scheduler sends again
+    # if they are activity checks (defs.SchedulingDeadLetters).
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [reactor]
+    entrypoint: ["/opt/thresh/bin/shim-sqs"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin:/opt/thresh/bin:ro
+    environment:
+      <<: *aws
+      EVENT_SOURCE_QUEUE: thresh-scheduling-dlq.fifo
       SHIM_WAIT_TIME_SECONDS: "5"
       FUNCTION_NAME: scheduler
       FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-scheduler-{n}:8080/2015-03-31/functions/function/invocations

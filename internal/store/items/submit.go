@@ -86,7 +86,12 @@ func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(
 		if also != nil {
 			also(&tx)
 		}
-		err = s.Table.Write(ctx, &tx)
+		// A build that isn't created ended counts as activity until it
+		// ends (docs/adr/0003-events-and-deadlines.md, "Reconciler").
+		if !state.Build.Terminal(b.State.State) {
+			countActivity(&tx, b.ID, 1)
+		}
+		err = writeRetrying(ctx, s.Table, &tx, conflictRetries)
 		var txErr *store.TxError
 		if errors.As(err, &txErr) && txErr.Index == 0 {
 			continue

@@ -22,6 +22,7 @@ import (
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
@@ -84,12 +85,13 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 	created := time.Date(2026, 12, 4, 9, 0, 0, 0, time.UTC)
 
 	// ending seeds an environment in from, holding job jobID in js and a
-	// slot of the global limit, and ends it terminated through the
-	// release transaction.
+	// slot of the global limit, counted as activity, and ends it
+	// terminated through the release transaction.
 	ending := func(ctx SpecContext, from state.EnvState, ref string, js state.JobState, unacquired int) (envID, jobID string, err error) {
 		envID, jobID = testkit.RunName("env"), testkit.RunName("job")
 		_, err = table.Update(ctx, items.GlobalCapacityKey, expression.Add(expression.Name("in_use"), expression.Value(1)), expression.ConditionBuilder{})
 		Expect(err).NotTo(HaveOccurred())
+		Expect(itemstest.CountActivity(ctx, table, envID)).To(Succeed())
 		put(ctx, items.Environment{ID: envID, JobID: jobID, State: from, Version: state.First, Ref: ref, Holds: []string{"GLOBAL"}, LivePK: items.LivePK(envID), ReconciledAt: items.Time(time.Now())}, nil)
 		put(ctx, items.Job{ID: jobID, EnvID: envID, QueueID: "q", State: js, Version: state.First, UnacquiredEnvs: unacquired, CreatedAt: items.Time(created)}, nil)
 		prov := items.Provisioning{Table: table}

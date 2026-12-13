@@ -35,6 +35,7 @@ import (
 	"github.com/steading-ai/thresh/internal/shim/streams"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 	"github.com/steading-ai/thresh/internal/timers"
@@ -127,6 +128,7 @@ var _ = Describe("a job no environment acquires", Label(testsupport.Integration,
 			Expect(err).NotTo(HaveOccurred())
 			Expect(table.Create(ctx, it)).To(Succeed())
 		}
+		Expect(itemstest.CountActivity(ctx, table, "b")).To(Succeed())
 		jobOf := func() items.Job {
 			it, err := table.Get(ctx, items.JobKey(id), true)
 			Expect(err).NotTo(HaveOccurred())

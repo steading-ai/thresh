@@ -27,6 +27,7 @@ import (
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
@@ -213,9 +214,13 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		env, err := prov.Env(ctx, j.EnvID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(shareOf(ctx, pipeA)).To(shareWith(pipeA, 1, 0))
+		Expect(itemstest.Activity(ctx, table, env.ID)).To(Equal(1), "the reservation counted the environment as activity")
 
 		Expect(prov.End(ctx, env, state.EnvFailed)).To(Succeed())
 		Expect(shareOf(ctx, pipeA)).To(shareWith(pipeA, 0, 1))
+		Expect(itemstest.Activity(ctx, table, env.ID)).To(BeZero(), "its end took the count back")
+		Expect(prov.End(ctx, env, state.EnvFailed)).NotTo(Succeed())
+		Expect(itemstest.Activity(ctx, table, env.ID)).To(BeZero(), "a second end changes nothing")
 
 		res, err := sched.Pass(ctx, queue)
 		Expect(err).NotTo(HaveOccurred())
@@ -365,7 +370,9 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 			Spend: spending.Reserve(time.Now(), 0, spending.Expectation{}),
 		}
 		Expect(prov.Reserve(ctx, j, env, 9)).To(MatchError(domain.ErrRound))
+		Expect(itemstest.Activity(ctx, table, env.ID)).To(BeZero(), "a refused reservation counts nothing")
 		Expect(prov.Reserve(ctx, j, env, 10)).To(Succeed())
+		Expect(itemstest.Activity(ctx, table, env.ID)).To(Equal(1))
 		Expect(shareOf(ctx, pipeA)).To(And(shareWith(pipeA, 1, 0), HaveField("Since", uint64(10))))
 	})
 

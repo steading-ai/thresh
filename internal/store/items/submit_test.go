@@ -15,9 +15,12 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/testkit"
 
+	"github.com/steading-ai/workshop/idempotency"
+
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
+
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
@@ -28,6 +31,7 @@ import (
 	"github.com/steading-ai/thresh/internal/pipeline/dag"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/store/items/itemstest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
@@ -222,16 +226,9 @@ pipelines:
 		id := ids.ULID(time.Now())
 		count := func() int {
 			GinkgoHelper()
-			it, err := table.Get(ctx, items.ActivityKey(id), true)
-			if errors.Is(err, store.ErrNotFound) {
-				return 0
-			}
+			c, err := itemstest.Activity(ctx, table, id)
 			Expect(err).NotTo(HaveOccurred())
-			c, err := items.Decode[struct {
-				Count int `dynamodbav:"count"`
-			}](it)
-			Expect(err).NotTo(HaveOccurred())
-			return c.Count
+			return c
 		}
 		before := count()
 		_, err = items.Submissions{Table: table}.Create(ctx, build.NewBuild{ID: id, PipelineID: p.ID, CreatedAt: time.Now(), State: scheduled, Graph: g}, nil)
@@ -253,6 +250,65 @@ pipelines:
 		Expect(count()).To(Equal(before))
 		move(state.BuildRunning)
 		Expect(count()).To(Equal(before+1), "a reopened build counts again")
+	})
+
+	It("writes the largest submission its bounds allow, every step's job unplaced and its receipt, in one transaction", func(ctx SpecContext) {
+		var yaml strings.Builder
+		yaml.WriteString("steps:\n")
+		for i := range build.MaxSubmittedSteps {
+			fmt.Fprintf(&yaml, "  - {command: c%d, agents: {queue: nowhere}}\n", i)
+		}
+		meta := map[string]string{}
+		for i := range 100 - 5 - 3*build.MaxSubmittedSteps {
+			meta[fmt.Sprint("k", i)] = "v"
+		}
+		receipts := store.Receipts{Table: table}
+		rcpt := func(build.Created) (idempotency.Write, error) {
+			return receipts.ReceiptWrite(idempotency.Key{Principal: "user:ivy", Procedure: "build.create", RequestID: ids.ULID(time.Now())}, [32]byte{1}, []byte("{}"), time.Now().Add(time.Hour))
+		}
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: yaml.String(), Receipt: rcpt})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.JobIDs).To(HaveLen(build.MaxSubmittedSteps))
+		meta["one-more"] = "v"
+		_, err = u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: yaml.String(), Receipt: rcpt})
+		Expect(err).To(MatchError(build.ErrUnsupported))
+	})
+
+	It("ends a build whose plan fills its last transaction, the activity shard's action with it", Label(testsupport.Req(23)), func(ctx SpecContext) {
+		p, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+		Expect(err).NotTo(HaveOccurred())
+		id := ids.ULID(time.Now())
+		// 98 jobs leave the last transaction the graph's check, the build's
+		// update and no room for the shard's action beside them.
+		const n = 98
+		for _, v := range []items.Keyed{
+			items.Build{ID: id, PipelineID: p.ID, Number: 1, State: state.BuildRunning, Version: state.First},
+			items.BuildGraph{BuildID: id, Version: state.First, Graph: "{}"},
+		} {
+			it, err := items.Encode(v)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
+		plan := build.Plan{BuildID: id, Build: state.Versioned[state.BuildState]{State: state.BuildRunning, Version: state.First}, GraphVersion: state.First, State: state.BuildCanceled}
+		for i := range n {
+			j := fmt.Sprintf("%s-%03d", id, i)
+			it, err := items.Encode(items.Job{ID: j, BuildID: id, StepID: "s", Attempt: 1, State: state.JobPending, Version: state.First})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+			plan.Jobs = append(plan.Jobs, build.JobChange{ID: j, From: state.Versioned[state.JobState]{State: state.JobPending, Version: state.First}, To: state.JobCanceled})
+		}
+		Expect(itemstest.CountActivity(ctx, table, id)).To(Succeed())
+		before, err := itemstest.Activity(ctx, table, id)
+		Expect(err).NotTo(HaveOccurred())
+
+		Expect(items.Builds{Table: table}.Write(ctx, plan)).To(Succeed())
+		Expect(itemstest.Activity(ctx, table, id)).To(Equal(before - 1))
+		it, err := table.Get(ctx, items.BuildKey(id), true)
+		Expect(err).NotTo(HaveOccurred())
+		b, err := items.Decode[items.Build](it)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.State).To(Equal(state.BuildCanceled))
+		Expect(b.Version).To(Equal(state.First.Next().Next()), "two transactions")
 	})
 
 	It("releases the build's steps when the DAG first evaluates it", func(ctx SpecContext) {

@@ -149,12 +149,12 @@ steps:
 
 	It("refuses more meta-data than the build's transaction has room for", func(ctx SpecContext) {
 		meta := map[string]string{}
-		for i := range 94 {
+		for i := range 93 {
 			meta[fmt.Sprint("k", i)] = "v"
 		}
 		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: "steps:\n  - command: a\n"})
 		Expect(err).To(MatchError(build.ErrUnsupported))
-		Expect(err.Error()).To(ContainSubstring("meta_data: 94 entries; a build of 1 steps with a job takes at most 93"))
+		Expect(err.Error()).To(ContainSubstring("meta_data: 93 entries; a build of 1 steps with a job takes at most 92"))
 		delete(meta, "k0")
 		Expect(u.Submit(ctx, build.Submission{PipelineSlug: "hello", MetaData: meta, YAML: "steps:\n  - command: a\n"})).Error().NotTo(HaveOccurred())
 	})

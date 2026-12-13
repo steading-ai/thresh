@@ -129,8 +129,8 @@ A scheduling pass reserves capacity for one job attempt in one `TransactWriteIte
 | 5 | Put | `ENV#<envID>` / `ENV` | `attribute_not_exists(pk)` | `#state = requested`, `version = 1`, the job ID; `holds`, the scopes of items 1 to 3 that the transaction includes; the template's `vcpu` and `memory`; `deadline.acquire_window.epoch` and `.due`, and `deadline.env_lifetime.epoch` and `.due`, for those kinds the deployment configures (ADR 0003); `next_due` and `due_pk`; `live_pk` and `reconciled_at`; `parent_pk = JOB#<jobID>` and `parent_sk = ENV#<envID>` |
 | 6 | Update | `SPEND#<yyyy-mm>` / `LEDGER` | `attribute_exists(estimate) AND (attribute_not_exists(#limit) OR estimate < #limit)` | `estimate + <the environment's estimate>` |
 | 7 | Put | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_not_exists(pk)` | the environment's estimate |
-| 8 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | none | `#count + 1` (ADR 0003) |
-| 9 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `attribute_not_exists(since) OR since <= :round`, where `:round` is the queue's `rounds` the pass read, plus one | `envs = if_not_exists(envs, 0) + 1`, `runnable - 1`, `since = :round` (ADR 0005, "Fairness") |
+| 8 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `attribute_not_exists(since) OR since <= :round`, where `:round` is the queue's `rounds` the pass read, plus one | `envs = if_not_exists(envs, 0) + 1`, `runnable - 1`, `since = :round` (ADR 0005, "Fairness") |
+| 9 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | none | `#count + 1` (ADR 0003) |
 
 That is 9 items, far under the 100-item limit, and each is a few hundred bytes, far under 4 MB. At 2 write units per KB per item, a reservation costs about 18 write units.
 
@@ -158,8 +158,8 @@ An environment holds its capacity, spending reservation, activity count and fair
 | 4 | Update | `CAPACITY#PIPELINE#<pipelineID>` / `COUNTER` | `in_use > 0` | `in_use - 1`, when the environment's `holds` names the pipeline |
 | 5 | Update | `SPEND#<yyyy-mm of the reservation>` / `LEDGER` | none | `estimate + (actual cost − reserved estimate)`; a `failed` environment that never launched has an actual cost of 0 |
 | 6 | Delete | `SPEND#<yyyy-mm>` / `RESERVATION#<envID>` | `attribute_exists(pk)` | |
-| 7 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | `#count > 0` | `#count - 1` |
-| 8 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `envs > 0` | `envs - 1`; `runnable + 1` when the job returns to `runnable` in the same transaction |
+| 7 | Update | `SHARE#<queueID>` / `PIPELINE#<pipelineID>` | `envs > 0` | `envs - 1`; `runnable + 1` when the job returns to `runnable` in the same transaction |
+| 8 | Update | `ACTIVITY#<hash(envID) mod 16>` / `COUNTER` | `#count > 0` | `#count - 1`, last |
 
 Item 1's condition makes the release happen once: a second attempt finds the environment already ended and is cancelled. The `> 0` guards can then only fail if a counter was corrupted, and the transaction refuses rather than driving the counter negative.
 

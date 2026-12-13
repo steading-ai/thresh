@@ -20,12 +20,16 @@ import (
 )
 
 // MaxSubmittedSteps is the most steps with a job a submission holds: its
-// build, its graph, its pipeline's build number and its idempotency
-// receipt take four of a transaction's 100 actions, and each such step its
-// step item, its job and, when no queue matches it, the job's unplaced
-// marker. Its meta-data entries take one action each, from what the steps
-// leave.
-const MaxSubmittedSteps = 32
+// build, its graph, its pipeline's build number, its idempotency receipt
+// and its activity shard take submitActions of a transaction's 100
+// actions, and each such step its step item, its job and, when no queue
+// matches it, the job's unplaced marker. Its meta-data entries take one
+// action each, from what the steps leave.
+const MaxSubmittedSteps = (maxSubmitActions - submitActions) / 3
+
+// submitActions are the actions a submission's transaction takes besides
+// its steps' and its meta-data's.
+const submitActions = 5
 
 // MaxEnvBytes bounds a submission's environment, its keys' and values'
 // bytes together: each step's item holds a copy, under DynamoDB's item
@@ -270,8 +274,8 @@ func supported(p *pipeline.Pipeline, metaData int) error {
 		return &Unsupported{Path: "steps", Reason: "a build needs at least one step with a job"}
 	case jobs > MaxSubmittedSteps:
 		return &Unsupported{Path: "steps", Reason: fmt.Sprintf("%d steps with a job; submission takes at most %d", jobs, MaxSubmittedSteps)}
-	case metaData > maxSubmitActions-4-3*jobs:
-		return &Unsupported{Path: "meta_data", Reason: fmt.Sprintf("%d entries; a build of %d steps with a job takes at most %d", metaData, jobs, maxSubmitActions-4-3*jobs)}
+	case metaData > maxSubmitActions-submitActions-3*jobs:
+		return &Unsupported{Path: "meta_data", Reason: fmt.Sprintf("%d entries; a build of %d steps with a job takes at most %d", metaData, jobs, maxSubmitActions-submitActions-3*jobs)}
 	}
 	for i, st := range p.Steps {
 		path := fmt.Sprintf("steps[%d]", i)

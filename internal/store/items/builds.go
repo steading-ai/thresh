@@ -244,6 +244,9 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		}
 	}
 	jobs := p.Jobs
+	// activityAt is the index of the shard's action in the last
+	// transaction, if it has one.
+	activityAt := -1
 	for {
 		// A transaction holds the chunk's jobs, one update for each share
 		// item they move, the graph's check and the build's update.
@@ -286,7 +289,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			// The last transaction also holds the meta-data entries, each
 			// retry's items (its job, its job's unplaced marker and the
 			// job it retries) and the receipt.
-			actions := tx.Len() + 1 + len(shares.order) + 2 + len(p.MetaData) + 3*len(p.Retries)
+			actions := tx.Len() + 1 + len(shares.order) + 2 + len(p.MetaData) + 3*len(p.Retries) + activityActions(p)
 			if p.Receipt != nil {
 				actions++
 			}
@@ -347,15 +350,22 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		if last {
 			// A build that ends stops counting as activity, and one a
 			// retry reopens counts again.
-			switch was, is := state.Build.Terminal(p.Build.State), state.Build.Terminal(p.State); {
-			case !was && is:
-				countActivity(tx, p.BuildID, -1)
-			case was && !is:
-				countActivity(tx, p.BuildID, 1)
+			if activityActions(p) > 0 {
+				delta := 1
+				if state.Build.Terminal(p.State) {
+					delta = -1
+				}
+				activityAt = tx.Len()
+				countActivity(tx, p.BuildID, delta)
 			}
 			tx.Receipt(p.Receipt)
 		}
 		if err := writeRetrying(ctx, s.Table, tx, conflictRetries); err != nil {
+			var txErr *store.TxError
+			if errors.As(err, &txErr) && last && txErr.Index == activityAt {
+				// No retry changes a shard that doesn't count the build.
+				return fmt.Errorf("build %s: its activity shard doesn't count it: %w", p.BuildID, err)
+			}
 			if store.Refused(err) {
 				return fmt.Errorf("build %s at version %s: %w", p.BuildID, strconv.FormatUint(uint64(version), 10), errors.Join(build.ErrStale, err))
 			}
@@ -367,6 +377,16 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		}
 		jobs = rest
 	}
+}
+
+// activityActions is the action a plan takes in its build's activity
+// shard, the last transaction's: one when the build ends or a retry
+// reopens it, and none otherwise.
+func activityActions(p build.Plan) int {
+	if state.Build.Terminal(p.Build.State) != state.Build.Terminal(p.State) {
+		return 1
+	}
+	return 0
 }
 
 // placed is the part of j's item a job entering the runnable indexes, or

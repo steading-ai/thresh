@@ -149,6 +149,11 @@ var _ = Describe("the reconciler's schedule kept by the activity shards", Ordere
 			end(ctx, f, id)
 			Eventually(exists(ctx, f)).WithTimeout(30 * time.Second).Should(BeFalse())
 
+			// A replay dispatches a record to the registry, as stream
+			// recovery re-runs the reactor's handlers on one (ADR 0003,
+			// "Stream recovery"). The scheduler's check runs inline, in the
+			// order the records arrive, where the scheduling queue's
+			// _activity group would run them one at a time.
 			shard := items.ActivityKey(id)
 			replay := func(seq string, old, cur int) {
 				GinkgoHelper()

@@ -66,6 +66,15 @@ func TimerKinds() []TimerKind {
 // Timers are the deadlines one move arms and disarms.
 type Timers struct {
 	Arm, Disarm []TimerKind
+	// Entity is the entity whose machine made the move; Held is only
+	// about its kinds.
+	Entity Entity
+	// Held are the kinds of Entity the item may still hold armed after
+	// the move, besides those it arms: those some path to the move's
+	// origin arms and doesn't disarm since, and that the move doesn't
+	// disarm. A writer that knows only the move doesn't know their due
+	// times.
+	Held []TimerKind
 }
 
 // timersOf collects effects' ArmTimer and DisarmTimer kinds.
@@ -91,7 +100,11 @@ func (m *Machine[S, E]) Timers(from, to S) Timers {
 }
 
 // CreateTimers is what creating an entity in the initial state arms.
-func (m *Machine[S, E]) CreateTimers() Timers { return timersOf(m.initialEffects) }
+func (m *Machine[S, E]) CreateTimers() Timers {
+	t := timersOf(m.initialEffects)
+	t.Entity = Entity(m.name)
+	return t
+}
 
 // Deadline is one deadline's attributes on the item it guards. Due is
 // zero while the deadline is disarmed.

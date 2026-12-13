@@ -180,43 +180,52 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		Expect(it).To(HaveKey("heartbeat_at"))
 	})
 
-	It("lists the live environments visited least recently first, with their own and their job's due deadlines, and records each visit", Label(testsupport.Req(23)), func(ctx SpecContext) {
+	It("lists the items due earliest across the due index, with their due deadlines, and settles each to its earliest deadline still to come", Label(testsupport.Req(23)), func(ctx SpecContext) {
 		sweeps := items.Sweeps{Table: table}
-		// Earlier specs left live environments of their own; these are
-		// older than any.
-		old, older := testkit.RunName("env"), testkit.RunName("env")
-		jobID := testkit.RunName("job")
-		at := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC)
-		due := time.Date(2001, 1, 1, 0, 5, 0, 0, time.UTC)
-		put(ctx, items.Environment{ID: old, JobID: jobID, State: state.EnvBound, Version: state.First, LivePK: items.LivePK(old), ReconciledAt: items.Time(at.Add(time.Hour))}, store.Item{
-			"deadline.heartbeat_loss.epoch": &types.AttributeValueMemberN{Value: "4"},
-			"deadline.heartbeat_loss.due":   &types.AttributeValueMemberS{Value: items.Time(due)},
-		})
-		put(ctx, items.Environment{ID: older, State: state.EnvBound, Version: state.First, LivePK: items.LivePK(older), ReconciledAt: items.Time(at)}, nil)
-		put(ctx, items.Job{ID: jobID, EnvID: old, State: state.JobAcquired, Version: state.First}, store.Item{
-			"deadline.accepted_not_started.epoch": &types.AttributeValueMemberN{Value: "2"},
-			"deadline.accepted_not_started.due":   &types.AttributeValueMemberS{Value: items.Time(due)},
-		})
+		// Earlier specs' items are due now; these are due long before.
+		env, jobID := testkit.RunName("env"), testkit.RunName("job")
+		at := func(minute int) time.Time { return time.Date(2001, 1, 1, 0, minute, 0, 0, time.UTC) }
+		listed := func(next time.Time) store.Item {
+			return store.Item{"next_due": &types.AttributeValueMemberS{Value: store.Due(next)}, "due_pk": &types.AttributeValueMemberS{Value: store.DuePartition(store.Due(next))}}
+		}
+		withDue := func(it store.Item, k state.TimerKind, epoch string, due time.Time) store.Item {
+			it[k.EpochAttribute()] = &types.AttributeValueMemberN{Value: epoch}
+			it[k.DueAttribute()] = &types.AttributeValueMemberS{Value: store.Due(due)}
+			return it
+		}
+		// The environment's next_due is a write's own time, before its
+		// earliest due time.
+		put(ctx, items.Environment{ID: env, State: state.EnvBound, Version: state.First},
+			withDue(withDue(listed(at(0)), state.HeartbeatLossTimer, "4", at(5)), state.EnvLifetimeTimer, "1", at(30)))
+		put(ctx, items.Job{ID: jobID, State: state.JobRunnable, Version: state.First}, withDue(listed(at(5)), state.JobExpiryTimer, "2", at(5)))
 
-		stalest := func(limit int) func() ([]recovery.Live, error) {
-			return func() ([]recovery.Live, error) { return sweeps.Stalest(ctx, limit) }
+		overdue := func(limit int) func() ([]recovery.Guarded, error) {
+			return func() ([]recovery.Guarded, error) { return sweeps.Overdue(ctx, at(10), limit) }
 		}
 		// The index is eventually consistent.
-		Eventually(stalest(2)).WithTimeout(10 * time.Second).Should(Equal([]recovery.Live{
-			{EnvID: older},
-			{EnvID: old, Due: []recovery.Due{
-				{Kind: state.HeartbeatLossTimer, Entity: old, Epoch: 4, At: due},
-				{Kind: state.AcceptedNotStartedTimer, Entity: jobID, Epoch: 2, At: due},
+		Eventually(overdue(10)).WithTimeout(10 * time.Second).Should(Equal([]recovery.Guarded{
+			{Entity: state.EntityEnvironment, ID: env, Due: []recovery.Due{
+				{Kind: state.HeartbeatLossTimer, Entity: env, Epoch: 4, At: at(5)},
+				{Kind: state.EnvLifetimeTimer, Entity: env, Epoch: 1, At: at(30)},
 			}},
+			{Entity: state.EntityJob, ID: jobID, Due: []recovery.Due{{Kind: state.JobExpiryTimer, Entity: jobID, Epoch: 2, At: at(5)}}},
 		}))
+		Expect(overdue(1)()).To(HaveExactElements(HaveField("ID", env)), "the earliest first")
 
-		now := time.Now().UTC().Truncate(time.Millisecond)
-		Expect(sweeps.Reconciled(ctx, older, now)).To(Succeed())
-		Eventually(stalest(1)).WithTimeout(10*time.Second).Should(HaveExactElements(HaveField("EnvID", old)), "the visited one goes to the back")
+		Expect(sweeps.Settle(ctx, state.EntityEnvironment, env, at(10))).To(Succeed())
+		Expect(sweeps.Settle(ctx, state.EntityJob, jobID, at(10))).To(Succeed())
+		it := envItem(ctx, env)
+		Expect(it["next_due"]).To(Equal(&types.AttributeValueMemberS{Value: store.Due(at(30))}), "the lifetime is the earliest still to come")
+		Expect(it["due_pk"]).To(Equal(&types.AttributeValueMemberS{Value: store.DuePartition(store.Due(at(30)))}))
+		j, err := table.Get(ctx, items.JobKey(jobID), true)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(j).NotTo(HaveKey("next_due"), "nothing is still to come, so the index drops the job")
+		Expect(j).NotTo(HaveKey("due_pk"))
+		Eventually(overdue(10)).WithTimeout(10 * time.Second).Should(BeEmpty())
 
 		gone := testkit.RunName("env")
-		Expect(sweeps.Reconciled(ctx, gone, now)).To(Succeed(), "an environment that ended meanwhile")
-		_, err := table.Get(ctx, items.EnvironmentKey(gone), true)
-		Expect(err).To(MatchError(store.ErrNotFound), "the visit creates nothing")
+		Expect(sweeps.Settle(ctx, state.EntityEnvironment, gone, at(10))).To(Succeed(), "an item that's gone")
+		_, err = table.Get(ctx, items.EnvironmentKey(gone), true)
+		Expect(err).To(MatchError(store.ErrNotFound), "settling creates nothing")
 	})
 })

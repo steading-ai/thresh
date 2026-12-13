@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -87,27 +89,56 @@ var _ = Describe("Recovering abandoned jobs and lost environments", Label(testsu
 	})
 })
 
-// sweeps holds live environments in memory, ordered by when the sweep
-// last visited each.
-type sweeps struct {
-	lives   []recovery.Live
-	visited map[string]time.Time
+// guarded is an item in memory: its deadlines still due, and its next_due,
+// zero when the due index doesn't list it.
+type guarded struct {
+	g    recovery.Guarded
+	next time.Time
 }
 
-func (s *sweeps) Stalest(_ context.Context, limit int) ([]recovery.Live, error) {
-	out := append([]recovery.Live(nil), s.lives...)
-	for i := range out {
-		for j := i + 1; j < len(out); j++ {
-			if s.visited[out[j].EnvID].Before(s.visited[out[i].EnvID]) {
-				out[i], out[j] = out[j], out[i]
+// sweeps holds guarded items in memory, listed by next_due as the due
+// index lists them.
+type sweeps struct {
+	items []*guarded
+}
+
+func (s *sweeps) Overdue(_ context.Context, before time.Time, limit int) ([]recovery.Guarded, error) {
+	var listed []*guarded
+	for _, it := range s.items {
+		if !it.next.IsZero() && !it.next.After(before) {
+			listed = append(listed, it)
+		}
+	}
+	sort.SliceStable(listed, func(i, j int) bool { return listed[i].next.Before(listed[j].next) })
+	var out []recovery.Guarded
+	for _, it := range listed[:min(limit, len(listed))] {
+		out = append(out, it.g)
+	}
+	return out, nil
+}
+
+func (s *sweeps) Settle(_ context.Context, entity state.Entity, id string, after time.Time) error {
+	for _, it := range s.items {
+		if it.g.Entity != entity || it.g.ID != id {
+			continue
+		}
+		it.next = time.Time{}
+		for _, d := range it.g.Due {
+			if d.At.After(after) && (it.next.IsZero() || d.At.Before(it.next)) {
+				it.next = d.At
 			}
 		}
 	}
-	return out[:min(limit, len(out))], nil
+	return nil
 }
 
-func (s *sweeps) Reconciled(_ context.Context, envID string, at time.Time) error {
-	s.visited[envID] = at
+// of is the item id in s.
+func (s *sweeps) of(id string) *guarded {
+	for _, it := range s.items {
+		if it.g.ID == id {
+			return it
+		}
+	}
 	return nil
 }
 
@@ -122,7 +153,7 @@ var _ = Describe("The reconciler's deadline sweep", Label(testsupport.Unit, test
 		sw    *recovery.Sweep
 	)
 	BeforeEach(func() {
-		st = &sweeps{visited: map[string]time.Time{}}
+		st = &sweeps{}
 		fired, fail = nil, map[string]bool{}
 		sw = &recovery.Sweep{
 			Store: st,
@@ -131,54 +162,75 @@ var _ = Describe("The reconciler's deadline sweep", Label(testsupport.Unit, test
 				if fail[d.Entity] {
 					return errors.New("unavailable")
 				}
+				// The consequence ends the deadline.
+				it := st.of(d.Entity)
+				it.g.Due = slices.DeleteFunc(it.g.Due, func(o recovery.Due) bool { return o == d })
 				return nil
 			},
-			Kinds:     map[state.TimerKind]bool{state.HeartbeatLossTimer: true, state.AcceptedNotStartedTimer: true},
+			Kinds:     map[state.TimerKind]bool{state.HeartbeatLossTimer: true, state.JobExpiryTimer: true},
 			Tolerance: time.Minute,
 			Now:       func() time.Time { return now },
 		}
 	})
+	item := func(entity state.Entity, id string, next time.Time, due ...recovery.Due) {
+		st.items = append(st.items, &guarded{g: recovery.Guarded{Entity: entity, ID: id, Due: due}, next: next})
+	}
 
-	It("fires every deadline due past the tolerance, of a kind with a consequence, at the epoch it holds", func(ctx SpecContext) {
+	It("fires every deadline due past the tolerance, of a kind with a consequence, at the epoch it holds, and moves next_due to the earliest still to come", func(ctx SpecContext) {
 		overdue := recovery.Due{Kind: state.HeartbeatLossTimer, Entity: "E1", Epoch: 4, At: now.Add(-2 * time.Minute)}
-		job := recovery.Due{Kind: state.AcceptedNotStartedTimer, Entity: "J1", Epoch: 2, At: now.Add(-time.Hour)}
-		st.lives = []recovery.Live{{EnvID: "E1", Due: []recovery.Due{
-			overdue,
-			job,
-			{Kind: state.HeartbeatLossTimer, Entity: "E1", Epoch: 4, At: now.Add(-30 * time.Second)},
-			{Kind: state.JobTimeoutTimer, Entity: "J1", Epoch: 1, At: now.Add(-time.Hour)},
-		}}}
+		soon := recovery.Due{Kind: state.AcquireWindowTimer, Entity: "E1", Epoch: 1, At: now.Add(-30 * time.Second)}
+		later := recovery.Due{Kind: state.EnvLifetimeTimer, Entity: "E1", Epoch: 1, At: now.Add(time.Hour)}
+		item(state.EntityEnvironment, "E1", overdue.At, overdue, soon, later)
+		expiry := recovery.Due{Kind: state.JobExpiryTimer, Entity: "J1", Epoch: 2, At: now.Add(-time.Hour)}
+		timeout := recovery.Due{Kind: state.JobTimeoutTimer, Entity: "J1", Epoch: 1, At: now.Add(-time.Hour)}
+		item(state.EntityJob, "J1", expiry.At, expiry, timeout)
+
 		next, n, err := sw.Sweep(ctx, "", 10)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(next).To(BeEmpty())
+		Expect(n).To(Equal(2))
+		Expect(fired).To(ConsistOf(overdue, expiry), "one within the tolerance, or of a kind with no consequence, is left to its timer")
+		Expect(st.of("E1").next).To(Equal(soon.At), "the deadline within the tolerance is the earliest still to come")
+		Expect(st.of("J1").next).To(BeZero(), "an overdue kind with no consequence is left out of next_due")
+	})
+
+	It("passes over an item whose next_due is within the tolerance, and settles one written with next_due at its write time", func(ctx SpecContext) {
+		lifetime := recovery.Due{Kind: state.EnvLifetimeTimer, Entity: "E1", Epoch: 1, At: now.Add(time.Hour)}
+		item(state.EntityEnvironment, "E1", now.Add(-2*time.Minute), lifetime)
+		item(state.EntityEnvironment, "E2", now.Add(-30*time.Second), recovery.Due{Kind: state.HeartbeatLossTimer, Entity: "E2", Epoch: 1, At: now.Add(-30 * time.Second)})
+		_, n, err := sw.Sweep(ctx, "", 10)
+		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(Equal(1))
-		Expect(fired).To(Equal([]recovery.Due{overdue, job}), "one within the tolerance, or of a kind with no consequence, is left to its timer")
-		Expect(st.visited).To(HaveKeyWithValue("E1", now))
+		Expect(fired).To(BeEmpty())
+		Expect(st.of("E1").next).To(Equal(lifetime.At))
+		Expect(st.of("E2").next).To(Equal(now.Add(-30*time.Second)), "left for its timer")
 	})
 
-	It("reaches every live environment within passes of limit each, the least recently visited first", func(ctx SpecContext) {
+	It("reaches every overdue item within passes of limit each, the earliest first", func(ctx SpecContext) {
 		for i := range 5 {
-			st.lives = append(st.lives, recovery.Live{EnvID: fmt.Sprintf("E%d", i)})
+			id := fmt.Sprintf("E%d", i)
+			item(state.EntityEnvironment, id, now.Add(-time.Duration(10-i)*time.Minute), recovery.Due{Kind: state.HeartbeatLossTimer, Entity: id, Epoch: 1, At: now.Add(-time.Duration(10-i) * time.Minute)})
 		}
-		for pass := range 3 {
-			now = now.Add(time.Duration(pass+1) * time.Minute)
-			_, n, err := sw.Sweep(ctx, "", 2)
+		for range 3 {
+			_, _, err := sw.Sweep(ctx, "", 2)
 			Expect(err).NotTo(HaveOccurred())
-			Expect(n).To(Equal(2))
 		}
-		Expect(st.visited).To(HaveLen(5))
+		Expect(fired).To(HaveLen(5))
+		Expect(fired[0].Entity).To(Equal("E0"))
+		_, n, err := sw.Sweep(ctx, "", 2)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(n).To(BeZero(), "nothing is left to list")
 	})
 
-	It("reports a consequence that failed and leaves its environment unvisited, so the next pass tries it first", func(ctx SpecContext) {
-		st.lives = []recovery.Live{
-			{EnvID: "E1", Due: []recovery.Due{{Kind: state.HeartbeatLossTimer, Entity: "E1", Epoch: 1, At: now.Add(-time.Hour)}}},
-			{EnvID: "E2", Due: []recovery.Due{{Kind: state.HeartbeatLossTimer, Entity: "E2", Epoch: 1, At: now.Add(-time.Hour)}}},
-		}
+	It("reports a consequence that failed and leaves its item unsettled, so the next pass tries it first", func(ctx SpecContext) {
+		e1 := recovery.Due{Kind: state.HeartbeatLossTimer, Entity: "E1", Epoch: 1, At: now.Add(-time.Hour)}
+		item(state.EntityEnvironment, "E1", e1.At, e1)
+		item(state.EntityEnvironment, "E2", now.Add(-time.Hour), recovery.Due{Kind: state.HeartbeatLossTimer, Entity: "E2", Epoch: 1, At: now.Add(-time.Hour)})
 		fail["E1"] = true
 		_, _, err := sw.Sweep(ctx, "", 10)
 		Expect(err).To(MatchError(ContainSubstring("heartbeat_loss of E1")))
 		Expect(fired).To(HaveLen(2), "the rest are still tried")
-		Expect(st.visited).NotTo(HaveKey("E1"))
-		Expect(st.visited).To(HaveKey("E2"))
+		Expect(st.of("E1").next).To(Equal(e1.At))
+		Expect(st.of("E2").next).To(BeZero())
 	})
 })

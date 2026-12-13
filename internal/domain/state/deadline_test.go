@@ -12,10 +12,27 @@ var _ = Describe("the deadlines a move arms", Label(testsupport.Unit, testsuppor
 	BeforeEach(testsupport.ForbidNetwork)
 
 	It("are the move's, whichever event made it", func() {
-		Expect(state.Job.Timers(state.JobRunning, state.JobCanceling)).To(Equal(state.Timers{Arm: []state.TimerKind{state.TerminationGraceTimer}}))
+		Expect(state.Job.Timers(state.JobRunning, state.JobCanceling)).To(Equal(state.Timers{
+			Arm: []state.TimerKind{state.TerminationGraceTimer}, Entity: state.EntityJob, Held: []state.TimerKind{state.JobTimeoutTimer},
+		}))
 		Expect(state.Job.Timers(state.JobCanceling, state.JobCanceled).Disarm).To(ContainElement(state.TerminationGraceTimer))
 		Expect(state.Env.CreateTimers().Arm).To(ConsistOf(state.AcquireWindowTimer, state.EnvLifetimeTimer))
 		Expect(state.Build.CreateTimers().Arm).To(ConsistOf(state.BuildLifetimeTimer))
+	})
+
+	It("hold what an earlier move armed and the move neither arms nor disarms, so a writer knows when it sees every due time", func() {
+		Expect(state.Env.Timers(state.EnvBooting, state.EnvBound).Held).To(ConsistOf(state.AcquireWindowTimer, state.EnvLifetimeTimer), "the lifetime runs from creation")
+		Expect(state.Env.Timers(state.EnvBound, state.EnvDraining).Held).To(ConsistOf(state.EnvLifetimeTimer))
+		Expect(state.Job.Timers(state.JobRunnable, state.JobProvisioning).Held).To(ConsistOf(state.JobExpiryTimer))
+		Expect(state.Job.Timers(state.JobProvisioning, state.JobAcquired).Held).To(BeEmpty(), "the acquire disarms the expiry it held")
+		Expect(state.Build.Timers(state.BuildRunning, state.BuildPassed).Held).To(BeEmpty())
+		Expect(state.Build.CreateTimers().Entity).To(Equal(state.EntityBuild))
+		for _, t := range []state.Timers{state.Job.Timers(state.JobRunning, state.JobCanceling), state.Env.Timers(state.EnvBound, state.EnvDraining)} {
+			for _, k := range t.Held {
+				Expect(t.Arm).NotTo(ContainElement(k))
+				Expect(t.Disarm).NotTo(ContainElement(k))
+			}
+		}
 	})
 
 	It("are another entity's only where a job's acquire ends its environment's acquire window", func() {

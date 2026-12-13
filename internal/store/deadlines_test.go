@@ -90,6 +90,10 @@ var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport
 			"SET state=canceling", "SET version=5",
 			"ADD deadline.termination_grace.epoch=1",
 			"SET deadline.termination_grace.due=2026-12-04T09:00:30.000Z",
+			// The job's timeout may still be armed, at a due time the move
+			// doesn't know, so next_due is the write's own time.
+			"SET next_due=2026-12-04T09:00:00.000Z",
+			"SET due_pk="+store.DuePartition("2026-12-04T09:00:00.000Z"),
 		))
 	})
 
@@ -106,6 +110,9 @@ var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport
 			// time a writer configured with them may have set.
 			"REMOVE deadline.accepted_not_started.due",
 			"REMOVE deadline.job_expiry.due",
+			// Nothing stays armed, so the due index drops the job.
+			"REMOVE next_due",
+			"REMOVE due_pk",
 		))
 	})
 
@@ -140,7 +147,8 @@ var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport
 	It("arms nothing, and only removes the due time it disarms, for a kind with no configured duration", func(ctx SpecContext) {
 		// Acquired to running arms the job timeout and disarms
 		// accepted-not-started, neither of them configured.
-		Expect(written(ctx, state.JobAcquired, state.JobRunning)).To(ConsistOf("SET state=running", "SET version=5", "REMOVE deadline.accepted_not_started.due"))
+		Expect(written(ctx, state.JobAcquired, state.JobRunning)).To(ConsistOf("SET state=running", "SET version=5", "REMOVE deadline.accepted_not_started.due",
+			"REMOVE next_due", "REMOVE due_pk"))
 	})
 
 	It("leaves out another entity's kinds, which that entity's write carries", func() {
@@ -165,6 +173,41 @@ var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport
 		Expect(it).To(Equal(store.Item{
 			"deadline.env_lifetime.epoch": &types.AttributeValueMemberN{Value: "1"},
 			"deadline.env_lifetime.due":   &types.AttributeValueMemberS{Value: "2026-12-04T10:00:00.000Z"},
+			"next_due":                    &types.AttributeValueMemberS{Value: "2026-12-04T10:00:00.000Z"},
+			"due_pk":                      &types.AttributeValueMemberS{Value: store.DuePartition("2026-12-04T10:00:00.000Z")},
 		}))
+	})
+
+	It("sets next_due to the earliest due time a move arms when it knows every due time the item keeps", Label(testsupport.Req(21)), func() {
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.AcquireWindowTimer: 5 * time.Minute, state.EnvLifetimeTimer: time.Hour}, Now: func() time.Time { return now }})
+		it := store.Item{}
+		t.CreateDeadlines(it, state.EntityEnvironment, state.Env.CreateTimers())
+		Expect(it).To(HaveKeyWithValue("next_due", &types.AttributeValueMemberS{Value: "2026-12-04T09:05:00.000Z"}), "the earlier of the two")
+
+		t.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.JobExpiryTimer: 2 * time.Minute}, Now: func() time.Time { return now }})
+		Expect(actionsOf(t.Deadlines(setState("runnable"), state.EntityJob, state.Job.Timers(state.JobWaiting, state.JobRunnable)))).To(ContainElements(
+			"SET next_due=2026-12-04T09:02:00.000Z", "SET due_pk="+store.DuePartition("2026-12-04T09:02:00.000Z"),
+		))
+	})
+
+	It("leaves next_due when a write only disarms while the item may keep another kind armed, or renews a kind later", Label(testsupport.Req(21)), func() {
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{state.AcquireWindowTimer: time.Minute, state.EnvLifetimeTimer: time.Hour, state.HeartbeatLossTimer: time.Minute}})
+		// A job's acquire ends its environment's acquire window; the
+		// environment's lifetime stays armed.
+		Expect(actionsOf(t.Deadlines(setState("acquired"), state.EntityEnvironment, state.Job.Timers(state.JobProvisioning, state.JobAcquired)))).NotTo(
+			ContainElement(Or(ContainSubstring("next_due"), ContainSubstring("due_pk"))))
+		renewed, ok := t.Rearm(expression.Set(expression.Name("heartbeat_at"), expression.Value("x")), state.HeartbeatLossTimer)
+		Expect(ok).To(BeTrue())
+		Expect(actionsOf(renewed)).NotTo(ContainElement(ContainSubstring("next_due")))
+	})
+
+	It("sets next_due to now when a write arms a kind again at a time it gives, which may be earlier", Label(testsupport.Req(21)), func() {
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{Now: func() time.Time { return now }})
+		Expect(actionsOf(t.ArmAt(setState("running"), state.JobTimeoutTimer, now.Add(time.Minute)))).To(ContainElements(
+			"SET deadline.job_timeout.due=2026-12-04T09:01:00.000Z", "SET next_due=2026-12-04T09:00:00.000Z",
+		))
 	})
 })

@@ -90,7 +90,54 @@ func newMachine[S, E ~string](name string, states []S, events []E, initial S, in
 			m.timers[move] = t
 		}
 	}
+	m.hold()
 	return m
+}
+
+// hold fills in each move's Entity and Held. may[s] is every kind an item
+// in state s may hold armed: what creation arms, and what any move into s
+// arms or carries in from its origin without disarming, until nothing
+// more is added.
+func (m *Machine[S, E]) hold() {
+	entity := Entity(m.name)
+	may := map[string]map[TimerKind]bool{}
+	add := func(s string, k TimerKind) bool {
+		if k.Entity() != entity || may[s][k] {
+			return false
+		}
+		if may[s] == nil {
+			may[s] = map[TimerKind]bool{}
+		}
+		may[s][k] = true
+		return true
+	}
+	for _, k := range timersOf(m.initialEffects).Arm {
+		add(string(m.initial), k)
+	}
+	for changed := true; changed; {
+		changed = false
+		for move, t := range m.timers {
+			for k := range may[move[0]] {
+				if !slices.Contains(t.Disarm, k) && add(move[1], k) {
+					changed = true
+				}
+			}
+			for _, k := range t.Arm {
+				if add(move[1], k) {
+					changed = true
+				}
+			}
+		}
+	}
+	for move, t := range m.timers {
+		t.Entity = entity
+		for _, k := range TimerKinds() {
+			if may[move[0]][k] && !slices.Contains(t.Arm, k) && !slices.Contains(t.Disarm, k) {
+				t.Held = append(t.Held, k)
+			}
+		}
+		m.timers[move] = t
+	}
 }
 
 // Name is the machine's name: build, job or environment.

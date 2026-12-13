@@ -210,7 +210,7 @@ func (s Jobs) Retime(ctx context.Context, j job.Job, minutes int, due time.Time)
 	_, err := s.Table.Transition(ctx, JobKey(j.ID), j.Version, func(m *store.Mutation) {
 		m.Update = expression.Set(expression.Name("timeout_minutes"), expression.Value(minutes))
 		if !due.IsZero() {
-			m.Update = store.Arm(m.Update, state.JobTimeoutTimer, due)
+			m.Update = s.Table.ArmAt(m.Update, state.JobTimeoutTimer, due)
 		}
 	})
 	var stale store.ErrStale

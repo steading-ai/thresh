@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
@@ -16,75 +17,129 @@ import (
 	"github.com/steading-ai/thresh/internal/store"
 )
 
-// Sweeps implements recovery.Sweeps over the live_envs index.
+// Sweeps implements recovery.Sweeps over the due index.
 type Sweeps struct {
 	Table *store.Table
 }
 
 var _ recovery.Sweeps = Sweeps{}
 
-// Stalest implements recovery.Sweeps: up to limit environments from each
-// live_envs partition, merged by reconciled_at. An environment's due
-// deadlines come from the index's copy of it, which may lag, and its
-// job's from a strong read; the consequence a due deadline fires reads the
-// epoch again strongly, so a lagging copy fires nothing stale.
-func (s Sweeps) Stalest(ctx context.Context, limit int) ([]recovery.Live, error) {
-	type live struct {
-		env Environment
-		it  store.Item
+// guardedKeys are the key prefixes of the items deadlines guard.
+var guardedKeys = map[state.Entity]func(string) store.Key{
+	state.EntityJob:         JobKey,
+	state.EntityEnvironment: EnvironmentKey,
+	state.EntityBuild:       BuildKey,
+}
+
+// guardedOf is the entity and ID of the item key names, which a deadline
+// guards.
+func guardedOf(key store.Key) (state.Entity, string, bool) {
+	for e, k := range guardedKeys {
+		if id, ok := strings.CutPrefix(key.PK, k("").PK); ok && k(id) == key {
+			return e, id, true
+		}
 	}
-	var all []live
-	for shard := range LiveShards {
-		its, err := s.Table.Index(ctx, "live_envs", "live_pk", fmt.Sprintf("LIVE#%d", shard), int32(limit))
+	return "", "", false
+}
+
+// Overdue implements recovery.Sweeps: up to limit items from each due
+// partition, merged by next_due. An item's due deadlines come from the
+// index's copy of it, which may lag; the consequence a due deadline fires
+// reads the epoch again strongly, so a lagging copy fires nothing stale.
+func (s Sweeps) Overdue(ctx context.Context, before time.Time, limit int) ([]recovery.Guarded, error) {
+	type listed struct {
+		next string
+		g    recovery.Guarded
+	}
+	var all []listed
+	bound := store.Due(before)
+	for shard := range store.DueShards {
+		its, err := s.Table.IndexBefore(ctx, "due", store.DuePK, fmt.Sprintf("DUE#%d", shard), store.NextDue, bound, int32(limit))
 		if err != nil {
 			return nil, err
 		}
 		for _, it := range its {
-			env, err := Decode[Environment](it)
+			key, err := store.KeyOf(it)
 			if err != nil {
 				return nil, err
 			}
-			all = append(all, live{env, it})
+			entity, id, ok := guardedOf(key)
+			if !ok {
+				return nil, fmt.Errorf("items: %s is in the due index but no deadline guards it", key)
+			}
+			due, err := dues(it, entity, id)
+			if err != nil {
+				return nil, err
+			}
+			next, ok := it[store.NextDue].(*types.AttributeValueMemberS)
+			if !ok {
+				return nil, fmt.Errorf("items: %s is in the due index with no %s string", key, store.NextDue)
+			}
+			all = append(all, listed{next.Value, recovery.Guarded{Entity: entity, ID: id, Due: due}})
 		}
 	}
-	sort.SliceStable(all, func(i, j int) bool { return all[i].env.ReconciledAt < all[j].env.ReconciledAt })
+	sort.SliceStable(all, func(i, j int) bool { return all[i].next < all[j].next })
 	all = all[:min(limit, len(all))]
-	out := make([]recovery.Live, 0, len(all))
+	out := make([]recovery.Guarded, 0, len(all))
 	for _, l := range all {
-		due, err := dues(l.it, state.EntityEnvironment, l.env.ID)
-		if err != nil {
-			return nil, err
-		}
-		if l.env.JobID != "" {
-			it, err := s.Table.Get(ctx, JobKey(l.env.JobID), true)
-			switch {
-			case errors.Is(err, store.ErrNotFound):
-			case err != nil:
-				return nil, err
-			default:
-				jd, err := dues(it, state.EntityJob, l.env.JobID)
-				if err != nil {
-					return nil, err
-				}
-				due = append(due, jd...)
-			}
-		}
-		out = append(out, recovery.Live{EnvID: l.env.ID, Due: due})
+		out = append(out, l.g)
 	}
 	return out, nil
 }
 
-// Reconciled implements recovery.Sweeps. An environment that has ended
-// meanwhile, and so left the index, is left as it is.
-func (s Sweeps) Reconciled(ctx context.Context, envID string, at time.Time) error {
-	_, err := s.Table.Update(ctx, EnvironmentKey(envID),
-		expression.Set(expression.Name("reconciled_at"), expression.Value(Time(at))),
-		expression.AttributeExists(expression.Name("live_pk")))
-	var cond *store.ConditionError
-	if errors.As(err, &cond) || errors.Is(err, store.ErrNotFound) {
+// Settle implements recovery.Sweeps. It reads the item strongly, and
+// writes on condition that every due time and next_due are still as it
+// read them; a write that changed one meanwhile kept next_due itself, so
+// Settle leaves it then, as it does an item that is gone.
+func (s Sweeps) Settle(ctx context.Context, entity state.Entity, id string, after time.Time) error {
+	keyOf, ok := guardedKeys[entity]
+	if !ok {
+		return fmt.Errorf("items: no deadline guards a %s", entity)
+	}
+	key := keyOf(id)
+	it, err := s.Table.Get(ctx, key, true)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	due, err := dues(it, entity, id)
+	if err != nil {
+		return err
+	}
+	var next string
+	for _, d := range due {
+		if at := store.Due(d.At); d.At.After(after) && (next == "" || at < next) {
+			next = at
+		}
+	}
+	cond := unchanged(it, store.NextDue)
+	for _, k := range state.TimerKinds() {
+		if k.Entity() == entity {
+			cond = cond.And(unchanged(it, k.DueAttribute()))
+		}
+	}
+	u := store.ClearNextDue(expression.UpdateBuilder{})
+	if next != "" {
+		u = store.SetNextDue(expression.UpdateBuilder{}, next)
+	}
+	_, err = s.Table.Update(ctx, key, u, cond)
+	var condErr *store.ConditionError
+	if errors.As(err, &condErr) || errors.Is(err, store.ErrNotFound) {
 		return nil
 	}
 	return err
+}
+
+// unchanged is the condition that the string attribute name is still as
+// it is in it, or still absent.
+func unchanged(it store.Item, name string) expression.ConditionBuilder {
+	n := expression.NameNoDotSplit(name)
+	if v, ok := it[name].(*types.AttributeValueMemberS); ok {
+		return n.Equal(expression.Value(v.Value))
+	}
+	return expression.AttributeNotExists(n)
 }
 
 // dues lists the deadlines of entity's kinds still due on it, the item

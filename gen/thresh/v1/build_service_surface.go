@@ -258,7 +258,7 @@ var BuildServiceSurface = surface.Table{
 			NewResponse: func() proto.Message { return new(RetryJobResponse) },
 			Stream:      surface.Unary,
 			Summary:     "RetryJob runs a finished job's step again as a new attempt.",
-			Description: "RetryJob runs a finished job's step again as a new attempt. The earlier attempt and its log are kept.",
+			Description: "RetryJob runs a finished job's step again as a new attempt. The earlier attempt and its log are kept. A build that ended passed or failed runs again until its jobs decide it anew.",
 			Commands:    []string{"job retry"},
 			Flags: []surface.Flag{
 				{
@@ -279,7 +279,7 @@ var BuildServiceSurface = surface.Table{
 			Tool: &surface.Tool{
 				Name:         "retry_job",
 				Title:        "RetryJob runs a finished job's step again as a new attempt.",
-				Description:  "RetryJob runs a finished job's step again as a new attempt. The earlier attempt and its log are kept.",
+				Description:  "RetryJob runs a finished job's step again as a new attempt. The earlier attempt and its log are kept. A build that ended passed or failed runs again until its jobs decide it anew.",
 				InputSchema:  "surface_schemas/BuildService/RetryJob.request.json",
 				ResultSchema: "surface_schemas/BuildService/RetryJob.result.json",
 			},

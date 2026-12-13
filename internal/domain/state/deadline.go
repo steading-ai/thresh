@@ -49,10 +49,11 @@ func (k TimerKind) OwnDuration() bool { return k == JobTimeoutTimer }
 // FromCreation reports whether a deadline of kind k falls due its
 // configured duration after the item's creation rather than after the
 // transition that arms it: a job's expiry counts from the job's creation,
-// as Buildkite's scheduled job expiration does
+// as Buildkite's scheduled job expiration does, and a build's lifetime
+// from the build's, which a reopened build arms again
 // (docs/adr/0003-events-and-deadlines.md, the deadline table). The writer
 // of the transition that arms one gives the creation time.
-func (k TimerKind) FromCreation() bool { return k == JobExpiryTimer }
+func (k TimerKind) FromCreation() bool { return k == JobExpiryTimer || k == BuildLifetimeTimer }
 
 // TimerKinds lists every deadline kind.
 func TimerKinds() []TimerKind {

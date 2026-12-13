@@ -148,6 +148,9 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 		BuildID: buildID, State: b.State, Version: b.Version, BlockedState: b.BlockedState, Graph: &g, GraphVersion: gi.Version,
 		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{}, Retry: map[dag.ID]*pipeline.Retry{},
 	}
+	if t, err := parseTime(b.CreatedAt); err == nil {
+		snap.CreatedAt = t
+	}
 	jobs, err := s.jobs(ctx, gi.Nodes)
 	if err != nil {
 		return build.Snapshot{}, fmt.Errorf("build %s: %w", buildID, err)
@@ -303,8 +306,12 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 		shares.updates(tx)
 		bupd := expression.Set(expression.Name("version"), expression.Value(version.Next()))
 		if last {
-			bupd = s.Table.Deadlines(bupd.Set(expression.Name("state"), expression.Value(p.State)),
-				state.EntityBuild, state.Build.Timers(p.Build.State, p.State))
+			var created map[state.TimerKind]time.Time
+			if !p.CreatedAt.IsZero() {
+				created = map[state.TimerKind]time.Time{state.BuildLifetimeTimer: p.CreatedAt}
+			}
+			bupd = s.Table.DeadlinesAt(bupd.Set(expression.Name("state"), expression.Value(p.State)),
+				state.EntityBuild, state.Build.Timers(p.Build.State, p.State), created)
 			if buildCanceling(p.State) && p.State != p.Build.State {
 				bupd = recordCancel(bupd, p.Cancel)
 			}

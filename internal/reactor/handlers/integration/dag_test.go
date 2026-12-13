@@ -14,6 +14,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -352,6 +353,42 @@ steps:
 			finish(ctx, f.table, id, "0")
 			finish(ctx, f.table, "b", "0")
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
+		})
+
+		It("reopens a failed build when its failed job is retried by hand, arming its lifetime from its creation, and the build passes once the retry does", Label(testsupport.Req(1)), func(ctx SpecContext) {
+			f := newFixture(ctx, false)
+			create(ctx, f.table, "steps:\n  - key: a\n    command: x\n  - key: b\n    command: y\n", map[string]state.JobState{"a": state.JobRunning, "b": state.JobRunning})
+			finish(ctx, f.table, "b", "0")
+			finish(ctx, f.table, "a", "1")
+			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildFailed))
+			lifetime := state.BuildLifetimeTimer
+			ended, err := f.table.Get(ctx, items.BuildKey("b"), true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ended).NotTo(HaveKey(lifetime.DueAttribute()), "the build's end disarmed its lifetime")
+
+			created := time.Now().Add(-10 * time.Minute).UTC().Truncate(time.Millisecond)
+			_, err = f.table.Update(ctx, items.BuildKey("b"), expression.Set(expression.Name("created_at"), expression.Value(items.Time(created))), expression.ConditionBuilder{})
+			Expect(err).NotTo(HaveOccurred())
+			f.table.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{lifetime: time.Hour}})
+			r := &build.Retrier{Store: items.Builds{Table: f.table}, Lifetime: time.Hour}
+			id, err := r.Retry(ctx, "a", "flaky network", "ivy", nil)
+			Expect(err).NotTo(HaveOccurred())
+			reopened, err := f.table.Get(ctx, items.BuildKey("b"), true)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(reopened).To(HaveKeyWithValue(lifetime.DueAttribute(), &types.AttributeValueMemberS{Value: store.Due(created.Add(time.Hour))}))
+			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning), "the retry reopens the build")
+			Eventually(stateOf(ctx, f.table, id)).WithTimeout(30*time.Second).Should(Equal(state.JobRunnable), "the retry's insert releases it")
+			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning))
+
+			By("passing once the retry passes")
+			start(ctx, f.table, id)
+			finish(ctx, f.table, id, "0")
+			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
+
+			By("refusing a retry once the build's lifetime has passed")
+			r.Lifetime = 5 * time.Minute
+			_, err = r.Retry(ctx, id, "", "ivy", nil)
+			Expect(err).To(MatchError(build.ErrLifetimeReached))
 		})
 
 		It("releases the step after a wait once the step before it passes, and keeps the build running", func(ctx SpecContext) {

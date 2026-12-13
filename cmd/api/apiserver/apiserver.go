@@ -35,6 +35,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/observe"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -150,7 +151,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		Observe:  &apiobserve.Handlers{MaxStream: time.Duration(s.StreamMax) * time.Second, Service: reads},
 		Builds: &builds.Handlers{
 			Observe: reads, Lister: items.Observe{Table: t, Blobs: bucket}, Submitter: submitter, Canceler: canceler,
-			Retrier: &build.Retrier{Store: items.Builds{Table: t, Blobs: bucket}, NewID: newID}, Unblocker: unblocker,
+			Retrier: &build.Retrier{Store: items.Builds{Table: t, Blobs: bucket}, NewID: newID, Lifetime: after[state.BuildLifetimeTimer]}, Unblocker: unblocker,
 		},
 		Operator: &operator.Handlers{
 			Config: &config.Service{Store: items.Config{Table: t}, NewID: newID},

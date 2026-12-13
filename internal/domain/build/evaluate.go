@@ -88,7 +88,10 @@ type Snapshot struct {
 	Version state.Version
 	// BlockedState is the build's stored blocked_state.
 	BlockedState string
-	Graph        *dag.Graph
+	// CreatedAt is when the build was created, which its lifetime counts
+	// from; zero when unknown.
+	CreatedAt time.Time
+	Graph     *dag.Graph
 	// GraphVersion is the version of the stored graph, which a retry
 	// moves on when it names a new latest attempt.
 	GraphVersion state.Version
@@ -137,6 +140,9 @@ type Plan struct {
 	// out, committed with it; nil for none. A plan that changes nothing
 	// else commits it while the build is at the plan's version.
 	Receipt idempotency.Write
+	// CreatedAt is when the build was created, which a lifetime the plan
+	// arms counts from; zero to count from the write.
+	CreatedAt time.Time
 }
 
 // Receipt returns the idempotency receipt to commit with a write whose

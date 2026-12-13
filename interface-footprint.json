@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 48,
-    "model_visible_bytes": 38634,
+    "model_visible_bytes": 38712,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 65,
@@ -283,10 +283,10 @@
     {
       "name": "retry_job",
       "name_bytes": 11,
-      "description_bytes": 103,
+      "description_bytes": 181,
       "input_schema_bytes": 363,
       "output_schema_bytes": 3106,
-      "model_visible_bytes": 477
+      "model_visible_bytes": 555
     },
     {
       "name": "revoke_token",

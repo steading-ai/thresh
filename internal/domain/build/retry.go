@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/receipt"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -94,14 +95,23 @@ type Retrier struct {
 	Attempts int
 	// NewID names the new job; a ULID when nil.
 	NewID func() string
+	// Lifetime is the deployment's build lifetime, after whose end since
+	// a build's creation its jobs aren't retried; zero for none.
+	Lifetime time.Duration
+	// Now is the clock the lifetime is read against; time.Now when nil.
+	Now func() time.Time
 }
 
 // Retry makes a new attempt of job jobID, the latest of its step's, which
-// has ended, recording reason and actor on it. It refuses a job of a build
-// that has ended or is being canceled, one whose step's retry.manual
-// doesn't allow it, with the step's reason, and a passed job unless
-// permit_on_passed allows it. It commits rcpt's receipt for the new
-// job's ID with it, and returns that ID.
+// has ended, recording reason and actor on it. A build that ended passed
+// or failed is reopened, running again until the evaluation its retry
+// starts decides it anew, as Buildkite returns it to a state that isn't
+// terminal (pipelines/configure/defining_steps.md "Build timestamps").
+// It refuses a job of a build that is being canceled or ended otherwise,
+// or that has reached its lifetime (ErrLifetimeReached), one whose step's
+// retry.manual doesn't allow it, with the step's reason, and a passed job
+// unless permit_on_passed allows it. It commits rcpt's receipt for the
+// new job's ID with it, and returns that ID.
 func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string, rcpt Receipt[string]) (string, error) {
 	j, err := r.Store.Job(ctx, jobID)
 	if err != nil {
@@ -115,11 +125,22 @@ func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string, rcpt R
 		}
 		p := Plan{
 			BuildID: s.BuildID, Build: state.Versioned[state.BuildState]{State: s.State, Version: s.Version}, GraphVersion: s.GraphVersion,
-			State: s.State, BlockedState: s.BlockedState, WasBlockedState: s.BlockedState,
+			State: s.State, BlockedState: s.BlockedState, WasBlockedState: s.BlockedState, CreatedAt: s.CreatedAt,
+		}
+		if r.Lifetime > 0 && !s.CreatedAt.IsZero() && !r.now().Before(s.CreatedAt.Add(r.Lifetime)) {
+			return "", fmt.Errorf("retry job %s: %w", jobID, ErrLifetimeReached)
 		}
 		rt, err := manual(s, jobID)
 		if err != nil {
 			return "", err
+		}
+		if state.Build.Terminal(s.State) {
+			// A running build is blocked on nothing until its evaluation
+			// finds a block step waiting again.
+			if p.State, _, err = state.Build.Next(s.State, state.BuildReopen); err != nil {
+				return "", err
+			}
+			p.BlockedState = ""
 		}
 		rt.ID, rt.Reason, rt.Actor = newID(r.NewID), reason, actor
 		p.Retries = []Retry{rt}
@@ -137,9 +158,16 @@ func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string, rcpt R
 	return "", fmt.Errorf("retry job %s: %w after %d attempts", jobID, ErrStale, attempts)
 }
 
+func (r *Retrier) now() time.Time {
+	if r.Now == nil {
+		return time.Now()
+	}
+	return r.Now()
+}
+
 // manual decides a manual retry of job jobID in s.
 func manual(s Snapshot, jobID string) (Retry, error) {
-	if !live(s.State) {
+	if _, _, err := state.Build.Next(s.State, state.BuildReopen); !live(s.State) && err != nil {
 		return Retry{}, ErrBuildEnded
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.Jobs)) {

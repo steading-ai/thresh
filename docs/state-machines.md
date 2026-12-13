@@ -9,6 +9,7 @@ Thresh keeps three lifecycles apart (R2, `docs/architecture.md` decision 1): a b
 - A job finishes only on an accepted `finish`, or on a server-decided outcome: `canceled`, `timed_out`, `lost` or `expired`. An environment event alone never finishes a job. On an `acquired` or `running` job, `exited`, `terminated` and `lost` make it `lost` (the lost rule); on a `canceling` or `timing_out` job they change nothing, and the termination grace ends it.
 - Every terminal job state has the effects `TerminateEnv` and `RevokeJobToken` (R1, R24). `TerminateEnv` is the environment's `job_ended` event, which drains it.
 - An environment that ends while its job is still `provisioning` doesn't change the job directly. The reactor counts such environments for the job and sends `requeue`, or `give_up` at the third, as ADR 0002 describes. A ping from an agent whose job is still `provisioning` is handled the same way.
+- A terminal state accepts no event but a reopening one. A build that ended `passed` or `failed` is reopened to `running` when one of its jobs is retried by hand, as Buildkite returns such a build to a state that isn't terminal; its lifetime is armed again, due when it was first, counted from the build's creation. A canceled build is never reopened, as Buildkite refuses a retry in one.
 - `ArmTimer` effects carry only the deadline's kind. The caller computes when it falls from the step and queue configuration. A job's expiry is armed only the first time it becomes runnable.
 - Pipeline semantics, such as dependency readiness, concurrency groups and retry rules, live in `internal/pipeline` and send the events these machines consume. `docs/dependencies.md` gives the readiness and build state rules.
 - Only `canceling`, `canceled`, `timing_out` and `timed_out` reach the agent, through `job.state`. Thresh's `runnable`, `provisioning` and `acquired` stand where Buildkite has `scheduled`, `assigned` and `accepted`.
@@ -47,6 +48,8 @@ stateDiagram-v2
     failing --> canceling: cancel, lifetime
     blocked --> canceling: cancel, lifetime
     canceling --> canceled: jobs_settled
+    passed --> running: reopen
+    failed --> running: reopen
     passed --> [*]
     failed --> [*]
     canceled --> [*]
@@ -85,6 +88,8 @@ Created in `creating`, with effects: `ArmTimer(build_lifetime)`.
 | `running` | `lifetime` | `canceling` | `CancelJobs` |
 | `failing` | `lifetime` | `canceling` | `CancelJobs` |
 | `blocked` | `lifetime` | `canceling` | `CancelJobs` |
+| `passed` | `reopen` | `running` | `ArmTimer(build_lifetime)` |
+| `failed` | `reopen` | `running` | `ArmTimer(build_lifetime)` |
 
 ### Job
 

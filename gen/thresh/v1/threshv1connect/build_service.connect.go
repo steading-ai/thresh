@@ -115,7 +115,8 @@ type BuildServiceClient interface {
 	// running jobs are stopped.
 	CancelBuild(context.Context, *v1.CancelBuildRequest) (*v1.CancelBuildResponse, error)
 	// RetryJob runs a finished job's step again as a new attempt. The
-	// earlier attempt and its log are kept.
+	// earlier attempt and its log are kept. A build that ended passed or
+	// failed runs again until its jobs decide it anew.
 	RetryJob(context.Context, *v1.RetryJobRequest) (*v1.RetryJobResponse, error)
 	// UnblockJob releases a blocked block step, so the steps after it can run.
 	UnblockJob(context.Context, *v1.UnblockJobRequest) (*v1.UnblockJobResponse, error)
@@ -141,7 +142,8 @@ type BuildServiceHandler interface {
 	// running jobs are stopped.
 	CancelBuild(context.Context, *v1.CancelBuildRequest) (*v1.CancelBuildResponse, error)
 	// RetryJob runs a finished job's step again as a new attempt. The
-	// earlier attempt and its log are kept.
+	// earlier attempt and its log are kept. A build that ended passed or
+	// failed runs again until its jobs decide it anew.
 	RetryJob(context.Context, *v1.RetryJobRequest) (*v1.RetryJobResponse, error)
 	// UnblockJob releases a blocked block step, so the steps after it can run.
 	UnblockJob(context.Context, *v1.UnblockJobRequest) (*v1.UnblockJobResponse, error)

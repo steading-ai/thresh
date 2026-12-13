@@ -49,6 +49,10 @@ const (
 	BuildJobsSettled BuildEvent = "jobs_settled"
 	// The build lifetime deadline fired.
 	BuildLifetime BuildEvent = "lifetime"
+	// A job of the ended build was retried by hand, so the build runs
+	// again until its jobs decide it anew
+	// (pipelines/configure/defining_steps.md "Build timestamps").
+	BuildReopen BuildEvent = "reopen"
 )
 
 var (
@@ -65,7 +69,7 @@ var Build = newMachine("build",
 	},
 	[]BuildEvent{
 		BuildSchedule, BuildPipelineFailed, BuildNotRunEvent, BuildSkip, BuildStart, BuildJobFailed, BuildRecovered,
-		BuildBlock, BuildUnblock, BuildAllPassed, BuildAllDone, BuildCancel, BuildJobsSettled, BuildLifetime,
+		BuildBlock, BuildUnblock, BuildAllPassed, BuildAllDone, BuildCancel, BuildJobsSettled, BuildLifetime, BuildReopen,
 	},
 	BuildCreating, []Effect{ArmTimer{Kind: BuildLifetimeTimer}},
 	[]BuildState{BuildPassed, BuildFailed, BuildCanceled, BuildSkipped, BuildNotRun},
@@ -87,5 +91,10 @@ var Build = newMachine("build",
 		{From: buildActive, On: BuildCancel, To: BuildCanceling, Effects: buildCanceling},
 		{From: []BuildState{BuildCanceling}, On: BuildJobsSettled, To: BuildCanceled, Effects: buildEnded},
 		{From: buildActive, On: BuildLifetime, To: BuildCanceling, Effects: buildCanceling},
+		// Buildkite refuses a retry in a canceled build
+		// (apis/rest_api/jobs.md "Retry a job"), and a skipped or not_run
+		// build has no job to retry. Its lifetime still counts from its
+		// creation (pipelines/configure/maximum_build_lifetime.md).
+		{From: []BuildState{BuildPassed, BuildFailed}, On: BuildReopen, To: BuildRunning, Effects: []Effect{ArmTimer{Kind: BuildLifetimeTimer}}, Reopens: true},
 	},
 )

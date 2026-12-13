@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -22,6 +23,8 @@ import (
 // its new job its node's latest attempt and moving the graph's version on.
 type memBuild struct {
 	snap build.Snapshot
+	// plans are the plans written, in order.
+	plans []build.Plan
 	// retried maps each retried job's ID to its retry's, and old holds
 	// the retried jobs.
 	retried map[string]string
@@ -55,6 +58,7 @@ func (m *memBuild) Write(_ context.Context, p build.Plan) error {
 	if p.Build.Version != m.snap.Version || p.GraphVersion != m.snap.GraphVersion {
 		return build.ErrStale
 	}
+	m.plans = append(m.plans, p)
 	for _, r := range p.Retries {
 		if _, ok := m.retried[r.Of.ID]; ok || m.snap.Jobs[r.Node][r.Index].Version != r.Of.Version {
 			return build.ErrStale
@@ -306,14 +310,91 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
 	})
 
-	It("refuses a job that hasn't ended, and one of a build that has ended or is being canceled", func(ctx SpecContext) {
+	It("refuses a job that hasn't ended, and one of a build that is being canceled or ended canceled, skipped or not run", func(ctx SpecContext) {
 		m := retrying("steps:\n  - key: a\n    command: x\n")
 		_, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
 		Expect(err).To(MatchError(build.ErrNotRetriable))
 
 		m.finish("a", state.JobCanceled, "-1")
-		m.snap.State = state.BuildCanceling
-		_, err = retrier(m).Retry(ctx, "a", "", "ivy", nil)
+		for _, s := range []state.BuildState{state.BuildCanceling, state.BuildCanceled, state.BuildSkipped, state.BuildNotRun} {
+			m.snap.State = s
+			_, err = retrier(m).Retry(ctx, "a", "", "ivy", nil)
+			Expect(err).To(MatchError(build.ErrBuildEnded), "in a %s build", s)
+			Expect(m.snap.State).To(Equal(s))
+		}
+	})
+
+	It("reopens a failed build to running when a failed job is retried, and the build passes once the retry does", func(ctx SpecContext) {
+		m := retrying("steps:\n  - key: a\n    command: x\n  - key: b\n    command: y\n")
+		e := &build.Evaluator{Store: m}
+		m.finish("b", state.JobFinished, "0")
+		m.finish("a", state.JobFinished, "1")
+		m.snap.State, m.snap.BlockedState = state.BuildFailed, ""
+		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
+		Expect(m.snap.State).To(Equal(state.BuildRunning), "the retry reopens the build")
+		Expect(m.plans[len(m.plans)-1].Build.State).To(Equal(state.BuildFailed))
+
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.snap.State).To(Equal(state.BuildRunning))
+		Expect(m.latest().State).To(Equal(state.JobRunnable))
+
+		m.finish("a2", state.JobFinished, "0")
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.snap.State).To(Equal(state.BuildPassed))
+	})
+
+	It("decides a reopened build failed again when the retry fails too", func(ctx SpecContext) {
+		m := retrying("steps:\n  - key: a\n    command: x\n")
+		e := &build.Evaluator{Store: m}
+		m.finish("a", state.JobFinished, "1")
+		m.snap.State = state.BuildFailed
+		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		m.finish("a2", state.JobFinished, "1")
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.snap.State).To(Equal(state.BuildFailed))
+	})
+
+	// Buildkite returns an ended build to a state that isn't terminal when
+	// one of its jobs is retried (pipelines/configure/defining_steps.md
+	// "Build timestamps"), and retries a passed job only under
+	// permit_on_passed (pipelines/configure/retry.md "Manual retry
+	// attributes"), so a passed build runs again only for such a job.
+	It("refuses a passed build's passed job unless its step permits it on passed, leaving the build passed, and otherwise reopens the build", func(ctx SpecContext) {
+		for _, permit := range []bool{false, true} {
+			m := retrying(fmt.Sprintf("steps:\n  - key: a\n    command: x\n    retry:\n      manual:\n        permit_on_passed: %t\n", permit))
+			m.finish("a", state.JobFinished, "0")
+			m.snap.State = state.BuildPassed
+			id, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
+			if !permit {
+				Expect(err).To(MatchError(build.ErrNotRetriable))
+				Expect(m.snap.State).To(Equal(state.BuildPassed))
+				continue
+			}
+			Expect(err).NotTo(HaveOccurred())
+			Expect(m.snap.State).To(Equal(state.BuildRunning))
+			e := &build.Evaluator{Store: m}
+			Expect(e.Evaluate(ctx, "B")).To(Succeed())
+			m.finish(id, state.JobFinished, "0")
+			Expect(e.Evaluate(ctx, "B")).To(Succeed())
+			Expect(m.snap.State).To(Equal(state.BuildPassed))
+		}
+	})
+
+	It("refuses any job of a build past its lifetime, counted from its creation", func(ctx SpecContext) {
+		created := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+		m := retrying("steps:\n  - key: a\n    command: x\n")
+		m.finish("a", state.JobFinished, "1")
+		m.snap.State, m.snap.CreatedAt = state.BuildFailed, created
+		r := retrier(m)
+		r.Lifetime, r.Now = time.Hour, func() time.Time { return created.Add(time.Hour) }
+		_, err := r.Retry(ctx, "a", "", "ivy", nil)
+		Expect(err).To(MatchError(build.ErrLifetimeReached))
 		Expect(err).To(MatchError(build.ErrBuildEnded))
+		Expect(m.snap.State).To(Equal(state.BuildFailed))
+
+		r.Now = func() time.Time { return created.Add(59 * time.Minute) }
+		Expect(r.Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
+		Expect(m.plans[len(m.plans)-1].CreatedAt).To(Equal(created), "the plan arms the lifetime from the build's creation")
 	})
 })

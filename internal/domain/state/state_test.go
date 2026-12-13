@@ -143,7 +143,7 @@ func walk[S, E ~string](t *rapid.T, m *state.Machine[S, E], onAccept func(from S
 		}
 		e := rapid.SampledFrom(pool).Draw(t, "event")
 		next, effects, err := m.Apply(cur, e)
-		if m.Terminal(cur.State) {
+		if m.Terminal(cur.State) && !m.Reopening(e) {
 			Expect(err).To(HaveOccurred(), "%s left terminal %s on %s", m.Name(), cur.State, e)
 		}
 		if err != nil {
@@ -162,7 +162,7 @@ func walk[S, E ~string](t *rapid.T, m *state.Machine[S, E], onAccept func(from S
 var _ = Describe("every machine under random event sequences", Label(testsupport.Unit, testsupport.Req(2), testsupport.Req(1), testsupport.Op("job.finish")), func() {
 	BeforeEach(func() { testsupport.ForbidNetwork() })
 
-	It("never leaves a terminal state, and increments the version on each accepted event", func() {
+	It("leaves a terminal state only on a reopening event, and increments the version on each accepted event", func() {
 		rapid.Check(GinkgoT(), func(t *rapid.T) {
 			walk(t, state.Build, nil)
 			walk(t, state.Env, nil)
@@ -194,6 +194,26 @@ var _ = Describe("the build machine", Label(testsupport.Unit, testsupport.Req(2)
 			Expect(err).NotTo(HaveOccurred(), "from %s", from)
 			Expect(to).To(Equal(state.BuildFailed))
 			Expect(effects).To(ContainElement(state.PublishBuildFinished{}))
+		}
+	})
+
+	It("reopens a passed or failed build to running on a retry by hand, arming its lifetime again from its creation, and no other ended build", func() {
+		for _, from := range []state.BuildState{state.BuildPassed, state.BuildFailed} {
+			to, effects, err := state.Build.Next(from, state.BuildReopen)
+			Expect(err).NotTo(HaveOccurred(), "from %s", from)
+			Expect(to).To(Equal(state.BuildRunning))
+			Expect(effects).To(Equal([]state.Effect{state.ArmTimer{Kind: state.BuildLifetimeTimer}}))
+		}
+		Expect(state.Build.Reopening(state.BuildReopen)).To(BeTrue())
+		Expect(state.BuildLifetimeTimer.FromCreation()).To(BeTrue())
+		for _, from := range []state.BuildState{state.BuildCanceled, state.BuildSkipped, state.BuildNotRun, state.BuildCanceling, state.BuildRunning, state.BuildFailing} {
+			_, _, err := state.Build.Next(from, state.BuildReopen)
+			Expect(err).To(HaveOccurred(), "from %s", from)
+		}
+		for _, e := range state.Build.Events() {
+			if e != state.BuildReopen {
+				Expect(state.Build.Reopening(e)).To(BeFalse(), "%s", e)
+			}
 		}
 	})
 })

@@ -38,7 +38,8 @@ service BuildService {
     option (steading.surface.v1.method).destructive = true;
   }
   // RetryJob runs a finished job's step again as a new attempt. The
-  // earlier attempt and its log are kept.
+  // earlier attempt and its log are kept. A build that ended passed or
+  // failed runs again until its jobs decide it anew.
   rpc RetryJob(RetryJobRequest) returns (RetryJobResponse) {
     option (required_scope) = SCOPE_SUBMIT;
   }
@@ -239,7 +240,7 @@ enum BuildErrorReason {
     default_code: CODE_INVALID_ARGUMENT
   }];
 
-  // The build has ended or is being canceled, so its jobs can't change.
+  // The build is being canceled, ended in a state no retry reopens, or has reached its maximum lifetime, so its jobs can't change.
   BUILD_ERROR_REASON_BUILD_ENDED = 4 [(steading.surface.v1.enum_value) = {
     next_step: "submit a new build"
     default_code: CODE_FAILED_PRECONDITION

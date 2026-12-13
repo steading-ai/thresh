@@ -23,12 +23,14 @@ func (e *ErrIllegalTransition) Error() string {
 }
 
 // rule is one row of a transition table: event On moves any state in From
-// to To, with Effects. An empty To keeps the state.
+// to To, with Effects. An empty To keeps the state. A rule that Reopens
+// may leave a terminal state; no other may.
 type rule[S, E ~string] struct {
 	From    []S
 	On      E
 	To      S
 	Effects []Effect
+	Reopens bool
 }
 
 // Machine is one lifecycle's transition table.
@@ -42,13 +44,14 @@ type Machine[S, E ~string] struct {
 	rules          []rule[S, E]
 	index          map[[2]string]rule[S, E]
 	timers         map[[2]string]Timers
+	reopening      map[string]bool
 }
 
 func newMachine[S, E ~string](name string, states []S, events []E, initial S, initialEffects []Effect, terminal []S, rules []rule[S, E]) *Machine[S, E] {
 	m := &Machine[S, E]{
 		name: name, states: states, events: events,
 		initial: initial, initialEffects: initialEffects, terminal: terminal,
-		rules: rules, index: map[[2]string]rule[S, E]{}, timers: map[[2]string]Timers{},
+		rules: rules, index: map[[2]string]rule[S, E]{}, timers: map[[2]string]Timers{}, reopening: map[string]bool{},
 	}
 	seen := map[[2]string]string{}
 	for _, r := range rules {
@@ -59,8 +62,16 @@ func newMachine[S, E ~string](name string, states []S, events []E, initial S, in
 			if !slices.Contains(states, from) {
 				panic(fmt.Sprintf("%s: rule %s from undeclared state %s", name, r.On, from))
 			}
-			if slices.Contains(terminal, from) {
+			if slices.Contains(terminal, from) && !r.Reopens {
 				panic(fmt.Sprintf("%s: rule %s leaves terminal state %s", name, r.On, from))
+			}
+			if r.Reopens {
+				if !slices.Contains(terminal, from) || r.To == "" || slices.Contains(terminal, r.To) {
+					panic(fmt.Sprintf("%s: reopening rule %s must move terminal %s to a state that isn't", name, r.On, from))
+				}
+				m.reopening[string(r.On)] = true
+			} else if m.reopening[string(r.On)] {
+				panic(fmt.Sprintf("%s: event %s both reopens and doesn't", name, r.On))
 			}
 			k := [2]string{string(from), string(r.On)}
 			if _, dup := m.index[k]; dup {
@@ -95,8 +106,13 @@ func (m *Machine[S, E]) Events() []E { return slices.Clone(m.events) }
 // creating it.
 func (m *Machine[S, E]) Initial() (S, []Effect) { return m.initial, slices.Clone(m.initialEffects) }
 
-// Terminal reports whether s accepts no event.
+// Terminal reports whether s is an ended state: one that accepts no event
+// but a reopening one.
 func (m *Machine[S, E]) Terminal(s S) bool { return slices.Contains(m.terminal, s) }
+
+// Reopening reports whether e is an event that moves an ended entity back
+// to a state that isn't terminal.
+func (m *Machine[S, E]) Reopening(e E) bool { return m.reopening[string(e)] }
 
 // Next is the state event e moves s to, and the effects of the move.
 func (m *Machine[S, E]) Next(s S, e E) (S, []Effect, error) {

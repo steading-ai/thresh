@@ -37,7 +37,7 @@ const (
 	BuildErrorReason_BUILD_ERROR_REASON_PIPELINE_INVALID BuildErrorReason = 2
 	// The pipeline uses what submission doesn't accept yet; metadata names the path.
 	BuildErrorReason_BUILD_ERROR_REASON_PIPELINE_UNSUPPORTED BuildErrorReason = 3
-	// The build has ended or is being canceled, so its jobs can't change.
+	// The build is being canceled, ended in a state no retry reopens, or has reached its maximum lifetime, so its jobs can't change.
 	BuildErrorReason_BUILD_ERROR_REASON_BUILD_ENDED BuildErrorReason = 4
 	// The job can't be retried: it hasn't ended, it was retried already, or its step forbids it.
 	BuildErrorReason_BUILD_ERROR_REASON_JOB_NOT_RETRIABLE BuildErrorReason = 5

@@ -216,6 +216,20 @@ var _ = Describe("the build machine", Label(testsupport.Unit, testsupport.Req(2)
 			}
 		}
 	})
+
+	It("reopens only a skipped job, to pending, so a retry of its dependency lets it run", func() {
+		to, effects, err := state.Job.Next(state.JobSkipped, state.JobReopen)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(to).To(Equal(state.JobPending))
+		Expect(effects).To(BeEmpty())
+		Expect(state.Job.Reopening(state.JobReopen)).To(BeTrue())
+		for _, s := range state.Job.States() {
+			if s != state.JobSkipped {
+				_, _, err := state.Job.Next(s, state.JobReopen)
+				Expect(err).To(HaveOccurred(), "from %s", s)
+			}
+		}
+	})
 })
 
 var _ = Describe("the environment machine", Label(testsupport.Unit, testsupport.Req(2), testsupport.Req(1), testsupport.Op("agent.register")), func() {

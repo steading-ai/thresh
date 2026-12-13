@@ -310,6 +310,8 @@ func fail(err error, field string) error {
 	case errors.Is(err, observe.ErrInvalid):
 		msg := strings.TrimPrefix(err.Error(), observe.ErrInvalid.Error()+": ")
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT, msg, rpcerror.WithCause(err))
+	case errors.Is(err, build.ErrLifetimeReached):
+		return rpcerror.New(threshv1.BuildErrorReason_BUILD_ERROR_REASON_BUILD_ENDED, build.ErrLifetimeReached.Error(), rpcerror.WithCause(err))
 	case errors.Is(err, build.ErrBuildEnded):
 		return rpcerror.New(threshv1.BuildErrorReason_BUILD_ERROR_REASON_BUILD_ENDED, build.ErrBuildEnded.Error(), rpcerror.WithCause(err))
 	case errors.Is(err, build.ErrNotRetriable), errors.Is(err, build.ErrSuperseded):

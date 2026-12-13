@@ -148,8 +148,10 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 		BuildID: buildID, State: b.State, Version: b.Version, BlockedState: b.BlockedState, Graph: &g, GraphVersion: gi.Version,
 		Jobs: map[dag.ID][]build.Job{}, Limited: map[dag.ID]bool{}, Retry: map[dag.ID]*pipeline.Retry{},
 	}
-	if t, err := parseTime(b.CreatedAt); err == nil {
-		snap.CreatedAt = t
+	if b.CreatedAt != "" {
+		if snap.CreatedAt, err = parseTime(b.CreatedAt); err != nil {
+			return build.Snapshot{}, fmt.Errorf("build %s: created_at: %w", buildID, err)
+		}
 	}
 	jobs, err := s.jobs(ctx, gi.Nodes)
 	if err != nil {
@@ -265,6 +267,9 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 				state.EntityJob, state.Job.Timers(c.From.State, c.To), j.created())
 			if state.Job.Terminal(c.To) {
 				upd = upd.Set(expression.Name("ended_at"), expression.Value(Time(now)))
+			} else if state.Job.Terminal(c.From.State) {
+				// A reopened job hasn't ended.
+				upd = upd.Remove(expression.Name("ended_at"))
 			}
 			if leaving || c.BecameReady {
 				// A job with no pipeline has no share item.

@@ -20,9 +20,6 @@ var (
 	// being canceled, which Buildkite doesn't unblock
 	// (step_types/block_step.md).
 	ErrBuildEnded = errors.New("the build has ended or is being canceled")
-	// ErrLifetimeReached is returned for a job whose build has reached its
-	// maximum lifetime, which is ErrBuildEnded too.
-	ErrLifetimeReached = fmt.Errorf("%w: it has reached its maximum lifetime", ErrBuildEnded)
 )
 
 // FieldError is one field's problem with the values given.

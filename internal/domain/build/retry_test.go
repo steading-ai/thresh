@@ -120,6 +120,20 @@ func (m *memBuild) end(id string, j build.Job) {
 	}
 }
 
+// job is the latest attempt whose ID is id.
+func (m *memBuild) job(id string) build.Job {
+	GinkgoHelper()
+	for _, jobs := range m.snap.Jobs {
+		for _, j := range jobs {
+			if j.ID == id {
+				return j
+			}
+		}
+	}
+	Fail("no job " + id)
+	return build.Job{}
+}
+
 // latest is the latest attempt of step a's job.
 func (m *memBuild) latest() build.Job {
 	GinkgoHelper()
@@ -332,7 +346,7 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 		m.snap.State, m.snap.BlockedState = state.BuildFailed, ""
 		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
 		Expect(m.snap.State).To(Equal(state.BuildRunning), "the retry reopens the build")
-		Expect(m.plans[len(m.plans)-1].Build.State).To(Equal(state.BuildFailed))
+		Expect(m.plans[len(m.plans)-1]).To(And(HaveField("Build.State", state.BuildFailed), HaveField("State", state.BuildRunning)))
 
 		Expect(e.Evaluate(ctx, "B")).To(Succeed())
 		Expect(m.snap.State).To(Equal(state.BuildRunning))
@@ -341,6 +355,64 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 		m.finish("a2", state.JobFinished, "0")
 		Expect(e.Evaluate(ctx, "B")).To(Succeed())
 		Expect(m.snap.State).To(Equal(state.BuildPassed))
+	})
+
+	It("reopens the jobs a failed dependency skipped, so they run once the retry passes and the build passes with them", func(ctx SpecContext) {
+		m := retrying("steps:\n  - key: a\n    command: x\n  - wait\n  - key: b\n    command: y\n  - key: c\n    command: z\n    depends_on: b\n")
+		e := &build.Evaluator{Store: m}
+		m.finish("a", state.JobFinished, "1")
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect([]state.JobState{m.job("b").State, m.job("c").State}).To(Equal([]state.JobState{state.JobSkipped, state.JobSkipped}))
+		Expect(m.snap.State).To(Equal(state.BuildFailed))
+
+		id, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect([]state.JobState{m.job("b").State, m.job("c").State}).To(Equal([]state.JobState{state.JobPending, state.JobPending}))
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.job(id).State).To(Equal(state.JobRunnable))
+		Expect([]state.JobState{m.job("b").State, m.job("c").State}).To(Equal([]state.JobState{state.JobWaiting, state.JobWaiting}))
+
+		for _, j := range []string{id, "b", "c"} {
+			if j != id {
+				Expect(m.job(j).State).To(Equal(state.JobRunnable), "job %s", j)
+			}
+			m.finish(j, state.JobFinished, "0")
+			Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		}
+		Expect(m.snap.State).To(Equal(state.BuildPassed))
+	})
+
+	It("skips the reopened jobs again when the retry fails too", func(ctx SpecContext) {
+		m := retrying("steps:\n  - key: a\n    command: x\n  - key: b\n    command: y\n    depends_on: a\n")
+		e := &build.Evaluator{Store: m}
+		m.finish("a", state.JobFinished, "1")
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		id, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		m.finish(id, state.JobFinished, "1")
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.job("b").State).To(Equal(state.JobSkipped))
+		Expect(m.snap.State).To(Equal(state.BuildFailed))
+	})
+
+	It("fails a reopened build again when its end canceled a block step beside the failure, until that job is retried too", func(ctx SpecContext) {
+		m := retrying("steps:\n  - key: a\n    command: x\n  - block: ok\n    key: gate\n")
+		m.snap.Graph.Nodes[node(m.snap.Graph, "gate").ID].Deps = nil
+		e := &build.Evaluator{Store: m}
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.job("gate").State).To(Equal(state.JobBlocked))
+		m.finish("a", state.JobFinished, "1")
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.snap.State).To(Equal(state.BuildFailed))
+		Expect(m.job("gate").State).To(Equal(state.JobCanceled))
+
+		id, err := retrier(m).Retry(ctx, "a", "", "ivy", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		m.finish(id, state.JobFinished, "0")
+		Expect(e.Evaluate(ctx, "B")).To(Succeed())
+		Expect(m.snap.State).To(Equal(state.BuildFailed), "the canceled block step still fails it")
 	})
 
 	It("decides a reopened build failed again when the retry fails too", func(ctx SpecContext) {
@@ -393,8 +465,20 @@ var _ = Describe("Retrying a job by hand", Label(testsupport.Unit, testsupport.R
 		Expect(err).To(MatchError(build.ErrBuildEnded))
 		Expect(m.snap.State).To(Equal(state.BuildFailed))
 
+		m.snap.State = state.BuildFailing
+		_, err = r.Retry(ctx, "a", "", "ivy", nil)
+		Expect(err).To(MatchError(build.ErrLifetimeReached), "a live build too")
+		m.snap.State = state.BuildFailed
+
 		r.Now = func() time.Time { return created.Add(59 * time.Minute) }
 		Expect(r.Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
 		Expect(m.plans[len(m.plans)-1].CreatedAt).To(Equal(created), "the plan arms the lifetime from the build's creation")
+	})
+
+	It("checks no lifetime when the deployment configures none", func(ctx SpecContext) {
+		m := retrying("steps:\n  - key: a\n    command: x\n")
+		m.finish("a", state.JobFinished, "1")
+		m.snap.State, m.snap.CreatedAt = state.BuildFailed, time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC)
+		Expect(retrier(m).Retry(ctx, "a", "", "ivy", nil)).To(Equal("a2"))
 	})
 })

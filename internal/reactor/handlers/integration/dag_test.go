@@ -355,12 +355,13 @@ steps:
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
 		})
 
-		It("reopens a failed build when its failed job is retried by hand, arming its lifetime from its creation, and the build passes once the retry does", Label(testsupport.Req(1)), func(ctx SpecContext) {
+		It("reopens a failed build and the jobs its failure skipped when its failed job is retried by hand, arming its lifetime from its creation, and the build passes once they do", Label(testsupport.Req(1)), func(ctx SpecContext) {
 			f := newFixture(ctx, false)
-			create(ctx, f.table, "steps:\n  - key: a\n    command: x\n  - key: b\n    command: y\n", map[string]state.JobState{"a": state.JobRunning, "b": state.JobRunning})
+			create(ctx, f.table, "steps:\n  - key: a\n    command: x\n  - key: b\n    command: y\n  - key: c\n    command: z\n    depends_on: a\n", map[string]state.JobState{"a": state.JobRunning, "b": state.JobRunning})
 			finish(ctx, f.table, "b", "0")
 			finish(ctx, f.table, "a", "1")
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildFailed))
+			Expect(job(ctx, f.table, "c")).To(HaveField("State", state.JobSkipped))
 			lifetime := state.BuildLifetimeTimer
 			ended, err := f.table.Get(ctx, items.BuildKey("b"), true)
 			Expect(err).NotTo(HaveOccurred())
@@ -377,12 +378,16 @@ steps:
 			Expect(err).NotTo(HaveOccurred())
 			Expect(reopened).To(HaveKeyWithValue(lifetime.DueAttribute(), &types.AttributeValueMemberS{Value: store.Due(created.Add(time.Hour))}))
 			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning), "the retry reopens the build")
+			Expect(job(ctx, f.table, "c")).To(And(HaveField("State", state.JobPending), HaveField("EndedAt", "")), "the retry reopens the job the failure skipped")
 			Eventually(stateOf(ctx, f.table, id)).WithTimeout(30*time.Second).Should(Equal(state.JobRunnable), "the retry's insert releases it")
 			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning))
 
-			By("passing once the retry passes")
+			By("running the reopened job once the retry passes, and passing once it does")
 			start(ctx, f.table, id)
 			finish(ctx, f.table, id, "0")
+			Eventually(stateOf(ctx, f.table, "c")).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
+			start(ctx, f.table, "c")
+			finish(ctx, f.table, "c", "0")
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
 
 			By("refusing a retry once the build's lifetime has passed")

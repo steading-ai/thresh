@@ -45,6 +45,11 @@ const (
 	JobDependenciesMet JobEvent = "dependencies_met"
 	// The pipeline found a dependency failed.
 	JobDependencyFailed JobEvent = "dependency_failed"
+	// A job a failed dependency skipped is decided again, since a job of
+	// its build was retried by hand. Buildkite leaves such a job
+	// waiting_failed, not finished (pipelines/configure/defining_steps.md
+	// "Job states"), so a retry that passes lets it run.
+	JobReopen JobEvent = "reopen"
 	// The step is a block step.
 	JobBlock   JobEvent = "block"
 	JobUnblock JobEvent = "unblock"
@@ -126,7 +131,7 @@ var Job = newMachine("job",
 		JobTimingOut, JobTimedOut, JobLost, JobExpired, JobSkipped, JobBroken, JobTriggering, JobTriggered,
 	},
 	[]JobEvent{
-		JobWait, JobDependenciesMet, JobDependencyFailed, JobBlock, JobUnblock, JobInvalid,
+		JobWait, JobDependenciesMet, JobDependencyFailed, JobReopen, JobBlock, JobUnblock, JobInvalid,
 		JobTrigger, JobChildCreated, JobChildCreatedAsync, JobTriggerFailed, JobChildEnded,
 		JobLimit, JobSlotUnavailable, JobSlotAcquired, JobCancel, JobExpire, JobReserve,
 		JobRequeue, JobGiveUp, JobAcquire, JobStart, JobStartRefused, JobFinish, JobTimeout, JobTerminationGrace,
@@ -152,6 +157,7 @@ var Job = newMachine("job",
 		{From: []JobState{JobTriggering}, On: JobTriggerFailed, To: JobFinished, Effects: jobEnded},
 		{From: []JobState{JobTriggered}, On: JobChildEnded, To: JobFinished, Effects: jobEnded},
 		{From: []JobState{JobPending, JobWaiting}, On: JobDependencyFailed, To: JobSkipped, Effects: jobEnded},
+		{From: []JobState{JobSkipped}, On: JobReopen, To: JobPending, Reopens: true},
 		{From: []JobState{JobPending, JobWaiting, JobBlocked, JobLimiting, JobLimited, JobRunnable, JobProvisioning, JobTriggering, JobTriggered}, On: JobCancel, To: JobCanceled, Effects: jobEnded},
 		{From: []JobState{JobAcquired, JobRunning}, On: JobCancel, To: JobCanceling, Effects: jobStopping},
 		// Expiry is armed on becoming runnable, so only a runnable job

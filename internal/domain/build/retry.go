@@ -85,6 +85,9 @@ var (
 	ErrNotRetriable = errors.New("the job can't be retried")
 	// ErrSuperseded reports a job a later attempt has already retried.
 	ErrSuperseded = errors.New("the job has been retried already")
+	// ErrLifetimeReached reports a job whose build has reached its
+	// maximum lifetime, which is ErrBuildEnded too.
+	ErrLifetimeReached = fmt.Errorf("%w: it has reached its maximum lifetime", ErrBuildEnded)
 )
 
 // Retrier retries jobs on request (pipelines/configure/retry.md "Manual
@@ -107,6 +110,8 @@ type Retrier struct {
 // or failed is reopened, running again until the evaluation its retry
 // starts decides it anew, as Buildkite returns it to a state that isn't
 // terminal (pipelines/configure/defining_steps.md "Build timestamps").
+// Each job of the build a failed dependency skipped is reopened too, for
+// that evaluation to decide again.
 // It refuses a job of a build that is being canceled or ended otherwise,
 // or that has reached its lifetime (ErrLifetimeReached), one whose step's
 // retry.manual doesn't allow it, with the step's reason, and a passed job
@@ -134,13 +139,19 @@ func (r *Retrier) Retry(ctx context.Context, jobID, reason, actor string, rcpt R
 		if err != nil {
 			return "", err
 		}
-		if state.Build.Terminal(s.State) {
+		if reopenable(s.State) {
 			// A running build is blocked on nothing until its evaluation
 			// finds a block step waiting again.
-			if p.State, _, err = state.Build.Next(s.State, state.BuildReopen); err != nil {
-				return "", err
+			p.State, p.BlockedState = state.BuildRunning, ""
+		}
+		for _, id := range slices.Sorted(maps.Keys(s.Jobs)) {
+			for _, j := range s.Jobs[id] {
+				if j.State == state.JobSkipped {
+					if err := p.Add(j, state.JobReopen); err != nil {
+						return "", err
+					}
+				}
 			}
-			p.BlockedState = ""
 		}
 		rt.ID, rt.Reason, rt.Actor = newID(r.NewID), reason, actor
 		p.Retries = []Retry{rt}
@@ -165,9 +176,15 @@ func (r *Retrier) now() time.Time {
 	return r.Now()
 }
 
+// reopenable reports whether a build in s is reopened by a retry.
+func reopenable(s state.BuildState) bool {
+	to, _, err := state.Build.Next(s, state.BuildReopen)
+	return err == nil && to == state.BuildRunning
+}
+
 // manual decides a manual retry of job jobID in s.
 func manual(s Snapshot, jobID string) (Retry, error) {
-	if _, _, err := state.Build.Next(s.State, state.BuildReopen); !live(s.State) && err != nil {
+	if !live(s.State) && !reopenable(s.State) {
 		return Retry{}, ErrBuildEnded
 	}
 	for _, id := range slices.Sorted(maps.Keys(s.Jobs)) {

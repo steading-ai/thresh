@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -37,6 +38,7 @@ import (
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
@@ -281,6 +283,9 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			// firing to the timers function's dispatcher.
 			timers *armedTimers
 			fire   *timers.Dispatcher
+			// clock, when a configure function sets it, is the time
+			// passes and reservations read.
+			clock func() time.Time
 		}
 
 		// newFixture makes the table and starts the shim, redelivering
@@ -317,11 +322,11 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				c(f, p)
 			}
 
-			prov := items.Provisioning{Table: f.table}
-			reserver := &provision.Provisioner{Store: prov, NewID: newID}
+			prov := items.Provisioning{Table: f.table, Now: f.clock}
+			reserver := &provision.Provisioner{Store: prov, NewID: newID, Now: f.clock}
 			f.timers = &armedTimers{}
 			passes := &inline{h: &scheduler.Handler{
-				Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: f.table}, Reserver: reserver},
+				Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: f.table}, Reserver: reserver, Now: f.clock},
 				Waiting:   prov, Timers: f.timers, Log: log,
 			}}
 			// With no Burst cap, no pass enqueues another while it holds
@@ -329,6 +334,7 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			passes.h.Enqueuer = passes
 			f.fire = &timers.Dispatcher{Log: log}
 			f.fire.Register(scheduler.BackoffTimer, scheduler.Backoff(items.Scheduling{Table: f.table}, passes))
+			f.fire.Register(scheduler.MonthTimer, scheduler.MonthStart(prov, passes))
 			reg := &reactor.Registry{}
 			handlers.Provision(reg, p)
 			handlers.Scheduling(reg, passes, prov)
@@ -520,6 +526,34 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			Expect(f.fire.Dispatch(ctx, fired[0])).To(Succeed())
 			Expect(job(ctx, f, "j02").State).To(Equal(state.JobProvisioning))
 			Expect(inUse(ctx, f)).To(Equal(2), "one reservation for j02 however often the timer fires")
+		})
+
+		It("reserves a job the month's spending limit turned away once the next month begins", Label(testsupport.Req(14), testsupport.Req(18)), func(ctx SpecContext) {
+			var shift atomic.Int64
+			clock := func() time.Time { return time.Now().Add(time.Duration(shift.Load())) }
+			f := newFixture(ctx, 5, false, func(f *fixture, _ *provision.Provisioner) { f.clock = clock })
+
+			By("a ledger already at the limit this month")
+			const limit = 1_000_000
+			Expect(items.Config{Table: f.table, Now: clock}.SetGlobalLimits(ctx, config.GlobalLimits{Environments: 5, SpendingMicros: new(int64(limit))}, nil)).To(Succeed())
+			month := spending.Month(clock())
+			Expect(f.table.Write(ctx, new(store.Tx).Update(items.SpendingLedgerKey(month),
+				expression.Set(expression.Name("estimate"), expression.Value(limit)), expression.AttributeExists(expression.Name("pk"))))).To(Succeed())
+
+			submit(ctx, f, 1)
+			next, start := scheduler.NextMonth(clock())
+			fired := timers.Fired{Kind: scheduler.MonthTimer, Entity: next, Epoch: start.Unix()}
+			Eventually(func() []timers.Fired { armed, _ := f.timers.armed(); return armed }).WithTimeout(30 * time.Second).Should(ContainElement(fired))
+			Consistently(func() state.JobState { return job(ctx, f, "j01").State }).WithTimeout(2*time.Second).
+				Should(Equal(state.JobRunnable), "the spending limit refuses it, and no environment is running to end")
+
+			By("the clock reaching the next month, whose timer fires twice")
+			shift.Store(int64(time.Until(start) + time.Second))
+			Expect(f.fire.Dispatch(ctx, fired)).To(Succeed())
+			Expect(f.fire.Dispatch(ctx, fired)).To(Succeed())
+			Expect(job(ctx, f, "j01").State).To(Equal(state.JobProvisioning))
+			Expect(inUse(ctx, f)).To(Equal(1), "one reservation however often the timer fires")
+			Expect(env(ctx, f, job(ctx, f, "j01").EnvID).SpendMonth).To(Equal(next), "counted in the new month's ledger")
 		})
 
 		It("terminates an environment that failed after the backend accepted it, and runs its job again", func(ctx SpecContext) {

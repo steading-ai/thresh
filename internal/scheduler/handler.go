@@ -9,6 +9,8 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 
+	"github.com/steading-ai/thresh/internal/domain/capacity"
+
 	"github.com/steading-ai/thresh/internal/timers"
 )
 
@@ -30,7 +32,8 @@ type Handler struct {
 	Enqueuer Enqueuer
 	Waiting  Waiting
 	// Timers arms BackoffTimer for a queue whose pass its backend's
-	// backoff stopped.
+	// backoff stopped, and MonthTimer for the next month when the
+	// spending limit stopped one.
 	Timers timers.Timers
 	// Activity sums the activity shards, strongly consistent, for an
 	// activity check, which arms the reconciler's schedule, every
@@ -100,7 +103,9 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 // waiting before the pass reads anything, so an environment ending while
 // the pass runs schedules queue again, and settles it only after a pass
 // that left nothing a limit, the backend or the index turned away. A pass
-// the backend's backoff stopped arms BackoffTimer for when it ends.
+// the backend's backoff stopped arms BackoffTimer for when it ends, and
+// one the spending limit stopped arms MonthTimer for the next month,
+// whose ledger starts from nothing.
 func (h *Handler) run(ctx context.Context, queue, id string) error {
 	if queue == ActivityGroup {
 		return h.check(ctx)
@@ -121,6 +126,12 @@ func (h *Handler) run(ctx context.Context, queue, id string) error {
 	}
 	if !res.BackoffUntil.IsZero() {
 		if err := h.Timers.Arm(ctx, BackoffTimer, queue, res.BackoffUntil.Unix(), res.BackoffUntil); err != nil {
+			return err
+		}
+	}
+	if res.Limit == capacity.ScopeSpending {
+		month, start := NextMonth(h.Scheduler.now())
+		if err := h.Timers.Arm(ctx, MonthTimer, month, start.Unix(), start); err != nil {
 			return err
 		}
 	}

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -73,6 +75,13 @@ func (w *waitingSet) Settle(_ context.Context, q string) error {
 	defer w.mu.Unlock()
 	delete(w.waiting, q)
 	return nil
+}
+
+// Waiting lists the waiting queues, in order.
+func (w *waitingSet) Waiting(context.Context) ([]string, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return slices.Sorted(maps.Keys(w.waiting)), nil
 }
 
 // enqueued records each Enqueue.
@@ -236,6 +245,61 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 			stale := timers.Fired{Kind: scheduler.BackoffTimer, Entity: "a", Epoch: qa.backoff.Unix()}
 			qa.backoff = qa.backoff.Add(time.Minute)
 			Expect(disp.Dispatch(ctx, stale)).To(Succeed())
+			Expect(enq.sent).To(BeEmpty())
+		})
+	})
+
+	Describe("queues the spending limit stopped", Label(testsupport.Req(14), testsupport.Req(18)), func() {
+		var (
+			now   time.Time
+			disp  *timers.Dispatcher
+			start = time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC)
+		)
+		BeforeEach(func() {
+			now = time.Date(2026, 12, 31, 23, 30, 0, 0, time.FixedZone("PST", -8*3600))
+			h.Scheduler.Now = func() time.Time { return now }
+			for _, q := range []*queue{qa, qb} {
+				q.add("p", 1, 0)
+				q.spendable = 0
+			}
+			disp = &timers.Dispatcher{}
+			disp.Register(scheduler.MonthTimer, scheduler.MonthStart(w, enq))
+		})
+
+		It("keeps each queue waiting and arms one timer for the start of the next month in UTC", func(ctx SpecContext) {
+			_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a"), message("m2", "b")}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(qa.served).To(BeEmpty())
+			Expect(w.waiting).To(Equal(map[string]bool{"a": true, "b": true}))
+			month := timers.Fired{Kind: scheduler.MonthTimer, Entity: "2027-02", Epoch: start.Unix()}
+			Expect(tm.arms).To(Equal([]timers.Fired{month, month}), "2026-12-31 23:30 PST is already January in UTC; every refusal arms the same timer")
+			Expect(tm.at).To(Equal([]time.Time{start, start}))
+		})
+
+		It("schedules one pass for each waiting queue when the month begins, and nothing new when the firing is delivered again", func(ctx SpecContext) {
+			_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m1", "a"), message("m2", "b")}})
+			Expect(err).NotTo(HaveOccurred())
+			fired := tm.arms[0]
+			Expect(disp.Dispatch(ctx, fired)).To(Succeed())
+			Expect(enq.sent).To(Equal([][2]string{
+				{"a", scheduler.Dedup(string(scheduler.MonthTimer), "2027-02", "a")},
+				{"b", scheduler.Dedup(string(scheduler.MonthTimer), "2027-02", "b")},
+			}))
+			Expect(disp.Dispatch(ctx, fired)).To(Succeed())
+			Expect(enq.sent[2:]).To(Equal(enq.sent[:2]), "the same deduplication IDs, so the FIFO queue keeps one pass each")
+
+			By("the new month's ledger admitting the passes' reservations")
+			qa.spendable, qb.spendable = -1, -1
+			_, err = h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message(enq.sent[0][1], "a"), message(enq.sent[1][1], "b")}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(qa.served).To(HaveLen(1))
+			Expect(qb.served).To(HaveLen(1))
+			Expect(w.waiting).To(BeEmpty())
+		})
+
+		It("drops a firing for a month it can't read", func(ctx SpecContext) {
+			w.waiting["a"] = true
+			Expect(disp.Dispatch(ctx, timers.Fired{Kind: scheduler.MonthTimer, Entity: "January", Epoch: 1})).To(Succeed())
 			Expect(enq.sent).To(BeEmpty())
 		})
 	})

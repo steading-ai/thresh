@@ -178,6 +178,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	}
 	d := &timers.Dispatcher{Log: logger}
 	d.Register(scheduler.BackoffTimer, scheduler.Backoff(items.Scheduling{Table: t}, passes))
+	d.Register(scheduler.MonthTimer, scheduler.MonthStart(items.Provisioning{Table: t}, passes))
 	kinds := map[state.TimerKind]bool{}
 	for k, c := range consequences {
 		d.Register(timers.Kind(k), timers.Handler{Epoch: items.Deadlines{Table: t}.Epoch(k), Fire: c(svc)})

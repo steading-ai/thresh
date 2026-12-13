@@ -2,8 +2,12 @@ package main
 
 import (
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -25,54 +29,108 @@ var _ = Describe("The Terraform inputs", Label(testsupport.Unit, testsupport.Req
 		return d
 	}
 
-	It("carries every index, bucket, queue, mapping, function and route in defs", func() {
+	It("carries every index, item, bucket, queue, mapping, function and route in defs, whole", func() {
 		d := rendered()
 		Expect(d.Table.Name).To(Equal(defs.Thresh.Name))
+		Expect(d.Table.PartitionKey).To(Equal(defs.Thresh.PartitionKey))
+		Expect(d.Table.SortKey).To(Equal(defs.Thresh.SortKey))
 		Expect(d.Table.StreamView).To(Equal(defs.Thresh.StreamView))
 		Expect(d.Table.TTLAttribute).To(Equal(defs.Thresh.TTLAttribute))
-		Expect(d.Table.Indexes).To(HaveLen(len(defs.Thresh.Indexes)))
-		for i, x := range defs.Thresh.Indexes {
-			Expect(d.Table.Indexes[i]).To(Equal(index(x)))
+		var indexes []index
+		for _, x := range defs.Thresh.Indexes {
+			indexes = append(indexes, index(x))
 		}
-		Expect(d.Table.Items).To(HaveLen(len(defs.Items)))
+		Expect(d.Table.Indexes).To(Equal(indexes))
+		var items []itemKey
+		for _, x := range defs.Items {
+			items = append(items, itemKey(x))
+		}
+		Expect(d.Table.Items).To(Equal(items))
 
-		Expect(d.Buckets).To(HaveLen(len(defs.Buckets)))
-		for i, b := range defs.Buckets {
-			Expect(d.Buckets[i].Name).To(Equal(b.Name))
-			Expect(d.Buckets[i].AbortUploadsAfterDays).To(Equal(b.AbortUploadsAfter))
-			Expect(d.Buckets[i].Expiry).To(HaveLen(len(b.Expiry)))
+		var buckets []bucket
+		for _, b := range defs.Buckets {
+			out := bucket{Name: b.Name, AbortUploadsAfterDays: b.AbortUploadsAfter, JobReached: b.JobReached}
+			for _, e := range b.Expiry {
+				out.Expiry = append(out.Expiry, expiry(e))
+			}
+			buckets = append(buckets, out)
 		}
+		Expect(d.Buckets).To(Equal(buckets))
 
 		Expect(d.Queues).To(HaveLen(len(defs.Queues)))
 		for i, q := range defs.Queues {
-			Expect(d.Queues[i]).To(Equal(queue(q)))
+			want := queue(q)
+			if want.VisibilityTimeout == 0 {
+				want.VisibilityTimeout = defs.DefaultVisibilityTimeout
+			}
+			Expect(d.Queues[i]).To(Equal(want), q.Name)
 		}
 
-		Expect(d.StreamMappings).To(HaveLen(len(defs.StreamMappings)))
-		for i, m := range defs.StreamMappings {
-			Expect(d.StreamMappings[i].Function).To(Equal(m.Function))
-			Expect(d.StreamMappings[i].ParallelizationFactor).To(Equal(m.ParallelizationFactor))
-			Expect(d.StreamMappings[i].OnFailure).To(Equal(m.OnFailure))
-			Expect(d.StreamMappings[i].FilterCriteria).To(Equal(m.FilterCriteria()))
+		var streams []streamMapping
+		for _, m := range defs.StreamMappings {
+			streams = append(streams, streamMapping{
+				Function: m.Function, Table: m.Table, StartingPosition: m.StartingPosition, BatchSize: m.BatchSize,
+				MaximumBatchingWindowInSeconds: m.MaximumBatchingWindowInSeconds, ParallelizationFactor: m.ParallelizationFactor,
+				BisectBatchOnFunctionError: m.BisectBatchOnFunctionError, MaximumRetryAttempts: m.MaximumRetryAttempts,
+				MaximumRecordAgeInSeconds: m.MaximumRecordAgeInSeconds, ReportBatchItemFailures: m.ReportBatchItemFailures,
+				OnFailure: m.OnFailure, FilterCriteria: m.FilterCriteria(),
+			})
 		}
-		Expect(d.QueueMappings).To(HaveLen(len(defs.QueueMappings)))
-		for i, m := range defs.QueueMappings {
-			Expect(d.QueueMappings[i]).To(Equal(queueMapping(m)))
+		Expect(d.StreamMappings).To(Equal(streams))
+		var queues []queueMapping
+		for _, m := range defs.QueueMappings {
+			queues = append(queues, queueMapping(m))
 		}
+		Expect(d.QueueMappings).To(Equal(queues))
 
-		Expect(d.Functions).To(HaveLen(len(defs.Functions)))
-		for i, f := range defs.Functions {
-			Expect(d.Functions[i]).To(Equal(function{Name: f.Name, Timeout: f.Timeout}))
+		var functions []function
+		for _, f := range defs.Functions {
+			functions = append(functions, function{Name: f.Name, Timeout: f.Timeout})
 		}
+		Expect(d.Functions).To(Equal(functions))
 
-		Expect(d.Ingress.Routes).To(HaveLen(len(routes.Routes)))
-		for i, r := range routes.Routes {
-			Expect(d.Ingress.Routes[i].Path).To(Equal(r.Path))
-			Expect(d.Ingress.Routes[i].Function).To(Equal(r.Function))
-			Expect(d.Ingress.Routes[i].Integration).To(Equal(string(r.Integration)))
+		var rs []route
+		for _, r := range routes.Routes {
+			rs = append(rs, route{Mapping: r.Mapping, Method: r.Method, Path: r.Path, Integration: string(r.Integration), Function: r.Function})
 		}
-		Expect(d.Ingress.HTTPAPITimeout).To(Equal(30))
+		Expect(d.Ingress.Routes).To(Equal(rs))
+		Expect(d.Ingress.HTTPAPITimeout).To(Equal(int(routes.HTTPAPITimeout.Seconds())))
+		Expect(d.Ingress.MaxPayload).To(Equal(routes.MaxPayload))
+		Expect(d.Ingress.StreamIdle).To(Equal(int(routes.StreamIdle.Seconds())))
+		Expect(d.Ingress.StreamMax).To(Equal(int(routes.StreamMax.Seconds())))
 		Expect(d.JobRunnerRole).To(Equal(defs.JobRunner.Name))
+	})
+
+	It("lists every mapping defs declares, found in its source rather than its lists", func() {
+		declared := map[string]int{}
+		fset := token.NewFileSet()
+		files, err := filepath.Glob(filepath.Join("..", "..", "infra", "defs", "*.go"))
+		Expect(err).NotTo(HaveOccurred())
+		for _, name := range files {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			f, err := parser.ParseFile(fset, name, nil, 0)
+			Expect(err).NotTo(HaveOccurred())
+			ast.Inspect(f, func(n ast.Node) bool {
+				lit, ok := n.(*ast.CompositeLit)
+				if !ok {
+					return true
+				}
+				if id, ok := lit.Type.(*ast.Ident); ok && (id.Name == "EventSourceMapping" || id.Name == "QueueMapping") {
+					declared[id.Name]++
+				}
+				return true
+			})
+		}
+		Expect(declared["EventSourceMapping"]).To(Equal(len(defs.StreamMappings)), "add the mapping to defs.StreamMappings")
+		Expect(declared["QueueMapping"]).To(Equal(len(defs.QueueMappings)), "add the mapping to defs.QueueMappings")
+	})
+
+	It("renders every list, empty or not, as a list", func() {
+		b, err := Render(Build())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).NotTo(ContainSubstring("null"))
 	})
 
 	It("maps every queue a mapping or dead-letter setting names, and every mapping's function", func() {

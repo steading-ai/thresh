@@ -112,7 +112,8 @@
     {
       "fifo": true,
       "high_throughput": false,
-      "name": "thresh-scheduling-dlq.fifo"
+      "name": "thresh-scheduling-dlq.fifo",
+      "visibility_timeout_seconds": 30
     },
     {
       "dead_letter": "thresh-scheduling-dlq.fifo",
@@ -125,17 +126,20 @@
     {
       "fifo": false,
       "high_throughput": false,
-      "name": "thresh-timers"
+      "name": "thresh-timers",
+      "visibility_timeout_seconds": 30
     },
     {
       "fifo": false,
       "high_throughput": false,
-      "name": "thresh-stream-recovery"
+      "name": "thresh-stream-recovery",
+      "visibility_timeout_seconds": 30
     },
     {
       "fifo": false,
       "high_throughput": false,
-      "name": "thresh-log-compaction-dlq"
+      "name": "thresh-log-compaction-dlq",
+      "visibility_timeout_seconds": 30
     },
     {
       "dead_letter": "thresh-log-compaction-dlq",

@@ -60,7 +60,7 @@ type queue struct {
 	Name              string `json:"name"`
 	FIFO              bool   `json:"fifo"`
 	HighThroughput    bool   `json:"high_throughput"`
-	VisibilityTimeout int    `json:"visibility_timeout_seconds,omitempty"`
+	VisibilityTimeout int    `json:"visibility_timeout_seconds"`
 	DeadLetter        string `json:"dead_letter,omitempty"`
 	MaxReceives       int    `json:"max_receives,omitempty"`
 }
@@ -120,14 +120,19 @@ type Doc struct {
 	JobRunnerRole  string          `json:"job_runner_role"`
 }
 
-// Build is the file's content from defs.
+// Build is the file's content from defs. Every list is present, empty
+// rather than null, so the module can count and iterate it.
 func Build() Doc {
 	d := Doc{
+		Buckets: []bucket{}, Queues: []queue{}, StreamMappings: []streamMapping{},
+		QueueMappings: []queueMapping{}, Functions: []function{},
 		Table: table{
+			Indexes: []index{}, Items: []itemKey{},
 			Name: defs.Thresh.Name, PartitionKey: defs.Thresh.PartitionKey, SortKey: defs.Thresh.SortKey,
 			StreamView: defs.Thresh.StreamView, TTLAttribute: defs.Thresh.TTLAttribute,
 		},
 		Ingress: ingress{
+			Routes:         []route{},
 			HTTPAPITimeout: int(routes.HTTPAPITimeout.Seconds()), MaxPayload: routes.MaxPayload,
 			StreamIdle: int(routes.StreamIdle.Seconds()), StreamMax: int(routes.StreamMax.Seconds()),
 		},
@@ -140,14 +145,18 @@ func Build() Doc {
 		d.Table.Items = append(d.Table.Items, itemKey(i))
 	}
 	for _, b := range defs.Buckets {
-		out := bucket{Name: b.Name, AbortUploadsAfterDays: b.AbortUploadsAfter, JobReached: b.JobReached}
+		out := bucket{Name: b.Name, AbortUploadsAfterDays: b.AbortUploadsAfter, JobReached: b.JobReached, Expiry: []expiry{}}
 		for _, e := range b.Expiry {
 			out.Expiry = append(out.Expiry, expiry(e))
 		}
 		d.Buckets = append(d.Buckets, out)
 	}
 	for _, q := range defs.Queues {
-		d.Queues = append(d.Queues, queue(q))
+		out := queue(q)
+		if out.VisibilityTimeout == 0 {
+			out.VisibilityTimeout = defs.DefaultVisibilityTimeout
+		}
+		d.Queues = append(d.Queues, out)
 	}
 	for _, m := range defs.StreamMappings {
 		d.StreamMappings = append(d.StreamMappings, streamMapping{
@@ -155,7 +164,7 @@ func Build() Doc {
 			MaximumBatchingWindowInSeconds: m.MaximumBatchingWindowInSeconds, ParallelizationFactor: m.ParallelizationFactor,
 			BisectBatchOnFunctionError: m.BisectBatchOnFunctionError, MaximumRetryAttempts: m.MaximumRetryAttempts,
 			MaximumRecordAgeInSeconds: m.MaximumRecordAgeInSeconds, ReportBatchItemFailures: m.ReportBatchItemFailures,
-			OnFailure: m.OnFailure, FilterCriteria: m.FilterCriteria(),
+			OnFailure: m.OnFailure, FilterCriteria: append([]string{}, m.FilterCriteria()...),
 		})
 	}
 	for _, m := range defs.QueueMappings {

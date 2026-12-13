@@ -7,7 +7,8 @@ type Queue struct {
 	// HighThroughput sets DeduplicationScope=messageGroup and
 	// FifoThroughputLimit=perMessageGroupId on a FIFO queue.
 	HighThroughput bool
-	// VisibilityTimeout is in seconds; zero keeps SQS's default of 30.
+	// VisibilityTimeout is in seconds; zero keeps SQS's default,
+	// DefaultVisibilityTimeout.
 	VisibilityTimeout int
 	// DeadLetter names the queue that receives a message after
 	// MaxReceives receives; empty for none.
@@ -48,6 +49,11 @@ var (
 		DeadLetter: LogCompactionDLQ.Name, MaxReceives: 5,
 	}
 )
+
+// DefaultVisibilityTimeout is SQS's visibility timeout, in seconds, for a
+// queue that sets none
+// (https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-visibility-timeout.html).
+const DefaultVisibilityTimeout = 30
 
 // Queues lists every queue, each dead-letter queue before the queues that
 // use it, so they can be created in order.

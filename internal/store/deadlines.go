@@ -52,20 +52,15 @@ func DuePartition(next string) string {
 	return fmt.Sprintf("DUE#%d", h.Sum32()%DueShards)
 }
 
-// SetNextDue adds to u next_due at next, a due time as Due formats it,
-// and its partition.
-func SetNextDue(u expression.UpdateBuilder, next string) expression.UpdateBuilder {
-	return setNextDue(u, next)
-}
-
 // ClearNextDue adds to u the removal of next_due and due_pk, which takes
 // the item out of the due index.
 func ClearNextDue(u expression.UpdateBuilder) expression.UpdateBuilder {
 	return u.Remove(expression.Name(NextDue)).Remove(expression.Name(DuePK))
 }
 
-// setNextDue adds to u next_due at next and its partition.
-func setNextDue(u expression.UpdateBuilder, next string) expression.UpdateBuilder {
+// SetNextDue adds to u next_due at next, a due time as Due formats it,
+// and its partition.
+func SetNextDue(u expression.UpdateBuilder, next string) expression.UpdateBuilder {
 	return u.Set(expression.Name(NextDue), expression.Value(next)).
 		Set(expression.Name(DuePK), expression.Value(DuePartition(next)))
 }
@@ -83,16 +78,16 @@ func (t *Table) SetDeadlines(d Deadlines) { t.deadlines = d }
 // already ended. Kinds of another entity are left out. The caller writes
 // u in the same conditional write as the state change.
 //
-// It also keeps next_due at or before the earliest due time the item
-// holds, so the due index lists the item by the time it's first due
-// (docs/adr/0003-events-and-deadlines.md, "Reconciler"). A move whose
-// held kinds (state.Timers.Held) are never armed knows every due time the
-// item keeps: next_due is the earliest it arms, or removed with due_pk
-// when it arms none and disarms some. A move that may leave a kind armed
-// whose due time it doesn't know sets next_due to now when it arms a kind,
-// for the reconciler's next pass to set it exactly, and leaves it when it
-// only disarms, since what was earliest is still no later than what
-// remains.
+// It also keeps next_due no later than the earliest due time the item
+// holds, or than now, so the due index lists the item by the time it's
+// first due (docs/data-model.md, "timer epoch"). A move whose held kinds
+// (state.Timers.Held) are never armed knows every due time the item
+// keeps: next_due is the earliest it arms, or removed with due_pk when it
+// arms none and disarms some. A move that may leave a kind armed whose
+// due time it doesn't know sets next_due to the earlier of now and what
+// it arms when it arms a kind, for the reconciler's next pass to set it
+// exactly, and leaves it when it only disarms, since what was earliest is
+// still no later than what remains.
 func (t *Table) Deadlines(u expression.UpdateBuilder, entity state.Entity, tm state.Timers) expression.UpdateBuilder {
 	return t.DeadlinesAt(u, entity, tm, nil)
 }
@@ -147,9 +142,9 @@ func (t *Table) DeadlinesAt(u expression.UpdateBuilder, entity state.Entity, tm 
 		if now.IsZero() {
 			now = t.deadlines.now()
 		}
-		u = setNextDue(u, Due(now))
+		u = SetNextDue(u, min(Due(now), slices.Min(armed)))
 	case len(armed) > 0:
-		u = setNextDue(u, slices.Min(armed))
+		u = SetNextDue(u, slices.Min(armed))
 	case disarmed && !held:
 		u = ClearNextDue(u)
 	}
@@ -197,10 +192,10 @@ func (t *Table) Rearm(u expression.UpdateBuilder, k state.TimerKind) (expression
 
 // ArmAt adds to u the arming of deadline k again at due, without a
 // transition, such as a change of the job's timeout. due may be earlier
-// than the item's next_due, so next_due becomes now, for the reconciler's
-// next pass to set exactly.
+// than the item's next_due, so next_due becomes the earlier of now and
+// due, for the reconciler's next pass to set exactly.
 func (t *Table) ArmAt(u expression.UpdateBuilder, k state.TimerKind, due time.Time) expression.UpdateBuilder {
-	return setNextDue(arm(u, k, due), Due(t.deadlines.now()))
+	return SetNextDue(arm(u, k, due), min(Due(t.deadlines.now()), Due(due)))
 }
 
 // arm adds to u the arming of deadline k at due: its epoch moved on and

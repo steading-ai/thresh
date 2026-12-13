@@ -117,19 +117,28 @@ func (s *sweeps) Overdue(_ context.Context, before time.Time, limit int) ([]reco
 	return out, nil
 }
 
-func (s *sweeps) Settle(_ context.Context, entity state.Entity, id string, after time.Time) error {
+func (s *sweeps) Settle(_ context.Context, entity state.Entity, id string, keep func(recovery.Due) bool) error {
 	for _, it := range s.items {
 		if it.g.Entity != entity || it.g.ID != id {
 			continue
 		}
 		it.next = time.Time{}
 		for _, d := range it.g.Due {
-			if d.At.After(after) && (it.next.IsZero() || d.At.Before(it.next)) {
+			if keep(d) && (it.next.IsZero() || d.At.Before(it.next)) {
 				it.next = d.At
 			}
 		}
 	}
 	return nil
+}
+
+// unreadable lists what its sweeps do, and reports an item it couldn't
+// read beside them.
+type unreadable struct{ *sweeps }
+
+func (u *unreadable) Overdue(ctx context.Context, before time.Time, limit int) ([]recovery.Guarded, error) {
+	out, _ := u.sweeps.Overdue(ctx, before, limit)
+	return out, errors.New("QUEUE#q / QUEUE is in the due index but no deadline guards it")
 }
 
 // of is the item id in s.
@@ -220,6 +229,36 @@ var _ = Describe("The reconciler's deadline sweep", Label(testsupport.Unit, test
 		_, n, err := sw.Sweep(ctx, "", 2)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(BeZero(), "nothing is left to list")
+	})
+
+	It("keeps in next_due an overdue deadline the pass fired at an epoch the item no longer holds, so the next pass fires it", func(ctx SpecContext) {
+		at := now.Add(-time.Hour)
+		lagging := recovery.Due{Kind: state.JobExpiryTimer, Entity: "J1", Epoch: 1, At: at}
+		item(state.EntityJob, "J1", at, lagging)
+		// The consequence finds the item at epoch 2, armed again at the
+		// same due time, and changes nothing.
+		sw.Fire = func(_ context.Context, d recovery.Due) error {
+			fired = append(fired, d)
+			st.of("J1").g.Due = []recovery.Due{{Kind: state.JobExpiryTimer, Entity: "J1", Epoch: 2, At: at}}
+			return nil
+		}
+		_, _, err := sw.Sweep(ctx, "", 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fired).To(HaveLen(1))
+		Expect(st.of("J1").next).To(Equal(at), "the epoch-2 deadline is still to fire")
+		_, _, err = sw.Sweep(ctx, "", 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(fired).To(ConsistOf(lagging, HaveField("Epoch", int64(2))))
+	})
+
+	It("goes on with the items it could read when the index lists one it can't", func(ctx SpecContext) {
+		e1 := recovery.Due{Kind: state.HeartbeatLossTimer, Entity: "E1", Epoch: 1, At: now.Add(-time.Hour)}
+		item(state.EntityEnvironment, "E1", e1.At, e1)
+		sw.Store = &unreadable{st}
+		_, n, err := sw.Sweep(ctx, "", 10)
+		Expect(err).To(MatchError(ContainSubstring("no deadline guards it")))
+		Expect(n).To(Equal(1))
+		Expect(fired).To(ConsistOf(e1))
 	})
 
 	It("reports a consequence that failed and leaves its item unsettled, so the next pass tries it first", func(ctx SpecContext) {

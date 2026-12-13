@@ -212,8 +212,9 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		}))
 		Expect(overdue(1)()).To(HaveExactElements(HaveField("ID", env)), "the earliest first")
 
-		Expect(sweeps.Settle(ctx, state.EntityEnvironment, env, at(10))).To(Succeed())
-		Expect(sweeps.Settle(ctx, state.EntityJob, jobID, at(10))).To(Succeed())
+		later := func(d recovery.Due) bool { return d.At.After(at(10)) }
+		Expect(sweeps.Settle(ctx, state.EntityEnvironment, env, later)).To(Succeed())
+		Expect(sweeps.Settle(ctx, state.EntityJob, jobID, later)).To(Succeed())
 		it := envItem(ctx, env)
 		Expect(it["next_due"]).To(Equal(&types.AttributeValueMemberS{Value: store.Due(at(30))}), "the lifetime is the earliest still to come")
 		Expect(it["due_pk"]).To(Equal(&types.AttributeValueMemberS{Value: store.DuePartition(store.Due(at(30)))}))
@@ -224,7 +225,20 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		Eventually(overdue(10)).WithTimeout(10 * time.Second).Should(BeEmpty())
 
 		gone := testkit.RunName("env")
-		Expect(sweeps.Settle(ctx, state.EntityEnvironment, gone, at(10))).To(Succeed(), "an item that's gone")
+		Expect(sweeps.Settle(ctx, state.EntityEnvironment, gone, later)).To(Succeed(), "an item that's gone")
+
+		By("leaving out, and reporting, an item the index lists that no deadline guards")
+		stray := store.Item{"pk": &types.AttributeValueMemberS{Value: "QUEUE#" + testkit.RunName("q")}, "sk": &types.AttributeValueMemberS{Value: "QUEUE"}}
+		for k, v := range listed(at(1)) {
+			stray[k] = v
+		}
+		Expect(table.Create(ctx, stray)).To(Succeed())
+		put(ctx, items.Job{ID: jobID + "-2", State: state.JobRunnable, Version: state.First}, withDue(listed(at(2)), state.JobExpiryTimer, "1", at(2)))
+		Eventually(func(g Gomega) {
+			out, err := sweeps.Overdue(ctx, at(10), 10)
+			g.Expect(err).To(MatchError(ContainSubstring("no deadline guards it")))
+			g.Expect(out).To(HaveExactElements(HaveField("ID", jobID+"-2")))
+		}).WithTimeout(10 * time.Second).Should(Succeed())
 		_, err = table.Get(ctx, items.EnvironmentKey(gone), true)
 		Expect(err).To(MatchError(store.ErrNotFound), "settling creates nothing")
 	})

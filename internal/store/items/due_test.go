@@ -16,6 +16,7 @@ import (
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -24,6 +25,7 @@ import (
 	"github.com/steading-ai/thresh/internal/store/items"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
+	"github.com/steading-ai/thresh/internal/timers"
 )
 
 var _ = Describe("The deadline sweep over the due index", Label(testsupport.Integration, testsupport.Req(21), testsupport.Req(15), testsupport.Req(23)), func() {
@@ -76,22 +78,37 @@ var _ = Describe("The deadline sweep over the due index", Label(testsupport.Inte
 
 		// Each write knew every due time its item keeps, so next_due is
 		// exactly the deadline it armed.
+		dropped := map[state.TimerKind]string{}
 		for key, k := range map[store.Key]state.TimerKind{items.BuildKey(buildID): state.BuildLifetimeTimer, items.JobKey(jobID): state.JobExpiryTimer} {
 			it, err := table.Get(ctx, key, true)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(it).To(HaveKey(k.DueAttribute()))
 			Expect(it["next_due"]).To(Equal(it[k.DueAttribute()]), "%s", key)
 			Expect(it["due_pk"]).To(Equal(&types.AttributeValueMemberS{Value: store.DuePartition(it[k.DueAttribute()].(*types.AttributeValueMemberS).Value)}))
+			dropped[k] = it[k.DueAttribute()].(*types.AttributeValueMemberS).Value
 		}
 
 		// No timer was armed: nothing but the sweep fires them. Its clock
-		// runs an hour ahead, past both deadlines.
+		// runs an hour ahead, past both deadlines. The job's expiry fires
+		// its consequence through the handler a timer invokes, which
+		// checks the epoch; the build's lifetime has none yet, so it is
+		// recorded.
 		var fired []recovery.Due
+		d := &timers.Dispatcher{}
+		d.Register(timers.Kind(state.JobExpiryTimer), timers.Handler{
+			Epoch: items.Deadlines{Table: table}.Epoch(state.JobExpiryTimer),
+			Fire: func(ctx context.Context, f timers.Fired) error {
+				return (&job.Service{Store: items.Jobs{Table: table}}).Expire(ctx, f.Entity)
+			},
+		})
 		sweep := &recovery.Sweep{
 			Store: items.Sweeps{Table: table},
-			Fire: func(_ context.Context, d recovery.Due) error {
-				fired = append(fired, d)
-				return nil
+			Fire: func(ctx context.Context, due recovery.Due) error {
+				fired = append(fired, due)
+				if due.Kind == state.BuildLifetimeTimer {
+					return nil
+				}
+				return d.Dispatch(ctx, timers.Fired{Kind: timers.Kind(due.Kind), Entity: due.Entity, Epoch: due.Epoch})
 			},
 			Kinds:     map[state.TimerKind]bool{state.JobExpiryTimer: true, state.BuildLifetimeTimer: true},
 			Tolerance: time.Minute,
@@ -106,9 +123,15 @@ var _ = Describe("The deadline sweep over the due index", Label(testsupport.Inte
 		Expect(err).NotTo(HaveOccurred())
 		Expect(n).To(Equal(2))
 		Expect(fired).To(ConsistOf(
-			And(HaveField("Kind", state.BuildLifetimeTimer), HaveField("Entity", buildID), HaveField("Epoch", int64(1))),
-			And(HaveField("Kind", state.JobExpiryTimer), HaveField("Entity", jobID), HaveField("Epoch", int64(1))),
-		), "one pass fires each once")
+			And(HaveField("Kind", state.BuildLifetimeTimer), HaveField("Entity", buildID), HaveField("Epoch", int64(1)), HaveField("At", WithTransform(store.Due, Equal(dropped[state.BuildLifetimeTimer])))),
+			And(HaveField("Kind", state.JobExpiryTimer), HaveField("Entity", jobID), HaveField("Epoch", int64(1)), HaveField("At", WithTransform(store.Due, Equal(dropped[state.JobExpiryTimer])))),
+		), "one pass fires each dropped deadline once")
+		it, err = table.Get(ctx, items.JobKey(jobID), true)
+		Expect(err).NotTo(HaveOccurred())
+		j, err := items.Decode[items.Job](it)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(j.State).To(Equal(state.JobExpired), "the expiry's consequence")
+		Expect(it).NotTo(HaveKey(state.JobExpiryTimer.DueAttribute()))
 
 		// Each item is settled past what the pass fired, so the index
 		// lists neither again.

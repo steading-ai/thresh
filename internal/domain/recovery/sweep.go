@@ -29,15 +29,16 @@ type Guarded struct {
 // Sweeps reads the items whose deadlines may be overdue for the sweep.
 type Sweeps interface {
 	// Overdue returns up to limit items whose next_due is at or before
-	// before, earliest first. next_due is never later than an item's
-	// earliest due time, so every item with a deadline due by then is
-	// among them, once they are fewer than limit.
+	// before, earliest first. Every item with a deadline due by then is
+	// among them, once they are fewer than limit (docs/data-model.md,
+	// "timer epoch"). It may return some items and an error for others
+	// it couldn't read.
 	Overdue(ctx context.Context, before time.Time, limit int) ([]Guarded, error)
-	// Settle sets next_due on the item of entity and id to the earliest
-	// of its due times later than after, or removes it when there is
-	// none, unless a write has changed its deadlines since Settle read
-	// them.
-	Settle(ctx context.Context, entity state.Entity, id string, after time.Time) error
+	// Settle reads the item of entity and id again and sets its next_due
+	// to the earliest of its due deadlines keep keeps, or removes it when
+	// keep keeps none, unless a write has changed its deadlines since
+	// Settle read them.
+	Settle(ctx context.Context, entity state.Entity, id string, keep func(Due) bool) error
 }
 
 // Sweep is the reconciler's deadline step (docs/adr/0003-events-and-deadlines.md,
@@ -46,8 +47,8 @@ type Sweeps interface {
 // arrived, still has its consequence. The handler checks the epoch and
 // writes on it, so a deadline a transition has since moved on changes
 // nothing. It finds them through the due index, earliest next_due first,
-// and then sets each item's next_due to its earliest deadline still to
-// come, so the next sweep passes over it until then.
+// and then sets each item's next_due to its earliest deadline it hasn't
+// dealt with, so the next sweep passes over it until then.
 type Sweep struct {
 	Store Sweeps
 	// Fire applies a due deadline's consequence: the timers Dispatcher.
@@ -69,8 +70,11 @@ func (s *Sweep) Name() string { return "deadlines" }
 // the cursor: settling an item takes it out of the next sweep's reach, so
 // each pass's step ends with an empty cursor. A consequence that fails is
 // reported after the rest are tried, and its item isn't settled, so the
-// next pass tries it first. An overdue deadline whose kind has no
-// consequence is passed over, and left out of next_due.
+// next pass tries it first. An item's next_due keeps every deadline still
+// to come, and every overdue one the pass didn't fire at the epoch the
+// item now holds, such as one the index's lagging copy showed at an
+// earlier epoch; an overdue deadline whose kind has no consequence is
+// passed over, and left out of next_due.
 func (s *Sweep) Sweep(ctx context.Context, _ string, limit int) (string, int, error) {
 	now := time.Now
 	if s.Now != nil {
@@ -79,12 +83,17 @@ func (s *Sweep) Sweep(ctx context.Context, _ string, limit int) (string, int, er
 	// Every deadline due by late is overdue past the tolerance.
 	late := now().Add(-s.Tolerance)
 	guarded, err := s.Store.Overdue(ctx, late, limit)
-	if err != nil {
+	if err != nil && len(guarded) == 0 {
 		return "", 0, err
 	}
-	var errs []error
+	errs := []error{err}
+	type firing struct {
+		kind  state.TimerKind
+		epoch int64
+	}
 	for _, g := range guarded {
 		var failed bool
+		fired := map[firing]bool{}
 		for _, d := range g.Due {
 			if !s.Kinds[d.Kind] || d.At.After(late) {
 				continue
@@ -92,12 +101,17 @@ func (s *Sweep) Sweep(ctx context.Context, _ string, limit int) (string, int, er
 			if err := s.Fire(ctx, d); err != nil {
 				failed = true
 				errs = append(errs, fmt.Errorf("%s of %s: %w", d.Kind, d.Entity, err))
+				continue
 			}
+			fired[firing{d.Kind, d.Epoch}] = true
 		}
 		if failed {
 			continue
 		}
-		if err := s.Store.Settle(ctx, g.Entity, g.ID, late); err != nil {
+		keep := func(d Due) bool {
+			return d.At.After(late) || s.Kinds[d.Kind] && !fired[firing{d.Kind, d.Epoch}]
+		}
+		if err := s.Store.Settle(ctx, g.Entity, g.ID, keep); err != nil {
 			errs = append(errs, err)
 		}
 	}

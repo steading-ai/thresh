@@ -46,12 +46,15 @@ func guardedOf(key store.Key) (state.Entity, string, bool) {
 // partition, merged by next_due. An item's due deadlines come from the
 // index's copy of it, which may lag; the consequence a due deadline fires
 // reads the epoch again strongly, so a lagging copy fires nothing stale.
+// An item no deadline guards, or whose deadlines don't parse, is left out
+// and reported with the rest.
 func (s Sweeps) Overdue(ctx context.Context, before time.Time, limit int) ([]recovery.Guarded, error) {
 	type listed struct {
 		next string
 		g    recovery.Guarded
 	}
 	var all []listed
+	var errs []error
 	bound := store.Due(before)
 	for shard := range store.DueShards {
 		its, err := s.Table.IndexBefore(ctx, "due", store.DuePK, fmt.Sprintf("DUE#%d", shard), store.NextDue, bound, int32(limit))
@@ -65,15 +68,18 @@ func (s Sweeps) Overdue(ctx context.Context, before time.Time, limit int) ([]rec
 			}
 			entity, id, ok := guardedOf(key)
 			if !ok {
-				return nil, fmt.Errorf("items: %s is in the due index but no deadline guards it", key)
+				errs = append(errs, fmt.Errorf("items: %s is in the due index but no deadline guards it", key))
+				continue
 			}
 			due, err := dues(it, entity, id)
 			if err != nil {
-				return nil, err
+				errs = append(errs, err)
+				continue
 			}
 			next, ok := it[store.NextDue].(*types.AttributeValueMemberS)
 			if !ok {
-				return nil, fmt.Errorf("items: %s is in the due index with no %s string", key, store.NextDue)
+				errs = append(errs, fmt.Errorf("items: %s is in the due index with no %s string", key, store.NextDue))
+				continue
 			}
 			all = append(all, listed{next.Value, recovery.Guarded{Entity: entity, ID: id, Due: due}})
 		}
@@ -84,14 +90,14 @@ func (s Sweeps) Overdue(ctx context.Context, before time.Time, limit int) ([]rec
 	for _, l := range all {
 		out = append(out, l.g)
 	}
-	return out, nil
+	return out, errors.Join(errs...)
 }
 
 // Settle implements recovery.Sweeps. It reads the item strongly, and
 // writes on condition that every due time and next_due are still as it
 // read them; a write that changed one meanwhile kept next_due itself, so
 // Settle leaves it then, as it does an item that is gone.
-func (s Sweeps) Settle(ctx context.Context, entity state.Entity, id string, after time.Time) error {
+func (s Sweeps) Settle(ctx context.Context, entity state.Entity, id string, keep func(recovery.Due) bool) error {
 	keyOf, ok := guardedKeys[entity]
 	if !ok {
 		return fmt.Errorf("items: no deadline guards a %s", entity)
@@ -110,7 +116,7 @@ func (s Sweeps) Settle(ctx context.Context, entity state.Entity, id string, afte
 	}
 	var next string
 	for _, d := range due {
-		if at := store.Due(d.At); d.At.After(after) && (next == "" || at < next) {
+		if at := store.Due(d.At); keep(d) && (next == "" || at < next) {
 			next = at
 		}
 	}

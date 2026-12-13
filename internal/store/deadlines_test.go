@@ -203,11 +203,67 @@ var _ = Describe("A transition's deadlines", Label(testsupport.Unit, testsupport
 		Expect(actionsOf(renewed)).NotTo(ContainElement(ContainSubstring("next_due")))
 	})
 
-	It("sets next_due to now when a write arms a kind again at a time it gives, which may be earlier", Label(testsupport.Req(21)), func() {
+	It("sets next_due to the earlier of now and the due time when a write arms a kind again at a time it gives", Label(testsupport.Req(21)), func() {
 		t := store.New(&fakeAPI{}, "t")
 		t.SetDeadlines(store.Deadlines{Now: func() time.Time { return now }})
 		Expect(actionsOf(t.ArmAt(setState("running"), state.JobTimeoutTimer, now.Add(time.Minute)))).To(ContainElements(
 			"SET deadline.job_timeout.due=2026-12-04T09:01:00.000Z", "SET next_due=2026-12-04T09:00:00.000Z",
 		))
+		Expect(actionsOf(t.ArmAt(setState("running"), state.JobTimeoutTimer, now.Add(-time.Minute)))).To(ContainElement(
+			"SET next_due=2026-12-04T08:59:00.000Z"), "a timeout cut below the time the job has run is due already")
+	})
+
+	It("never sets next_due later than a due time the same write arms, or than the write's own time when a kind may stay armed unseen, on any move", Label(testsupport.Req(21)), func() {
+		after := map[state.TimerKind]time.Duration{}
+		for _, k := range state.TimerKinds() {
+			if !k.OwnDuration() {
+				after[k] = time.Minute
+			}
+		}
+		t := store.New(&fakeAPI{}, "t")
+		t.SetDeadlines(store.Deadlines{After: after, Now: func() time.Time { return now }})
+		// Kinds counted from creation, and the job's own timeout, fall due
+		// before the write.
+		at := map[state.TimerKind]time.Time{state.JobTimeoutTimer: now.Add(-time.Hour), state.JobExpiryTimer: now.Add(-time.Hour), state.BuildLifetimeTimer: now.Add(-time.Hour)}
+		entities := map[string]state.Entity{"build": state.EntityBuild, "job": state.EntityJob, "environment": state.EntityEnvironment}
+		timersOf := map[string]func(from, to string) state.Timers{
+			"build":       func(f, t string) state.Timers { return state.Build.Timers(state.BuildState(f), state.BuildState(t)) },
+			"job":         func(f, t string) state.Timers { return state.Job.Timers(state.JobState(f), state.JobState(t)) },
+			"environment": func(f, t string) state.Timers { return state.Env.Timers(state.EnvState(f), state.EnvState(t)) },
+		}
+		checked := 0
+		for _, d := range state.Machines() {
+			for _, tr := range d.Transitions {
+				if tr.To == "" || tr.To == tr.From {
+					continue
+				}
+				tm := timersOf[d.Name](tr.From, tr.To)
+				var next string
+				var armed []string
+				for _, line := range actionsOf(t.DeadlinesAt(setState(tr.To), entities[d.Name], tm, at)) {
+					switch {
+					case strings.HasPrefix(line, "SET next_due="):
+						next = strings.TrimPrefix(line, "SET next_due=")
+					case strings.HasPrefix(line, "SET deadline.") && strings.Contains(line, ".due="):
+						_, v, _ := strings.Cut(line, "=")
+						armed = append(armed, v)
+					}
+				}
+				move := d.Name + " " + tr.From + " to " + tr.To
+				if len(armed) == 0 {
+					Expect(next).To(BeEmpty(), move)
+					continue
+				}
+				checked++
+				Expect(next).NotTo(BeEmpty(), move)
+				for _, a := range armed {
+					Expect(next <= a).To(BeTrue(), "%s: next_due %s after %s", move, next, a)
+				}
+				if len(tm.Held) > 0 {
+					Expect(next <= store.Due(now)).To(BeTrue(), "%s: next_due %s after the write", move, next)
+				}
+			}
+		}
+		Expect(checked).To(BeNumerically(">", 5))
 	})
 })

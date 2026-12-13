@@ -381,8 +381,12 @@ services:
       <<: [*aws, *deadlines]
       # Where a queue's ended backoff schedules a pass.
       THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
+      # A build's lifetime reads its graph, which may be in the bucket;
+      # versitygw takes requests by path, not by bucket host name.
+      THRESH_S3_PATH_STYLE: "true"
     depends_on:
       dynamodb: {condition: service_healthy}
+      s3: {condition: service_healthy}
       sqs: {condition: service_healthy}
 
   shim-sqs-timers:

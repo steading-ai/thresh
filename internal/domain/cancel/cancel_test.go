@@ -167,6 +167,21 @@ var _ = Describe("Canceling", Label(testsupport.Unit, testsupport.Req(22)), func
 		Expect(b.plans).To(BeEmpty())
 	})
 
+	It("moves a live build past its lifetime to canceling, recording why, and leaves one the lifetime doesn't apply to", Label(testsupport.Req(23)), func(ctx SpecContext) {
+		Expect(s.Expire(ctx, "B")).To(Succeed())
+		Expect(b.plans).To(HaveLen(1))
+		Expect(b.plans[0].State).To(Equal(state.BuildCanceling))
+		Expect(b.plans[0].Jobs).To(BeEmpty(), "its CancelJobs effect cancels the jobs")
+		Expect(b.plans[0].Cancel).To(Equal(&build.Cancel{Reason: "the build's lifetime passed"}))
+
+		for _, st := range []state.BuildState{state.BuildCanceling, state.BuildPassed, state.BuildCreating} {
+			b.snap.State = st
+			Expect(s.Expire(ctx, "B")).To(Succeed())
+		}
+		Expect(b.plans).To(HaveLen(1), "a second delivery, an ended build and one still being created change nothing")
+		Expect(s.Expire(ctx, "gone")).To(Succeed(), "a build that's gone")
+	})
+
 	It("decides again from a fresh read when another write got to the build first", func(ctx SpecContext) {
 		b.stale = 1
 		b.moveOn = func(snap *build.Snapshot) {

@@ -61,6 +61,15 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 		}
 	})
 
+	It("has a consequence for every deadline kind, so a configured lifetime's timer is applied rather than redelivered", Label(testsupport.Req(21), testsupport.Req(23)), func() {
+		for _, k := range state.TimerKinds() {
+			Expect(consequences).To(HaveKey(k))
+		}
+		s, _, err := load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Bucket).To(Equal(defs.Store.Name), "a build's lifetime reads its graph, which may be in the bucket")
+	})
+
 	It("refuses a deadline it can't read, before reaching anything", func() {
 		_, _, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "soon", "THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
 		Expect(err).To(MatchError(ContainSubstring("THRESH_DEADLINE_TERMINATION_GRACE_SECONDS")))

@@ -16,13 +16,16 @@ import (
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
 
+	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/concurrency"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/meter"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/store"
@@ -37,6 +40,8 @@ type settings struct {
 	ReconcilePage    int    `config:"reconcile_page_size"`
 	ReconcileLate    int    `config:"reconcile_tolerance_seconds"`
 	SchedulingQueue  string `config:"scheduling_queue_url"`
+	Bucket           string `config:"bucket"`
+	S3PathStyle      bool   `config:"s3_path_style"`
 }
 
 // reconcileBudget bounds one reconciler pass, well inside the timers
@@ -47,15 +52,19 @@ const reconcileBudget = 20 * time.Second
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "table", Default: "thresh", Usage: "the DynamoDB table"},
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
-	{Name: "reconcile_page_size", Default: "100", Usage: "how many live environments one reconciler pass visits; positive"},
+	{Name: "reconcile_page_size", Default: "100", Usage: "how many items the due index lists one reconciler pass visits; positive"},
 	{Name: "reconcile_tolerance_seconds", Default: "60", Usage: "how late a deadline's timer may be before the reconciler fires it instead; positive"},
 	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo, where a queue's ended backoff schedules a pass; required"},
+	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding the build graphs too large for their items, which a build's lifetime reads"},
+	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
 }}
 
 // services are the use cases the consequences apply.
 type services struct {
 	Jobs     *job.Service
 	Recovery *recovery.Service
+	Envs     *provision.Provisioner
+	Builds   *cancel.Service
 }
 
 // consequence applies a fired deadline of one kind, which the Dispatcher
@@ -88,6 +97,16 @@ var consequences = map[state.TimerKind]consequence{
 	},
 	state.TeardownGraceTimer: func(s services) func(context.Context, timers.Fired) error {
 		return func(ctx context.Context, f timers.Fired) error { return s.Recovery.TeardownGrace(ctx, f.Entity) }
+	},
+	// The environment drains; its job is lost when it ends, through the
+	// reactor's handling of the end (handlers.Recovery).
+	state.EnvLifetimeTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error {
+			return s.Envs.Expire(ctx, f.Entity, state.EnvLifetime)
+		}
+	},
+	state.BuildLifetimeTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Builds.Expire(ctx, f.Entity) }
 	},
 }
 
@@ -145,7 +164,14 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	// The consequences only write transitions; the reactor carries out
 	// their effects, so the provisioner here needs no backend.
 	envs := &provision.Provisioner{Store: items.Provisioning{Table: t}}
-	svc := services{Jobs: jobs, Recovery: &recovery.Service{Jobs: jobs, Envs: envs, Store: items.Provisioning{Table: t}}}
+	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, "")
+	if err != nil {
+		return nil, fmt.Errorf("timers: %w", err)
+	}
+	svc := services{
+		Jobs: jobs, Recovery: &recovery.Service{Jobs: jobs, Envs: envs, Store: items.Provisioning{Table: t}},
+		Envs: envs, Builds: &cancel.Service{Store: items.Builds{Table: t, Blobs: bucket}},
+	}
 	passes, err := scheduling.Open(ctx, s.SchedulingQueue)
 	if err != nil {
 		return nil, err

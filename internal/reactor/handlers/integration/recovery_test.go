@@ -28,6 +28,7 @@ import (
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
@@ -140,8 +141,11 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 			schedule   string
 		}
 
+		// envLifetime and buildLifetime arm those deadlines too, when not
+		// zero.
 		type options struct {
-			redeliver, dropTimers bool
+			redeliver, dropTimers      bool
+			envLifetime, buildLifetime time.Duration
 		}
 
 		newFixture := func(ctx context.Context, o options) *fixture {
@@ -157,11 +161,18 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 			desc, err := db.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: &def.Name})
 			Expect(err).NotTo(HaveOccurred())
 			f := &fixture{table: store.New(db, def.Name)}
-			f.table.SetDeadlines(store.Deadlines{After: map[state.TimerKind]time.Duration{
+			after := map[state.TimerKind]time.Duration{
 				state.AcquireWindowTimer: acquireWindow, state.HeartbeatLossTimer: heartbeatLoss,
 				state.AcceptedNotStartedTimer: notStarted, state.TerminationGraceTimer: grace,
 				state.TeardownGraceTimer: teardownGrace,
-			}})
+			}
+			if o.envLifetime > 0 {
+				after[state.EnvLifetimeTimer] = o.envLifetime
+			}
+			if o.buildLifetime > 0 {
+				after[state.BuildLifetimeTimer] = o.buildLifetime
+			}
+			f.table.SetDeadlines(store.Deadlines{After: after})
 			Expect(items.EnsureGlobalCapacity(ctx, f.table, 5)).To(Succeed())
 			createQueue(ctx, f.table, "q")
 
@@ -207,7 +218,10 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 			handlers.Deadlines(reg, router)
 			handlers.Provision(reg, p)
 			handlers.Scheduling(reg, passes, prov)
-			handlers.DAG(reg, &build.Evaluator{Store: items.Builds{Table: f.table}})
+			evaluator := &build.Evaluator{Store: items.Builds{Table: f.table}}
+			canceler := &cancel.Service{Store: items.Builds{Table: f.table}}
+			handlers.DAG(reg, evaluator)
+			handlers.Cancel(reg, canceler, evaluator)
 			handlers.Recovery(reg, rec, p)
 			handlers.Activity(reg, passes)
 			cfg := streams.FromMapping(defs.ReactorStream)
@@ -230,6 +244,10 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 				state.HeartbeatLossTimer:      fromTimers.HeartbeatLoss,
 				state.AcquireWindowTimer:      fromTimers.AcquireWindow,
 				state.TeardownGraceTimer:      fromTimers.TeardownGrace,
+				state.EnvLifetimeTimer: func(ctx context.Context, id string) error {
+					return envs.Expire(ctx, id, state.EnvLifetime)
+				},
+				state.BuildLifetimeTimer: canceler.Expire,
 			}
 			kinds := map[state.TimerKind]bool{}
 			for k, c := range consequences {
@@ -321,6 +339,10 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 			for _, v := range []items.Keyed{gi, items.Build{ID: "b", PipelineID: "p", Number: 1, State: state.BuildRunning, Version: state.First}} {
 				it, err := items.Encode(v)
 				Expect(err).NotTo(HaveOccurred())
+				if _, ok := v.(items.Build); ok {
+					// Armed as a submission arms it, when configured.
+					f.table.CreateDeadlines(it, state.EntityBuild, state.Build.CreateTimers())
+				}
 				Expect(f.table.Create(ctx, it)).To(Succeed())
 			}
 			Expect(itemstest.CountActivity(ctx, f.table, "b")).To(Succeed())
@@ -489,6 +511,48 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 				Consistently(attempts(ctx, f)).WithTimeout(3*time.Second).Should(HaveLen(2), "the rule's limit is spent")
 			})
 		}
+
+		// heartbeating keeps job id's agent heartbeating until done reports
+		// true, so no heartbeat loss ends the job first.
+		heartbeating := func(ctx context.Context, f *fixture, envID string, done func() bool) {
+			GinkgoHelper()
+			deadline := time.Now().Add(time.Minute)
+			for !done() {
+				Expect(time.Now().Before(deadline)).To(BeTrue(), "still waiting after a minute")
+				_, err := f.agents.Heartbeat(ctx, envID)
+				Expect(err).NotTo(HaveOccurred())
+				time.Sleep(heartbeatLoss / 6)
+			}
+		}
+
+		It("drains an environment past its lifetime, terminates it and loses its running job", Label(testsupport.Req(23)), func(ctx SpecContext) {
+			f := newFixture(ctx, options{envLifetime: 4 * time.Second})
+			create(ctx, f, plain)
+			envID := run(ctx, f, "a")
+			heartbeating(ctx, f, envID, func() bool { return envState(ctx, f, envID)() != state.EnvBound })
+			Expect(envState(ctx, f, envID)()).To(BeElementOf(state.EnvDraining, state.EnvTerminated), "drained by its lifetime")
+			resolved(ctx, f, "a", envID)
+		})
+
+		It("cancels a build past its lifetime, its running job canceled at its termination grace, as a cancel does", Label(testsupport.Req(22), testsupport.Req(23)), func(ctx SpecContext) {
+			f := newFixture(ctx, options{buildLifetime: 4 * time.Second})
+			create(ctx, f, plain)
+			envID := run(ctx, f, "a")
+			buildOf := func() items.Build {
+				it, err := f.table.Get(ctx, items.BuildKey("b"), true)
+				Expect(err).NotTo(HaveOccurred())
+				b, err := items.Decode[items.Build](it)
+				Expect(err).NotTo(HaveOccurred())
+				return b
+			}
+			heartbeating(ctx, f, envID, func() bool { return jobOf(ctx, f, "a").State != state.JobRunning })
+			Expect(buildOf().State).To(BeElementOf(state.BuildCanceling, state.BuildCanceled))
+			Eventually(jobState(ctx, f, "a")).WithTimeout(30*time.Second).Should(Equal(state.JobCanceled), "its agent never finishes it")
+			Expect(jobOf(ctx, f, "a").Finish).To(HaveField("ExitStatus", job.LostExitStatus))
+			Eventually(func() state.BuildState { return buildOf().State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildCanceled))
+			Expect(buildOf().CancelReason).To(Equal("the build's lifetime passed"))
+			Eventually(envState(ctx, f, envID)).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
+		})
 
 		It("resolves a job whose heartbeat timer never arrived within one reconciler pass", func(ctx SpecContext) {
 			f := newFixture(ctx, options{dropTimers: true})

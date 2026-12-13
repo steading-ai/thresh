@@ -107,6 +107,31 @@ func cancelBuild(snap build.Snapshot, by build.Cancel) (build.Plan, error) {
 	return p, nil
 }
 
+// lifetimeCancel is what a build canceled by its lifetime records as its
+// cancellation, and on each job its CancelJobs effect cancels.
+var lifetimeCancel = build.Cancel{Reason: "the build's lifetime passed"}
+
+// Expire is build buildID's lifetime deadline (state.BuildLifetimeTimer)
+// having passed: the build moves to canceling, whose CancelJobs effect
+// cancels its jobs, as a cancel does (docs/state-machines.md). A build
+// the lifetime doesn't apply to, one that has ended or is canceling, or
+// one that is gone, is left as it is.
+func (s *Service) Expire(ctx context.Context, buildID string) error {
+	err := s.write(ctx, buildID, func(snap build.Snapshot) (build.Plan, error) {
+		to, _, err := state.Build.Next(snap.State, state.BuildLifetime)
+		if err != nil {
+			return base(snap, build.Cancel{}), nil
+		}
+		p := base(snap, lifetimeCancel)
+		p.State = to
+		return p, nil
+	})
+	if errors.Is(err, build.ErrNotFound) {
+		return nil
+	}
+	return err
+}
+
 // CancelJobs is a canceling build's CancelJobs effect: it cancels every
 // job of build buildID that hasn't ended, recording by, the build's own
 // cancellation, on each. It changes nothing for a build that isn't

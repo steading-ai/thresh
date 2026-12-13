@@ -15,6 +15,7 @@ import (
 	adapters "github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
@@ -53,8 +54,10 @@ var _ = Describe("The deadline sweep over the due index", Label(testsupport.Inte
 		g, err := dag.New([]dag.Step{{Kind: dag.Command, Key: "a"}}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		created, _ := state.Build.Create()
+		scheduled, _, err := state.Build.Apply(created, state.BuildSchedule)
+		Expect(err).NotTo(HaveOccurred())
 		buildID := ids.ULID(time.Now())
-		_, err = items.Submissions{Table: table}.Create(ctx, build.NewBuild{ID: buildID, PipelineID: "p", CreatedAt: time.Now(), State: created, Graph: g}, nil)
+		_, err = items.Submissions{Table: table}.Create(ctx, build.NewBuild{ID: buildID, PipelineID: "p", CreatedAt: time.Now(), State: scheduled, Graph: g}, nil)
 		Expect(err).NotTo(HaveOccurred())
 
 		By("making a job runnable, which arms its expiry, through a build plan's write")
@@ -89,10 +92,9 @@ var _ = Describe("The deadline sweep over the due index", Label(testsupport.Inte
 		}
 
 		// No timer was armed: nothing but the sweep fires them. Its clock
-		// runs an hour ahead, past both deadlines. The job's expiry fires
-		// its consequence through the handler a timer invokes, which
-		// checks the epoch; the build's lifetime has none yet, so it is
-		// recorded.
+		// runs an hour ahead, past both deadlines. Each fires its
+		// consequence through the handler a timer invokes, which checks
+		// the epoch.
 		var fired []recovery.Due
 		d := &timers.Dispatcher{}
 		d.Register(timers.Kind(state.JobExpiryTimer), timers.Handler{
@@ -101,13 +103,16 @@ var _ = Describe("The deadline sweep over the due index", Label(testsupport.Inte
 				return (&job.Service{Store: items.Jobs{Table: table}}).Expire(ctx, f.Entity)
 			},
 		})
+		d.Register(timers.Kind(state.BuildLifetimeTimer), timers.Handler{
+			Epoch: items.Deadlines{Table: table}.Epoch(state.BuildLifetimeTimer),
+			Fire: func(ctx context.Context, f timers.Fired) error {
+				return (&cancel.Service{Store: items.Builds{Table: table}}).Expire(ctx, f.Entity)
+			},
+		})
 		sweep := &recovery.Sweep{
 			Store: items.Sweeps{Table: table},
 			Fire: func(ctx context.Context, due recovery.Due) error {
 				fired = append(fired, due)
-				if due.Kind == state.BuildLifetimeTimer {
-					return nil
-				}
 				return d.Dispatch(ctx, timers.Fired{Kind: timers.Kind(due.Kind), Entity: due.Entity, Epoch: due.Epoch})
 			},
 			Kinds:     map[state.TimerKind]bool{state.JobExpiryTimer: true, state.BuildLifetimeTimer: true},
@@ -132,6 +137,11 @@ var _ = Describe("The deadline sweep over the due index", Label(testsupport.Inte
 		Expect(err).NotTo(HaveOccurred())
 		Expect(j.State).To(Equal(state.JobExpired), "the expiry's consequence")
 		Expect(it).NotTo(HaveKey(state.JobExpiryTimer.DueAttribute()))
+		it, err = table.Get(ctx, items.BuildKey(buildID), true)
+		Expect(err).NotTo(HaveOccurred())
+		b, err := items.Decode[items.Build](it)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(b.State).To(Equal(state.BuildCanceling), "the lifetime's consequence; its CancelJobs effect is the reactor's")
 
 		// Each item is settled past what the pass fired, so the index
 		// lists neither again.

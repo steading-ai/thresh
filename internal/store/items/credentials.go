@@ -30,14 +30,14 @@ func (c Credentials) Create(ctx context.Context, r creds.Record) error {
 		return err
 	}
 	if r.EnvID == "" {
-		return c.Table.Create(ctx, it)
+		return keyless("creating a credential", c.Table.Create(ctx, it))
 	}
 	ref, err := Encode(CredentialRef{EnvID: r.EnvID, Kind: string(r.Kind), Hash: r.Hash})
 	if err != nil {
 		return err
 	}
 	absent := expression.AttributeNotExists(expression.Name("pk"))
-	return c.Table.Write(ctx, new(store.Tx).Put(it, absent).Put(ref, absent))
+	return write(ctx, c.Table, new(store.Tx).Put(it, absent).Put(ref, absent))
 }
 
 // Get implements creds.Records.
@@ -67,7 +67,7 @@ func (c Credentials) Revoke(ctx context.Context, hash string, why creds.Revocati
 	case errors.Is(err, store.ErrNotFound):
 		return creds.ErrTokenUnknown
 	}
-	return err
+	return keyless("revoking a credential", err)
 }
 
 // LiveAgent implements creds.Records.
@@ -118,13 +118,13 @@ func (c Credentials) ReplaceAgent(ctx context.Context, r creds.Record, previous 
 	err = c.Table.Write(ctx, tx)
 	var txErr *store.TxError
 	if !errors.As(err, &txErr) {
-		return err
+		return keyless("replacing an agent token", err)
 	}
 	if txErr.Retryable() {
 		return fmt.Errorf("items: live agent token of %s: %w", r.EnvID, creds.ErrConflict)
 	}
 	if txErr.Code != store.CodeConditionalCheckFailed {
-		return err
+		return keyless("replacing an agent token", err)
 	}
 	switch txErr.Index {
 	case 2:
@@ -132,7 +132,7 @@ func (c Credentials) ReplaceAgent(ctx context.Context, r creds.Record, previous 
 	case 3:
 		return fmt.Errorf("items: agent token being replaced: %w", creds.ErrTokenRevoked)
 	}
-	return err
+	return keyless("replacing an agent token", err)
 }
 
 // ByEnvironment implements creds.Records: a consistent query of the

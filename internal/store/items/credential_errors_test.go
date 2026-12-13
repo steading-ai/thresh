@@ -3,6 +3,7 @@ package items_test
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
@@ -28,6 +29,26 @@ func (failing) GetItem(context.Context, *dynamodb.GetItemInput, ...func(*dynamod
 	return nil, errors.New("ProvisionedThroughputExceededException: rate exceeded")
 }
 
+func (failing) PutItem(context.Context, *dynamodb.PutItemInput, ...func(*dynamodb.Options)) (*dynamodb.PutItemOutput, error) {
+	return nil, errors.New("ProvisionedThroughputExceededException: rate exceeded")
+}
+
+func (failing) UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*dynamodb.Options)) (*dynamodb.UpdateItemOutput, error) {
+	return nil, errors.New("ProvisionedThroughputExceededException: rate exceeded")
+}
+
+// refusing is a DynamoDB that cancels every transaction for a failed
+// condition on its first action.
+type refusing struct{ store.API }
+
+func (refusing) TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	code := store.CodeConditionalCheckFailed
+	return nil, &types.TransactionCanceledException{
+		Message:             aws.String("Transaction cancelled"),
+		CancellationReasons: []types.CancellationReason{{Code: &code}},
+	}
+}
+
 func (f failing) TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
 	*f.sends++
 	code := store.CodeTransactionConflict
@@ -36,6 +57,57 @@ func (f failing) TransactWriteItems(context.Context, *dynamodb.TransactWriteItem
 		CancellationReasons: []types.CancellationReason{{Code: aws.String("None")}, {Code: &code}},
 	}
 }
+
+var _ = Describe("A credential write that fails", Label(testsupport.Unit, testsupport.Req(27)), func() {
+	hash := creds.Hash("bka_" + "A0123456789abcdefghijklmnopqrstuvwxyzABCDEF")
+	previous := creds.Hash("bka_" + "Z0123456789abcdefghijklmnopqrstuvwxyzABCDEF")
+	at := time.Date(2026, 12, 4, 0, 0, 0, 0, time.UTC)
+
+	// keyless asserts err names neither token's hash, and so no credential
+	// key.
+	keyless := func(err error) {
+		GinkgoHelper()
+		Expect(err).To(HaveOccurred())
+		Expect(err.Error()).NotTo(ContainSubstring(hash))
+		Expect(err.Error()).NotTo(ContainSubstring(previous))
+	}
+
+	It("reports every credential kind's creation without the credential's key", func(ctx SpecContext) {
+		sends := 0
+		c := items.Credentials{Table: store.New(failing{sends: &sends}, "thresh")}
+		for _, kind := range []creds.Kind{creds.KindAgent, creds.KindAcquisition, creds.KindJob} {
+			err := c.Create(ctx, creds.Record{Hash: hash, Kind: kind, EnvID: "env-1", JobID: "job-1"})
+			keyless(err)
+			var txErr *store.TxError
+			Expect(errors.As(err, &txErr)).To(BeTrue(), "callers still find the cancellation")
+			Expect(txErr.Code).To(Equal(store.CodeTransactionConflict))
+		}
+		Expect(sends).To(Equal(9), "each retried as a token's write is")
+
+		err := c.Create(ctx, creds.Record{Hash: hash, Kind: creds.KindJob, JobID: "job-1"})
+		keyless(err)
+		Expect(err).To(MatchError(ContainSubstring("rate exceeded")))
+	})
+
+	It("reports a revocation and an agent token's replacement without the credentials' keys", func(ctx SpecContext) {
+		c := items.Credentials{Table: store.New(failing{sends: new(int)}, "thresh")}
+		err := c.Revoke(ctx, hash, creds.Terminated, at)
+		keyless(err)
+		Expect(err).To(MatchError(ContainSubstring("rate exceeded")))
+
+		err = c.ReplaceAgent(ctx, creds.Record{Hash: hash, EnvID: "env-1"}, previous, at)
+		keyless(err)
+		Expect(err).To(MatchError(creds.ErrConflict))
+
+		c = items.Credentials{Table: store.New(refusing{}, "thresh")}
+		err = c.ReplaceAgent(ctx, creds.Record{Hash: hash, EnvID: "env-1"}, previous, at)
+		keyless(err)
+		var txErr *store.TxError
+		Expect(errors.As(err, &txErr)).To(BeTrue())
+		Expect(txErr.Code).To(Equal(store.CodeConditionalCheckFailed))
+		Expect(err).To(MatchError(ContainSubstring("transaction cancelled by action 0")))
+	})
+})
 
 var _ = Describe("A credential read that fails", Label(testsupport.Unit, testsupport.Req(27)), func() {
 	It("reports the failure without the credential's key, which holds its token's hash", func(ctx SpecContext) {

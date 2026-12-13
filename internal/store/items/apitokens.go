@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
@@ -72,46 +71,6 @@ func (a APITokens) Create(ctx context.Context, t apitoken.Token, hash string, re
 	tx.Receipt(receipt)
 	return write(ctx, a.Table, tx)
 }
-
-// writeAttempts bounds the sends of a token's transaction that DynamoDB
-// cancels for a conflict with another write or for throttling.
-const writeAttempts = 3
-
-// write sends tx, again when DynamoDB cancels it for a reason a retry may
-// get past, and reports a cancellation without the key of the action
-// that caused it, which may be a credential's, holding its token's hash.
-func write(ctx context.Context, t *store.Table, tx *store.Tx) error {
-	var txErr *store.TxError
-	for attempt := range writeAttempts {
-		if attempt > 0 {
-			// Outlast the conflicting transaction, which usually clears
-			// within milliseconds.
-			select {
-			case <-ctx.Done():
-				return &keylessTxError{txErr}
-			case <-time.After(time.Duration(10+rand.IntN(40)) * time.Millisecond):
-			}
-		}
-		err := t.Write(ctx, tx)
-		if !errors.As(err, &txErr) {
-			return err
-		}
-		if !txErr.Retryable() {
-			break
-		}
-	}
-	return &keylessTxError{txErr}
-}
-
-// keylessTxError is a cancelled transaction reported without its key.
-type keylessTxError struct{ *store.TxError }
-
-func (e *keylessTxError) Error() string {
-	return fmt.Sprintf("items: token transaction cancelled by action %d (%s): %s", e.Index, e.Action, e.Code)
-}
-
-// Unwrap returns the store's TxError, for errors.As.
-func (e *keylessTxError) Unwrap() error { return e.TxError }
 
 // ByHash implements apitoken.Store from the credential alone, so a
 // request's verification is one read.
@@ -265,14 +224,4 @@ func (t APIToken) token() (apitoken.Token, error) {
 		}
 	}
 	return tok, nil
-}
-
-// withoutKey returns err without the store's wrapping, which names the
-// item's key: a credential's key holds its token's hash, which no log
-// may hold.
-func withoutKey(err error) error {
-	if inner := errors.Unwrap(err); inner != nil {
-		err = inner
-	}
-	return fmt.Errorf("items: reading a credential: %w", err)
 }

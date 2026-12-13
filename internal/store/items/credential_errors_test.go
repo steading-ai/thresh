@@ -18,8 +18,8 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-// failing is a DynamoDB whose every read fails, and whose every
-// transaction is cancelled by a conflict on its second action.
+// failing is a DynamoDB whose every read, put and update fails, and whose
+// every transaction is cancelled by a conflict on its second action.
 type failing struct {
 	store.API
 	sends *int
@@ -37,12 +37,15 @@ func (failing) UpdateItem(context.Context, *dynamodb.UpdateItemInput, ...func(*d
 	return nil, errors.New("ProvisionedThroughputExceededException: rate exceeded")
 }
 
-// refusing is a DynamoDB that cancels every transaction for a failed
-// condition on its first action.
-type refusing struct{ store.API }
+// refusing is a DynamoDB that cancels every transaction with code on its
+// first action.
+type refusing struct {
+	store.API
+	code string
+}
 
-func (refusing) TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
-	code := store.CodeConditionalCheckFailed
+func (r refusing) TransactWriteItems(context.Context, *dynamodb.TransactWriteItemsInput, ...func(*dynamodb.Options)) (*dynamodb.TransactWriteItemsOutput, error) {
+	code := r.code
 	return nil, &types.TransactionCanceledException{
 		Message:             aws.String("Transaction cancelled"),
 		CancellationReasons: []types.CancellationReason{{Code: &code}},
@@ -99,13 +102,21 @@ var _ = Describe("A credential write that fails", Label(testsupport.Unit, testsu
 		keyless(err)
 		Expect(err).To(MatchError(creds.ErrConflict))
 
-		c = items.Credentials{Table: store.New(refusing{}, "thresh")}
-		err = c.ReplaceAgent(ctx, creds.Record{Hash: hash, EnvID: "env-1"}, previous, at)
-		keyless(err)
-		var txErr *store.TxError
-		Expect(errors.As(err, &txErr)).To(BeTrue())
-		Expect(txErr.Code).To(Equal(store.CodeConditionalCheckFailed))
-		Expect(err).To(MatchError(ContainSubstring("transaction cancelled by action 0")))
+		for _, code := range []string{store.CodeConditionalCheckFailed, "ValidationError"} {
+			c = items.Credentials{Table: store.New(refusing{code: code}, "thresh")}
+			err = c.ReplaceAgent(ctx, creds.Record{Hash: hash, EnvID: "env-1"}, previous, at)
+			keyless(err)
+			var txErr *store.TxError
+			Expect(errors.As(err, &txErr)).To(BeTrue())
+			Expect(txErr.Code).To(Equal(code))
+			Expect(err).To(MatchError(ContainSubstring("transaction cancelled by action 0")))
+		}
+	})
+
+	It("keeps DynamoDB's own description of a failure", func(ctx SpecContext) {
+		c := items.Credentials{Table: store.New(failing{sends: new(int)}, "thresh")}
+		err := c.Create(ctx, creds.Record{Hash: hash, Kind: creds.KindJob, JobID: "job-1"})
+		Expect(err).To(MatchError("items: creating a credential: ProvisionedThroughputExceededException: rate exceeded"))
 	})
 })
 

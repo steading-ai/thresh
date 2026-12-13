@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"strings"
 	"time"
 
 	"github.com/steading-ai/thresh/internal/store"
@@ -36,8 +37,10 @@ func keyless(what string, err error) error {
 }
 
 // cause describes err by what the store's wrapping wraps, since only the
-// wrapping names keys: a cancelled transaction or failed condition by its
-// reason, anything else by the innermost error.
+// store's errors name keys: a cancelled transaction or failed condition
+// by its reason, joined errors each in turn, and anything else by the
+// first error the store didn't write, such as DynamoDB's, which keeps its
+// operation and request ID.
 func cause(err error) string {
 	for {
 		switch x := err.(type) {
@@ -45,9 +48,15 @@ func cause(err error) string {
 			return fmt.Sprintf("transaction cancelled by action %d (%s): %s", x.Index, x.Action, x.Code)
 		case *store.ConditionError:
 			return "its condition doesn't hold"
+		case interface{ Unwrap() []error }:
+			var parts []string
+			for _, e := range x.Unwrap() {
+				parts = append(parts, cause(e))
+			}
+			return strings.Join(parts, "; ")
 		}
 		next := errors.Unwrap(err)
-		if next == nil {
+		if next == nil || !strings.HasPrefix(err.Error(), "store: ") {
 			return err.Error()
 		}
 		err = next

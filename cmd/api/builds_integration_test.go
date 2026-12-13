@@ -101,7 +101,7 @@ var _ = Describe("BuildService and JobService through the gateway", Ordered, Lab
 
 		By("committing the receipt with a submission that fills its transaction")
 		meta := map[string]string{}
-		for i := range 93 {
+		for i := range 92 {
 			meta[fmt.Sprint("k", i)] = "v"
 		}
 		full := &threshv1.SubmitBuildRequest{PipelineSlug: "hello", PipelineYaml: gate, MetaData: meta, RequestId: ids.ULID(time.Now())}

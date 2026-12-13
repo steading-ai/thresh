@@ -747,7 +747,9 @@ func build(ctx context.Context, root string, cmds []string) error {
 	}
 	cmd := exec.CommandContext(ctx, "go", args...)
 	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
+	// GOWORK=off builds the module alone, as the deployment packages are
+	// (internal/tools/lambdazip), whatever go.work lies above root.
+	cmd.Env = append(os.Environ(), "GOWORK=off", "CGO_ENABLED=0", "GOOS=linux", "GOARCH="+runtime.GOARCH)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("devstack: build %s: %w\n%s", strings.Join(cmds, ", "), err, bytes.TrimSpace(out))
 	}

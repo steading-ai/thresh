@@ -487,7 +487,8 @@ type OperatorServiceClient interface {
 	CreatePipeline(context.Context, *v1.CreatePipelineRequest) (*v1.CreatePipelineResponse, error)
 	// UpdatePipeline changes the fields of a pipeline that update_mask names.
 	UpdatePipeline(context.Context, *v1.UpdatePipelineRequest) (*v1.UpdatePipelineResponse, error)
-	// DeletePipeline deletes a pipeline.
+	// DeletePipeline deletes a pipeline, refusing one with a build that
+	// hasn't ended or an environment that hasn't.
 	DeletePipeline(context.Context, *v1.DeletePipelineRequest) (*v1.DeletePipelineResponse, error)
 	// GetCluster returns one cluster.
 	GetCluster(context.Context, *v1.GetClusterRequest) (*v1.GetClusterResponse, error)
@@ -497,7 +498,8 @@ type OperatorServiceClient interface {
 	CreateCluster(context.Context, *v1.CreateClusterRequest) (*v1.CreateClusterResponse, error)
 	// UpdateCluster changes the fields of a cluster that update_mask names.
 	UpdateCluster(context.Context, *v1.UpdateClusterRequest) (*v1.UpdateClusterResponse, error)
-	// DeleteCluster deletes a cluster.
+	// DeleteCluster deletes a cluster, refusing one with queues, pipelines
+	// or secrets.
 	DeleteCluster(context.Context, *v1.DeleteClusterRequest) (*v1.DeleteClusterResponse, error)
 	// GetQueue returns one queue.
 	GetQueue(context.Context, *v1.GetQueueRequest) (*v1.GetQueueResponse, error)
@@ -507,7 +509,8 @@ type OperatorServiceClient interface {
 	CreateQueue(context.Context, *v1.CreateQueueRequest) (*v1.CreateQueueResponse, error)
 	// UpdateQueue changes the fields of a queue that update_mask names.
 	UpdateQueue(context.Context, *v1.UpdateQueueRequest) (*v1.UpdateQueueResponse, error)
-	// DeleteQueue deletes a queue.
+	// DeleteQueue deletes a queue, refusing one with environments that
+	// haven't ended, jobs it is running, or runnable jobs.
 	DeleteQueue(context.Context, *v1.DeleteQueueRequest) (*v1.DeleteQueueResponse, error)
 	// SetLimits sets or clears limits. Lowering a limit below what is in
 	// use stops new provisioning and never terminates running jobs.
@@ -558,7 +561,8 @@ type OperatorServiceHandler interface {
 	CreatePipeline(context.Context, *v1.CreatePipelineRequest) (*v1.CreatePipelineResponse, error)
 	// UpdatePipeline changes the fields of a pipeline that update_mask names.
 	UpdatePipeline(context.Context, *v1.UpdatePipelineRequest) (*v1.UpdatePipelineResponse, error)
-	// DeletePipeline deletes a pipeline.
+	// DeletePipeline deletes a pipeline, refusing one with a build that
+	// hasn't ended or an environment that hasn't.
 	DeletePipeline(context.Context, *v1.DeletePipelineRequest) (*v1.DeletePipelineResponse, error)
 	// GetCluster returns one cluster.
 	GetCluster(context.Context, *v1.GetClusterRequest) (*v1.GetClusterResponse, error)
@@ -568,7 +572,8 @@ type OperatorServiceHandler interface {
 	CreateCluster(context.Context, *v1.CreateClusterRequest) (*v1.CreateClusterResponse, error)
 	// UpdateCluster changes the fields of a cluster that update_mask names.
 	UpdateCluster(context.Context, *v1.UpdateClusterRequest) (*v1.UpdateClusterResponse, error)
-	// DeleteCluster deletes a cluster.
+	// DeleteCluster deletes a cluster, refusing one with queues, pipelines
+	// or secrets.
 	DeleteCluster(context.Context, *v1.DeleteClusterRequest) (*v1.DeleteClusterResponse, error)
 	// GetQueue returns one queue.
 	GetQueue(context.Context, *v1.GetQueueRequest) (*v1.GetQueueResponse, error)
@@ -578,7 +583,8 @@ type OperatorServiceHandler interface {
 	CreateQueue(context.Context, *v1.CreateQueueRequest) (*v1.CreateQueueResponse, error)
 	// UpdateQueue changes the fields of a queue that update_mask names.
 	UpdateQueue(context.Context, *v1.UpdateQueueRequest) (*v1.UpdateQueueResponse, error)
-	// DeleteQueue deletes a queue.
+	// DeleteQueue deletes a queue, refusing one with environments that
+	// haven't ended, jobs it is running, or runnable jobs.
 	DeleteQueue(context.Context, *v1.DeleteQueueRequest) (*v1.DeleteQueueResponse, error)
 	// SetLimits sets or clears limits. Lowering a limit below what is in
 	// use stops new provisioning and never terminates running jobs.

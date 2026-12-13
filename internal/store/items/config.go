@@ -26,6 +26,8 @@ type Cluster struct {
 	// DefaultQueue is the ID of the queue a job with no queue rule
 	// targets, when the cluster has one.
 	DefaultQueue string `dynamodbav:"default_queue,omitempty"`
+	// Children counts its queues and pipelines (childCount).
+	Children *int `dynamodbav:"children,omitempty"`
 }
 
 // ClusterKey is the key of the cluster id.
@@ -366,11 +368,12 @@ func (c Config) CreateQueue(ctx context.Context, q config.Queue, receipt idempot
 		Put(it, missing).
 		Put(guard(queueKeyKey(q.ClusterID, q.Key), q.ID), missing).
 		Put(counter(QueueCapacityKey(q.ID), q.Limit), missing)
+	child := expression.Add(childCount, expression.Value(1))
 	if q.Default {
-		tx.Update(ClusterKey(q.ClusterID), expression.Set(defaultQueue, expression.Value(q.ID)),
+		tx.Update(ClusterKey(q.ClusterID), child.Set(defaultQueue, expression.Value(q.ID)),
 			present.And(expression.AttributeNotExists(defaultQueue)))
 	} else {
-		tx.ConditionCheck(ClusterKey(q.ClusterID), present)
+		tx.Update(ClusterKey(q.ClusterID), child, present)
 	}
 	err = c.Table.Write(ctx, tx.Receipt(receipt))
 	switch i, current := cancelled(err); i {
@@ -489,7 +492,7 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline, receipt i
 		Put(it, missing).
 		Put(guard(pipelineSlugKey(p.Slug), p.ID), missing).
 		Put(counter(PipelineCapacityKey(p.ID), p.Limit), missing).
-		ConditionCheck(ClusterKey(p.ClusterID), present).
+		Update(ClusterKey(p.ClusterID), expression.Add(childCount, expression.Value(1)), present).
 		Receipt(receipt))
 	switch i, _ := cancelled(err); i {
 	case 0, 2:

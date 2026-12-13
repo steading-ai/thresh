@@ -74,6 +74,17 @@ var _ = Describe("Secrets in SSM Parameter Store", Ordered, Label(testsupport.In
 		Expect(err.Error()).NotTo(ContainSubstring(sentinel))
 	})
 
+	It("lists a cluster's secret keys, and none of another's or a pipeline's", Label(testsupport.Req(30)), func(ctx SpecContext) {
+		other := secret.Scope{Kind: secret.Cluster, ID: scope.ID + "x"}
+		pipeline := secret.Scope{Kind: secret.Pipeline, ID: scope.ID}
+		for _, n := range []string{secret.Name(scope, "B_KEY"), secret.Name(scope, "A_KEY"), secret.Name(other, "OTHER"), secret.Name(pipeline, "PIPE")} {
+			Expect(store.Put(ctx, n, sentinel)).To(Succeed())
+			DeferCleanup(func(ctx SpecContext) { Expect(store.Delete(ctx, n)).To(Succeed()) })
+		}
+		Expect(store.ClusterKeys(ctx, scope.ID)).To(Equal([]string{"A_KEY", "B_KEY"}))
+		Expect(store.ClusterKeys(ctx, "none-"+scope.ID)).To(BeEmpty())
+	})
+
 	It("stores a value of the largest size a secret takes", func(ctx SpecContext) {
 		name := secret.Name(scope, "LARGEST")
 		Expect(store.Create(ctx, name, strings.Repeat("v", secret.MaxValue))).To(Succeed())

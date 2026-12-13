@@ -484,6 +484,8 @@ services:
     depends_on:
       dynamodb: {condition: service_healthy}
       s3: {condition: service_healthy}
+      # A cluster's delete lists its secrets, in moto's SSM.
+      moto: {condition: service_healthy}
 
   # The synthetic profile (`mise run dev:up -- -profile synthetic`): the
   # load driver, whose synthetic agents reach the edge through the gateway

@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 48,
-    "model_visible_bytes": 38712,
+    "model_visible_bytes": 38924,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 65,
@@ -59,26 +59,26 @@
     {
       "name": "delete_cluster",
       "name_bytes": 16,
-      "description_bytes": 34,
+      "description_bytes": 82,
       "input_schema_bytes": 364,
       "output_schema_bytes": 346,
-      "model_visible_bytes": 414
+      "model_visible_bytes": 462
     },
     {
       "name": "delete_pipeline",
       "name_bytes": 17,
-      "description_bytes": 36,
+      "description_bytes": 111,
       "input_schema_bytes": 350,
       "output_schema_bytes": 348,
-      "model_visible_bytes": 403
+      "model_visible_bytes": 478
     },
     {
       "name": "delete_queue",
       "name_bytes": 14,
-      "description_bytes": 30,
+      "description_bytes": 119,
       "input_schema_bytes": 350,
       "output_schema_bytes": 342,
-      "model_visible_bytes": 394
+      "model_visible_bytes": 483
     },
     {
       "name": "delete_secret",

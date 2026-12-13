@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
@@ -21,6 +23,7 @@ type API interface {
 	GetParameter(ctx context.Context, in *ssm.GetParameterInput, opts ...func(*ssm.Options)) (*ssm.GetParameterOutput, error)
 	PutParameter(ctx context.Context, in *ssm.PutParameterInput, opts ...func(*ssm.Options)) (*ssm.PutParameterOutput, error)
 	DeleteParameter(ctx context.Context, in *ssm.DeleteParameterInput, opts ...func(*ssm.Options)) (*ssm.DeleteParameterOutput, error)
+	GetParametersByPath(ctx context.Context, in *ssm.GetParametersByPathInput, opts ...func(*ssm.Options)) (*ssm.GetParametersByPathOutput, error)
 }
 
 // Store implements secret.Values on SSM. It holds no value beyond the
@@ -94,4 +97,25 @@ func (s Store) Delete(ctx context.Context, name string) error {
 		return fmt.Errorf("secrets: delete %s: %w", name, err)
 	}
 	return nil
+}
+
+// ClusterKeys lists the keys of cluster id's secrets, from their
+// parameters' names, without reading a value: config.Secrets.
+func (s Store) ClusterKeys(ctx context.Context, id string) ([]string, error) {
+	prefix := secret.Name(secret.Scope{Kind: secret.Cluster, ID: id}, "")
+	var keys []string
+	p := ssm.NewGetParametersByPathPaginator(s.SSM, &ssm.GetParametersByPathInput{
+		Path: aws.String(strings.TrimSuffix(prefix, "/")), WithDecryption: aws.Bool(false),
+	})
+	for p.HasMorePages() {
+		page, err := p.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("secrets: list %s: %w", prefix, err)
+		}
+		for _, param := range page.Parameters {
+			keys = append(keys, strings.TrimPrefix(aws.ToString(param.Name), prefix))
+		}
+	}
+	slices.Sort(keys)
+	return keys, nil
 }

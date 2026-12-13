@@ -40,7 +40,7 @@ type Tokens interface {
 }
 
 // Handlers serves OperatorService and CapacityService. The procedures
-// for environments, secrets and deletion answer unimplemented.
+// for environments and secrets answer unimplemented.
 type Handlers struct {
 	threshv1connect.UnimplementedOperatorServiceHandler
 	Tokens   Tokens
@@ -690,7 +690,10 @@ func pageOf[T any](all []T, id func(T) string, after string, size int) ([]T, str
 // fail maps a use case's error to the API's. field names what a not-found
 // refers to.
 func fail(err error, field string) error {
-	var verr *config.ValidationError
+	var (
+		verr *config.ValidationError
+		refs *config.ReferencedError
+	)
 	switch {
 	case errors.As(err, &verr):
 		opts := []rpcerror.Option{rpcerror.WithCause(err)}
@@ -706,8 +709,65 @@ func fail(err error, field string) error {
 			rpcerror.WithMetadata("field", field), rpcerror.WithCause(err))
 	case errors.Is(err, config.ErrExists):
 		return rpcerror.New(threshv1.OperatorErrorReason_OPERATOR_ERROR_REASON_NAME_TAKEN, err.Error(), rpcerror.WithCause(err))
+	case errors.As(err, &refs):
+		opts := []rpcerror.Option{rpcerror.WithCause(err)}
+		if field != "" {
+			opts = append(opts, rpcerror.WithMetadata("field", field))
+		}
+		for i, r := range refs.References {
+			opts = append(opts, rpcerror.WithMetadata("references."+strconv.Itoa(i), r))
+		}
+		return rpcerror.New(threshv1.OperatorErrorReason_OPERATOR_ERROR_REASON_STILL_REFERENCED, err.Error(), opts...)
 	case errors.Is(err, config.ErrStale):
 		return rpcerror.New(surfacev1.CommonReason_COMMON_REASON_REVISION_CONFLICT, "another write kept changing it; send the request again", rpcerror.WithCause(err))
 	}
 	return rpcerror.From(err)
+}
+
+// deleted is the receipt callback of a delete, which answers response.
+func deleted[R proto.Message](ctx context.Context, resp *R, response R) func(struct{}) (idempotency.Write, error) {
+	return func(struct{}) (idempotency.Write, error) {
+		*resp = response
+		return request.Receipt(ctx, response)
+	}
+}
+
+// DeleteCluster implements OperatorService.
+func (h *Handlers) DeleteCluster(ctx context.Context, req *threshv1.DeleteClusterRequest) (*threshv1.DeleteClusterResponse, error) {
+	var resp *threshv1.DeleteClusterResponse
+	err := retry(func() error {
+		return h.Config.DeleteCluster(ctx, req.GetClusterId(), deleted(ctx, &resp, &threshv1.DeleteClusterResponse{}))
+	})
+	if err != nil {
+		return nil, fail(err, "cluster_id")
+	}
+	return resp, nil
+}
+
+// DeleteQueue implements OperatorService.
+func (h *Handlers) DeleteQueue(ctx context.Context, req *threshv1.DeleteQueueRequest) (*threshv1.DeleteQueueResponse, error) {
+	var resp *threshv1.DeleteQueueResponse
+	err := retry(func() error {
+		return h.Config.DeleteQueue(ctx, req.GetQueueId(), deleted(ctx, &resp, &threshv1.DeleteQueueResponse{}))
+	})
+	if err != nil {
+		return nil, fail(err, "queue_id")
+	}
+	return resp, nil
+}
+
+// DeletePipeline implements OperatorService.
+func (h *Handlers) DeletePipeline(ctx context.Context, req *threshv1.DeletePipelineRequest) (*threshv1.DeletePipelineResponse, error) {
+	var resp *threshv1.DeletePipelineResponse
+	err := retry(func() error {
+		p, err := h.pipeline(ctx, req.GetSlug())
+		if err != nil {
+			return err
+		}
+		return h.Config.DeletePipeline(ctx, p.ID, deleted(ctx, &resp, &threshv1.DeletePipelineResponse{}))
+	})
+	if err != nil {
+		return nil, fail(err, "slug")
+	}
+	return resp, nil
 }

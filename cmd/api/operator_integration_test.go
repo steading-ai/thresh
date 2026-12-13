@@ -302,6 +302,70 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		}).WithTimeout(30 * time.Second).WithPolling(500 * time.Millisecond).Should(Succeed())
 	})
 
+	It("refuses to delete a queue running a job, naming the job, alike when repeated, and deletes it, its pipeline and its cluster once the job ends", Label(testsupport.Req(30), testsupport.Req(31)), func(ctx SpecContext) {
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+		cl, err := operator.CreateCluster(as(ctx, operate), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: "del-" + suffix}})
+		Expect(err).NotTo(HaveOccurred())
+		cluster := cl.GetCluster().GetClusterId()
+		q, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{
+			ClusterId: cluster, Key: "synthetic", ClusterDefault: true,
+			Template: &threshv1.EnvironmentTemplate{Backend: "synthetic", Image: "synthetic", VcpuMillis: 100, MemoryMib: 64, Arch: "arm64"},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		queue := q.GetQueue().GetQueueId()
+		slug := "del-" + suffix
+		_, err = operator.CreatePipeline(as(ctx, operate), &threshv1.CreatePipelineRequest{Pipeline: &threshv1.Pipeline{
+			Slug: slug, ClusterId: cluster, Repository: "git://git/fixture.git", DefaultBranch: "main",
+			Steps: "steps:\n  - {key: s, command: \"synthetic:normal:20s:1kbps\"}\n",
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		b, err := builds.SubmitBuild(as(ctx, submit), &threshv1.SubmitBuildRequest{PipelineSlug: slug, Message: "operator_integration_test.go"})
+		Expect(err).NotTo(HaveOccurred())
+		build := b.GetBuild().GetBuildId()
+		var job string
+		Eventually(ctx, func(g Gomega) {
+			graph, err := builds.GetBuildGraph(as(ctx, submit), &threshv1.GetBuildGraphRequest{BuildId: build})
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(graph.GetJobs()).To(HaveLen(1))
+			g.Expect(graph.GetJobs()[0].GetState()).To(Equal(threshv1.JobState_JOB_STATE_RUNNING))
+			job = graph.GetJobs()[0].GetJobId()
+		}).WithTimeout(time.Minute).WithPolling(250 * time.Millisecond).Should(Succeed())
+
+		By("refusing the queue while its job runs, naming the job, and alike when the request is repeated")
+		del := &threshv1.DeleteQueueRequest{QueueId: queue, RequestId: ids.ULID(time.Now())}
+		for range 2 {
+			_, err = operator.DeleteQueue(as(ctx, operate), del)
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+			r, _ := rpcerror.Reason(err)
+			Expect(r).To(Equal("still_referenced"))
+			Expect(rpcerror.Detail(err).GetNextStep()).NotTo(BeEmpty())
+			Expect(rpcerror.Detail(err).GetMetadata()).To(HaveKeyWithValue("references.0", ContainSubstring("job "+job)))
+		}
+		_, err = operator.DeleteCluster(as(ctx, operate), &threshv1.DeleteClusterRequest{ClusterId: cluster})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition), "its queue and pipeline refuse the cluster")
+
+		By("deleting it once the job has ended and its environment is gone, and answering a repeat from the receipt")
+		Eventually(ctx, func() error {
+			_, err := operator.DeleteQueue(as(ctx, operate), del)
+			return err
+		}).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(Succeed())
+		_, err = operator.DeleteQueue(as(ctx, operate), del)
+		Expect(err).NotTo(HaveOccurred(), "the same request_id answers from its receipt")
+		_, err = operator.GetQueue(as(ctx, operate), &threshv1.GetQueueRequest{QueueId: queue})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+
+		got, err := builds.GetBuild(as(ctx, submit), &threshv1.GetBuildRequest{BuildId: build})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.GetBuild().GetState()).To(Equal(threshv1.BuildState_BUILD_STATE_PASSED))
+		_, err = operator.DeletePipeline(as(ctx, operate), &threshv1.DeletePipelineRequest{Slug: slug, RequestId: ids.ULID(time.Now())})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = operator.DeleteCluster(as(ctx, operate), &threshv1.DeleteClusterRequest{ClusterId: cluster, RequestId: ids.ULID(time.Now())})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = operator.GetCluster(as(ctx, operate), &threshv1.GetClusterRequest{ClusterId: cluster})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+	}, SpecTimeout(4*time.Minute))
+
 	It("refuses a configuration that breaks a rule, listing each problem", func(ctx SpecContext) {
 		_, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{}})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))

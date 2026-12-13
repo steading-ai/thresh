@@ -273,8 +273,8 @@ var OperatorServiceSurface = surface.Table{
 			NewRequest:  func() proto.Message { return new(DeletePipelineRequest) },
 			NewResponse: func() proto.Message { return new(DeletePipelineResponse) },
 			Stream:      surface.Unary,
-			Summary:     "DeletePipeline deletes a pipeline.",
-			Description: "DeletePipeline deletes a pipeline.",
+			Summary:     "DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't.",
+			Description: "DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't.",
 			Commands:    []string{"pipeline delete"},
 			Flags: []surface.Flag{
 				{
@@ -295,8 +295,8 @@ var OperatorServiceSurface = surface.Table{
 			RequestSchema:  "surface_schemas/OperatorService/DeletePipeline.request.json",
 			Tool: &surface.Tool{
 				Name:         "delete_pipeline",
-				Title:        "DeletePipeline deletes a pipeline.",
-				Description:  "DeletePipeline deletes a pipeline.",
+				Title:        "DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't.",
+				Description:  "DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't.",
 				InputSchema:  "surface_schemas/OperatorService/DeletePipeline.request.json",
 				ResultSchema: "surface_schemas/OperatorService/DeletePipeline.result.json",
 			},
@@ -452,8 +452,8 @@ var OperatorServiceSurface = surface.Table{
 			NewRequest:  func() proto.Message { return new(DeleteClusterRequest) },
 			NewResponse: func() proto.Message { return new(DeleteClusterResponse) },
 			Stream:      surface.Unary,
-			Summary:     "DeleteCluster deletes a cluster.",
-			Description: "DeleteCluster deletes a cluster.",
+			Summary:     "DeleteCluster deletes a cluster, refusing one with queues, pipelines or secrets.",
+			Description: "DeleteCluster deletes a cluster, refusing one with queues, pipelines or secrets.",
 			Commands:    []string{"cluster delete"},
 			Flags: []surface.Flag{
 				{
@@ -474,8 +474,8 @@ var OperatorServiceSurface = surface.Table{
 			RequestSchema:  "surface_schemas/OperatorService/DeleteCluster.request.json",
 			Tool: &surface.Tool{
 				Name:         "delete_cluster",
-				Title:        "DeleteCluster deletes a cluster.",
-				Description:  "DeleteCluster deletes a cluster.",
+				Title:        "DeleteCluster deletes a cluster, refusing one with queues, pipelines or secrets.",
+				Description:  "DeleteCluster deletes a cluster, refusing one with queues, pipelines or secrets.",
 				InputSchema:  "surface_schemas/OperatorService/DeleteCluster.request.json",
 				ResultSchema: "surface_schemas/OperatorService/DeleteCluster.result.json",
 			},
@@ -637,8 +637,8 @@ var OperatorServiceSurface = surface.Table{
 			NewRequest:  func() proto.Message { return new(DeleteQueueRequest) },
 			NewResponse: func() proto.Message { return new(DeleteQueueResponse) },
 			Stream:      surface.Unary,
-			Summary:     "DeleteQueue deletes a queue.",
-			Description: "DeleteQueue deletes a queue.",
+			Summary:     "DeleteQueue deletes a queue, refusing one with environments that haven't ended, jobs it is running, or runnable jobs.",
+			Description: "DeleteQueue deletes a queue, refusing one with environments that haven't ended, jobs it is running, or runnable jobs.",
 			Commands:    []string{"queue delete"},
 			Flags: []surface.Flag{
 				{
@@ -659,8 +659,8 @@ var OperatorServiceSurface = surface.Table{
 			RequestSchema:  "surface_schemas/OperatorService/DeleteQueue.request.json",
 			Tool: &surface.Tool{
 				Name:         "delete_queue",
-				Title:        "DeleteQueue deletes a queue.",
-				Description:  "DeleteQueue deletes a queue.",
+				Title:        "DeleteQueue deletes a queue, refusing one with environments that haven't ended, jobs it is running, or runnable jobs.",
+				Description:  "DeleteQueue deletes a queue, refusing one with environments that haven't ended, jobs it is running, or runnable jobs.",
 				InputSchema:  "surface_schemas/OperatorService/DeleteQueue.request.json",
 				ResultSchema: "surface_schemas/OperatorService/DeleteQueue.result.json",
 			},

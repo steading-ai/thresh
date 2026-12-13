@@ -55,11 +55,16 @@ type Store interface {
 	SetGlobalLimits(ctx context.Context, g GlobalLimits, receipt idempotency.Write) error
 	// GlobalLimits returns ErrNotFound until limits are set.
 	GlobalLimits(ctx context.Context) (GlobalLimits, error)
+
+	Deletes
 }
 
 // Service is the configuration's use cases.
 type Service struct {
 	Store Store
+	// Secrets, when set, lists a cluster's secrets, which refuse its
+	// delete.
+	Secrets Secrets
 	// Now and NewID default to the clock and a ULID at it.
 	Now   func() time.Time
 	NewID func() string

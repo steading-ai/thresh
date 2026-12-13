@@ -55,7 +55,8 @@ service OperatorService {
   rpc UpdatePipeline(UpdatePipelineRequest) returns (UpdatePipelineResponse) {
     option (required_scope) = SCOPE_OPERATE;
   }
-  // DeletePipeline deletes a pipeline.
+  // DeletePipeline deletes a pipeline, refusing one with a build that
+  // hasn't ended or an environment that hasn't.
   rpc DeletePipeline(DeletePipelineRequest) returns (DeletePipelineResponse) {
     option (required_scope) = SCOPE_OPERATE;
     option (steading.surface.v1.method).destructive = true;
@@ -78,7 +79,8 @@ service OperatorService {
   rpc UpdateCluster(UpdateClusterRequest) returns (UpdateClusterResponse) {
     option (required_scope) = SCOPE_OPERATE;
   }
-  // DeleteCluster deletes a cluster.
+  // DeleteCluster deletes a cluster, refusing one with queues, pipelines
+  // or secrets.
   rpc DeleteCluster(DeleteClusterRequest) returns (DeleteClusterResponse) {
     option (required_scope) = SCOPE_OPERATE;
     option (steading.surface.v1.method).destructive = true;
@@ -101,7 +103,8 @@ service OperatorService {
   rpc UpdateQueue(UpdateQueueRequest) returns (UpdateQueueResponse) {
     option (required_scope) = SCOPE_OPERATE;
   }
-  // DeleteQueue deletes a queue.
+  // DeleteQueue deletes a queue, refusing one with environments that
+  // haven't ended, jobs it is running, or runnable jobs.
   rpc DeleteQueue(DeleteQueueRequest) returns (DeleteQueueResponse) {
     option (required_scope) = SCOPE_OPERATE;
     option (steading.surface.v1.method).destructive = true;
@@ -625,6 +628,12 @@ enum OperatorErrorReason {
   // The global limits were never set, so there is no environment limit to keep beside the spending limit.
   OPERATOR_ERROR_REASON_GLOBAL_LIMITS_UNSET = 3 [(steading.surface.v1.enum_value) = {
     next_step: "set the global environment limit with SetLimits first"
+    default_code: CODE_FAILED_PRECONDITION
+  }];
+
+  // A delete was refused because something still references the entity; metadata references.<n> names each reference.
+  OPERATOR_ERROR_REASON_STILL_REFERENCED = 4 [(steading.surface.v1.enum_value) = {
+    next_step: "end or remove each reference in metadata, then send the request again"
     default_code: CODE_FAILED_PRECONDITION
   }];
 }

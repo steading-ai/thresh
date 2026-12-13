@@ -2,6 +2,7 @@ package items_test
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"sync"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -139,6 +141,83 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 		Expect(now.Version).To(Equal(q.Version.Next()))
 		counter := scan(ctx)[items.QueueCapacityKey(q.ID)]
 		Expect(counter).To(HaveKeyWithValue("limit", &types.AttributeValueMemberN{Value: strconv.Itoa(int(now.Limit))}), "the counter holds the winner's limit")
+	})
+
+	Describe("deletes", Label(testsupport.Req(30), testsupport.Req(31)), func() {
+		t := config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, Arch: "arm64"}}
+		var (
+			c config.Cluster
+			q config.Queue
+			p config.Pipeline
+		)
+		BeforeEach(func(ctx SpecContext) {
+			var err error
+			c, err = svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			q, err = svc.CreateQueue(ctx, config.Queue{ClusterID: c.ID, Key: "linux", Default: true, Template: t, Limit: 2}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			p, err = svc.CreatePipeline(ctx, config.Pipeline{ClusterID: c.ID, Slug: "web", Repository: "r", DefaultBranch: "main"}, nil)
+			Expect(err).NotTo(HaveOccurred())
+		})
+		refs := func(err error) []string {
+			GinkgoHelper()
+			var ref *config.ReferencedError
+			Expect(errors.As(err, &ref)).To(BeTrue(), "a refusal for references: %v", err)
+			return ref.References
+		}
+		put := func(ctx context.Context, v items.Keyed) {
+			GinkgoHelper()
+			it, err := items.Encode(v)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Write(ctx, new(store.Tx).Put(it, expression.ConditionBuilder{}))).To(Succeed())
+		}
+		add := func(ctx context.Context, k store.Key, attr string, n int) {
+			GinkgoHelper()
+			Expect(table.Write(ctx, new(store.Tx).Update(k, expression.Add(expression.Name(attr), expression.Value(n)), expression.ConditionBuilder{}))).To(Succeed())
+		}
+
+		It("refuses a cluster with a queue and a pipeline, and once both are deleted deletes it, leaving no item behind", func(ctx SpecContext) {
+			Expect(refs(svc.DeleteCluster(ctx, c.ID, nil))).NotTo(BeEmpty(), "refused by its children's count, even before the index lists them")
+			Eventually(func() []string { return refs(svc.DeleteCluster(ctx, c.ID, nil)) }).Should(Equal([]string{"queue linux", "pipeline web"}))
+			Expect(svc.DeleteQueue(ctx, q.ID, nil)).To(Succeed())
+			Expect(svc.DeletePipeline(ctx, p.ID, nil)).To(Succeed())
+			Expect(svc.DeleteCluster(ctx, c.ID, nil)).To(Succeed())
+			Expect(scan(ctx)).To(BeEmpty(), "every entity, guard and counter")
+
+			_, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
+			Expect(err).NotTo(HaveOccurred(), "its name is free again")
+		})
+
+		It("refuses a queue whose environment hasn't ended, naming the job it holds, and one with runnable jobs", func(ctx SpecContext) {
+			add(ctx, items.QueueCapacityKey(q.ID), "in_use", 1)
+			put(ctx, items.Environment{ID: "e1", JobID: "j1", QueueID: q.ID, State: state.EnvBound, Version: state.First, LivePK: items.LivePK("e1"), ReconciledAt: items.Time(time.Now())})
+			add(ctx, items.ShareKey(q.ID, p.ID), "runnable", 2)
+			Expect(refs(svc.DeleteQueue(ctx, q.ID, nil))).To(Equal([]string{
+				"1 environments that haven't ended, holding job j1",
+				"2 runnable jobs of pipeline " + p.ID,
+			}))
+			Expect(svc.Queue(ctx, q.ID)).To(Equal(q))
+		})
+
+		It("refuses a queue delete as stale when a job became runnable in it after it was read", func(ctx SpecContext) {
+			add(ctx, items.ShareKey(q.ID, p.ID), "runnable", 0)
+			cfg := items.Config{Table: table}
+			u, err := cfg.QueueUse(ctx, q.ID)
+			Expect(err).NotTo(HaveOccurred())
+			add(ctx, items.ShareKey(q.ID, p.ID), "runnable", 1)
+			Expect(cfg.DeleteQueue(ctx, u, nil)).To(MatchError(config.ErrStale))
+			Expect(svc.Queue(ctx, q.ID)).To(Equal(q))
+		})
+
+		It("refuses a pipeline with a build that hasn't ended, and as stale one that took a build after it was read", func(ctx SpecContext) {
+			cfg := items.Config{Table: table}
+			u, err := cfg.PipelineUse(ctx, p.ID)
+			Expect(err).NotTo(HaveOccurred())
+			put(ctx, items.Build{ID: "b1", PipelineID: p.ID, Number: 1, State: state.BuildRunning, Version: state.First})
+			add(ctx, items.PipelineKey(p.ID), "next_build_number", 1)
+			Expect(cfg.DeletePipeline(ctx, u, nil)).To(MatchError(config.ErrStale))
+			Expect(refs(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #1, which hasn't ended"}))
+		})
 	})
 
 	It("refuses a pipeline that names a cluster that doesn't exist as not found, and writes nothing", func(ctx SpecContext) {

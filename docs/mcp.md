@@ -60,17 +60,17 @@ Thresh runs Buildkite-compatible CI builds. Submit a build with submit_build, fo
 | `list_pipelines` | yes | no | no | ListPipelines returns pipelines, by creation, one page at a time. |
 | `create_pipeline` | no | no | no | CreatePipeline creates a pipeline. |
 | `update_pipeline` | no | no | no | UpdatePipeline changes the fields of a pipeline that update_mask names. |
-| `delete_pipeline` | no | yes | no | DeletePipeline deletes a pipeline. |
+| `delete_pipeline` | no | yes | no | DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't. |
 | `get_cluster` | yes | no | no | GetCluster returns one cluster. |
 | `list_clusters` | yes | no | no | ListClusters returns clusters, by creation, one page at a time. |
 | `create_cluster` | no | no | no | CreateCluster creates a cluster. |
 | `update_cluster` | no | no | no | UpdateCluster changes the fields of a cluster that update_mask names. |
-| `delete_cluster` | no | yes | no | DeleteCluster deletes a cluster. |
+| `delete_cluster` | no | yes | no | DeleteCluster deletes a cluster, refusing one with queues, pipelines or secrets. |
 | `get_queue` | yes | no | no | GetQueue returns one queue. |
 | `list_queues` | yes | no | no | ListQueues returns queues, by creation, one page at a time. |
 | `create_queue` | no | no | no | CreateQueue creates a queue. |
 | `update_queue` | no | no | no | UpdateQueue changes the fields of a queue that update_mask names. |
-| `delete_queue` | no | yes | no | DeleteQueue deletes a queue. |
+| `delete_queue` | no | yes | no | DeleteQueue deletes a queue, refusing one with environments that haven't ended, jobs it is running, or runnable jobs. |
 | `set_limits` | no | no | no | SetLimits sets or clears limits. |
 | `set_spending_limit` | no | no | no | SetSpendingLimit sets or clears the monthly spending limit. |
 | `set_prices` | no | no | no | SetPrices sets the hourly prices the spending estimate uses, by queue. |

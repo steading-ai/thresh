@@ -21,6 +21,7 @@ import (
 	_ "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/internal/adapters/artifacts"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
+	"github.com/steading-ai/thresh/internal/adapters/secrets"
 	"github.com/steading-ai/thresh/internal/api"
 	"github.com/steading-ai/thresh/internal/api/builds"
 	apiobserve "github.com/steading-ai/thresh/internal/api/observe"
@@ -124,6 +125,11 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A cluster's secrets refuse its delete.
+	secretKeys, err := secrets.Open(ctx)
+	if err != nil {
+		return nil, err
+	}
 	storage, err := artifacts.Open(ctx, s.Bucket, s.S3PathStyle, s.ArtifactEndpoint, time.Duration(s.ArtifactExpiry)*time.Second)
 	if err != nil {
 		return nil, err
@@ -154,7 +160,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 			Retrier: &build.Retrier{Store: items.Builds{Table: t, Blobs: bucket}, NewID: newID, Lifetime: after[state.BuildLifetimeTimer]}, Unblocker: unblocker,
 		},
 		Operator: &operator.Handlers{
-			Config: &config.Service{Store: items.Config{Table: t}, NewID: newID},
+			Config: &config.Service{Store: items.Config{Table: t}, Secrets: secretKeys, NewID: newID},
 			Usage:  items.Scheduling{Table: t}, Spending: items.Spending{Table: t},
 		},
 	}))

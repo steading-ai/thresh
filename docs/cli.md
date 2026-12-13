@@ -150,7 +150,7 @@ thresh cluster create [flags]
 
 ### thresh cluster delete
 
-DeleteCluster deletes a cluster.
+DeleteCluster deletes a cluster, refusing one with queues, pipelines or secrets.
 
 ```text
 thresh cluster delete [flags]
@@ -410,7 +410,7 @@ thresh pipeline create [flags]
 
 ### thresh pipeline delete
 
-DeletePipeline deletes a pipeline.
+DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't.
 
 ```text
 thresh pipeline delete [flags]
@@ -489,7 +489,7 @@ thresh queue create [flags]
 
 ### thresh queue delete
 
-DeleteQueue deletes a queue.
+DeleteQueue deletes a queue, refusing one with environments that haven't ended, jobs it is running, or runnable jobs.
 
 ```text
 thresh queue delete [flags]

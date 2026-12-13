@@ -21,6 +21,7 @@ type memory struct {
 	pipelines map[string]config.Pipeline
 	global    *config.GlobalLimits
 	writes    int
+	used      map[string]use
 }
 
 func newMemory() *memory {
@@ -237,4 +238,114 @@ func (m *memory) GlobalLimits(context.Context) (config.GlobalLimits, error) {
 		return config.GlobalLimits{}, config.ErrNotFound
 	}
 	return *m.global, nil
+}
+
+// use is what refers to a queue or a pipeline, which a spec sets.
+type use struct {
+	inUse, executing int
+	jobs             []string
+	runnable         map[string]int
+	builds           []uint64
+}
+
+func (m *memory) uses() map[string]use {
+	if m.used == nil {
+		m.used = map[string]use{}
+	}
+	return m.used
+}
+
+func (m *memory) ClusterUse(_ context.Context, id string) (config.ClusterUse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c, ok := m.clusters[id]
+	if !ok {
+		return config.ClusterUse{}, config.ErrNotFound
+	}
+	u := config.ClusterUse{Cluster: c}
+	for _, q := range m.queues {
+		if q.ClusterID == id {
+			u.Queues = append(u.Queues, q.Key)
+		}
+	}
+	for _, p := range m.pipelines {
+		if p.ClusterID == id {
+			u.Pipelines = append(u.Pipelines, p.Slug)
+		}
+	}
+	slices.Sort(u.Queues)
+	slices.Sort(u.Pipelines)
+	u.Children, u.Counted = len(u.Queues)+len(u.Pipelines), true
+	return u, nil
+}
+
+func (m *memory) DeleteCluster(_ context.Context, u config.ClusterUse, _ idempotency.Write) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c, ok := m.clusters[u.Cluster.ID]; !ok || c.Version != u.Cluster.Version {
+		return config.ErrStale
+	}
+	delete(m.clusters, u.Cluster.ID)
+	m.writes++
+	return nil
+}
+
+func (m *memory) QueueUse(_ context.Context, id string) (config.QueueUse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	q, ok := m.queues[id]
+	if !ok {
+		return config.QueueUse{}, config.ErrNotFound
+	}
+	r := m.uses()[id]
+	return config.QueueUse{Queue: q, InUse: r.inUse, Jobs: r.jobs, Executing: r.executing, Runnable: r.runnable, Shares: slices.Collect(maps.Keys(r.runnable))}, nil
+}
+
+func (m *memory) DeleteQueue(_ context.Context, u config.QueueUse, _ idempotency.Write) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if q, ok := m.queues[u.Queue.ID]; !ok || q.Version != u.Queue.Version {
+		return config.ErrStale
+	}
+	delete(m.queues, u.Queue.ID)
+	m.writes++
+	return nil
+}
+
+func (m *memory) PipelineUse(_ context.Context, id string) (config.PipelineUse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p, ok := m.pipelines[id]
+	if !ok {
+		return config.PipelineUse{}, config.ErrNotFound
+	}
+	r := m.uses()[id]
+	return config.PipelineUse{Pipeline: p, Builds: r.builds, InUse: r.inUse, Executing: r.executing}, nil
+}
+
+func (m *memory) DeletePipeline(_ context.Context, u config.PipelineUse, _ idempotency.Write) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if p, ok := m.pipelines[u.Pipeline.ID]; !ok || p.Version != u.Pipeline.Version {
+		return config.ErrStale
+	}
+	delete(m.pipelines, u.Pipeline.ID)
+	m.writes++
+	return nil
+}
+
+// secretKeys lists each cluster's secret keys.
+type secretKeys map[string][]string
+
+func (s secretKeys) ClusterKeys(_ context.Context, id string) ([]string, error) { return s[id], nil }
+
+// laggingClusters answers ClusterUse with use, as a lagging index and the
+// children's count give it, and deletes what memory does.
+type laggingClusters struct {
+	*memory
+	use config.ClusterUse
+}
+
+func (l *laggingClusters) ClusterUse(context.Context, string) (config.ClusterUse, error) {
+	return l.use, nil
 }

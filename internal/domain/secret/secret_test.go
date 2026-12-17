@@ -29,6 +29,7 @@ var _ = Describe("Secrets", Label(testsupport.Unit, testsupport.Req(7), testsupp
 		clA   = secret.Scope{Kind: secret.Cluster, ID: "cl-a"}
 		plA   = secret.Scope{Kind: secret.Pipeline, ID: "pl-a"}
 		plB   = secret.Scope{Kind: secret.Pipeline, ID: "pl-b"}
+		clB   = secret.Scope{Kind: secret.Cluster, ID: "cl-b"}
 	)
 
 	BeforeEach(func() {
@@ -156,6 +157,58 @@ var _ = Describe("Secrets", Label(testsupport.Unit, testsupport.Req(7), testsupp
 		Expect(err).NotTo(HaveOccurred())
 		Expect(created.UpdatedAt).To(Equal(t0))
 	})
+
+	It("refuses to create over a value it has no finished record of, keeping the value and listing its key for Update", Label(testsupport.Req(27), testsupport.Req(31)), func() {
+		Expect(store.Put(ctx, secret.Name(clA, "OLD"), "kept")).To(Succeed())
+		_, err := svc.Create(ctx, clA, "old", "new", nil)
+		Expect(err).To(MatchError(secret.ErrExists))
+		Expect(store.Names()).To(HaveKeyWithValue(secret.Name(clA, "OLD"), "kept"))
+		list, err := svc.List(ctx, clA)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(Equal([]secret.Info{{Scope: clA, Key: "OLD", CreatedAt: t0}}))
+		_, err = svc.Update(ctx, clA, "OLD", "new", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(store.Names()).To(HaveKeyWithValue(secret.Name(clA, "OLD"), "new"))
+	})
+
+	It("refuses the second of two creates that both begin before either finishes", Label(testsupport.Req(31)), func() {
+		var second error
+		store.BeforeWritten = func() {
+			store.BeforeWritten = nil
+			_, second = svc.Create(ctx, clA, "K", "two", nil)
+		}
+		_, err := svc.Create(ctx, clA, "K", "one", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second).To(MatchError(secret.ErrExists))
+		Expect(store.Names()).To(Equal(map[string]string{secret.Name(clA, "K"): "one"}))
+	})
+
+	DescribeTable("leaves no value unlisted when a delete removes the record between a write's value and its record",
+		Label(testsupport.Req(27)),
+		func(write func() error) {
+			Expect(svc.Put(ctx, clB, "SEED", "s")).To(Succeed())
+			store.BeforeWritten = func() {
+				store.BeforeWritten = nil
+				Expect(svc.Delete(ctx, clA, "K", nil)).To(Succeed())
+			}
+			Expect(write()).To(MatchError(secret.ErrNotFound))
+			Expect(store.Names()).NotTo(HaveKey(secret.Name(clA, "K")))
+			list, err := svc.List(ctx, clA)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(list).To(BeEmpty())
+		},
+		Entry("Create", func() error { _, err := svc.Create(ctx, clA, "K", "v", nil); return err }),
+		Entry("Update", func() error {
+			hook := store.BeforeWritten
+			store.BeforeWritten = nil
+			_, err := svc.Create(ctx, clA, "K", "v", nil)
+			Expect(err).NotTo(HaveOccurred())
+			store.BeforeWritten = hook
+			_, err = svc.Update(ctx, clA, "K", "w", nil)
+			return err
+		}),
+		Entry("Put", func() error { return svc.Put(ctx, clA, "K", "v") }),
+	)
 
 	It("takes the limits themselves, and deletes a key's value and record, answering ErrNotFound for one with none", func() {
 		Expect(svc.Put(ctx, clA, strings.Repeat("K", 255), strings.Repeat("v", secret.MaxValue))).To(Succeed())

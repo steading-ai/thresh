@@ -178,12 +178,15 @@ func (s *Service) Put(ctx context.Context, scope Scope, key, value string) error
 	if err := s.Values.Put(ctx, Name(scope, key), value); err != nil {
 		return err
 	}
-	return s.Meta.Written(ctx, Info{Scope: scope, Key: Canonical(key), UpdatedAt: at}, nil)
+	return s.finish(ctx, Info{Scope: scope, Key: Canonical(key), UpdatedAt: at}, nil)
 }
 
 // Create stores value as key of scope, or returns an error wrapping
-// ErrExists when the key is set. rcpt's receipt for the secret created
-// is committed with its record's last write.
+// ErrExists when the key is recorded or has a value. The value is
+// created, never replaced, so of two concurrent creates one is refused,
+// and a value whose record is unfinished or missing is kept and listed
+// for Update to replace. rcpt's receipt for the secret created is
+// committed with its record's last write.
 func (s *Service) Create(ctx context.Context, scope Scope, key, value string, rcpt func(Info) (idempotency.Write, error)) (Info, error) {
 	if err := writable(scope, key, value); err != nil {
 		return Info{}, err
@@ -193,7 +196,7 @@ func (s *Service) Create(ctx context.Context, scope Scope, key, value string, rc
 	if err := s.Meta.Begin(ctx, scope, info.Key, at, true); err != nil {
 		return Info{}, err
 	}
-	if err := s.Values.Put(ctx, Name(scope, key), value); err != nil {
+	if err := s.Values.Create(ctx, Name(scope, key), value); err != nil {
 		return Info{}, err
 	}
 	return info, s.written(ctx, info, rcpt)
@@ -225,7 +228,22 @@ func (s *Service) written(ctx context.Context, info Info, rcpt func(Info) (idemp
 			return err
 		}
 	}
-	return s.Meta.Written(ctx, info, w)
+	return s.finish(ctx, info, w)
+}
+
+// finish records info's value written. A record a concurrent Delete
+// removed after the value was written leaves a value no list shows, so
+// finish removes it and answers ErrNotFound: of the two outcomes a race
+// can leave, a listed key without a value is the safe one.
+func (s *Service) finish(ctx context.Context, info Info, w idempotency.Write) error {
+	err := s.Meta.Written(ctx, info, w)
+	if !errors.Is(err, ErrNotFound) {
+		return err
+	}
+	if derr := s.Values.Delete(ctx, Name(info.Scope, info.Key)); derr != nil {
+		return errors.Join(err, derr)
+	}
+	return err
 }
 
 // Delete removes key from scope, its value and then its record, with

@@ -223,9 +223,15 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 			u, err := cfg.PipelineUse(ctx, p.ID)
 			Expect(err).NotTo(HaveOccurred())
 			put(ctx, items.Build{ID: "b1", PipelineID: p.ID, Number: 1, State: state.BuildRunning, Version: state.First})
-			add(ctx, items.PipelineKey(p.ID), "next_build_number", 1)
+			// As submit does, the build's number and time, so a build the
+			// index doesn't list yet is refused as unlisted, not taken for one
+			// retention removed.
+			Expect(table.Write(ctx, new(store.Tx).Update(items.PipelineKey(p.ID),
+				expression.Add(expression.Name("next_build_number"), expression.Value(1)).
+					Set(expression.Name("last_build_at"), expression.Value(items.Time(time.Now()))), expression.ConditionBuilder{}))).To(Succeed())
 			Expect(cfg.DeletePipeline(ctx, u, nil)).To(MatchError(config.ErrStale))
-			Expect(refs(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #1, which hasn't ended"}))
+			Eventually(func(ctx context.Context) []string { return refs(svc.DeletePipeline(ctx, p.ID, nil)) }).WithContext(ctx).
+				Should(Equal([]string{"build #1, which hasn't ended"}), "once the index lists it")
 		})
 
 		It("refuses a pipeline whose next build number counts a build the index doesn't list, until retention could have removed it", func(ctx SpecContext) {

@@ -23,6 +23,9 @@ type Store struct {
 	records map[secret.Scope]map[string]record
 	// Fail, when set, is returned by every Values call.
 	Fail error
+	// BeforeWritten, when set, runs as Written begins, for a spec to act
+	// between a value's write and its record's.
+	BeforeWritten func()
 }
 
 var (
@@ -165,6 +168,9 @@ func (s *Store) Begin(_ context.Context, scope secret.Scope, key string, at time
 
 // Written implements secret.Meta.
 func (s *Store) Written(_ context.Context, info secret.Info, receipt idempotency.Write) error {
+	if s.BeforeWritten != nil {
+		s.BeforeWritten()
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	r, ok := s.records[info.Scope][info.Key]

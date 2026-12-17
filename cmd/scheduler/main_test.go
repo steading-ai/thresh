@@ -28,6 +28,13 @@ var _ = Describe("the scheduler's configuration", Label(testsupport.Unit, testsu
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.Table).To(Equal(defs.Thresh.Name))
 		Expect(s.Aging).To(Equal(int(scheduler.DefaultAging)))
+		Expect(s.DeadLetterQueue).To(Equal(defs.SchedulingDLQ.Name))
+	})
+
+	It("takes the dead-letter queue's name a deployment renames it to", func() {
+		s, err := load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo", "THRESH_BACKEND", "fake", "THRESH_DEAD_LETTER_QUEUE", "deploy-scheduling-dlq.fifo"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.DeadLetterQueue).To(Equal("deploy-scheduling-dlq.fifo"))
 	})
 
 	It("caps a pass at the Burst of each backend it may be configured with", Label(testsupport.Req(19)), func() {

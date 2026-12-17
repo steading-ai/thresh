@@ -189,7 +189,7 @@ The api profile's function serves every procedure through the gateway, behind na
 
 ## Terraform inputs
 
-`contrib/terraform/defs.json` is the Terraform module's copy of what `internal/infra/defs` declares: the table and its indexes, the buckets, queues, event-source mappings, functions and routes (ADR 0009, "One source of truth"). `internal/tools/tfdefs` writes it as one of `devtool.toml`'s generators, so a change to `defs` needs `mise run generate`, and `mise run check-generated`, an `hk` step, fails until it has run. A function's timeout is in the file only where Thresh's code depends on it; the module sets the rest.
+`contrib/terraform/defs.json` is the Terraform module's copy of what `internal/infra/defs` declares: the table and its indexes, the buckets, queues, event-source mappings, functions and routes (ADR 0009, "One source of truth"). `internal/tools/tfdefs` writes it as one of `devtool.toml`'s generators, so a change to `defs` needs `mise run generate`, and `mise run check-generated`, an `hk` step, fails until it has run.
 
 ## Adding a package
 

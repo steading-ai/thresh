@@ -24,7 +24,7 @@ steps: Mapping<String, Config.Step | Config.Group> = new {
     // The Terraform module formats, validates, tests and lints offline
     // (docs/adr/0009-packaging-and-deployment.md).
     ["tf-check"] {
-        glob = List("contrib/terraform/**")
+        glob = List("contrib/terraform/**", "docs/security.md")
         check = "mise run tf:check"
     }
     // The files the foundation manages match what groundskeeper.toml and

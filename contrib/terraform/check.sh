@@ -40,3 +40,6 @@ tofu -chdir="$here" test -no-color -compact-warnings
 
 cd "$here"
 TFLINT_PLUGIN_DIR="$plugins" tflint --recursive --config "$here/.tflint.hcl" --no-color
+
+# The policies against docs/security.md (ADR 0009, "IAM").
+GOWORK=off go test -count=1 . -args -ginkgo.label-filter=unit

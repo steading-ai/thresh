@@ -44,6 +44,7 @@ type settings struct {
 	TimersQueueARN   string `config:"timers_queue_arn"`
 	TimersRole       string `config:"timers_role_arn"`
 	ReconcileEvery   int    `config:"reconcile_interval_seconds"`
+	DeadLetterQueue  string `config:"dead_letter_queue"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -56,6 +57,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which a backoff beyond an SQS delay's reach schedules a message to; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
 	{Name: "reconcile_interval_seconds", Default: "300", Usage: "how often the reconciler runs while any build or environment hasn't ended; at least 60, in whole minutes"},
+	{Name: "dead_letter_queue", Default: defs.SchedulingDLQ.Name, Usage: "the name of the scheduling queue's dead-letter queue, whose records the scheduler handles as dead letters"},
 }}
 
 func main() {
@@ -132,7 +134,7 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 		Timers:    deadlines,
 		Activity:  func(ctx context.Context) (int, error) { return items.Activity(ctx, t) },
 		Schedules: schedules, ReconcileEvery: time.Duration(s.ReconcileEvery) * time.Second,
-		DeadLetterQueue: defs.SchedulingDLQ.Name,
+		DeadLetterQueue: s.DeadLetterQueue,
 		Log:             logger,
 	}, nil
 }

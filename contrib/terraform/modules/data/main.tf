@@ -200,7 +200,7 @@ resource "aws_scheduler_schedule_group" "this" {
 data "aws_caller_identity" "current" {}
 
 resource "aws_iam_role" "scheduler" {
-  name = "${var.name}-scheduler"
+  name = "${var.name}-timers-scheduler"
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{

@@ -47,12 +47,6 @@
       ]
     },
     {
-      "Sid": "NotFound",
-      "Effect": "Allow",
-      "Action": "s3:ListBucket",
-      "Resource": "${store}"
-    },
-    {
       "Sid": "Secrets",
       "Effect": "Allow",
       "Action": [

@@ -62,8 +62,14 @@ variable "function_environment" {
 }
 
 variable "backend" {
-  description = "The execution backend the reactor provisions on and the scheduler sizes passes for (THRESH_BACKEND), one the code accepts."
+  description = "The execution backend the reactor provisions on and the scheduler sizes passes for (THRESH_BACKEND)."
   type        = string
+
+  validation {
+    # The backends cmd/reactor and cmd/scheduler accept.
+    condition     = contains(["local", "fake"], var.backend)
+    error_message = "backend must be one the reactor and the scheduler accept: local or fake."
+  }
 }
 
 variable "edge_endpoint" {

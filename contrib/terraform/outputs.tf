@@ -29,6 +29,6 @@ output "scheduler" {
 }
 
 output "functions" {
-  description = "Each function's name, ARN and role ARN, by its name in defs.json."
+  description = "Each function's name, ARN, role ARN and role name, by its name in defs.json."
   value       = module.functions.functions
 }

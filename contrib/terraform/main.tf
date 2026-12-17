@@ -88,6 +88,7 @@ locals {
     })
     scheduler = merge(local.timers_environment, {
       THRESH_BACKEND              = var.backend
+      THRESH_DEAD_LETTER_QUEUE    = module.data.queues["thresh-scheduling-dlq.fifo"].name
       THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
     })
     timers = {

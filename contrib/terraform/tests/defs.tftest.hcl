@@ -95,16 +95,27 @@ run "every_function_and_mapping" {
   }
 
   assert {
+    # IAM role names are unique in an account, so two alike fail to apply.
+    condition     = length(distinct(concat([for f in output.functions : f.role_name], [output.scheduler.role_name]))) == length(output.functions) + 1
+    error_message = "Two of the deployment's IAM roles share a name."
+  }
+
+  assert {
     # What each cmd/<function> refuses to start without.
     condition = alltrue(flatten([for f, vars in {
       edge      = ["THRESH_TABLE", "THRESH_BUCKET", "THRESH_KMS_KEYS"]
       api       = ["THRESH_TABLE", "THRESH_BUCKET"]
       reactor   = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_EDGE_ENDPOINT", "THRESH_COMPACTION_QUEUE_URL", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN", "THRESH_GLOBAL_ENV_LIMIT", "THRESH_KMS_KEYS"]
-      scheduler = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN"]
+      scheduler = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_DEAD_LETTER_QUEUE", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN"]
       timers    = ["THRESH_TABLE", "THRESH_SCHEDULING_QUEUE_URL"]
       compactor = ["THRESH_TABLE", "THRESH_BUCKET"]
     } : [for v in vars : try(local.function_environment[f][v], "") != ""]]))
     error_message = "A function lacks a setting it needs to start."
+  }
+
+  assert {
+    condition     = local.function_environment["scheduler"].THRESH_DEAD_LETTER_QUEUE == "deploy-scheduling-dlq.fifo"
+    error_message = "The scheduler doesn't know its dead-letter queue by the deployment's name for it."
   }
 }
 

@@ -35,9 +35,10 @@ output "parameter_prefixes" {
 }
 
 output "scheduler" {
-  description = "The schedule group, and the role its schedules assume to send to the timers queue."
+  description = "The schedule group, and the role its schedules assume to send to the timers queue, its ARN and name."
   value = {
-    group    = aws_scheduler_schedule_group.this.name
-    role_arn = aws_iam_role.scheduler.arn
+    group     = aws_scheduler_schedule_group.this.name
+    role_arn  = aws_iam_role.scheduler.arn
+    role_name = aws_iam_role.scheduler.name
   }
 }

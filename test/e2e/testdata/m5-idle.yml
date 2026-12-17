@@ -1,0 +1,8 @@
+# Milestone 5's idle environment (m5_test.go): one job on the hold queue
+# that only waits, until the operator terminates its environment.
+steps:
+  - key: idle
+    label: idle
+    command: sleep 600
+    agents:
+      queue: hold

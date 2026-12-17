@@ -35,7 +35,7 @@ func TestE2E(t *testing.T) {
 type suite struct {
 	Root      string
 	Endpoints devstack.Endpoints
-	// Bin holds thresh-dev, built for this host.
+	// Bin holds thresh-dev, threshctl and thresh, built for this host.
 	Bin string
 	// Recorder is the recording proxy's container.
 	Recorder string
@@ -78,7 +78,7 @@ var _ = SynchronizedBeforeSuite(func(ctx SpecContext) []byte {
 	events := filepath.Join(bin, "events")
 	followEnvironments(project, events)
 
-	goBuild(ctx, root, bin, nil, "./cmd/thresh-dev", "./cmd/threshctl")
+	goBuild(ctx, root, bin, nil, "./cmd/thresh-dev", "./cmd/threshctl", "./cmd/thresh")
 	goBuild(ctx, root, bin, []string{"CGO_ENABLED=0", "GOOS=linux", "GOARCH=" + runtime.GOARCH}, "./test/e2e/recorder", "./test/faultproxy")
 
 	image, err := os.ReadFile(filepath.Join(root, "images", "agent", "TAG"))

@@ -1,0 +1,24 @@
+# Milestone 5's build (m5_test.go). count prints 1,000 numbered lines
+# over about 20 seconds, for the log tail; the block step holds the rest
+# until the submit token unblocks it. Then artifact uploads m5.txt, whose
+# checksum the spec verifies, and flaky fails on its first attempt and
+# passes when retried, so the build ends failed and then passes.
+steps:
+  - key: count
+    label: count
+    command: |
+      for i in $(seq 1 1000); do
+        printf 'line %04d\n' "$i"
+        if [ $((i % 50)) -eq 0 ]; then sleep 1; fi
+      done
+  - block: release
+    key: release
+  - key: artifact
+    label: artifact
+    command: |
+      set -eu
+      printf 'milestone 5\n' > m5.txt
+      buildkite-agent artifact upload m5.txt
+  - key: flaky
+    label: flaky
+    command: test "$BUILDKITE_RETRY_COUNT" -gt 0

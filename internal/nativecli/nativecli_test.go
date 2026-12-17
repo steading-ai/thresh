@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -279,17 +280,51 @@ var _ = Describe("log watch", Label(testsupport.Unit, testsupport.Req(29)), func
 		Expect(waits).To(Equal([]int{1, 2, 1}), "the count resets once a cycle writes")
 	})
 
-	It("fails when a stream fails, having written what it received", func(ctx SpecContext) {
+	It("resumes a stream that breaks off from the byte it reached, with nothing missed or repeated", Label(testsupport.Req(33)), func(ctx SpecContext) {
+		logs := &fakeLogs{
+			gets: []*threshv1.GetLogResponse{
+				{NextOffset: 0, Cursor: "c0"},
+				{Content: []byte("rest\n"), NextOffset: 13, Complete: true},
+			},
+			streams: []*fakeStream{{
+				msgs: []*threshv1.WatchLogResponse{{Cursor: "c1", Offset: 0, Content: []byte("partial\n")}},
+				err:  connect.NewError(connect.CodeInternal, "protocol error: incomplete envelope: unexpected EOF"),
+			}},
+		}
+		code, out, errOut := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(0), errOut)
+		Expect(out).To(Equal("partial\nrest\n"))
+		Expect(logs.got).To(Equal([]int64{0, 8}), "the next cycle reads on from the byte the stream reached")
+		Expect(errOut).To(ContainSubstring("broke off at byte 8"))
+	})
+
+	It("fails at once when a call is refused, having written what it received", func(ctx SpecContext) {
 		logs := &fakeLogs{
 			gets: []*threshv1.GetLogResponse{{NextOffset: 0, Cursor: "c0"}},
 			streams: []*fakeStream{{
 				msgs: []*threshv1.WatchLogResponse{{Offset: 0, Content: []byte("partial\n")}},
-				err:  errors.New("stream broke"),
+				err:  connect.NewError(connect.CodePermissionDenied, "read scope needed"),
 			}},
 		}
 		code, out, _ := watch(ctx, logs, "-o", "text")
 		Expect(code).To(Equal(1))
 		Expect(out).To(Equal("partial\n"))
+		Expect(logs.got).To(HaveLen(1), "a refusal isn't retried")
+	})
+
+	It("fails after 5 breaks in a row with nothing written between them", func(ctx SpecContext) {
+		var gets []*threshv1.GetLogResponse
+		var streams []*fakeStream
+		for range maxBreaks {
+			gets = append(gets, &threshv1.GetLogResponse{NextOffset: 0, Cursor: "c0"})
+			streams = append(streams, &fakeStream{err: connect.NewError(connect.CodeUnavailable, "connection reset")})
+		}
+		logs := &fakeLogs{gets: gets, streams: streams}
+		code, _, errOut := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(1))
+		Expect(logs.got).To(HaveLen(maxBreaks))
+		Expect(strings.Count(errOut, "resuming")).To(Equal(maxBreaks - 1))
+		Expect(waits).To(Equal([]int{1, 2, 3, 4}), "each break that wrote nothing waits longer")
 	})
 
 	It("stops with status 0 on an interrupt", func(ctx SpecContext) {

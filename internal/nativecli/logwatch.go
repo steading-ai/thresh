@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"time"
 
+	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
 	"github.com/steading-ai/workshop/cli"
 
@@ -33,7 +34,9 @@ func logWatchWith(reader func() logReader, wait func(ctx context.Context, idle i
 		Short: "Follow a job's log until the job ends",
 		Long: "Follow a job's log from a byte offset, or its start, until the job has ended and every byte is written. " +
 			"In text mode, the default on a terminal, it writes the log's bytes; in JSON mode, each piece as a WatchLogResponse on one line. " +
-			"A range of the log that no uploaded chunk covers is reported on stderr and skipped. An interrupt stops it with status 0.",
+			"A range of the log that no uploaded chunk covers is reported on stderr and skipped. " +
+			"A call or stream that breaks off, such as on a dropped connection, is reported on stderr and resumed from the byte reached; it fails after 5 in a row with nothing written between them, and at once on a refusal. " +
+			"An interrupt stops it with status 0.",
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) != 1 {
 				return fmt.Errorf("takes one job ID, not %d arguments", len(args))
@@ -116,30 +119,38 @@ type follower struct {
 	wait func(ctx context.Context, idle int) error
 }
 
+// maxBreaks is how many calls or streams in a row may break off with
+// nothing written between them before a follower gives up.
+const maxBreaks = 5
+
 // follow writes the log from offset until it is complete. Each cycle reads
 // what is already written with GetLog, which says whether the log is
 // complete and where its bytes end, then follows WatchLog from GetLog's
-// cursor until that stream ends.
+// cursor until that stream ends. A cycle whose call or stream breaks off
+// starts again from the byte it reached.
 func (f *follower) follow(ctx context.Context, offset int64) error {
-	idle := 0
+	idle, breaks := 0, 0
 	for {
 		start := offset
-		res, err := f.logs.GetLog(ctx, &threshv1.GetLogRequest{JobId: f.job, Offset: offset})
-		if err != nil {
-			return err
-		}
-		if err := f.read(offset, res); err != nil {
-			return err
-		}
-		offset = res.GetNextOffset()
-		if res.GetComplete() {
+		err := f.cycle(ctx, &offset)
+		if errors.Is(err, errComplete) {
 			return nil
 		}
-		if offset, err = f.watch(ctx, res.GetCursor(), offset); err != nil {
-			return err
+		if offset > start {
+			idle, breaks = 0, 0
+		}
+		if err != nil {
+			if !broken(ctx, err) {
+				return err
+			}
+			if breaks++; breaks >= maxBreaks {
+				return err
+			}
+			if _, werr := fmt.Fprintf(f.stderr, "thresh: job %s's log broke off at byte %d (%v); resuming\n", f.job, offset, err); werr != nil {
+				return werr
+			}
 		}
 		if offset > start {
-			idle = 0
 			continue
 		}
 		idle++
@@ -147,6 +158,41 @@ func (f *follower) follow(ctx context.Context, offset int64) error {
 			return err
 		}
 	}
+}
+
+// errComplete ends a cycle that read the end of a complete log.
+var errComplete = errors.New("log complete")
+
+// cycle reads with GetLog from *offset, then follows WatchLog, moving
+// *offset past each byte written.
+func (f *follower) cycle(ctx context.Context, offset *int64) error {
+	res, err := f.logs.GetLog(ctx, &threshv1.GetLogRequest{JobId: f.job, Offset: *offset})
+	if err != nil {
+		return err
+	}
+	if err := f.read(*offset, res); err != nil {
+		return err
+	}
+	*offset = res.GetNextOffset()
+	if res.GetComplete() {
+		return errComplete
+	}
+	*offset, err = f.watch(ctx, res.GetCursor(), *offset)
+	return err
+}
+
+// broken reports whether err broke a call or stream off, as a dropped
+// connection does, rather than refusing it, so the follower may resume.
+func broken(ctx context.Context, err error) bool {
+	if ctx.Err() != nil || errors.As(err, new(writeError)) {
+		return false
+	}
+	switch connect.CodeOf(err) {
+	case connect.CodeUnauthenticated, connect.CodePermissionDenied, connect.CodeNotFound, connect.CodeInvalidArgument,
+		connect.CodeFailedPrecondition, connect.CodeOutOfRange, connect.CodeUnimplemented, connect.CodeResourceExhausted:
+		return false
+	}
+	return true
 }
 
 // read writes the bytes GetLog returned from offset, reporting each gap.
@@ -169,7 +215,7 @@ func (f *follower) read(offset int64, res *threshv1.GetLogResponse) error {
 			return err
 		}
 		if _, err := fmt.Fprintf(f.stderr, "thresh: job %s's log has no bytes %d to %d: no uploaded chunk covers them\n", f.job, g.GetOffset(), g.GetOffset()+g.GetSize()-1); err != nil {
-			return err
+			return writeError{err}
 		}
 		at = g.GetOffset() + g.GetSize()
 	}
@@ -206,8 +252,19 @@ func (f *follower) watch(ctx context.Context, after string, offset int64) (int64
 // write writes one piece: its bytes in text mode, or the message as a JSON
 // line.
 func (f *follower) write(m *threshv1.WatchLogResponse) error {
+	var err error
 	if f.p.Mode() == cli.Text {
-		return f.p.Write(m.GetContent())
+		err = f.p.Write(m.GetContent())
+	} else {
+		err = f.p.PrintLine(m)
 	}
-	return f.p.PrintLine(m)
+	if err != nil {
+		return writeError{err}
+	}
+	return nil
 }
+
+// writeError is a failure to write the log out, which resuming can't mend.
+type writeError struct{ error }
+
+func (e writeError) Unwrap() error { return e.error }

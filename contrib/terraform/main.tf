@@ -79,12 +79,15 @@ locals {
     )
     api = { THRESH_ENV = "aws" }
     reactor = merge(local.timers_environment, {
+      THRESH_BACKEND              = var.backend
+      THRESH_EDGE_ENDPOINT        = var.edge_endpoint
       THRESH_KMS_KEYS             = module.data.signing_key.arn
       THRESH_COMPACTION_QUEUE_URL = module.data.queues["thresh-log-compaction"].url
       THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
       THRESH_GLOBAL_ENV_LIMIT     = tostring(var.global_env_limit)
     })
     scheduler = merge(local.timers_environment, {
+      THRESH_BACKEND              = var.backend
       THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
     })
     timers = {
@@ -92,6 +95,12 @@ locals {
     }
     compactor = {}
   }
+}
+
+locals {
+  function_environment = { for f in local.defs.functions : f.name => merge(
+    local.common_environment, local.environment[f.name], lookup(var.function_environment, f.name, {}),
+  ) }
 }
 
 module "functions" {
@@ -103,9 +112,7 @@ module "functions" {
   package_dir        = var.package_dir
   log_retention_days = var.log_retention_days
   policies           = local.policies
-  environment = { for f in local.defs.functions : f.name => merge(
-    local.common_environment, local.environment[f.name], lookup(var.function_environment, f.name, {}),
-  ) }
-  table  = module.data.table
-  queues = module.data.queues
+  environment        = local.function_environment
+  table              = module.data.table
+  queues             = module.data.queues
 }

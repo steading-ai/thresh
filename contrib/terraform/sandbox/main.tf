@@ -22,6 +22,11 @@ variable "region" {
   type        = string
 }
 
+variable "edge_endpoint" {
+  description = "The edge's /v3 URL as an environment reaches it."
+  type        = string
+}
+
 provider "aws" {
   region = var.region
 }
@@ -33,6 +38,8 @@ module "thresh" {
   deletion_protection = false
   package_dir         = "${path.root}/../../../.thresh/dist"
   global_env_limit    = 2
+  backend             = "fake"
+  edge_endpoint       = var.edge_endpoint
   tags                = { "thresh:environment" = "sandbox" }
 }
 

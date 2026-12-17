@@ -60,3 +60,13 @@ variable "function_environment" {
   type        = map(map(string))
   default     = {}
 }
+
+variable "backend" {
+  description = "The execution backend the reactor provisions on and the scheduler sizes passes for (THRESH_BACKEND), one the code accepts."
+  type        = string
+}
+
+variable "edge_endpoint" {
+  description = "The edge's /v3 URL as an environment reaches it (THRESH_EDGE_ENDPOINT)."
+  type        = string
+}

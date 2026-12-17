@@ -53,6 +53,8 @@ variables {
   name             = "deploy"
   package_dir      = "tests/packages"
   global_env_limit = 2
+  backend          = "fake"
+  edge_endpoint    = "https://edge.example.com/v3"
 }
 
 run "every_defs_resource" {
@@ -90,6 +92,19 @@ run "every_function_and_mapping" {
   assert {
     condition     = sort(keys(output.functions)) == sort([for f in jsondecode(file("defs.json")).functions : f.name])
     error_message = "The functions aren't defs.json's."
+  }
+
+  assert {
+    # What each cmd/<function> refuses to start without.
+    condition = alltrue(flatten([for f, vars in {
+      edge      = ["THRESH_TABLE", "THRESH_BUCKET", "THRESH_KMS_KEYS"]
+      api       = ["THRESH_TABLE", "THRESH_BUCKET"]
+      reactor   = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_EDGE_ENDPOINT", "THRESH_COMPACTION_QUEUE_URL", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN", "THRESH_GLOBAL_ENV_LIMIT", "THRESH_KMS_KEYS"]
+      scheduler = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN"]
+      timers    = ["THRESH_TABLE", "THRESH_SCHEDULING_QUEUE_URL"]
+      compactor = ["THRESH_TABLE", "THRESH_BUCKET"]
+    } : [for v in vars : try(local.function_environment[f][v], "") != ""]]))
+    error_message = "A function lacks a setting it needs to start."
   }
 }
 

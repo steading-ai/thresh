@@ -90,13 +90,18 @@ description = "Fail unless every requirement and supported operation has a spec 
 run = "go run ./internal/tools/tracereq -strict"
 
 [tasks.fetch]
-description = "The one-time network step: modules, the agent tarballs, the agent image's packages and every container image"
+description = "The one-time network step: modules, the agent tarballs, the agent image's packages, every container image, and the Terraform providers and linter ruleset"
 run = [
   "go mod download",
   "go run ./internal/tools/depguardprobe",
   "images/agent/fetch.sh",
   "go run ./internal/tools/devstack pull",
+  "contrib/terraform/fetch.sh",
 ]
+
+[tasks."tf:check"]
+description = "Format, validate, test and lint contrib/terraform offline, from what fetch cached (docs/adr/0009-packaging-and-deployment.md)"
+run = "contrib/terraform/check.sh"
 
 [tasks."image:agent"]
 description = "Build the pinned agent environment image, offline, and record its tag"

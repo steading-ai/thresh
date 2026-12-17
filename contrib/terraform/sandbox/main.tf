@@ -1,0 +1,40 @@
+# The root configuration the deployment epic's sandbox applies (ADR 0009,
+# "State"). Its backend's bucket, key and region are given at init with
+# -backend-config, after the account gate.
+
+terraform {
+  required_version = ">= 1.13.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "6.75.0"
+    }
+  }
+
+  backend "s3" {
+    use_lockfile = true
+  }
+}
+
+variable "region" {
+  description = "The sandbox's Region."
+  type        = string
+}
+
+provider "aws" {
+  region = var.region
+}
+
+module "thresh" {
+  source = "../"
+
+  name                = "thresh-sandbox"
+  deletion_protection = false
+  tags                = { "thresh:environment" = "sandbox" }
+}
+
+output "thresh" {
+  description = "Everything the module reports, for the smoke tests and the runbook."
+  value       = module.thresh
+}

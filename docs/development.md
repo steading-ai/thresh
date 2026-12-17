@@ -18,7 +18,7 @@ Development uses the network once, to fill local caches; everything after that w
 mise run fetch
 ```
 
-`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). It pulls every image `compose.yaml` and `compose.offline.yaml` name, the Lambda emulator image, and the busybox image the container backend's specs run in place of the agent, each by digest.
+`fetch` downloads the Go modules and the AWS SDK package the depguard probe imports. It also fetches the pinned `buildkite-agent` release tarballs for both architectures, checked against the SHA-256 sums in `images/agent/VERSIONS`, and the Alpine packages the agent image installs, into `THRESH_CACHE_DIR` (default `${XDG_CACHE_HOME:-$HOME/.cache}/thresh`). It pulls every image `compose.yaml` and `compose.offline.yaml` name, the Lambda emulator image, and the busybox image the container backend's specs run in place of the agent, each by digest. Last, it mirrors the AWS provider `contrib/terraform`'s lock files pin, for each platform they name, into `THRESH_CACHE_DIR/tofu/providers`, and fetches the TFLint AWS ruleset `contrib/terraform/VERSIONS` pins, checked against its SHA-256, for `mise run tf:check`, which formats, validates, tests and lints the Terraform module from them offline (`docs/adr/0009-packaging-and-deployment.md`, "Offline validation"). `tf:check` is an `hk` step for any change under `contrib/terraform/`.
 
 ## The agent image
 

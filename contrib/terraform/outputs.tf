@@ -1,0 +1,29 @@
+output "table" {
+  description = "The table's name, ARN and stream ARN."
+  value       = module.data.table
+}
+
+output "buckets" {
+  description = "Each bucket's name and ARN, by its name in defs.json."
+  value       = module.data.buckets
+}
+
+output "queues" {
+  description = "Each queue's name, URL and ARN, by its name in defs.json."
+  value       = module.data.queues
+}
+
+output "signing_key" {
+  description = "The KMS signing key's ID, ARN and alias."
+  value       = module.data.signing_key
+}
+
+output "parameter_prefixes" {
+  description = "The SSM Parameter Store paths under which Thresh keeps secrets and acquisition tokens."
+  value       = module.data.parameter_prefixes
+}
+
+output "scheduler" {
+  description = "The EventBridge Scheduler group, and the role its schedules assume to send to the timers queue."
+  value       = module.data.scheduler
+}

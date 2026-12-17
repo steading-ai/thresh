@@ -1,0 +1,16 @@
+# The pinned inputs of mise run tf:check that mise doesn't install, read by
+# fetch.sh and check.sh, which refuses a .tflint.hcl whose version differs.
+#
+# Checked 2026-12-17 against
+# https://github.com/terraform-linters/tflint-ruleset-aws/releases/tag/v0.50.0:
+# gh release verify-asset confirms checksums.txt is part of the immutable
+# release; each SHA-256 below matches it; and tflint 0.66.0's --init, which
+# verifies the release's signature with TFLint's built-in key, installed the
+# same binary as the darwin_arm64 archive holds. The release publishes no
+# build attestation.
+AWS_RULESET_VERSION=0.50.0
+AWS_RULESET_SHA256_DARWIN_ARM64=0117f75027cbc1bc452db1defd59d40b4a579ef3e7bb3a8b3079eaf6d372a9a6
+AWS_RULESET_SHA256_DARWIN_AMD64=526aef46216e023149b51029e86fcb0c0b801c1d0766329ff252671567216f9d
+AWS_RULESET_SHA256_LINUX_ARM64=9be425f8a8e32b118b03a6f368d381aa8b9bebece5e4f9bb7d028e96ca9e0ee2
+AWS_RULESET_SHA256_LINUX_AMD64=cdd433fdbc0929e7b9f9709dd9e72237fdfe1fc235674445c284b1e4b94a5c26
+CHECKED=2026-12-17

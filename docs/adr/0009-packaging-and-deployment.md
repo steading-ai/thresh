@@ -99,7 +99,7 @@ The consumer's inputs:
 - `domain_name` and the Route 53 `zone_id` its records go in, from which the module requests and validates the certificate;
 - the deployment's configuration that the functions read at start: the global environment limit, the deadlines (`THRESH_DEADLINE_<KIND>_SECONDS`) and `log_retention_days`;
 - the EC2 backend's network: `subnet_ids` and `security_group_ids`, and the AMI the image pipeline built, or one the consumer names;
-- `tags`, applied to every resource through the provider's default tags.
+- `tags`, applied to every resource that takes tags, beside `thresh:deployment`, which is `name`, so anything a deployment left behind can be found. The module sets them on each resource rather than through the provider's default tags, because a module can't configure its caller's provider.
 
 Its outputs are the endpoint URL, the table and bucket names, the queue URLs, the function names and the role ARNs, which the smoke tests and the runbook read.
 
@@ -125,7 +125,8 @@ Terraform owns what Compose doesn't need: IAM, the domain and certificate, log g
 2. `tofu init -backend=false` in the module and in `sandbox/`, which installs the providers from the mirror and verifies them against the lock file;
 3. `tofu validate` in both;
 4. `tflint` with the AWS ruleset, which checks what `validate` can't, such as an invalid instance type or a runtime name;
-5. the Go unit specs over `contrib/terraform`: the IAM policies (below), and that `defs.json` covers every resource in `defs`.
+5. `tofu test` with a mocked AWS provider, which applies the module without AWS and checks that every table, bucket and queue in `defs.json` has its resource, keyed, named and configured as `defs` declares it (`contrib/terraform/tests/`);
+6. the Go unit specs over `contrib/terraform`'s IAM policies (below).
 
 `tofu providers mirror` copies the configuration's providers into a local directory (<https://opentofu.org/docs/cli/commands/providers/mirror/>), and a CLI configuration's `provider_installation` block with only a `filesystem_mirror` installs from it alone (<https://opentofu.org/docs/cli/config/config-file/>). `tofu validate` checks the configuration "referring only to the configuration and not accessing any remote services", once `tofu init -backend=false` has installed its providers (<https://opentofu.org/docs/cli/commands/validate/>). TFLint v0.66.0 and its AWS ruleset v0.50.0 are the latest releases (<https://github.com/terraform-linters/tflint/releases/tag/v0.66.0>, <https://github.com/terraform-linters/tflint-ruleset-aws/releases/tag/v0.50.0>); TFLint is a third-party linter, not part of OpenTofu.
 

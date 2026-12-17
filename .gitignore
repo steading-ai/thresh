@@ -1,2 +1,5 @@
 images/agent/TAG
 /.thresh/
+.terraform/
+*.tfstate
+*.tfstate.*

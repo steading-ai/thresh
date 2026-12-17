@@ -21,6 +21,12 @@ steps: Mapping<String, Config.Step | Config.Group> = new {
         glob = List("**/*.go", "docs/requirements.md", "docs/compatibility/matrix.yaml")
         check = "go run ./internal/tools/tracereq -q"
     }
+    // The Terraform module formats, validates, tests and lints offline
+    // (docs/adr/0009-packaging-and-deployment.md).
+    ["tf-check"] {
+        glob = List("contrib/terraform/**")
+        check = "mise run tf:check"
+    }
     // The files the foundation manages match what groundskeeper.toml and
     // groundskeeper.lock say (docs/development.md, "Foundation").
     ["gk-check"] {

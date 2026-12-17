@@ -24,7 +24,10 @@ docker-compose = "5.8.1"
 # records no provenance for it, so its lock entries pin the archives by
 # SHA-256; the release's SHA256SUMS is cosign-signed by opentofu/opentofu's
 # release.yml, and the pinned archives match it.
-opentofu = "1.13.11"
+opentofu = "1.13.12"
+# TFLint lints the module in tf:check (ADR 0009); mise verifies its GitHub
+# release attestation.
+tflint = "0.66.0"
 
 [env]
 # Workshop is consumed only through this file proxy, which Workshop's

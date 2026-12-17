@@ -28,12 +28,14 @@ export TF_CLI_CONFIG_FILE="$config" TF_IN_AUTOMATION=1
 unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 
 tofu fmt -check -recursive "$here"
-for dir in "$here" "$here/sandbox"; do
-  export TF_DATA_DIR="$cache/tofu/data/check-${dir#"$here"}"
+for name in root sandbox; do
+  dir=$here
+  [[ $name == root ]] || dir="$here/$name"
+  export TF_DATA_DIR="$cache/tofu/data/check-$name"
   tofu -chdir="$dir" init -backend=false -input=false -lockfile=readonly >/dev/null
   tofu -chdir="$dir" validate -no-color
 done
-export TF_DATA_DIR="$cache/tofu/data/check-"
+export TF_DATA_DIR="$cache/tofu/data/check-root"
 tofu -chdir="$here" test -no-color -compact-warnings
 
 cd "$here"

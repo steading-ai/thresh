@@ -53,7 +53,7 @@ run "the_table_as_defs_declares_it" {
   variables {
     defs                = jsondecode(file("defs.json"))
     name                = "deploy"
-    tags                = {}
+    tags                = { "thresh:deployment" = "deploy" }
     deletion_protection = false
   }
 
@@ -69,8 +69,11 @@ run "the_table_as_defs_declares_it" {
     condition = (
       aws_dynamodb_table.this.hash_key == var.defs.table.partition_key &&
       aws_dynamodb_table.this.range_key == var.defs.table.sort_key &&
+      aws_dynamodb_table.this.billing_mode == "PAY_PER_REQUEST" &&
+      aws_dynamodb_table.this.stream_enabled &&
       aws_dynamodb_table.this.stream_view_type == var.defs.table.stream_view &&
       one(aws_dynamodb_table.this.ttl).attribute_name == var.defs.table.ttl_attribute &&
+      one(aws_dynamodb_table.this.ttl).enabled &&
       one(aws_dynamodb_table.this.point_in_time_recovery).enabled
     )
     error_message = "The table's keys, stream, TTL or point-in-time recovery aren't as defs.json declares them."
@@ -80,16 +83,52 @@ run "the_table_as_defs_declares_it" {
     condition = alltrue([for q in var.defs.queues : (
       aws_sqs_queue.this[q.name].fifo_queue == q.fifo &&
       aws_sqs_queue.this[q.name].visibility_timeout_seconds == q.visibility_timeout_seconds &&
-      (try(q.dead_letter, null) == null) == !contains(keys(aws_sqs_queue_redrive_policy.this), q.name)
+      aws_sqs_queue.this[q.name].sqs_managed_sse_enabled &&
+      (aws_sqs_queue.this[q.name].fifo_throughput_limit == "perMessageGroupId") == q.high_throughput &&
+      (aws_sqs_queue.this[q.name].deduplication_scope == "messageGroup") == q.high_throughput &&
+      (try(q.dead_letter, null) == null ? !contains(keys(aws_sqs_queue_redrive_policy.this), q.name) : (
+        jsondecode(aws_sqs_queue_redrive_policy.this[q.name].redrive_policy).deadLetterTargetArn == aws_sqs_queue.this[q.dead_letter].arn &&
+        jsondecode(aws_sqs_queue_redrive_policy.this[q.name].redrive_policy).maxReceiveCount == q.max_receives
+      ))
     )])
-    error_message = "A queue's FIFO, visibility or dead-letter queue isn't as defs.json declares it."
+    error_message = "A queue's FIFO, visibility, throughput, encryption or dead-letter queue isn't as defs.json declares it."
   }
 
   assert {
     condition = alltrue([for b in var.defs.buckets : (
-      length(aws_s3_bucket_lifecycle_configuration.this[b.name].rule) == 1 + length(b.expiry) &&
-      aws_s3_bucket_public_access_block.this[b.name].block_public_policy
+      sort([for r in aws_s3_bucket_lifecycle_configuration.this[b.name].rule : jsonencode([
+        r.id, r.status, try(one(r.expiration).days, null), try(one(r.abort_incomplete_multipart_upload).days_after_initiation, null),
+        try(one(one(r.filter).tag).key, null), try(one(one(r.filter).tag).value, null),
+      ])]) ==
+      sort(concat(
+        b.abort_uploads_after_days > 0 ? [jsonencode(["abort-incomplete-multipart-uploads", "Enabled", null, b.abort_uploads_after_days, null, null])] : [],
+        [for e in b.expiry : jsonencode([e.id, "Enabled", e.days, null, try(e.tag_key, null), try(e.tag_value, null)])],
+      )) &&
+      aws_s3_bucket_public_access_block.this[b.name].block_public_acls &&
+      aws_s3_bucket_public_access_block.this[b.name].block_public_policy &&
+      aws_s3_bucket_public_access_block.this[b.name].ignore_public_acls &&
+      aws_s3_bucket_public_access_block.this[b.name].restrict_public_buckets &&
+      one(aws_s3_bucket_ownership_controls.this[b.name].rule).object_ownership == "BucketOwnerEnforced" &&
+      one(one(aws_s3_bucket_server_side_encryption_configuration.this[b.name].rule).apply_server_side_encryption_by_default).sse_algorithm == "AES256"
     )])
-    error_message = "A bucket's lifecycle rules or public access block aren't as defs.json declares them."
+    error_message = "A bucket's lifecycle rules, public access block, ownership or encryption aren't as defs.json declares them."
+  }
+
+  assert {
+    condition = (
+      aws_kms_key.signing.customer_master_key_spec == "ECC_NIST_P256" &&
+      aws_kms_key.signing.key_usage == "SIGN_VERIFY" &&
+      jsondecode(aws_iam_role_policy.scheduler.policy).Statement[0].Action == "sqs:SendMessage" &&
+      jsondecode(aws_iam_role_policy.scheduler.policy).Statement[0].Resource == aws_sqs_queue.this["thresh-timers"].arn
+    )
+    error_message = "The signing key isn't ES256, or the Scheduler's role can do more than send to the timers queue."
+  }
+
+  assert {
+    condition = alltrue([for t in concat(
+      [aws_dynamodb_table.this.tags, aws_kms_key.signing.tags, aws_scheduler_schedule_group.this.tags, aws_iam_role.scheduler.tags],
+      [for b in aws_s3_bucket.this : b.tags], [for q in aws_sqs_queue.this : q.tags],
+    ) : lookup(t, "thresh:deployment", "") == "deploy"])
+    error_message = "A resource that takes tags lacks thresh:deployment."
   }
 }

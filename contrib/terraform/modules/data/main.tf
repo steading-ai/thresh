@@ -64,10 +64,6 @@ resource "aws_dynamodb_table" "this" {
     enabled = true
   }
 
-  server_side_encryption {
-    enabled = true
-  }
-
   tags = var.tags
 }
 
@@ -113,12 +109,16 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
 
   bucket = aws_s3_bucket.this[each.key].id
 
-  rule {
-    id     = "abort-incomplete-multipart-uploads"
-    status = "Enabled"
-    filter {}
-    abort_incomplete_multipart_upload {
-      days_after_initiation = each.value.abort_uploads_after_days
+  # defs' abort_uploads_after_days of 0 means no rule.
+  dynamic "rule" {
+    for_each = each.value.abort_uploads_after_days > 0 ? [each.value] : []
+    content {
+      id     = "abort-incomplete-multipart-uploads"
+      status = "Enabled"
+      filter {}
+      abort_incomplete_multipart_upload {
+        days_after_initiation = rule.value.abort_uploads_after_days
+      }
     }
   }
 

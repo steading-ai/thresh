@@ -2,14 +2,21 @@ package e2e_test
 
 import (
 	"bytes"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"google.golang.org/protobuf/proto"
 
+	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
+	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/edge/secrets"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -30,10 +37,35 @@ func threshctl(ctx SpecContext, stdin string, args ...string) {
 	Expect(cmd.Run()).To(Succeed(), "threshctl %v:\n%s", args, stderr.String())
 }
 
-var _ = Describe("Secrets", Ordered, Label(testsupport.E2E, testsupport.Req(7), testsupport.Op("secrets.get")), func() {
+var _ = Describe("Secrets", Ordered, Label(testsupport.E2E, testsupport.Req(7), testsupport.Req(31), testsupport.Op("secrets.get")), func() {
+	// An operator writes both secrets through OperatorService: the
+	// cluster's, which the hello pipeline's jobs read, and the other
+	// pipeline's, which they may not. Another spec may have put the
+	// cluster's key already, so a key that exists is updated.
 	BeforeAll(func(ctx SpecContext) {
-		threshctl(ctx, injected+"\n", "secret", "put", "-cluster", "default", "DEPLOY_KEY")
-		threshctl(ctx, forbidden, "secret", "put", "-pipeline", "other", "OTHER_ONLY")
+		bearer := strings.TrimSpace(threshDev(ctx, "bootstrap-token", "-scopes", "operate", "-description", "secrets_test.go"))
+		cctx, info := connect.NewClientContext(ctx)
+		info.RequestHeader().Set("Authorization", "Bearer "+bearer)
+		operator := threshv1connect.NewOperatorServiceClient(connect.NewClient(connecthttp.NewTransport(http.DefaultClient, s.Endpoints.Gateway)))
+		clusters, err := operator.ListClusters(cctx, &threshv1.ListClustersRequest{})
+		Expect(err).NotTo(HaveOccurred())
+		var cluster string
+		for _, c := range clusters.GetClusters() {
+			if c.GetName() == "default" {
+				cluster = c.GetClusterId()
+			}
+		}
+		Expect(cluster).NotTo(BeEmpty())
+		for _, req := range []*threshv1.CreateSecretRequest{
+			{Secret: &threshv1.Secret{ClusterId: cluster, Key: "DEPLOY_KEY"}, Value: injected},
+			{Secret: &threshv1.Secret{PipelineSlug: "other", Key: "OTHER_ONLY"}, Value: forbidden},
+		} {
+			_, err := operator.CreateSecret(cctx, req)
+			if connect.CodeOf(err) == connect.CodeAlreadyExists {
+				_, err = operator.UpdateSecret(cctx, &threshv1.UpdateSecretRequest{Secret: req.GetSecret(), Value: proto.String(req.GetValue())})
+			}
+			Expect(err).NotTo(HaveOccurred())
+		}
 	})
 
 	It("injects a cluster secret into its variable and keeps it out of the stored log", func(ctx SpecContext) {

@@ -77,9 +77,14 @@ func applySecret(ctx context.Context, o secretOptions, stdin io.Reader) error {
 	if err != nil {
 		return err
 	}
-	svc := &secret.Service{Values: values}
+	svc := &secret.Service{Values: values, Meta: items.Secrets{Table: table}}
 	if o.action == "delete" {
-		return svc.Delete(ctx, scope, o.key)
+		// A key with no record has had any value removed: deleting it
+		// again succeeds.
+		if err := svc.Delete(ctx, scope, o.key, nil); !errors.Is(err, secret.ErrNotFound) {
+			return err
+		}
+		return nil
 	}
 	value, err := io.ReadAll(io.LimitReader(stdin, secret.MaxValue+2))
 	if err != nil {

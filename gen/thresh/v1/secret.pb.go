@@ -23,19 +23,24 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Secret is a cluster's named secret and who may read it. Its value is
+// Secret is a named secret of a cluster or of a pipeline. A job reads a
+// key of its own pipeline, or else of its queue's cluster. Its value is
 // written through CreateSecret and UpdateSecret and never returned.
 type Secret struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// cluster_id identifies the cluster the secret belongs to.
+	// cluster_id identifies the cluster the secret belongs to; set it or pipeline_slug.
 	ClusterId string `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
-	// key names the secret within its cluster, as a step's secrets list names it.
+	// pipeline_slug names the pipeline the secret belongs to.
+	PipelineSlug string `protobuf:"bytes,6,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	// key names the secret within its owner, matched without regard to case.
 	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
-	// pipeline_slugs lists the pipelines whose jobs may read it; empty allows every pipeline of the cluster.
+	// pipeline_slugs isn't used; set pipeline_slug.
+	//
+	// Deprecated: Marked as deprecated in thresh/v1/secret.proto.
 	PipelineSlugs []string `protobuf:"bytes,3,rep,name=pipeline_slugs,json=pipelineSlugs,proto3" json:"pipeline_slugs,omitempty"`
 	// created_at is when the secret was created.
 	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	// updated_at is when its value or policy last changed.
+	// updated_at is when its value was last written.
 	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -78,6 +83,13 @@ func (x *Secret) GetClusterId() string {
 	return ""
 }
 
+func (x *Secret) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
+	}
+	return ""
+}
+
 func (x *Secret) GetKey() string {
 	if x != nil {
 		return x.Key
@@ -85,6 +97,7 @@ func (x *Secret) GetKey() string {
 	return ""
 }
 
+// Deprecated: Marked as deprecated in thresh/v1/secret.proto.
 func (x *Secret) GetPipelineSlugs() []string {
 	if x != nil {
 		return x.PipelineSlugs
@@ -110,12 +123,13 @@ var File_thresh_v1_secret_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_secret_proto_rawDesc = "" +
 	"\n" +
-	"\x16thresh/v1/secret.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xf0\x01\n" +
-	"\x06Secret\x12$\n" +
+	"\x16thresh/v1/secret.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\x9e\x02\n" +
+	"\x06Secret\x12#\n" +
 	"\n" +
-	"cluster_id\x18\x01 \x01(\tB\x05\xe2A\x02\x02\x05R\tclusterId\x12\x17\n" +
-	"\x03key\x18\x02 \x01(\tB\x05\xe2A\x02\x02\x05R\x03key\x12%\n" +
-	"\x0epipeline_slugs\x18\x03 \x03(\tR\rpipelineSlugs\x12?\n" +
+	"cluster_id\x18\x01 \x01(\tB\x04\xe2A\x01\x05R\tclusterId\x12)\n" +
+	"\rpipeline_slug\x18\x06 \x01(\tB\x04\xe2A\x01\x05R\fpipelineSlug\x12\x17\n" +
+	"\x03key\x18\x02 \x01(\tB\x05\xe2A\x02\x02\x05R\x03key\x12)\n" +
+	"\x0epipeline_slugs\x18\x03 \x03(\tB\x02\x18\x01R\rpipelineSlugs\x12?\n" +
 	"\n" +
 	"created_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt\x12?\n" +
 	"\n" +

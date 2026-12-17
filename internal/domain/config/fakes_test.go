@@ -334,10 +334,12 @@ func (m *memory) DeletePipeline(_ context.Context, u config.PipelineUse, _ idemp
 	return nil
 }
 
-// secretKeys lists each cluster's secret keys.
+// secretKeys lists each cluster's and pipeline's secret keys, by ID.
 type secretKeys map[string][]string
 
 func (s secretKeys) ClusterKeys(_ context.Context, id string) ([]string, error) { return s[id], nil }
+
+func (s secretKeys) PipelineKeys(_ context.Context, id string) ([]string, error) { return s[id], nil }
 
 // laggingClusters answers ClusterUse with use, as a lagging index and the
 // children's count give it, and deletes what memory does.

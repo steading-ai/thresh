@@ -561,29 +561,31 @@ DeleteSecret deletes a secret and its value.
 ```text
 thresh secret delete [flags]
 
-      --cluster-id string     cluster_id identifies the secret's cluster. (required)
-      --file string           read the whole request as a JSON object from this path, or - for stdin
-      --key string            key names the secret within its cluster. (required)
-      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schema[=true|false]   print the request's JSON Schema and send nothing
+      --cluster-id string      cluster_id identifies the secret's cluster; set it or pipeline_slug.
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --key string             key names the secret within its cluster or pipeline. (required)
+      --pipeline-slug string   pipeline_slug names the secret's pipeline.
+      --request-id string      the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]    print the request's JSON Schema and send nothing
 ```
 
 ### thresh secret get
 
-GetSecret returns a secret's key and policy, never its value.
+GetSecret returns a secret's key and times, never its value.
 
 ```text
 thresh secret get [flags]
 
-      --cluster-id string     cluster_id identifies the secret's cluster. (required)
-      --file string           read the whole request as a JSON object from this path, or - for stdin
-      --key string            key names the secret within its cluster. (required)
-      --schema[=true|false]   print the request's JSON Schema and send nothing
+      --cluster-id string      cluster_id identifies the secret's cluster; set it or pipeline_slug.
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --key string             key names the secret within its cluster or pipeline. (required)
+      --pipeline-slug string   pipeline_slug names the secret's pipeline.
+      --schema[=true|false]    print the request's JSON Schema and send nothing
 ```
 
 ### thresh secret update
 
-UpdateSecret changes a secret's policy, as update_mask names, and its value when given.
+UpdateSecret replaces a secret's value.
 
 ```text
 thresh secret update [flags]
@@ -591,23 +593,24 @@ thresh secret update [flags]
       --file string               read the whole request as a JSON object from this path, or - for stdin
       --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
-      --secret string             secret carries the secret's cluster_id and key and the new values of the fields update_mask names. (a JSON object; required)
-      --update-mask stringArray   update_mask names the fields to change; omitted, the fields secret sets. (field paths, comma-separated) (repeatable)
-      --value string              value, when set, replaces the secret's value. It is never logged and never returned.
+      --secret string             secret names the secret by its cluster_id or pipeline_slug and its key. (a JSON object; required)
+      --update-mask stringArray   update_mask isn't used; an update changes only the value. (field paths, comma-separated) (repeatable)
+      --value string              value replaces the secret's value. It is never logged or returned. (required)
 ```
 
 ### thresh secrets list
 
-ListSecrets returns a cluster's secrets, by key, one page at a time, never their values.
+ListSecrets returns a cluster's or a pipeline's secrets, by key, one page at a time, never their values.
 
 ```text
 thresh secrets list [flags]
 
-      --cluster-id string     cluster_id identifies the cluster. (required)
-      --file string           read the whole request as a JSON object from this path, or - for stdin
-      --page-size string      
-      --page-token string     
-      --schema[=true|false]   print the request's JSON Schema and send nothing
+      --cluster-id string      cluster_id identifies the cluster; set it or pipeline_slug.
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --page-size string       
+      --page-token string      
+      --pipeline-slug string   pipeline_slug names the pipeline.
+      --schema[=true|false]    print the request's JSON Schema and send nothing
 ```
 
 ### thresh spending-estimate get

@@ -33,6 +33,8 @@ type noSecrets struct{}
 
 func (noSecrets) ClusterKeys(context.Context, string) ([]string, error) { return nil, nil }
 
+func (noSecrets) PipelineKeys(context.Context, string) ([]string, error) { return nil, nil }
+
 // devFile is the local stack's configuration, relative to this package.
 const devFile = "../../../config/dev.yaml"
 

@@ -1,20 +1,26 @@
-// Package secrettest provides in-memory secret.Values and secret.Jobs for
-// specs.
+// Package secrettest provides in-memory secret.Values, secret.Jobs and
+// secret.Meta for specs.
 package secrettest
 
 import (
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"sync"
+	"time"
+
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/secret"
 )
 
-// Store is secret.Values and secret.Jobs in memory.
+// Store is secret.Values, secret.Jobs and secret.Meta in memory.
 type Store struct {
-	mu     sync.Mutex
-	values map[string]string
-	jobs   map[string]secret.Job
+	mu      sync.Mutex
+	values  map[string]string
+	jobs    map[string]secret.Job
+	records map[secret.Scope]map[string]record
 	// Fail, when set, is returned by every Values call.
 	Fail error
 }
@@ -22,11 +28,20 @@ type Store struct {
 var (
 	_ secret.Values = (*Store)(nil)
 	_ secret.Jobs   = (*Store)(nil)
+	_ secret.Meta   = (*Store)(nil)
 )
+
+// record is a secret's record, and whether its value was written.
+type record struct {
+	info    secret.Info
+	written bool
+	// receipts counts the receipts its writes carried.
+	receipts int
+}
 
 // NewStore returns an empty store.
 func NewStore() *Store {
-	return &Store{values: map[string]string{}, jobs: map[string]secret.Job{}}
+	return &Store{values: map[string]string{}, jobs: map[string]secret.Job{}, records: map[secret.Scope]map[string]record{}}
 }
 
 // AddJob records j.
@@ -106,4 +121,79 @@ func (s *Store) Delete(_ context.Context, name string) error {
 	}
 	delete(s.values, name)
 	return nil
+}
+
+// Info implements secret.Meta.
+func (s *Store) Info(_ context.Context, scope secret.Scope, key string) (secret.Info, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[scope][key]
+	if !ok {
+		return secret.Info{}, fmt.Errorf("%s: %w", key, secret.ErrNotFound)
+	}
+	return r.info, nil
+}
+
+// List implements secret.Meta.
+func (s *Store) List(_ context.Context, scope secret.Scope) ([]secret.Info, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []secret.Info
+	for _, k := range slices.Sorted(maps.Keys(s.records[scope])) {
+		out = append(out, s.records[scope][k].info)
+	}
+	return out, nil
+}
+
+// Begin implements secret.Meta.
+func (s *Store) Begin(_ context.Context, scope secret.Scope, key string, at time.Time, create bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[scope][key]
+	switch {
+	case ok && create && r.written:
+		return fmt.Errorf("%s: %w", key, secret.ErrExists)
+	case ok && !create:
+		return nil
+	}
+	if s.records[scope] == nil {
+		s.records[scope] = map[string]record{}
+	}
+	s.records[scope][key] = record{info: secret.Info{Scope: scope, Key: key, CreatedAt: at}}
+	return nil
+}
+
+// Written implements secret.Meta.
+func (s *Store) Written(_ context.Context, info secret.Info, receipt idempotency.Write) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	r, ok := s.records[info.Scope][info.Key]
+	if !ok {
+		return fmt.Errorf("%s: %w", info.Key, secret.ErrNotFound)
+	}
+	r.info.UpdatedAt, r.written = info.UpdatedAt, true
+	if receipt != nil {
+		r.receipts++
+	}
+	s.records[info.Scope][info.Key] = r
+	return nil
+}
+
+// Remove implements secret.Meta.
+func (s *Store) Remove(_ context.Context, scope secret.Scope, key string, _ idempotency.Write) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.records[scope][key]; !ok {
+		return fmt.Errorf("%s: %w", key, secret.ErrNotFound)
+	}
+	delete(s.records[scope], key)
+	return nil
+}
+
+// Receipts returns how many receipts key of scope's record's writes
+// carried.
+func (s *Store) Receipts(scope secret.Scope, key string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.records[scope][key].receipts
 }

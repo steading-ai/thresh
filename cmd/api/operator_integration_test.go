@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
 	"github.com/steading-ai/workshop/rpcerror"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -40,15 +42,20 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		builds                threshv1connect.BuildServiceClient
 		jobs                  threshv1connect.JobServiceClient
 		seeded                config.GlobalLimits
+		project               string
+		table                 *store.Table
+		tokens                *apitoken.Service
 	)
 
 	BeforeAll(func(ctx SpecContext) {
 		e := stack.Use(ctx, "edge", "api", "reactor", "synthetic")
+		project = e.Project
 		for _, kv := range e.Env() {
 			k, v, _ := strings.Cut(kv, "=")
 			GinkgoT().Setenv(k, v)
 		}
-		table, err := store.Open(ctx, store.Options{Table: defs.Thresh.Name})
+		var err error
+		table, err = store.Open(ctx, store.Options{Table: defs.Thresh.Name})
 		Expect(err).NotTo(HaveOccurred())
 		f, err := config.Load("../../config/dev.yaml")
 		Expect(err).NotTo(HaveOccurred())
@@ -63,7 +70,7 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 			_, err = cfg.SetGlobalLimits(ctx, g, nil)
 			Expect(err).NotTo(HaveOccurred())
 		})
-		tokens := &apitoken.Service{Store: items.APITokens{Table: table}, NewID: func() string { return ids.ULID(time.Now()) }}
+		tokens = &apitoken.Service{Store: items.APITokens{Table: table}, NewID: func() string { return ids.ULID(time.Now()) }}
 		for _, t := range []struct {
 			bearer *string
 			scope  apitoken.Scope
@@ -455,6 +462,113 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		_, err = operator.TerminateEnvironment(as(ctx, operate), &threshv1.TerminateEnvironmentRequest{EnvironmentId: "missing"})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
 	}, SpecTimeout(3*time.Minute))
+
+	It("creates, updates, gets, lists and deletes a pipeline's secret, never answering, receipting or logging its value, and refuses the pipeline's delete while it has one", Label(testsupport.Req(27)), func(ctx SpecContext) {
+		const first, second = "s3cr3t-gw-Zq81", "s3cr3t-gw-Rt42"
+		tok, bearer, err := tokens.Issue(ctx, apitoken.Token{Description: "operator_integration_test.go secrets", Scope: apitoken.Operate}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+		cl, err := operator.CreateCluster(as(ctx, bearer), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: "sec-" + suffix}})
+		Expect(err).NotTo(HaveOccurred())
+		slug := "sec-" + suffix
+		_, err = operator.CreatePipeline(as(ctx, bearer), &threshv1.CreatePipelineRequest{Pipeline: &threshv1.Pipeline{
+			Slug: slug, ClusterId: cl.GetCluster().GetClusterId(), Repository: "git://git/fixture.git", DefaultBranch: "main", Steps: "steps: []\n",
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		var answers []proto.Message
+		receipts := map[string]string{}
+		create := &threshv1.CreateSecretRequest{Secret: &threshv1.Secret{PipelineSlug: slug, Key: "deploy_key"}, Value: first, RequestId: ids.ULID(time.Now())}
+		created, err := operator.CreateSecret(as(ctx, bearer), create)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created.GetSecret().GetKey()).To(Equal("DEPLOY_KEY"))
+		Expect(created.GetSecret().GetPipelineSlug()).To(Equal(slug))
+		Expect(created.GetSecret().GetCreatedAt()).NotTo(BeNil())
+		again, err := operator.CreateSecret(as(ctx, bearer), create)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again).To(BeComparableTo(created, protocmp.Transform()), "a repeat answers from its receipt")
+		_, err = operator.CreateSecret(as(ctx, bearer), &threshv1.CreateSecretRequest{Secret: &threshv1.Secret{PipelineSlug: slug, Key: "DEPLOY_KEY"}, Value: second})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeAlreadyExists))
+		receipts["CreateSecret"] = create.GetRequestId()
+		answers = append(answers, created)
+
+		update := &threshv1.UpdateSecretRequest{Secret: &threshv1.Secret{PipelineSlug: slug, Key: "DEPLOY_KEY"}, Value: proto.String(second), RequestId: ids.ULID(time.Now())}
+		updated, err := operator.UpdateSecret(as(ctx, bearer), update)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated.GetSecret().GetCreatedAt()).To(BeComparableTo(created.GetSecret().GetCreatedAt(), protocmp.Transform()))
+		receipts["UpdateSecret"] = update.GetRequestId()
+		answers = append(answers, updated)
+
+		got, err := operator.GetSecret(as(ctx, bearer), &threshv1.GetSecretRequest{PipelineSlug: slug, Key: "Deploy_Key"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.GetSecret()).To(BeComparableTo(updated.GetSecret(), protocmp.Transform()))
+		_, err = operator.CreateSecret(as(ctx, bearer), &threshv1.CreateSecretRequest{Secret: &threshv1.Secret{PipelineSlug: slug, Key: "A_FIRST"}, Value: first})
+		Expect(err).NotTo(HaveOccurred())
+		var listed []string
+		token := ""
+		for {
+			page, err := operator.ListSecrets(as(ctx, bearer), &threshv1.ListSecretsRequest{PipelineSlug: slug, PageSize: 1, PageToken: token})
+			Expect(err).NotTo(HaveOccurred())
+			answers = append(answers, page)
+			for _, s := range page.GetSecrets() {
+				listed = append(listed, s.GetKey())
+			}
+			if token = page.GetNextPageToken(); token == "" {
+				break
+			}
+		}
+		Expect(listed).To(Equal([]string{"A_FIRST", "DEPLOY_KEY"}))
+		answers = append(answers, got)
+
+		By("refusing the fields the API keeps but doesn't use, and an update without a value")
+		_, err = operator.CreateSecret(as(ctx, bearer), &threshv1.CreateSecretRequest{Secret: &threshv1.Secret{PipelineSlug: slug, Key: "B", PipelineSlugs: []string{slug}}, Value: first}) //nolint:staticcheck // set only to be refused
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		_, err = operator.UpdateSecret(as(ctx, bearer), &threshv1.UpdateSecretRequest{Secret: &threshv1.Secret{PipelineSlug: slug, Key: "DEPLOY_KEY"}})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+		_, err = operator.UpdateSecret(as(ctx, bearer), &threshv1.UpdateSecretRequest{
+			Secret: &threshv1.Secret{PipelineSlug: slug, Key: "DEPLOY_KEY"}, Value: proto.String(first), UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"pipeline_slugs"}}, //nolint:staticcheck // set only to be refused
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+
+		By("refusing the pipeline's delete while it has secrets")
+		_, err = operator.DeletePipeline(as(ctx, bearer), &threshv1.DeletePipelineRequest{Slug: slug})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition))
+		Expect(rpcerror.Detail(err).GetMetadata()).To(HaveKeyWithValue("references.0", "secret A_FIRST"))
+
+		By("deleting both, which leaves the key not found")
+		del := &threshv1.DeleteSecretRequest{PipelineSlug: slug, Key: "DEPLOY_KEY", RequestId: ids.ULID(time.Now())}
+		for range 2 {
+			_, err = operator.DeleteSecret(as(ctx, bearer), del)
+			Expect(err).NotTo(HaveOccurred(), "a repeat answers from its receipt")
+		}
+		_, err = operator.DeleteSecret(as(ctx, bearer), &threshv1.DeleteSecretRequest{PipelineSlug: slug, Key: "A_FIRST"})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = operator.GetSecret(as(ctx, bearer), &threshv1.GetSecretRequest{PipelineSlug: slug, Key: "DEPLOY_KEY"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+		_, err = operator.DeleteSecret(as(ctx, bearer), &threshv1.DeleteSecretRequest{PipelineSlug: slug, Key: "DEPLOY_KEY"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+		_, err = operator.GetSecret(as(ctx, bearer), &threshv1.GetSecretRequest{ClusterId: cl.GetCluster().GetClusterId(), PipelineSlug: slug, Key: "DEPLOY_KEY"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "a secret is a cluster's or a pipeline's")
+		_, err = operator.DeletePipeline(as(ctx, bearer), &threshv1.DeletePipelineRequest{Slug: slug})
+		Expect(err).NotTo(HaveOccurred())
+
+		By("finding neither value in any answer, receipt or line of the api's log")
+		for _, a := range answers {
+			b, err := proto.Marshal(a)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(string(b)).NotTo(Or(ContainSubstring(first), ContainSubstring(second)), "%T", a)
+		}
+		for procedure, id := range receipts {
+			r, ok, err := store.Receipts{Table: table}.Lookup(ctx, idempotency.Key{Principal: "token:" + tok.ID, Procedure: "/thresh.v1.OperatorService/" + procedure, RequestID: id})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(ok).To(BeTrue(), "%s's receipt", procedure)
+			Expect(string(r.Response)).NotTo(Or(ContainSubstring(first), ContainSubstring(second)), "%s's receipt", procedure)
+		}
+		logs, err := exec.CommandContext(ctx, "docker", "compose", "--project-name", project, "logs", "--no-color", "api").CombinedOutput()
+		Expect(err).NotTo(HaveOccurred(), "%s", logs)
+		Expect(string(logs)).To(ContainSubstring("CreateSecret"), "the access log has the calls to check")
+		Expect(string(logs)).NotTo(Or(ContainSubstring(first), ContainSubstring(second)))
+	})
 
 	It("refuses a configuration that breaks a rule, listing each problem", func(ctx SpecContext) {
 		_, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{}})

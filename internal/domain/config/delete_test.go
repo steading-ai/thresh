@@ -108,6 +108,15 @@ var _ = Describe("deleting configuration", Label(testsupport.Unit, testsupport.R
 		Expect(svc.Cluster(ctx, c.ID)).To(Equal(c))
 	})
 
+	It("refuses a pipeline with secrets, and a pipeline's delete by a service that can't list them", Label(testsupport.Req(27)), func() {
+		secrets[p.ID] = []string{"DEPLOY_KEY"}
+		Expect(references(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"secret DEPLOY_KEY"}))
+		delete(secrets, p.ID)
+		svc.Secrets = nil
+		Expect(svc.DeletePipeline(ctx, p.ID, nil)).To(MatchError(config.ErrSecretsUnchecked))
+		Expect(mem.writes).To(BeZero())
+	})
+
 	It("refuses a cluster with queues, pipelines or secrets, and deletes it once they are gone", func() {
 		secrets[c.ID] = []string{"DEPLOY_KEY"}
 		Expect(references(svc.DeleteCluster(ctx, c.ID, nil))).To(Equal([]string{"queue linux", "pipeline web", "secret DEPLOY_KEY"}))

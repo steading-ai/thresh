@@ -527,13 +527,13 @@ type OperatorServiceClient interface {
 	// TerminateEnvironment stops an execution environment; a job it was
 	// running is lost.
 	TerminateEnvironment(context.Context, *v1.TerminateEnvironmentRequest) (*v1.TerminateEnvironmentResponse, error)
-	// GetSecret returns a secret's key and policy, never its value.
+	// GetSecret returns a secret's key and times, never its value.
 	GetSecret(context.Context, *v1.GetSecretRequest) (*v1.GetSecretResponse, error)
-	// ListSecrets returns a cluster's secrets, by key, one page at a time, never their values.
+	// ListSecrets returns a cluster's or a pipeline's secrets, by key, one page at a time, never their values.
 	ListSecrets(context.Context, *v1.ListSecretsRequest) (*v1.ListSecretsResponse, error)
 	// CreateSecret creates a secret with its value.
 	CreateSecret(context.Context, *v1.CreateSecretRequest) (*v1.CreateSecretResponse, error)
-	// UpdateSecret changes a secret's policy, as update_mask names, and its value when given.
+	// UpdateSecret replaces a secret's value.
 	UpdateSecret(context.Context, *v1.UpdateSecretRequest) (*v1.UpdateSecretResponse, error)
 	// DeleteSecret deletes a secret and its value.
 	DeleteSecret(context.Context, *v1.DeleteSecretRequest) (*v1.DeleteSecretResponse, error)
@@ -601,13 +601,13 @@ type OperatorServiceHandler interface {
 	// TerminateEnvironment stops an execution environment; a job it was
 	// running is lost.
 	TerminateEnvironment(context.Context, *v1.TerminateEnvironmentRequest) (*v1.TerminateEnvironmentResponse, error)
-	// GetSecret returns a secret's key and policy, never its value.
+	// GetSecret returns a secret's key and times, never its value.
 	GetSecret(context.Context, *v1.GetSecretRequest) (*v1.GetSecretResponse, error)
-	// ListSecrets returns a cluster's secrets, by key, one page at a time, never their values.
+	// ListSecrets returns a cluster's or a pipeline's secrets, by key, one page at a time, never their values.
 	ListSecrets(context.Context, *v1.ListSecretsRequest) (*v1.ListSecretsResponse, error)
 	// CreateSecret creates a secret with its value.
 	CreateSecret(context.Context, *v1.CreateSecretRequest) (*v1.CreateSecretResponse, error)
-	// UpdateSecret changes a secret's policy, as update_mask names, and its value when given.
+	// UpdateSecret replaces a secret's value.
 	UpdateSecret(context.Context, *v1.UpdateSecretRequest) (*v1.UpdateSecretResponse, error)
 	// DeleteSecret deletes a secret and its value.
 	DeleteSecret(context.Context, *v1.DeleteSecretRequest) (*v1.DeleteSecretResponse, error)

@@ -102,7 +102,18 @@ func (s Store) Delete(ctx context.Context, name string) error {
 // ClusterKeys lists the keys of cluster id's secrets, from their
 // parameters' names, without reading a value: config.Secrets.
 func (s Store) ClusterKeys(ctx context.Context, id string) ([]string, error) {
-	prefix := secret.Name(secret.Scope{Kind: secret.Cluster, ID: id}, "")
+	return s.keys(ctx, secret.Scope{Kind: secret.Cluster, ID: id})
+}
+
+// PipelineKeys lists the keys of pipeline id's secrets as ClusterKeys
+// does: config.Secrets.
+func (s Store) PipelineKeys(ctx context.Context, id string) ([]string, error) {
+	return s.keys(ctx, secret.Scope{Kind: secret.Pipeline, ID: id})
+}
+
+// keys lists the keys of scope's secrets, from their parameters' names.
+func (s Store) keys(ctx context.Context, scope secret.Scope) ([]string, error) {
+	prefix := secret.Name(scope, "")
 	var keys []string
 	p := ssm.NewGetParametersByPathPaginator(s.SSM, &ssm.GetParametersByPathInput{
 		Path: aws.String(strings.TrimSuffix(prefix, "/")), WithDecryption: aws.Bool(false),

@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"time"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/idempotency"
 
 	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/secret/secrettest"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
+
+// t0 is the specs' clock.
+var t0 time.Time
 
 // sentinel is a value no message has a reason to contain.
 const sentinel = "s3nt1nel-Qx9"
@@ -28,10 +33,11 @@ var _ = Describe("Secrets", Label(testsupport.Unit, testsupport.Req(7), testsupp
 
 	BeforeEach(func() {
 		ctx = context.Background()
+		t0 = time.Date(2026, 12, 13, 9, 0, 0, 0, time.UTC)
 		store = secrettest.NewStore()
 		store.AddJob(secret.Job{ID: "ja", PipelineID: "pl-a", ClusterID: "cl-a"})
 		store.AddJob(secret.Job{ID: "jb", PipelineID: "pl-b", ClusterID: "cl-a"})
-		svc = &secret.Service{Values: store, Jobs: store}
+		svc = &secret.Service{Values: store, Jobs: store, Meta: store, Now: func() time.Time { return t0 }}
 	})
 
 	It("keeps a secret as an SSM SecureString name under its scope, its key in upper case", func() {
@@ -109,18 +115,57 @@ var _ = Describe("Secrets", Label(testsupport.Unit, testsupport.Req(7), testsupp
 		Entry("a scope ID with a slash", secret.Scope{Kind: secret.Cluster, ID: "a/b"}, "K", sentinel),
 	)
 
-	It("creates a key only when it isn't set, and updates one only when it is", func() {
-		Expect(svc.Update(ctx, clA, "K", "one")).To(MatchError(secret.ErrNotFound))
-		Expect(svc.Create(ctx, clA, "K", "one")).To(Succeed())
-		Expect(svc.Create(ctx, clA, "k", "two")).To(MatchError(secret.ErrExists))
-		Expect(svc.Update(ctx, clA, "k", "two")).To(Succeed())
+	It("creates a key only when it isn't set, and updates one only when it is, each with its receipt", Label(testsupport.Req(31)), func() {
+		_, err := svc.Update(ctx, clA, "K", "one", nil)
+		Expect(err).To(MatchError(secret.ErrNotFound))
+		var receipted []secret.Info
+		rcpt := func(i secret.Info) (idempotency.Write, error) {
+			receipted = append(receipted, i)
+			return i.Key, nil
+		}
+		created, err := svc.Create(ctx, clA, "k", "one", rcpt)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created).To(Equal(secret.Info{Scope: clA, Key: "K", CreatedAt: t0, UpdatedAt: t0}))
+		_, err = svc.Create(ctx, clA, "K", "two", nil)
+		Expect(err).To(MatchError(secret.ErrExists))
+		t0 = t0.Add(time.Hour)
+		updated, err := svc.Update(ctx, clA, "k", "two", rcpt)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated).To(Equal(secret.Info{Scope: clA, Key: "K", CreatedAt: t0.Add(-time.Hour), UpdatedAt: t0}))
+		Expect(receipted).To(Equal([]secret.Info{created, updated}))
+		Expect(store.Receipts(clA, "K")).To(Equal(2))
 		Expect(store.Names()).To(Equal(map[string]string{"/thresh/secrets/cluster/cl-a/K": "two"}))
+		got, err := svc.Get(ctx, clA, "k")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(Equal(updated))
 	})
 
-	It("takes the limits themselves, and deletes a key whether or not it is there", func() {
+	It("lists a scope's secrets by key, including one whose write never finished, so no value is readable unlisted", Label(testsupport.Req(27), testsupport.Req(31)), func() {
+		Expect(svc.Put(ctx, clA, "B", "b")).To(Succeed())
+		Expect(svc.Put(ctx, plA, "OTHER", "o")).To(Succeed())
+		store.Fail = errors.New("ssm: throttled")
+		_, err := svc.Create(ctx, clA, "A", "a", nil)
+		Expect(err).To(MatchError(store.Fail))
+		store.Fail = nil
+		list, err := svc.List(ctx, clA)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(Equal([]secret.Info{{Scope: clA, Key: "A", CreatedAt: t0}, {Scope: clA, Key: "B", CreatedAt: t0, UpdatedAt: t0}}))
+
+		By("creating the key whose write never finished, which takes it over")
+		created, err := svc.Create(ctx, clA, "A", "a", nil)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(created.UpdatedAt).To(Equal(t0))
+	})
+
+	It("takes the limits themselves, and deletes a key's value and record, answering ErrNotFound for one with none", func() {
 		Expect(svc.Put(ctx, clA, strings.Repeat("K", 255), strings.Repeat("v", secret.MaxValue))).To(Succeed())
-		Expect(svc.Delete(ctx, clA, strings.Repeat("k", 255))).To(Succeed())
-		Expect(svc.Delete(ctx, clA, "NEVER_SET")).To(Succeed())
+		receipted := 0
+		Expect(svc.Delete(ctx, clA, strings.Repeat("k", 255), func() (idempotency.Write, error) { receipted++; return "r", nil })).To(Succeed())
+		Expect(receipted).To(Equal(1))
+		Expect(svc.Delete(ctx, clA, "NEVER_SET", nil)).To(MatchError(secret.ErrNotFound))
 		Expect(store.Names()).To(BeEmpty())
+		list, err := svc.List(ctx, clA)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(list).To(BeEmpty())
 	})
 })

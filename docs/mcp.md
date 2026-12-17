@@ -77,10 +77,10 @@ Thresh runs Buildkite-compatible CI builds. Submit a build with submit_build, fo
 | `get_environment` | yes | no | no | GetEnvironment returns one execution environment. |
 | `list_environments` | yes | no | no | ListEnvironments returns execution environments, newest first, one page at a time. |
 | `terminate_environment` | no | yes | no | TerminateEnvironment stops an execution environment; a job it was running is lost. |
-| `get_secret` | yes | no | no | GetSecret returns a secret's key and policy, never its value. |
-| `list_secrets` | yes | no | no | ListSecrets returns a cluster's secrets, by key, one page at a time, never their values. |
+| `get_secret` | yes | no | no | GetSecret returns a secret's key and times, never its value. |
+| `list_secrets` | yes | no | no | ListSecrets returns a cluster's or a pipeline's secrets, by key, one page at a time, never their values. |
 | `create_secret` | no | no | no | CreateSecret creates a secret with its value. |
-| `update_secret` | no | no | no | UpdateSecret changes a secret's policy, as update_mask names, and its value when given. |
+| `update_secret` | no | no | no | UpdateSecret replaces a secret's value. |
 | `delete_secret` | no | yes | no | DeleteSecret deletes a secret and its value. |
 | `create_token` | no | no | no | CreateToken issues a native API token, returned once. |
 | `list_tokens` | yes | no | no | ListTokens returns tokens' descriptions, newest first, one page at a time, never the tokens. |

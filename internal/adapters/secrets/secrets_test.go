@@ -102,7 +102,7 @@ var _ = Describe("Secrets in SSM Parameter Store", Ordered, Label(testsupport.In
 		tokens := &creds.Service{Records: credstest.NewRecords(), Keys: local, SigningKey: local.ID()}
 		jobs := secrettest.NewStore()
 		jobs.AddJob(secret.Job{ID: "j1", PipelineID: "p1", ClusterID: scope.ID})
-		svc := &secret.Service{Values: store, Jobs: jobs}
+		svc := &secret.Service{Values: store, Jobs: jobs, Meta: jobs}
 		Expect(svc.Put(ctx, scope, "LOGGED", sentinel)).To(Succeed())
 
 		// broken is the same service over an SSM endpoint that refuses
@@ -136,6 +136,6 @@ var _ = Describe("Secrets in SSM Parameter Store", Ordered, Label(testsupport.In
 			Expect(l).NotTo(ContainSubstring(sentinel))
 			Expect(l).NotTo(ContainSubstring(token))
 		}
-		Expect(svc.Delete(ctx, scope, "LOGGED")).To(Succeed())
+		Expect(svc.Delete(ctx, scope, "LOGGED", nil)).To(Succeed())
 	})
 })

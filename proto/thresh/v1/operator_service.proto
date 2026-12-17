@@ -139,12 +139,12 @@ service OperatorService {
     option (required_scope) = SCOPE_OPERATE;
     option (steading.surface.v1.method).destructive = true;
   }
-  // GetSecret returns a secret's key and policy, never its value.
+  // GetSecret returns a secret's key and times, never its value.
   rpc GetSecret(GetSecretRequest) returns (GetSecretResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (required_scope) = SCOPE_OPERATE;
   }
-  // ListSecrets returns a cluster's secrets, by key, one page at a time, never their values.
+  // ListSecrets returns a cluster's or a pipeline's secrets, by key, one page at a time, never their values.
   rpc ListSecrets(ListSecretsRequest) returns (ListSecretsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (required_scope) = SCOPE_OPERATE;
@@ -153,7 +153,7 @@ service OperatorService {
   rpc CreateSecret(CreateSecretRequest) returns (CreateSecretResponse) {
     option (required_scope) = SCOPE_OPERATE;
   }
-  // UpdateSecret changes a secret's policy, as update_mask names, and its value when given.
+  // UpdateSecret replaces a secret's value.
   rpc UpdateSecret(UpdateSecretRequest) returns (UpdateSecretResponse) {
     option (required_scope) = SCOPE_OPERATE;
   }
@@ -494,9 +494,11 @@ message TerminateEnvironmentResponse {
 
 // GetSecretRequest names the secret to return.
 message GetSecretRequest {
-  // cluster_id identifies the secret's cluster.
-  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
-  // key names the secret within its cluster.
+  // cluster_id identifies the secret's cluster; set it or pipeline_slug.
+  string cluster_id = 1;
+  // pipeline_slug names the secret's pipeline.
+  string pipeline_slug = 3;
+  // key names the secret within its cluster or pipeline.
   string key = 2 [(google.api.field_behavior) = REQUIRED];
 }
 
@@ -506,10 +508,12 @@ message GetSecretResponse {
   Secret secret = 1;
 }
 
-// ListSecretsRequest selects a page of a cluster's secrets.
+// ListSecretsRequest selects a page of a cluster's or a pipeline's secrets.
 message ListSecretsRequest {
-  // cluster_id identifies the cluster.
-  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
+  // cluster_id identifies the cluster; set it or pipeline_slug.
+  string cluster_id = 1;
+  // pipeline_slug names the pipeline.
+  string pipeline_slug = 4;
   int32 page_size = 2 [(steading.surface.v1.field).max_page_size = 100];
   string page_token = 3;
 }
@@ -539,14 +543,17 @@ message CreateSecretResponse {
   Secret secret = 1;
 }
 
-// UpdateSecretRequest names the secret, the fields to change and any new value.
+// UpdateSecretRequest names the secret and its new value.
 message UpdateSecretRequest {
-  // secret carries the secret's cluster_id and key and the new values of the fields update_mask names.
+  // secret names the secret by its cluster_id or pipeline_slug and its key.
   Secret secret = 1 [(google.api.field_behavior) = REQUIRED];
-  // update_mask names the fields to change; omitted, the fields secret sets.
-  google.protobuf.FieldMask update_mask = 2;
-  // value, when set, replaces the secret's value. It is never logged and never returned.
-  optional string value = 3 [(google.api.field_behavior) = INPUT_ONLY];
+  // update_mask isn't used; an update changes only the value.
+  google.protobuf.FieldMask update_mask = 2 [deprecated = true];
+  // value replaces the secret's value. It is never logged or returned.
+  optional string value = 3 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = INPUT_ONLY
+  ];
   string request_id = 4;
 }
 
@@ -558,9 +565,11 @@ message UpdateSecretResponse {
 
 // DeleteSecretRequest names the secret to delete.
 message DeleteSecretRequest {
-  // cluster_id identifies the secret's cluster.
-  string cluster_id = 1 [(google.api.field_behavior) = REQUIRED];
-  // key names the secret within its cluster.
+  // cluster_id identifies the secret's cluster; set it or pipeline_slug.
+  string cluster_id = 1;
+  // pipeline_slug names the secret's pipeline.
+  string pipeline_slug = 4;
+  // key names the secret within its cluster or pipeline.
   string key = 2 [(google.api.field_behavior) = REQUIRED];
   string request_id = 3;
 }

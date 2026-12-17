@@ -67,7 +67,7 @@ var _ = Describe("secrets.get", Label(testsupport.Unit, testsupport.Req(7), test
 		store = secrettest.NewStore()
 		store.AddJob(secret.Job{ID: jobA, PipelineID: "pl-a", ClusterID: "cl"})
 		store.AddJob(secret.Job{ID: jobB, PipelineID: "pl-b", ClusterID: "cl"})
-		secrets := &secret.Service{Values: store, Jobs: store}
+		secrets := &secret.Service{Values: store, Jobs: store, Meta: store}
 		Expect(secrets.Put(ctx, secret.Scope{Kind: secret.Cluster, ID: "cl"}, "DEPLOY_KEY", "s3cr3t")).To(Succeed())
 		Expect(secrets.Put(ctx, secret.Scope{Kind: secret.Pipeline, ID: "pl-b"}, "B_ONLY", "b-value")).To(Succeed())
 		router = edge.New(edge.Options{Credentials: svc, Log: log.Discard()})

@@ -27,6 +27,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/observe"
+	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/spending"
 )
 
@@ -40,13 +41,13 @@ type Tokens interface {
 	RevokeToken(ctx context.Context, req *threshv1.RevokeTokenRequest) (*threshv1.RevokeTokenResponse, error)
 }
 
-// Handlers serves OperatorService and CapacityService. The procedures
-// for secrets answer unimplemented.
+// Handlers serves OperatorService and CapacityService.
 type Handlers struct {
 	threshv1connect.UnimplementedOperatorServiceHandler
 	Tokens   Tokens
 	Config   *config.Service
 	Envs     *agent.Service
+	Secrets  *secret.Service
 	Usage    capacity.UsageStore
 	Spending spending.Store
 	// Viewer is what the call's token may read; api.Viewer.

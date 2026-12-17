@@ -2508,9 +2508,11 @@ func (x *TerminateEnvironmentResponse) GetEnvironment() *Environment {
 // GetSecretRequest names the secret to return.
 type GetSecretRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// cluster_id identifies the secret's cluster.
+	// cluster_id identifies the secret's cluster; set it or pipeline_slug.
 	ClusterId string `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
-	// key names the secret within its cluster.
+	// pipeline_slug names the secret's pipeline.
+	PipelineSlug string `protobuf:"bytes,3,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	// key names the secret within its cluster or pipeline.
 	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -2549,6 +2551,13 @@ func (*GetSecretRequest) Descriptor() ([]byte, []int) {
 func (x *GetSecretRequest) GetClusterId() string {
 	if x != nil {
 		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *GetSecretRequest) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
 	}
 	return ""
 }
@@ -2606,11 +2615,13 @@ func (x *GetSecretResponse) GetSecret() *Secret {
 	return nil
 }
 
-// ListSecretsRequest selects a page of a cluster's secrets.
+// ListSecretsRequest selects a page of a cluster's or a pipeline's secrets.
 type ListSecretsRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// cluster_id identifies the cluster.
-	ClusterId     string `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	// cluster_id identifies the cluster; set it or pipeline_slug.
+	ClusterId string `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
+	// pipeline_slug names the pipeline.
+	PipelineSlug  string `protobuf:"bytes,4,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
 	PageSize      int32  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
 	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2650,6 +2661,13 @@ func (*ListSecretsRequest) Descriptor() ([]byte, []int) {
 func (x *ListSecretsRequest) GetClusterId() string {
 	if x != nil {
 		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *ListSecretsRequest) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
 	}
 	return ""
 }
@@ -2831,14 +2849,16 @@ func (x *CreateSecretResponse) GetSecret() *Secret {
 	return nil
 }
 
-// UpdateSecretRequest names the secret, the fields to change and any new value.
+// UpdateSecretRequest names the secret and its new value.
 type UpdateSecretRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// secret carries the secret's cluster_id and key and the new values of the fields update_mask names.
+	// secret names the secret by its cluster_id or pipeline_slug and its key.
 	Secret *Secret `protobuf:"bytes,1,opt,name=secret,proto3" json:"secret,omitempty"`
-	// update_mask names the fields to change; omitted, the fields secret sets.
+	// update_mask isn't used; an update changes only the value.
+	//
+	// Deprecated: Marked as deprecated in thresh/v1/operator_service.proto.
 	UpdateMask *fieldmaskpb.FieldMask `protobuf:"bytes,2,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
-	// value, when set, replaces the secret's value. It is never logged and never returned.
+	// value replaces the secret's value. It is never logged or returned.
 	Value         *string `protobuf:"bytes,3,opt,name=value,proto3,oneof" json:"value,omitempty"`
 	RequestId     string  `protobuf:"bytes,4,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2882,6 +2902,7 @@ func (x *UpdateSecretRequest) GetSecret() *Secret {
 	return nil
 }
 
+// Deprecated: Marked as deprecated in thresh/v1/operator_service.proto.
 func (x *UpdateSecretRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
 	if x != nil {
 		return x.UpdateMask
@@ -2952,9 +2973,11 @@ func (x *UpdateSecretResponse) GetSecret() *Secret {
 // DeleteSecretRequest names the secret to delete.
 type DeleteSecretRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// cluster_id identifies the secret's cluster.
+	// cluster_id identifies the secret's cluster; set it or pipeline_slug.
 	ClusterId string `protobuf:"bytes,1,opt,name=cluster_id,json=clusterId,proto3" json:"cluster_id,omitempty"`
-	// key names the secret within its cluster.
+	// pipeline_slug names the secret's pipeline.
+	PipelineSlug string `protobuf:"bytes,4,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	// key names the secret within its cluster or pipeline.
 	Key           string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty"`
 	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -2994,6 +3017,13 @@ func (*DeleteSecretRequest) Descriptor() ([]byte, []int) {
 func (x *DeleteSecretRequest) GetClusterId() string {
 	if x != nil {
 		return x.ClusterId
+	}
+	return ""
+}
+
+func (x *DeleteSecretRequest) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
 	}
 	return ""
 }
@@ -3525,16 +3555,18 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"X\n" +
 	"\x1cTerminateEnvironmentResponse\x128\n" +
-	"\venvironment\x18\x01 \x01(\v2\x16.thresh.v1.EnvironmentR\venvironment\"O\n" +
-	"\x10GetSecretRequest\x12#\n" +
+	"\venvironment\x18\x01 \x01(\v2\x16.thresh.v1.EnvironmentR\venvironment\"n\n" +
+	"\x10GetSecretRequest\x12\x1d\n" +
 	"\n" +
-	"cluster_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\tclusterId\x12\x16\n" +
+	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12#\n" +
+	"\rpipeline_slug\x18\x03 \x01(\tR\fpipelineSlug\x12\x16\n" +
 	"\x03key\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x03key\">\n" +
 	"\x11GetSecretResponse\x12)\n" +
-	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"}\n" +
-	"\x12ListSecretsRequest\x12#\n" +
+	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"\x9c\x01\n" +
+	"\x12ListSecretsRequest\x12\x1d\n" +
 	"\n" +
-	"cluster_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\tclusterId\x12#\n" +
+	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12#\n" +
+	"\rpipeline_slug\x18\x04 \x01(\tR\fpipelineSlug\x12#\n" +
 	"\tpage_size\x18\x02 \x01(\x05B\x06\x92\xe7\x18\x02\bdR\bpageSize\x12\x1d\n" +
 	"\n" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"j\n" +
@@ -3547,20 +3579,21 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tR\trequestId\"A\n" +
 	"\x14CreateSecretResponse\x12)\n" +
-	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"\xcd\x01\n" +
+	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"\xd2\x01\n" +
 	"\x13UpdateSecretRequest\x12/\n" +
-	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretB\x04\xe2A\x01\x02R\x06secret\x12;\n" +
-	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
-	"updateMask\x12\x1f\n" +
-	"\x05value\x18\x03 \x01(\tB\x04\xe2A\x01\x04H\x00R\x05value\x88\x01\x01\x12\x1d\n" +
+	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretB\x04\xe2A\x01\x02R\x06secret\x12?\n" +
+	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskB\x02\x18\x01R\n" +
+	"updateMask\x12 \n" +
+	"\x05value\x18\x03 \x01(\tB\x05\xe2A\x02\x02\x04H\x00R\x05value\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x04 \x01(\tR\trequestIdB\b\n" +
 	"\x06_value\"A\n" +
 	"\x14UpdateSecretResponse\x12)\n" +
-	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"q\n" +
-	"\x13DeleteSecretRequest\x12#\n" +
+	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"\x90\x01\n" +
+	"\x13DeleteSecretRequest\x12\x1d\n" +
 	"\n" +
-	"cluster_id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\tclusterId\x12\x16\n" +
+	"cluster_id\x18\x01 \x01(\tR\tclusterId\x12#\n" +
+	"\rpipeline_slug\x18\x04 \x01(\tR\fpipelineSlug\x12\x16\n" +
 	"\x03key\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x03key\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tR\trequestId\"\x16\n" +

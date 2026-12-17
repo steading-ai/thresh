@@ -86,9 +86,11 @@ type Deletes interface {
 	DeletePipeline(ctx context.Context, u PipelineUse, receipt idempotency.Write) error
 }
 
-// Secrets lists the keys of a cluster's secrets: adapters/secrets.
+// Secrets lists the keys of a cluster's or a pipeline's secrets:
+// adapters/secrets.
 type Secrets interface {
 	ClusterKeys(ctx context.Context, clusterID string) ([]string, error)
+	PipelineKeys(ctx context.Context, pipelineID string) ([]string, error)
 }
 
 // count is n with the noun's singular or plural.
@@ -116,8 +118,9 @@ func listed[T any](items []T, format func(T) string) []string {
 	return out
 }
 
-// ErrSecretsUnchecked is a cluster's delete by a service that can't list
-// secrets, which refuses it rather than leave a cluster's secrets behind.
+// ErrSecretsUnchecked is a cluster's or a pipeline's delete by a service
+// that can't list secrets, which refuses it rather than leave its
+// secrets behind.
 var ErrSecretsUnchecked = errors.New("its secrets can't be listed here")
 
 // DeleteCluster deletes the cluster id, refusing one with queues,
@@ -210,6 +213,14 @@ func (s *Service) DeletePipeline(ctx context.Context, id string, rcpt receipt.Fu
 	} else if u.Executing > 0 {
 		refs = append(refs, count(u.Executing, "job", "jobs")+" executing")
 	}
+	if s.Secrets == nil {
+		return fmt.Errorf("pipeline %s: %w", u.Pipeline.Slug, ErrSecretsUnchecked)
+	}
+	keys, err := s.Secrets.PipelineKeys(ctx, id)
+	if err != nil {
+		return fmt.Errorf("pipeline %s's secrets: %w", u.Pipeline.Slug, err)
+	}
+	refs = append(refs, listed(keys, func(k string) string { return "secret " + k })...)
 	if len(refs) > 0 {
 		return fmt.Errorf("pipeline %s: %w", u.Pipeline.Slug, &ReferencedError{References: refs})
 	}

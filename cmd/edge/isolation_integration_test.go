@@ -388,11 +388,11 @@ var _ = Describe("One job's credentials against every other job's state", Ordere
 		// is the cross-reference's, never a missing key's.
 		values, err := secrets.Open(ctx)
 		Expect(err).NotTo(HaveOccurred())
-		vault := &secret.Service{Values: values}
+		vault := &secret.Service{Values: values, Meta: items.Secrets{Table: w.table}}
 		for _, slug := range []string{pipelineA, pipelineB} {
 			scope := secret.Scope{Kind: secret.Pipeline, ID: pipelineIDs[slug]}
 			Expect(vault.Put(ctx, scope, isolationSecret, "value-of-"+slug)).To(Succeed())
-			DeferCleanup(func(ctx SpecContext) { Expect(vault.Delete(ctx, scope, isolationSecret)).To(Succeed()) })
+			DeferCleanup(func(ctx SpecContext) { Expect(vault.Delete(ctx, scope, isolationSecret, nil)).To(Succeed()) })
 		}
 
 		a1 := submit(ctx, pipelineA, "own", "sibling", "spare", "done")

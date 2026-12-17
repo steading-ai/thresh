@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
+	"github.com/steading-ai/workshop/idempotency"
 )
 
 var (
@@ -112,10 +114,56 @@ type Secret struct {
 	UUID string
 }
 
-// Service is the secrets' use cases.
+// Info is a secret without its value: its scope, its key as it is
+// stored (Canonical), when it was created, and when its value was last
+// written, zero while a write that began hasn't finished.
+type Info struct {
+	Scope                Scope
+	Key                  string
+	CreatedAt, UpdatedAt time.Time
+}
+
+// Meta keeps a record of each secret, without its value, which lists a
+// scope's keys: items.Secrets. A write records the secret before it
+// writes the value, and removes the record after it removes the value,
+// so a value is never readable without a record that lists it.
+type Meta interface {
+	// Info returns key of scope's record, or an error wrapping
+	// ErrNotFound.
+	Info(ctx context.Context, scope Scope, key string) (Info, error)
+	// List returns scope's records, by key.
+	List(ctx context.Context, scope Scope) ([]Info, error)
+	// Begin records key of scope, created at, before its value is
+	// written. With create, a record whose value was written refuses it
+	// with an error wrapping ErrExists, and one whose write never finished
+	// is begun again.
+	Begin(ctx context.Context, scope Scope, key string, at time.Time, create bool) error
+	// Written records info's value written at info.UpdatedAt, with receipt
+	// when it isn't nil.
+	Written(ctx context.Context, info Info, receipt idempotency.Write) error
+	// Remove deletes key of scope's record with receipt when it isn't nil,
+	// or returns an error wrapping ErrNotFound when there is none.
+	Remove(ctx context.Context, scope Scope, key string, receipt idempotency.Write) error
+}
+
+// Service is the secrets' use cases. A read through ForJob needs Values
+// and Jobs; the others need Values and Meta.
 type Service struct {
 	Values Values
 	Jobs   Jobs
+	Meta   Meta
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+}
+
+// now is the clock, to the millisecond a record keeps, so a write
+// answers the times a later read does.
+func (s *Service) now() time.Time {
+	now := time.Now
+	if s.Now != nil {
+		now = s.Now
+	}
+	return now().UTC().Truncate(time.Millisecond)
 }
 
 // Put stores value as key of scope, creating or replacing it.
@@ -123,41 +171,110 @@ func (s *Service) Put(ctx context.Context, scope Scope, key, value string) error
 	if err := writable(scope, key, value); err != nil {
 		return err
 	}
-	return s.Values.Put(ctx, Name(scope, key), value)
+	at := s.now()
+	if err := s.Meta.Begin(ctx, scope, Canonical(key), at, false); err != nil {
+		return err
+	}
+	if err := s.Values.Put(ctx, Name(scope, key), value); err != nil {
+		return err
+	}
+	return s.Meta.Written(ctx, Info{Scope: scope, Key: Canonical(key), UpdatedAt: at}, nil)
 }
 
 // Create stores value as key of scope, or returns an error wrapping
-// ErrExists when the key is set.
-func (s *Service) Create(ctx context.Context, scope Scope, key, value string) error {
+// ErrExists when the key is set. rcpt's receipt for the secret created
+// is committed with its record's last write.
+func (s *Service) Create(ctx context.Context, scope Scope, key, value string, rcpt func(Info) (idempotency.Write, error)) (Info, error) {
 	if err := writable(scope, key, value); err != nil {
-		return err
+		return Info{}, err
 	}
-	return s.Values.Create(ctx, Name(scope, key), value)
+	at := s.now()
+	info := Info{Scope: scope, Key: Canonical(key), CreatedAt: at, UpdatedAt: at}
+	if err := s.Meta.Begin(ctx, scope, info.Key, at, true); err != nil {
+		return Info{}, err
+	}
+	if err := s.Values.Put(ctx, Name(scope, key), value); err != nil {
+		return Info{}, err
+	}
+	return info, s.written(ctx, info, rcpt)
 }
 
 // Update replaces the value of key of scope, or returns an error wrapping
-// ErrNotFound when the key isn't set.
-func (s *Service) Update(ctx context.Context, scope Scope, key, value string) error {
+// ErrNotFound when the key has no record. rcpt's receipt for the secret
+// updated is committed with its record's write.
+func (s *Service) Update(ctx context.Context, scope Scope, key, value string, rcpt func(Info) (idempotency.Write, error)) (Info, error) {
 	if err := writable(scope, key, value); err != nil {
-		return err
+		return Info{}, err
 	}
-	name := Name(scope, key)
-	if _, err := s.Values.Get(ctx, name); err != nil {
-		return err
+	info, err := s.Meta.Info(ctx, scope, Canonical(key))
+	if err != nil {
+		return Info{}, err
 	}
-	return s.Values.Put(ctx, name, value)
+	if err := s.Values.Put(ctx, Name(scope, key), value); err != nil {
+		return Info{}, err
+	}
+	info.UpdatedAt = s.now()
+	return info, s.written(ctx, info, rcpt)
 }
 
-// Delete removes key from scope. Removing a key that isn't there
-// succeeds.
-func (s *Service) Delete(ctx context.Context, scope Scope, key string) error {
+func (s *Service) written(ctx context.Context, info Info, rcpt func(Info) (idempotency.Write, error)) error {
+	var w idempotency.Write
+	if rcpt != nil {
+		var err error
+		if w, err = rcpt(info); err != nil {
+			return err
+		}
+	}
+	return s.Meta.Written(ctx, info, w)
+}
+
+// Delete removes key from scope, its value and then its record, with
+// rcpt's receipt. A key with no record answers an error wrapping
+// ErrNotFound, once any value it has is removed.
+func (s *Service) Delete(ctx context.Context, scope Scope, key string, rcpt func() (idempotency.Write, error)) error {
 	if err := scoped(scope); err != nil {
 		return err
 	}
 	if !Valid(key) {
 		return fmt.Errorf("%w: key %q", ErrInvalid, key)
 	}
-	return s.Values.Delete(ctx, Name(scope, key))
+	_, infoErr := s.Meta.Info(ctx, scope, Canonical(key))
+	if infoErr != nil && !errors.Is(infoErr, ErrNotFound) {
+		return infoErr
+	}
+	if err := s.Values.Delete(ctx, Name(scope, key)); err != nil {
+		return err
+	}
+	if infoErr != nil {
+		return infoErr
+	}
+	var w idempotency.Write
+	if rcpt != nil {
+		var err error
+		if w, err = rcpt(); err != nil {
+			return err
+		}
+	}
+	return s.Meta.Remove(ctx, scope, Canonical(key), w)
+}
+
+// Get returns key of scope's record, never its value.
+func (s *Service) Get(ctx context.Context, scope Scope, key string) (Info, error) {
+	if err := scoped(scope); err != nil {
+		return Info{}, err
+	}
+	if !Valid(key) {
+		return Info{}, fmt.Errorf("%w: key %q", ErrInvalid, key)
+	}
+	return s.Meta.Info(ctx, scope, Canonical(key))
+}
+
+// List returns scope's records, by key, never their values.
+func (s *Service) List(ctx context.Context, scope Scope) ([]Info, error) {
+	if err := scoped(scope); err != nil {
+		return nil, err
+	}
+	return s.Meta.List(ctx, scope)
 }
 
 // ForJob returns key's value for job pathJobID, read by a credential of

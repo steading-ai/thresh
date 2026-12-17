@@ -305,6 +305,11 @@
         "sort_key": "UNPLACED#<jobID>"
       },
       {
+        "item": "secret record",
+        "partition_key": "SECRET#<kind>#<scopeID>",
+        "sort_key": "KEY#<key>"
+      },
+      {
         "item": "environment",
         "partition_key": "ENV#<envID>",
         "sort_key": "ENV"

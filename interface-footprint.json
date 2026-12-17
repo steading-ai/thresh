@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 48,
-    "model_visible_bytes": 39069,
+    "model_visible_bytes": 39549,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 65,
@@ -44,9 +44,9 @@
       "name": "create_secret",
       "name_bytes": 15,
       "description_bytes": 47,
-      "input_schema_bytes": 1195,
-      "output_schema_bytes": 1297,
-      "model_visible_bytes": 1257
+      "input_schema_bytes": 1322,
+      "output_schema_bytes": 1431,
+      "model_visible_bytes": 1384
     },
     {
       "name": "create_token",
@@ -84,9 +84,9 @@
       "name": "delete_secret",
       "name_bytes": 15,
       "description_bytes": 46,
-      "input_schema_bytes": 457,
+      "input_schema_bytes": 574,
       "output_schema_bytes": 344,
-      "model_visible_bytes": 518
+      "model_visible_bytes": 635
     },
     {
       "name": "get_artifact_download_url",
@@ -171,10 +171,10 @@
     {
       "name": "get_secret",
       "name_bytes": 12,
-      "description_bytes": 63,
-      "input_schema_bytes": 420,
-      "output_schema_bytes": 1149,
-      "model_visible_bytes": 495
+      "description_bytes": 62,
+      "input_schema_bytes": 537,
+      "output_schema_bytes": 1283,
+      "model_visible_bytes": 611
     },
     {
       "name": "get_spending_estimate",
@@ -267,10 +267,10 @@
     {
       "name": "list_secrets",
       "name_bytes": 14,
-      "description_bytes": 90,
-      "input_schema_bytes": 401,
-      "output_schema_bytes": 1219,
-      "model_visible_bytes": 505
+      "description_bytes": 106,
+      "input_schema_bytes": 500,
+      "output_schema_bytes": 1353,
+      "model_visible_bytes": 620
     },
     {
       "name": "list_tokens",
@@ -371,10 +371,10 @@
     {
       "name": "update_secret",
       "name_bytes": 15,
-      "description_bytes": 89,
-      "input_schema_bytes": 1411,
-      "output_schema_bytes": 1310,
-      "model_visible_bytes": 1515
+      "description_bytes": 41,
+      "input_schema_bytes": 1464,
+      "output_schema_bytes": 1444,
+      "model_visible_bytes": 1520
     },
     {
       "name": "watch_events",

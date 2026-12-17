@@ -12,3 +12,100 @@ module "data" {
   tags                = local.tags
   deletion_protection = var.deletion_protection
 }
+
+data "aws_region" "current" {}
+
+data "aws_caller_identity" "current" {}
+
+locals {
+  region  = data.aws_region.current.region
+  account = data.aws_caller_identity.current.account_id
+
+  # What each policy template in policies/ is filled with.
+  policy_vars = {
+    table           = module.data.table.arn
+    stream          = module.data.table.stream_arn
+    store           = module.data.buckets["thresh"].arn
+    signing_key     = module.data.signing_key.arn
+    parameters      = "arn:aws:ssm:${local.region}:${local.account}:parameter"
+    schedules       = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
+    timers_role     = module.data.scheduler.role_arn
+    job_runner_role = try(var.workload_identity.role_arn, "")
+  }
+
+  # Each queue's ARN as queue_<its name in defs, with - and . as _>.
+  queue_vars = { for n, q in module.data.queues : "queue_${replace(replace(n, "-", "_"), ".", "_")}" => q.arn }
+
+  # policies/<function>.json, and the edge's policies/edge.<feature>.json
+  # for each feature turned on.
+  policies = { for f in local.defs.functions : f.name => jsonencode({
+    Version = "2012-10-17"
+    Statement = flatten([
+      for p in concat(
+        [f.name],
+        f.name == "edge" && var.oidc_issuer != null ? ["edge.oidc"] : [],
+        f.name == "edge" && var.workload_identity != null ? ["edge.workload"] : [],
+        ) : jsondecode(templatefile("${path.module}/policies/${p}.json", merge(local.policy_vars, local.queue_vars, {
+          log_group = "arn:aws:logs:${local.region}:${local.account}:log-group:/aws/lambda/${var.name}-${f.name}"
+      }))).Statement
+    ])
+  }) }
+
+  # What every function reads, then each one's own (the trace in
+  # docs/security.md, "Function permissions").
+  common_environment = merge(
+    {
+      THRESH_TABLE  = module.data.table.name
+      THRESH_BUCKET = module.data.buckets["thresh"].name
+    },
+    { for k, s in var.deadlines : "THRESH_DEADLINE_${upper(k)}_SECONDS" => tostring(s) },
+  )
+  timers_environment = {
+    THRESH_TIMERS_QUEUE_URL = module.data.queues["thresh-timers"].url
+    THRESH_TIMERS_QUEUE_ARN = module.data.queues["thresh-timers"].arn
+    THRESH_TIMERS_ROLE_ARN  = module.data.scheduler.role_arn
+  }
+  environment = {
+    edge = merge(
+      {
+        THRESH_KMS_KEYS     = module.data.signing_key.arn
+        THRESH_CACHE_BUCKET = module.data.buckets["thresh-cache"].name
+      },
+      var.oidc_issuer == null ? {} : { THRESH_OIDC_ISSUER = var.oidc_issuer },
+      var.workload_identity == null ? {} : {
+        THRESH_WORKLOAD_ROLE_ARN        = var.workload_identity.role_arn
+        THRESH_WORKLOAD_CREDENTIALS_URL = var.workload_identity.credentials_url
+      },
+    )
+    api = { THRESH_ENV = "aws" }
+    reactor = merge(local.timers_environment, {
+      THRESH_KMS_KEYS             = module.data.signing_key.arn
+      THRESH_COMPACTION_QUEUE_URL = module.data.queues["thresh-log-compaction"].url
+      THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
+      THRESH_GLOBAL_ENV_LIMIT     = tostring(var.global_env_limit)
+    })
+    scheduler = merge(local.timers_environment, {
+      THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
+    })
+    timers = {
+      THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
+    }
+    compactor = {}
+  }
+}
+
+module "functions" {
+  source = "./modules/functions"
+
+  defs               = local.defs
+  name               = var.name
+  tags               = local.tags
+  package_dir        = var.package_dir
+  log_retention_days = var.log_retention_days
+  policies           = local.policies
+  environment = { for f in local.defs.functions : f.name => merge(
+    local.common_environment, local.environment[f.name], lookup(var.function_environment, f.name, {}),
+  ) }
+  table  = module.data.table
+  queues = module.data.queues
+}

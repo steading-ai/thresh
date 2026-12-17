@@ -20,3 +20,43 @@ variable "deletion_protection" {
   type        = bool
   default     = true
 }
+
+variable "package_dir" {
+  description = "The directory holding each function's package, <function>.zip, as mise run package builds them into .thresh/dist."
+  type        = string
+}
+
+variable "log_retention_days" {
+  description = "How long each function's log group keeps its events."
+  type        = number
+  default     = 30
+}
+
+variable "global_env_limit" {
+  description = "The most environments the deployment runs at once (THRESH_GLOBAL_ENV_LIMIT)."
+  type        = number
+}
+
+variable "deadlines" {
+  description = "Deadline lengths in seconds by kind, such as job_timeout, each set as THRESH_DEADLINE_<KIND>_SECONDS; a kind left out keeps the code's default."
+  type        = map(number)
+  default     = {}
+}
+
+variable "oidc_issuer" {
+  description = "The issuer of the OIDC tokens the edge signs for jobs, its URL; null leaves OIDC off, and the edge without kms:Sign."
+  type        = string
+  default     = null
+}
+
+variable "workload_identity" {
+  description = "The role whose sessions the edge narrows to one job, and the URL jobs fetch them from; null leaves workload identity off, and the edge without sts:AssumeRole."
+  type        = object({ role_arn = string, credentials_url = string })
+  default     = null
+}
+
+variable "function_environment" {
+  description = "Further environment variables by function name, which override the module's."
+  type        = map(map(string))
+  default     = {}
+}

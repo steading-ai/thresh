@@ -8,10 +8,51 @@ mock_provider "aws" {
       account_id = "123456789012"
     }
   }
+  # Plausible ARNs, which the provider checks where one resource names
+  # another; a mock otherwise makes up a random string.
+  mock_resource "aws_iam_role" {
+    defaults = {
+      arn = "arn:aws:iam::123456789012:role/mock"
+    }
+  }
+  mock_resource "aws_dynamodb_table" {
+    defaults = {
+      arn        = "arn:aws:dynamodb:us-east-1:123456789012:table/mock"
+      stream_arn = "arn:aws:dynamodb:us-east-1:123456789012:table/mock/stream/2026-01-01T00:00:00.000"
+    }
+  }
+  mock_resource "aws_sqs_queue" {
+    defaults = {
+      arn = "arn:aws:sqs:us-east-1:123456789012:mock"
+      url = "https://sqs.us-east-1.amazonaws.com/123456789012/mock"
+    }
+  }
+  mock_resource "aws_s3_bucket" {
+    defaults = {
+      arn = "arn:aws:s3:::mock"
+    }
+  }
+  mock_resource "aws_kms_key" {
+    defaults = {
+      arn = "arn:aws:kms:us-east-1:123456789012:key/mock"
+    }
+  }
+  mock_resource "aws_lambda_function" {
+    defaults = {
+      arn = "arn:aws:lambda:us-east-1:123456789012:function:mock"
+    }
+  }
+  mock_data "aws_region" {
+    defaults = {
+      region = "us-east-1"
+    }
+  }
 }
 
 variables {
-  name = "deploy"
+  name             = "deploy"
+  package_dir      = "tests/packages"
+  global_env_limit = 2
 }
 
 run "every_defs_resource" {
@@ -40,6 +81,15 @@ run "every_defs_resource" {
   assert {
     condition     = alltrue([for n, q in output.queues : q.name == "deploy${trimprefix(n, "thresh")}"])
     error_message = "A queue isn't named under var.name."
+  }
+}
+
+run "every_function_and_mapping" {
+  command = apply
+
+  assert {
+    condition     = sort(keys(output.functions)) == sort([for f in jsondecode(file("defs.json")).functions : f.name])
+    error_message = "The functions aren't defs.json's."
   }
 }
 
@@ -130,5 +180,75 @@ run "the_table_as_defs_declares_it" {
       [for b in aws_s3_bucket.this : b.tags], [for q in aws_sqs_queue.this : q.tags],
     ) : lookup(t, "thresh:deployment", "") == "deploy"])
     error_message = "A resource that takes tags lacks thresh:deployment."
+  }
+}
+
+run "the_functions_as_defs_declares_them" {
+  command = apply
+
+  module {
+    source = "./modules/functions"
+  }
+
+  variables {
+    defs               = jsondecode(file("defs.json"))
+    name               = "deploy"
+    tags               = {}
+    package_dir        = "tests/packages"
+    log_retention_days = 30
+    policies           = { for f in jsondecode(file("defs.json")).functions : f.name => jsonencode({ Version = "2012-10-17", Statement = [] }) }
+    environment        = { for f in jsondecode(file("defs.json")).functions : f.name => { THRESH_TABLE = "deploy" } }
+    table = {
+      name       = "deploy"
+      arn        = "arn:aws:dynamodb:us-east-1:123456789012:table/deploy"
+      stream_arn = "arn:aws:dynamodb:us-east-1:123456789012:table/deploy/stream/2026-01-01T00:00:00.000"
+    }
+    queues = { for q in jsondecode(file("defs.json")).queues : q.name => {
+      name = q.name
+      url  = "https://sqs.us-east-1.amazonaws.com/123456789012/${q.name}"
+      arn  = "arn:aws:sqs:us-east-1:123456789012:${q.name}"
+    } }
+  }
+
+  assert {
+    condition = alltrue([for f in jsondecode(file("defs.json")).functions : (
+      aws_lambda_function.this[f.name].runtime == "provided.al2023" &&
+      aws_lambda_function.this[f.name].architectures == tolist(["arm64"]) &&
+      aws_lambda_function.this[f.name].memory_size == f.memory_mb &&
+      aws_lambda_function.this[f.name].timeout == f.timeout_seconds &&
+      aws_lambda_function.this[f.name].code_sha256 == filebase64sha256("tests/packages/${f.name}.zip") &&
+      aws_cloudwatch_log_group.function[f.name].retention_in_days == 30 &&
+      aws_lambda_function.this[f.name].environment[0].variables.THRESH_TABLE == "deploy"
+    )])
+    error_message = "A function's runtime, architecture, memory, timeout, package, log retention or table isn't as defs.json and ADR 0009 declare."
+  }
+
+  assert {
+    condition = alltrue([for m in jsondecode(file("defs.json")).queue_mappings : (
+      aws_lambda_event_source_mapping.queue[m.queue].batch_size == m.batch_size &&
+      contains(aws_lambda_event_source_mapping.queue[m.queue].function_response_types, "ReportBatchItemFailures") == m.report_batch_item_failures
+    )])
+    error_message = "A queue's mapping isn't as defs.json declares it."
+  }
+
+  assert {
+    condition = alltrue([for m in jsondecode(file("defs.json")).stream_mappings : (
+      aws_lambda_event_source_mapping.stream[m.function].parallelization_factor == m.parallelization_factor &&
+      aws_lambda_event_source_mapping.stream[m.function].maximum_retry_attempts == m.maximum_retry_attempts &&
+      aws_lambda_event_source_mapping.stream[m.function].bisect_batch_on_function_error == m.bisect_batch_on_function_error &&
+      aws_lambda_event_source_mapping.stream[m.function].starting_position == m.starting_position &&
+      aws_lambda_event_source_mapping.stream[m.function].batch_size == m.batch_size &&
+      sort([for f in aws_lambda_event_source_mapping.stream[m.function].filter_criteria[0].filter : f.pattern]) == sort(m.filter_criteria)
+    )])
+    error_message = "The stream mapping, or its filter, isn't as defs.json declares it."
+  }
+
+  assert {
+    condition = alltrue([for m in jsondecode(file("defs.json")).queue_mappings : (
+      aws_lambda_event_source_mapping.queue[m.queue].event_source_arn == "arn:aws:sqs:us-east-1:123456789012:${m.queue}"
+      )]) && alltrue([for m in jsondecode(file("defs.json")).stream_mappings : (
+      one(one(aws_lambda_event_source_mapping.stream[m.function].destination_config).on_failure).destination_arn == "arn:aws:sqs:us-east-1:123456789012:${m.on_failure}"
+    )])
+    error_message = "A mapping reads the wrong queue, or the stream's failures go to the wrong one."
   }
 }

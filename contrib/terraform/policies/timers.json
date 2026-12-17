@@ -1,0 +1,68 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Table",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:Query",
+        "dynamodb:BatchGetItem"
+      ],
+      "Resource": "${table}"
+    },
+    {
+      "Sid": "Indexes",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "${table}/index/due",
+        "${table}/index/by_parent",
+        "${table}/index/limited"
+      ]
+    },
+    {
+      "Sid": "Graphs",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject"
+      ],
+      "Resource": [
+        "${store}/graphs/*"
+      ]
+    },
+    {
+      "Sid": "Send",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": [
+        "${queue_thresh_scheduling_fifo}"
+      ]
+    },
+    {
+      "Sid": "Receive",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": [
+        "${queue_thresh_timers}"
+      ]
+    },
+    {
+      "Sid": "Logs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "${log_group}:*"
+    }
+  ]
+}

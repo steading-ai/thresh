@@ -1,0 +1,110 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Table",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:Query",
+        "dynamodb:BatchGetItem"
+      ],
+      "Resource": "${table}"
+    },
+    {
+      "Sid": "Indexes",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "${table}/index/limited"
+      ]
+    },
+    {
+      "Sid": "Stream",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:DescribeStream",
+        "dynamodb:GetRecords",
+        "dynamodb:GetShardIterator"
+      ],
+      "Resource": "${stream}"
+    },
+    {
+      "Sid": "ListStreams",
+      "Effect": "Allow",
+      "Action": "dynamodb:ListStreams",
+      "Resource": "*"
+    },
+    {
+      "Sid": "Graphs",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": [
+        "${store}/graphs/*"
+      ]
+    },
+    {
+      "Sid": "AcquisitionTokens",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter",
+        "ssm:DeleteParameter"
+      ],
+      "Resource": "${parameters}/thresh/env/*"
+    },
+    {
+      "Sid": "Sign",
+      "Effect": "Allow",
+      "Action": "kms:Sign",
+      "Resource": "${signing_key}"
+    },
+    {
+      "Sid": "Send",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": [
+        "${queue_thresh_log_compaction}",
+        "${queue_thresh_scheduling_fifo}",
+        "${queue_thresh_timers}",
+        "${queue_thresh_stream_recovery}"
+      ]
+    },
+    {
+      "Sid": "Schedules",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:CreateSchedule",
+        "scheduler:UpdateSchedule",
+        "scheduler:DeleteSchedule"
+      ],
+      "Resource": "${schedules}"
+    },
+    {
+      "Sid": "PassTimersRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "${timers_role}",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "scheduler.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "Logs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "${log_group}:*"
+    }
+  ]
+}

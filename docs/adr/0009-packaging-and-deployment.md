@@ -134,13 +134,14 @@ None of these needs AWS credentials or the network, so `tf:check` runs under the
 
 ### 8. IAM
 
-Each function has its own execution role, whose policy allows only the calls its code makes. `docs/security.md` "Function permissions" lists today only the actions of the log path and the timers, "beyond each function's DynamoDB access". thresh#103 makes it the complete list: every action of every role, `api` and `scheduler` included, with DynamoDB's, the log group's and the event-source mappings', each derived from the calls the function makes through `internal/store` and `internal/adapters`. Each role also carries the permissions to write its own log group, and the event-source mappings' read permissions on its sources. An execution role is the IAM role that grants a function its access to AWS services (<https://docs.aws.amazon.com/lambda/latest/dg/lambda-intro-execution-role.html>).
+Each function has its own execution role, whose policy allows only the calls its code makes. `docs/security.md` "Function permissions" is the complete list: every action of every role, with DynamoDB's, the log group's and the event-source mappings', each derived from the calls the function makes through `internal/store` and `internal/adapters`. Each role also carries the permissions to write its own log group, and the event-source mappings' read permissions on its sources. An execution role is the IAM role that grants a function its access to AWS services (<https://docs.aws.amazon.com/lambda/latest/dg/lambda-intro-execution-role.html>).
 
-Each policy is a JSON template in `contrib/terraform/policies/<fn>.json`, which the module fills with `templatefile` from the resources' ARNs, rather than an `aws_iam_policy_document` data source, so a Go unit spec can read it offline without evaluating HCL. The spec fails on:
+Each policy is a JSON template in `contrib/terraform/policies/<fn>.json`, with a feature the deployment may leave off in its own `policies/<fn>.<feature>.json` that the module adds only when the feature is on (the edge's `edge.oidc` and `edge.workload`), which the module fills with `templatefile` from the resources' ARNs, rather than an `aws_iam_policy_document` data source, so a Go unit spec can read it offline without evaluating HCL. The spec fails on:
 
 - an `Action` of `*`, or a service-wide `<service>:*`;
 - a `Resource` of `*`, except for an action AWS doesn't scope to a resource, which the spec's allowlist names with the AWS docs URL that says so;
-- an action `docs/security.md` lists for a function that its policy lacks, or one its policy has that the section doesn't list; once thresh#103 completes the section, the two are the same list.
+- an action `docs/security.md` lists for a policy that the policy lacks, or one the policy has that the section doesn't list;
+- a Sid repeated within a policy.
 
 DynamoDB access is to the one table and its indexes, by ARN. A `dynamodb:LeadingKeys` condition limits a role to items whose partition keys it names (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/specifying-conditions.html>), but every function legitimately reads and writes items across many kinds of partition, so it would add little and is left out.
 

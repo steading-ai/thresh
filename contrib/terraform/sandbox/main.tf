@@ -31,6 +31,8 @@ module "thresh" {
 
   name                = "thresh-sandbox"
   deletion_protection = false
+  package_dir         = "${path.root}/../../../.thresh/dist"
+  global_env_limit    = 2
   tags                = { "thresh:environment" = "sandbox" }
 }
 

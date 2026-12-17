@@ -1,0 +1,79 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Table",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:Query",
+        "dynamodb:BatchGetItem"
+      ],
+      "Resource": "${table}"
+    },
+    {
+      "Sid": "Indexes",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "${table}/index/runnable_pipeline"
+      ]
+    },
+    {
+      "Sid": "Send",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": [
+        "${queue_thresh_scheduling_fifo}",
+        "${queue_thresh_timers}"
+      ]
+    },
+    {
+      "Sid": "Receive",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": [
+        "${queue_thresh_scheduling_fifo}",
+        "${queue_thresh_scheduling_dlq_fifo}"
+      ]
+    },
+    {
+      "Sid": "Schedules",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:GetSchedule",
+        "scheduler:CreateSchedule",
+        "scheduler:UpdateSchedule",
+        "scheduler:DeleteSchedule"
+      ],
+      "Resource": "${schedules}"
+    },
+    {
+      "Sid": "PassTimersRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "${timers_role}",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "scheduler.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "Logs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "${log_group}:*"
+    }
+  ]
+}

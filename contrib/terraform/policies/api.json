@@ -1,0 +1,75 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "Table",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:DeleteItem",
+        "dynamodb:ConditionCheckItem",
+        "dynamodb:Query",
+        "dynamodb:BatchGetItem"
+      ],
+      "Resource": "${table}"
+    },
+    {
+      "Sid": "Indexes",
+      "Effect": "Allow",
+      "Action": "dynamodb:Query",
+      "Resource": [
+        "${table}/index/by_parent",
+        "${table}/index/live_envs"
+      ]
+    },
+    {
+      "Sid": "Reads",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject"
+      ],
+      "Resource": [
+        "${store}/logs/*",
+        "${store}/graphs/*",
+        "${store}/artifacts/*"
+      ]
+    },
+    {
+      "Sid": "Graphs",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject"
+      ],
+      "Resource": [
+        "${store}/graphs/*"
+      ]
+    },
+    {
+      "Sid": "NotFound",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "${store}"
+    },
+    {
+      "Sid": "Secrets",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:PutParameter",
+        "ssm:DeleteParameter",
+        "ssm:GetParametersByPath"
+      ],
+      "Resource": "${parameters}/thresh/secrets/*"
+    },
+    {
+      "Sid": "Logs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "${log_group}:*"
+    }
+  ]
+}

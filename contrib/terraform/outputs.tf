@@ -27,3 +27,8 @@ output "scheduler" {
   description = "The EventBridge Scheduler group, and the role its schedules assume to send to the timers queue."
   value       = module.data.scheduler
 }
+
+output "functions" {
+  description = "Each function's name, ARN and role ARN, by its name in defs.json."
+  value       = module.functions.functions
+}

@@ -85,7 +85,7 @@ var _ = Describe("The Terraform inputs", Label(testsupport.Unit, testsupport.Req
 
 		var functions []function
 		for _, f := range defs.Functions {
-			functions = append(functions, function{Name: f.Name, Timeout: f.Timeout})
+			functions = append(functions, function{Name: f.Name, Timeout: f.DeployedTimeout(), Memory: f.Memory})
 		}
 		Expect(d.Functions).To(Equal(functions))
 

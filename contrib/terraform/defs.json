@@ -27,23 +27,32 @@
   ],
   "functions": [
     {
+      "memory_mb": 256,
       "name": "edge",
       "timeout_seconds": 30
     },
     {
-      "name": "api"
+      "memory_mb": 256,
+      "name": "api",
+      "timeout_seconds": 900
     },
     {
-      "name": "reactor"
+      "memory_mb": 128,
+      "name": "reactor",
+      "timeout_seconds": 30
     },
     {
+      "memory_mb": 128,
       "name": "scheduler",
       "timeout_seconds": 60
     },
     {
-      "name": "timers"
+      "memory_mb": 128,
+      "name": "timers",
+      "timeout_seconds": 30
     },
     {
+      "memory_mb": 512,
       "name": "compactor",
       "timeout_seconds": 300
     }
@@ -119,7 +128,7 @@
       "fifo": true,
       "high_throughput": false,
       "name": "thresh-scheduling-dlq.fifo",
-      "visibility_timeout_seconds": 30
+      "visibility_timeout_seconds": 360
     },
     {
       "dead_letter": "thresh-scheduling-dlq.fifo",

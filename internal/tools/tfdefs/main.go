@@ -89,7 +89,8 @@ type queueMapping struct {
 
 type function struct {
 	Name    string `json:"name"`
-	Timeout int    `json:"timeout_seconds,omitempty"`
+	Timeout int    `json:"timeout_seconds"`
+	Memory  int    `json:"memory_mb"`
 }
 
 type route struct {
@@ -171,7 +172,7 @@ func Build() Doc {
 		d.QueueMappings = append(d.QueueMappings, queueMapping(m))
 	}
 	for _, f := range defs.Functions {
-		d.Functions = append(d.Functions, function{Name: f.Name, Timeout: f.Timeout})
+		d.Functions = append(d.Functions, function{Name: f.Name, Timeout: f.DeployedTimeout(), Memory: f.Memory})
 	}
 	for _, r := range routes.Routes {
 		d.Ingress.Routes = append(d.Ingress.Routes, route{Mapping: r.Mapping, Method: r.Method, Path: r.Path, Integration: string(r.Integration), Function: r.Function})

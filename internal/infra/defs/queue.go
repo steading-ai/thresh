@@ -19,8 +19,9 @@ type Queue struct {
 // The queues of docs/adr/0003-events-and-deadlines.md.
 var (
 	// SchedulingDLQ holds scheduling and activity-check messages that
-	// failed five times, which SchedulingDeadLetters hands the scheduler.
-	SchedulingDLQ = Queue{Name: "thresh-scheduling-dlq.fifo", FIFO: true}
+	// failed five times, which SchedulingDeadLetters hands the scheduler,
+	// so its visibility timeout is the scheduling queue's.
+	SchedulingDLQ = Queue{Name: "thresh-scheduling-dlq.fifo", FIFO: true, VisibilityTimeout: 6 * SchedulerTimeout}
 	// Scheduling carries "schedule queue Q" and activity checks, one
 	// message group per queue. Its visibility timeout is six times the
 	// scheduler's timeout, as Lambda recommends for an SQS source.

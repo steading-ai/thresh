@@ -35,6 +35,35 @@ var _ = Describe("the queue, bucket and function definitions", Label(testsupport
 		}
 	})
 
+	It("give every function memory within Lambda's range, and a timeout no queue that invokes it would cut short", func() {
+		// Lambda's memory is 128 to 10,240 MB, and its timeout at most 900
+		// seconds (https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html).
+		// A queue's visibility timeout must be at least the timeout of the
+		// function its event-source mapping invokes
+		// (https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-configure.html).
+		timeout := map[string]int{}
+		for _, f := range defs.Functions {
+			Expect(f.Memory).To(BeNumerically(">=", 128), f.Name)
+			Expect(f.Memory).To(BeNumerically("<=", 10240), f.Name)
+			Expect(f.DeployedTimeout()).To(BeNumerically("<=", 900), f.Name)
+			timeout[f.Name] = f.DeployedTimeout()
+		}
+		for _, m := range defs.QueueMappings {
+			var q defs.Queue
+			for _, c := range defs.Queues {
+				if c.Name == m.Queue {
+					q = c
+				}
+			}
+			Expect(q.Name).To(Equal(m.Queue))
+			visibility := q.VisibilityTimeout
+			if visibility == 0 {
+				visibility = defs.DefaultVisibilityTimeout
+			}
+			Expect(visibility).To(BeNumerically(">=", timeout[m.Function]), "%s invokes %s", m.Queue, m.Function)
+		}
+	})
+
 	It("give every function an entry point under cmd/ and at least one local replica", func() {
 		for _, f := range defs.Functions {
 			Expect("../../../cmd/" + f.Name).To(BeADirectory())

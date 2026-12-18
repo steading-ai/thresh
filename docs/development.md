@@ -146,10 +146,10 @@ mise run test:e2e -- --label-filter='faults' --seed=<seed>
 4. `tracereq -strict`.
 5. `gk check` and `hk check --all`.
 
-Last, it checks that no container of a Thresh stack or environment is left. A run takes over an hour. To prove it needs no network, run it under the sandbox profile from [the offline rule](#the-offline-rule), with loopback allowed for the stacks' published ports:
+Last, it checks that no container of a Thresh stack or environment is left. A run takes over an hour. To prove it needs no network, run it under the sandbox profile from [the offline rule](#the-offline-rule), with loopback allowed for the stacks' published ports. The rule allowing loopback must come last, or a later deny refuses it too:
 
 ```bash
-P='(version 1)(allow default)(deny network-outbound (remote ip))(allow network-outbound (remote ip "localhost:*"))(deny network-outbound (remote unix-socket (path-regex #"^/private/var/run/mDNSResponder")))'
+P='(version 1)(allow default)(deny network-outbound (remote ip))(deny network-outbound (remote unix-socket (path-regex #"^/private/var/run/mDNSResponder")))(allow network-outbound (remote ip "localhost:*"))'
 sandbox-exec -p "$P" env MISE_OFFLINE=1 mise run acceptance
 ```
 

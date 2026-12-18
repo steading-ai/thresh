@@ -99,6 +99,7 @@ runuser -u "$user" -- env -i \
   --token fd://3 \
   --name "thresh-$THRESH_ENV_ID" \
   --spawn 1 \
+  --hooks-path /etc/buildkite-agent/hooks \
   --queue "$THRESH_QUEUE" || status=$?
 echo "thresh-agent: the agent exited $status; powering off" >&2
 exit "$status"

@@ -30,6 +30,9 @@ RUN case "$TARGETARCH" in \
 # "Workload identity"); build.sh compiles it from the checkout.
 COPY --from=helpers thresh-aws-identity /usr/local/bin/thresh-aws-identity
 
+# The agent's hooks (images/hooks), which every job sources.
+COPY --from=hooks --chmod=0755 environment /etc/buildkite-agent/hooks/environment
+
 RUN adduser -D -u 10001 -h /home/buildkite buildkite
 COPY entrypoint.sh /usr/local/bin/thresh-agent-entrypoint
 USER buildkite

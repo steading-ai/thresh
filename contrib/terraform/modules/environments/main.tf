@@ -23,6 +23,8 @@ locals {
   component = templatefile("${var.image_dir}/component.yaml", {
     boot_script  = file("${var.image_dir}/boot.sh")
     service_unit = file("${var.image_dir}/thresh-agent.service")
+    # The agent's hooks, which boot.sh points it at.
+    environment_hook = file("${var.image_dir}/../hooks/environment")
   })
 
   # Image Builder versions are major.minor.patch, and a version's content

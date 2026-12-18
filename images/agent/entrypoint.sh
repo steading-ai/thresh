@@ -65,4 +65,5 @@ exec /sbin/tini -- buildkite-agent start \
   --token fd://3 \
   --name "thresh-$THRESH_ENV_ID" \
   --spawn 1 \
+  --hooks-path /etc/buildkite-agent/hooks \
   --queue "$THRESH_QUEUE"

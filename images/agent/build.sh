@@ -37,7 +37,7 @@ trap 'rm -rf "$helpers"' EXIT
 
 # The tag follows the helper's bytes, which a reproducible build makes
 # the same for the same source.
-hash=$(for f in Dockerfile entrypoint.sh VERSIONS APK.lock; do
+hash=$(for f in Dockerfile entrypoint.sh VERSIONS APK.lock ../hooks/environment; do
   printf '%s\n' "$f"
   sha256sum <"$here/$f"
 done
@@ -48,6 +48,7 @@ tag="thresh-agent:$AGENT_VERSION-$hash"
 docker build --network=none --pull=false \
   --build-context "agentcache=$cache" \
   --build-context "helpers=$helpers" \
+  --build-context "hooks=$here/../hooks" \
   --tag "$tag" "$here"
 echo "$tag" >"$here/TAG"
 echo "image:agent: built $tag"

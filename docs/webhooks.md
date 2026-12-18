@@ -65,11 +65,23 @@ It posts when the build is created and whenever the commit state changes, so a b
 
 To turn it on:
 
-1. Create a GitHub App with the repository permission **Commit statuses: Read and write** and no others, and no webhook of its own (<https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app>).
+1. Create a GitHub App with the repository permissions **Commit statuses: Read and write** and **Contents: Read-only** and no others, and no webhook of its own; Contents is what [Private repositories](#private-repositories) needs, and an app without it reports statuses alone (<https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app>).
 2. Install it on the repositories whose pipelines report.
 3. Generate its private key, and put the PEM in the SecureString parameter `/thresh/github/app-private-key`.
-4. Set the deployment's `github_app_id` to the app's ID and apply, so the reactor is told the ID and allowed the parameter. A reactor that can't read or parse the key logs `reporting commit statuses is off` and reports nothing until its next start.
+4. Set the deployment's `github_app_id` to the app's ID and apply, so the reactor and the edge are told the ID and allowed the parameter. A reactor that can't read or parse the key logs `reporting commit statuses is off` and reports nothing until its next start.
 
 The description says more than the state: `Scheduled`, `Running` or `Blocked` while pending, then `Passed`, `Failed`, `Canceled`, `Skipped` or `Not run`, and a status is posted when either changes.
 
 The reactor reads the key when it starts, and mints an installation token per repository, which it keeps until five minutes before it expires. Each request to GitHub gives up after five seconds, since the reactor handles a shard's records one at a time. A status GitHub doesn't answer, or answers with another error, fails the stream record, which is redelivered: posting a state again repeats what GitHub shows. A status GitHub will never accept is logged as `status: GitHub refused it` and dropped: one for a repository the app isn't installed on, without permission there, or for a commit it doesn't have. A record the stream's recovery replays after later ones may post an older state; the build's next change corrects it.
+
+## Private repositories
+
+With the same GitHub App, a job checks out its pipeline's repository on github.com, public or private, with no credential stored anywhere. Every environment's agent sources the environment hook `images/hooks/environment` before checkout. For a repository on github.com, whether its URL is `https://github.com/…`, `git@github.com:…` or `ssh://git@github.com/…`, the hook configures git, through git's environment and nothing written to disk, to:
+
+- fetch github.com over HTTPS, since an SSH URL becomes the HTTPS one;
+- ask a credential helper for github.com, and no other helper, which runs `buildkite-agent secret get GITHUB_TOKEN` each time git needs a credential.
+
+The edge answers `GITHUB_TOKEN` for a job with a token it mints for the GitHub App's installation, narrowed to the job's pipeline repository and to the permission **Contents: Read-only** (<https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app>). The token can read that one repository's contents and do nothing else, and it expires within an hour. The job's own commands see the same git configuration, so a `git fetch` in a step reads the repository too. `secret get` adds the token to the job log's redactor, and the helper hands it to git on a pipe, never in an argument or the environment.
+
+A secret named `GITHUB_TOKEN` stored for the pipeline or its cluster wins, and nothing is minted: store one to give a pipeline more than reading its own repository. A pipeline whose repository isn't on github.com, or is one the app isn't installed on, gets the answer any secret it may not read gets, `404`, and git then fails as it would with no credential. An edge that can't read or parse the key logs `edge: minting GITHUB_TOKEN is off` and answers every job so until its next start. A job of one pipeline can't get a token for another pipeline's repository: the edge reads the repository from the job's own pipeline.
+

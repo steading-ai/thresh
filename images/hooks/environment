@@ -1,0 +1,42 @@
+#!/bin/bash
+# Thresh's environment hook, which every environment's agent sources before
+# checkout (docs/webhooks.md, "Private repositories"). For a pipeline whose
+# repository is on github.com, it lets git read it with GITHUB_TOKEN, which
+# the edge mints for that repository alone: a credential helper asks the
+# agent for the token each time git needs it, and SSH URLs of github.com
+# become HTTPS ones, which the token reads. It configures git through git's
+# environment (https://git-scm.com/docs/git-config#ENVIRONMENT), so it
+# writes nothing, and the job's own commands see the same configuration.
+# The agent sources hooks
+# (https://buildkite.com/docs/agent/v3/hooks#hook-scopes), so this one sets
+# no shell options, never exits, and leaves nothing behind but the exports.
+
+thresh_github_credentials() {
+  local repo n
+  # No braced expansions here: templatefile renders this file into the image's
+  # component (images/ami/component.yaml).
+  repo=$(printf '%s' "$BUILDKITE_REPO" | tr '[:upper:]' '[:lower:]')
+  case "$repo" in
+    https://github.com/* | git@github.com:* | ssh://git@github.com/*) ;;
+    *) return 0 ;;
+  esac
+  n=$GIT_CONFIG_COUNT
+  [ -n "$n" ] || n=0
+  # An empty helper drops those configured before it, so git offers
+  # github.com this token alone. The helper prints the token to git's pipe
+  # and nowhere else; secret get adds it to the job log's redactor.
+  # shellcheck disable=SC2016 # git's shell expands it, when git runs it.
+  set -- \
+    credential.https://github.com.helper '' \
+    credential.https://github.com.helper '!f() { test "$1" = get || exit 0; token=$(buildkite-agent secret get GITHUB_TOKEN) || exit 0; printf "username=x-access-token\npassword=%s\n" "$token"; }; f' \
+    url.https://github.com/.insteadOf git@github.com: \
+    url.https://github.com/.insteadOf ssh://git@github.com/
+  while [ $# -gt 0 ]; do
+    export "GIT_CONFIG_KEY_$n=$1" "GIT_CONFIG_VALUE_$n=$2"
+    n=$((n + 1))
+    shift 2
+  done
+  export GIT_CONFIG_COUNT="$n"
+}
+thresh_github_credentials
+unset -f thresh_github_credentials

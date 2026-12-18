@@ -352,6 +352,7 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 			"--token", "fd://3",
 			"--name", "thresh-env-1",
 			"--spawn", "1",
+			"--hooks-path", "/etc/buildkite-agent/hooks",
 			"--queue", "default",
 		}))
 		fd3, err := os.ReadFile(filepath.Join(dir, "log", "fd3"))
@@ -360,7 +361,7 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 		Expect(recorded(dir, "runuser", "argv")).To(HaveExactElements("-u", "buildkite", "--", "env", "-i",
 			"HOME=/home/buildkite", "PATH=/usr/local/bin:/usr/bin:/bin", "BUILDKITE_BUILD_PATH=/home/buildkite/builds", "XDG_RUNTIME_DIR=/run/user/10001",
 			"buildkite-agent", "start", "--acquire-job", "job-1", "--ping-mode", "poll-only", "--endpoint", "https://ci.example.com/v3",
-			"--token", "fd://3", "--name", "thresh-env-1", "--spawn", "1", "--queue", "default"))
+			"--token", "fd://3", "--name", "thresh-env-1", "--spawn", "1", "--hooks-path", "/etc/buildkite-agent/hooks", "--queue", "default"))
 		Expect(recorded(dir, "aws", "argv")).To(Equal([]string{
 			"ssm", "get-parameter", "--region", "us-east-1",
 			"--name", "/thresh/acquisition/env-1", "--with-decryption", "--query", "Parameter.Value", "--output", "text",
@@ -469,6 +470,20 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 		Entry("the parameter is empty", "aws-out", "\n", "holds no value"),
 		Entry("the parameter has no value", "aws-out", "None\n", "holds no value"),
 	)
+})
+
+var _ = Describe("the environment image's agent hooks", Label(testsupport.Unit, testsupport.Req(3), testsupport.Req(24)), func() {
+	It("installs images/hooks/environment where boot.sh points the agent", func() {
+		b, err := os.ReadFile("component.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).To(ContainSubstring("          - path: /etc/buildkite-agent/hooks/environment\n            permissions: 0755\n            owner: root\n            group: root\n            content: |\n              ${indent(14, environment_hook)}\n"))
+		boot, err := os.ReadFile("boot.sh")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(boot)).To(ContainSubstring("--hooks-path /etc/buildkite-agent/hooks "))
+		hook, err := os.ReadFile("../hooks/environment")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(hook)).NotTo(ContainSubstring("${"), "templatefile would interpolate it")
+	})
 })
 
 var _ = Describe("the environment image's systemd unit", Label(testsupport.Unit, testsupport.Req(3)), func() {

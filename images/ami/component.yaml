@@ -2,8 +2,10 @@
 # Thresh environment image (docs/adr/0009-packaging-and-deployment.md "The
 # EC2 environment image"): git and rootless podman from Ubuntu, the pinned
 # AWS CLI and buildkite-agent, each checked against its SHA-256 sum, the job
-# user it runs as, and the boot script with its systemd unit. The
-# environments module renders it with templatefile, filling boot_script and service_unit from boot.sh and thresh-agent.service;
+# user it runs as, the agent's environment hook, and the boot script with
+# its systemd unit. The environments module renders it with templatefile,
+# filling boot_script, service_unit and environment_hook from boot.sh,
+# thresh-agent.service and images/hooks/environment;
 # the agent's pins are images/ami/VERSIONS', which a unit spec keeps equal.
 # One component serves every architecture the image is built for: it picks
 # each download and its sum by the architecture it runs on.
@@ -88,6 +90,12 @@ phases:
             group: root
             content: |
               ${indent(14, boot_script)}
+          - path: /etc/buildkite-agent/hooks/environment
+            permissions: 0755
+            owner: root
+            group: root
+            content: |
+              ${indent(14, environment_hook)}
           - path: /etc/systemd/system/thresh-agent.service
             permissions: 0644
             owner: root

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.DeleteScheduleRequest",
+  "type": "object",
+  "description": "DeleteScheduleRequest names the schedule to delete.",
+  "properties": {
+    "pipeline_slug": {
+      "description": "pipeline_slug names the schedule's pipeline.",
+      "type": "string"
+    },
+    "id": {
+      "description": "id identifies the schedule.",
+      "type": "string"
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "pipeline_slug",
+    "id"
+  ],
+  "additionalProperties": false
+}

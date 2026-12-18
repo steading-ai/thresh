@@ -121,13 +121,19 @@ run "every_function_and_mapping" {
     # What each cmd/<function> refuses to start without.
     condition = alltrue(flatten([for f, vars in {
       edge      = ["THRESH_TABLE", "THRESH_BUCKET", "THRESH_KMS_KEYS"]
-      api       = ["THRESH_TABLE", "THRESH_BUCKET"]
+      api       = ["THRESH_TABLE", "THRESH_BUCKET", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN"]
       reactor   = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_EDGE_ENDPOINT", "THRESH_COMPACTION_QUEUE_URL", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN", "THRESH_GLOBAL_ENV_LIMIT", "THRESH_KMS_KEYS"]
       scheduler = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_DEAD_LETTER_QUEUE", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN"]
       timers    = ["THRESH_TABLE", "THRESH_SCHEDULING_QUEUE_URL"]
       compactor = ["THRESH_TABLE", "THRESH_BUCKET"]
     } : [for v in vars : try(local.function_environment[f][v], "") != ""]]))
     error_message = "A function lacks a setting it needs to start."
+  }
+
+  assert {
+    # OperatorService keeps pipeline schedules, which run as the timers role.
+    condition     = alltrue([for sid in ["Schedules", "PassTimersRole"] : contains([for s in jsondecode(local.policies["api"]).Statement : s.Sid], sid)])
+    error_message = "The API should be allowed to keep pipeline schedules and pass them the timers role."
   }
 
   assert {

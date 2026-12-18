@@ -186,6 +186,31 @@
       "read_only": true
     },
     {
+      "name": "schedule create",
+      "method": "/thresh.v1.OperatorService/CreateSchedule",
+      "read_only": false
+    },
+    {
+      "name": "schedule delete",
+      "method": "/thresh.v1.OperatorService/DeleteSchedule",
+      "read_only": false
+    },
+    {
+      "name": "schedule get",
+      "method": "/thresh.v1.OperatorService/GetSchedule",
+      "read_only": true
+    },
+    {
+      "name": "schedule update",
+      "method": "/thresh.v1.OperatorService/UpdateSchedule",
+      "read_only": false
+    },
+    {
+      "name": "schedules list",
+      "method": "/thresh.v1.OperatorService/ListSchedules",
+      "read_only": true
+    },
+    {
       "name": "secret create",
       "method": "/thresh.v1.OperatorService/CreateSecret",
       "read_only": false
@@ -263,6 +288,11 @@
       "read_only": false
     },
     {
+      "name": "create_schedule",
+      "method": "/thresh.v1.OperatorService/CreateSchedule",
+      "read_only": false
+    },
+    {
       "name": "create_secret",
       "method": "/thresh.v1.OperatorService/CreateSecret",
       "read_only": false
@@ -285,6 +315,11 @@
     {
       "name": "delete_queue",
       "method": "/thresh.v1.OperatorService/DeleteQueue",
+      "read_only": false
+    },
+    {
+      "name": "delete_schedule",
+      "method": "/thresh.v1.OperatorService/DeleteSchedule",
       "read_only": false
     },
     {
@@ -340,6 +375,11 @@
     {
       "name": "get_queue",
       "method": "/thresh.v1.OperatorService/GetQueue",
+      "read_only": true
+    },
+    {
+      "name": "get_schedule",
+      "method": "/thresh.v1.OperatorService/GetSchedule",
       "read_only": true
     },
     {
@@ -400,6 +440,11 @@
     {
       "name": "list_queues",
       "method": "/thresh.v1.OperatorService/ListQueues",
+      "read_only": true
+    },
+    {
+      "name": "list_schedules",
+      "method": "/thresh.v1.OperatorService/ListSchedules",
       "read_only": true
     },
     {
@@ -465,6 +510,11 @@
     {
       "name": "update_queue",
       "method": "/thresh.v1.OperatorService/UpdateQueue",
+      "read_only": false
+    },
+    {
+      "name": "update_schedule",
+      "method": "/thresh.v1.OperatorService/UpdateSchedule",
       "read_only": false
     },
     {

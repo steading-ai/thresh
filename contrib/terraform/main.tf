@@ -95,6 +95,9 @@ locals {
       THRESH_ENV = "aws"
       # The current key, then the one a rotation replaced.
       THRESH_KMS_HASH_KEYS = join(",", compact([module.data.keys["thresh-request-hash"].arn, var.previous_request_hash_key]))
+      # Pipeline schedules send their timers to the timers queue.
+      THRESH_TIMERS_QUEUE_ARN = local.timers_environment.THRESH_TIMERS_QUEUE_ARN
+      THRESH_TIMERS_ROLE_ARN  = local.timers_environment.THRESH_TIMERS_ROLE_ARN
     }
     reactor = merge(local.timers_environment, {
       THRESH_BACKEND              = var.backend

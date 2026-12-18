@@ -93,6 +93,16 @@ type Secrets interface {
 	PipelineKeys(ctx context.Context, pipelineID string) ([]string, error)
 }
 
+// Schedules lists the IDs of a pipeline's schedules: items.Schedules.
+type Schedules interface {
+	PipelineScheduleIDs(ctx context.Context, pipelineID string) ([]string, error)
+}
+
+// ErrSchedulesUnchecked is a pipeline's delete by a service that can't
+// list schedules, which refuses it rather than leave its schedules
+// firing.
+var ErrSchedulesUnchecked = errors.New("its schedules can't be listed here")
+
 // count is n with the noun's singular or plural.
 func count(n int, one, many string) string {
 	if n == 1 {
@@ -221,6 +231,14 @@ func (s *Service) DeletePipeline(ctx context.Context, id string, rcpt receipt.Fu
 		return fmt.Errorf("pipeline %s's secrets: %w", u.Pipeline.Slug, err)
 	}
 	refs = append(refs, listed(keys, func(k string) string { return "secret " + k })...)
+	if s.Schedules == nil {
+		return fmt.Errorf("pipeline %s: %w", u.Pipeline.Slug, ErrSchedulesUnchecked)
+	}
+	schedules, err := s.Schedules.PipelineScheduleIDs(ctx, id)
+	if err != nil {
+		return fmt.Errorf("pipeline %s's schedules: %w", u.Pipeline.Slug, err)
+	}
+	refs = append(refs, listed(schedules, func(id string) string { return "schedule " + id })...)
 	if len(refs) > 0 {
 		return fmt.Errorf("pipeline %s: %w", u.Pipeline.Slug, &ReferencedError{References: refs})
 	}

@@ -70,6 +70,27 @@
       "Resource": "${request_hash}"
     },
     {
+      "Sid": "Schedules",
+      "Effect": "Allow",
+      "Action": [
+        "scheduler:CreateSchedule",
+        "scheduler:UpdateSchedule",
+        "scheduler:DeleteSchedule"
+      ],
+      "Resource": "${schedules}"
+    },
+    {
+      "Sid": "PassTimersRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "${timers_role}",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "scheduler.amazonaws.com"
+        }
+      }
+    },
+    {
       "Sid": "Logs",
       "Effect": "Allow",
       "Action": [

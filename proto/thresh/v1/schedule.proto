@@ -1,0 +1,39 @@
+syntax = "proto3";
+
+package thresh.v1;
+
+import "google/api/field_behavior.proto";
+import "google/protobuf/timestamp.proto";
+
+// Schedule is one of a pipeline's cron schedules: at each time its
+// cronline names, it creates a build of its branch's latest commit, whose
+// jobs see BUILDKITE_SOURCE as "schedule".
+message Schedule {
+  // pipeline_slug names its pipeline.
+  string pipeline_slug = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (google.api.field_behavior) = IMMUTABLE
+  ];
+  // id is assigned on create.
+  string id = 2 [(google.api.field_behavior) = IMMUTABLE];
+  // label describes the schedule; its builds' message by default.
+  string label = 3 [(google.api.field_behavior) = REQUIRED];
+  // cronline is crontab's five fields or a macro, then an optional IANA zone: "0 6 * * MON-FRI Europe/London".
+  string cronline = 4 [(google.api.field_behavior) = REQUIRED];
+  // branch defaults to the pipeline's.
+  string branch = 5;
+  // commit defaults to HEAD.
+  string commit = 6;
+  // message defaults to label.
+  string message = 7;
+  // env is set in its builds' jobs.
+  map<string, string> env = 8;
+  // enabled defaults to true.
+  optional bool enabled = 9;
+  // next_build_at is its next build, if enabled.
+  google.protobuf.Timestamp next_build_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // created_at is its creation.
+  google.protobuf.Timestamp created_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
+  // updated_at is its last change.
+  google.protobuf.Timestamp updated_at = 12 [(google.api.field_behavior) = OUTPUT_ONLY];
+}

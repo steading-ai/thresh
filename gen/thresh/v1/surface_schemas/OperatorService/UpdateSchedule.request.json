@@ -1,0 +1,79 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.UpdateScheduleRequest",
+  "type": "object",
+  "description": "UpdateScheduleRequest changes a schedule.",
+  "properties": {
+    "schedule": {
+      "description": "schedule names a schedule by pipeline_slug and id, with the new values.",
+      "$ref": "#/$defs/thresh.v1.Schedule"
+    },
+    "update_mask": {
+      "description": "update_mask names the fields to change; omitted, the fields schedule sets.",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "request_id": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schedule"
+  ],
+  "additionalProperties": false,
+  "$defs": {
+    "thresh.v1.Schedule": {
+      "type": "object",
+      "description": "Schedule is one of a pipeline's cron schedules: at each time its cronline names, it creates a build of its branch's latest commit, whose jobs see BUILDKITE_SOURCE as \"schedule\".",
+      "properties": {
+        "pipeline_slug": {
+          "description": "pipeline_slug names its pipeline.",
+          "type": "string"
+        },
+        "id": {
+          "description": "id is assigned on create.",
+          "type": "string"
+        },
+        "label": {
+          "description": "label describes the schedule; its builds' message by default.",
+          "type": "string"
+        },
+        "cronline": {
+          "description": "cronline is crontab's five fields or a macro, then an optional IANA zone: \"0 6 * * MON-FRI Europe/London\".",
+          "type": "string"
+        },
+        "branch": {
+          "description": "branch defaults to the pipeline's.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "commit defaults to HEAD.",
+          "type": "string"
+        },
+        "message": {
+          "description": "message defaults to label.",
+          "type": "string"
+        },
+        "env": {
+          "description": "env is set in its builds' jobs.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "description": "enabled defaults to true.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "pipeline_slug",
+        "label",
+        "cronline"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

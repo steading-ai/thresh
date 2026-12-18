@@ -3079,6 +3079,532 @@ func (*DeleteSecretResponse) Descriptor() ([]byte, []int) {
 	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{57}
 }
 
+// GetScheduleRequest names the schedule to return.
+type GetScheduleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// pipeline_slug names the schedule's pipeline.
+	PipelineSlug string `protobuf:"bytes,1,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	// id identifies the schedule.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetScheduleRequest) Reset() {
+	*x = GetScheduleRequest{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetScheduleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetScheduleRequest) ProtoMessage() {}
+
+func (x *GetScheduleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetScheduleRequest.ProtoReflect.Descriptor instead.
+func (*GetScheduleRequest) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{58}
+}
+
+func (x *GetScheduleRequest) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
+	}
+	return ""
+}
+
+func (x *GetScheduleRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+// GetScheduleResponse holds the schedule.
+type GetScheduleResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// schedule is the requested schedule.
+	Schedule      *Schedule `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetScheduleResponse) Reset() {
+	*x = GetScheduleResponse{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[59]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetScheduleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetScheduleResponse) ProtoMessage() {}
+
+func (x *GetScheduleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[59]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetScheduleResponse.ProtoReflect.Descriptor instead.
+func (*GetScheduleResponse) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{59}
+}
+
+func (x *GetScheduleResponse) GetSchedule() *Schedule {
+	if x != nil {
+		return x.Schedule
+	}
+	return nil
+}
+
+// ListSchedulesRequest selects a page of a pipeline's schedules.
+type ListSchedulesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// pipeline_slug names the pipeline.
+	PipelineSlug  string `protobuf:"bytes,1,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	PageSize      int32  `protobuf:"varint,2,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	PageToken     string `protobuf:"bytes,3,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSchedulesRequest) Reset() {
+	*x = ListSchedulesRequest{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[60]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSchedulesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSchedulesRequest) ProtoMessage() {}
+
+func (x *ListSchedulesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[60]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSchedulesRequest.ProtoReflect.Descriptor instead.
+func (*ListSchedulesRequest) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{60}
+}
+
+func (x *ListSchedulesRequest) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
+	}
+	return ""
+}
+
+func (x *ListSchedulesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListSchedulesRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+// ListSchedulesResponse holds one page of schedules.
+type ListSchedulesResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// schedules is this page, by ID.
+	Schedules     []*Schedule `protobuf:"bytes,1,rep,name=schedules,proto3" json:"schedules,omitempty"`
+	NextPageToken string      `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListSchedulesResponse) Reset() {
+	*x = ListSchedulesResponse{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[61]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListSchedulesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListSchedulesResponse) ProtoMessage() {}
+
+func (x *ListSchedulesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[61]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListSchedulesResponse.ProtoReflect.Descriptor instead.
+func (*ListSchedulesResponse) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{61}
+}
+
+func (x *ListSchedulesResponse) GetSchedules() []*Schedule {
+	if x != nil {
+		return x.Schedules
+	}
+	return nil
+}
+
+func (x *ListSchedulesResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// CreateScheduleRequest describes the schedule to create.
+type CreateScheduleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// schedule is the schedule to create.
+	Schedule      *Schedule `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	RequestId     string    `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateScheduleRequest) Reset() {
+	*x = CreateScheduleRequest{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateScheduleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateScheduleRequest) ProtoMessage() {}
+
+func (x *CreateScheduleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateScheduleRequest.ProtoReflect.Descriptor instead.
+func (*CreateScheduleRequest) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *CreateScheduleRequest) GetSchedule() *Schedule {
+	if x != nil {
+		return x.Schedule
+	}
+	return nil
+}
+
+func (x *CreateScheduleRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// CreateScheduleResponse holds the new schedule.
+type CreateScheduleResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// schedule is the created schedule.
+	Schedule      *Schedule `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateScheduleResponse) Reset() {
+	*x = CreateScheduleResponse{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateScheduleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateScheduleResponse) ProtoMessage() {}
+
+func (x *CreateScheduleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateScheduleResponse.ProtoReflect.Descriptor instead.
+func (*CreateScheduleResponse) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *CreateScheduleResponse) GetSchedule() *Schedule {
+	if x != nil {
+		return x.Schedule
+	}
+	return nil
+}
+
+// UpdateScheduleRequest changes a schedule.
+type UpdateScheduleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// schedule names a schedule by pipeline_slug and id, with the new values.
+	Schedule *Schedule `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	// update_mask names the fields to change; omitted, the fields schedule sets.
+	UpdateMask    *fieldmaskpb.FieldMask `protobuf:"bytes,2,opt,name=update_mask,json=updateMask,proto3" json:"update_mask,omitempty"`
+	RequestId     string                 `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateScheduleRequest) Reset() {
+	*x = UpdateScheduleRequest{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateScheduleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateScheduleRequest) ProtoMessage() {}
+
+func (x *UpdateScheduleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateScheduleRequest.ProtoReflect.Descriptor instead.
+func (*UpdateScheduleRequest) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *UpdateScheduleRequest) GetSchedule() *Schedule {
+	if x != nil {
+		return x.Schedule
+	}
+	return nil
+}
+
+func (x *UpdateScheduleRequest) GetUpdateMask() *fieldmaskpb.FieldMask {
+	if x != nil {
+		return x.UpdateMask
+	}
+	return nil
+}
+
+func (x *UpdateScheduleRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// UpdateScheduleResponse holds the changed schedule.
+type UpdateScheduleResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// schedule is the schedule after the change.
+	Schedule      *Schedule `protobuf:"bytes,1,opt,name=schedule,proto3" json:"schedule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateScheduleResponse) Reset() {
+	*x = UpdateScheduleResponse{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateScheduleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateScheduleResponse) ProtoMessage() {}
+
+func (x *UpdateScheduleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateScheduleResponse.ProtoReflect.Descriptor instead.
+func (*UpdateScheduleResponse) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *UpdateScheduleResponse) GetSchedule() *Schedule {
+	if x != nil {
+		return x.Schedule
+	}
+	return nil
+}
+
+// DeleteScheduleRequest names the schedule to delete.
+type DeleteScheduleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// pipeline_slug names the schedule's pipeline.
+	PipelineSlug string `protobuf:"bytes,1,opt,name=pipeline_slug,json=pipelineSlug,proto3" json:"pipeline_slug,omitempty"`
+	// id identifies the schedule.
+	Id            string `protobuf:"bytes,2,opt,name=id,proto3" json:"id,omitempty"`
+	RequestId     string `protobuf:"bytes,3,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteScheduleRequest) Reset() {
+	*x = DeleteScheduleRequest{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteScheduleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteScheduleRequest) ProtoMessage() {}
+
+func (x *DeleteScheduleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteScheduleRequest.ProtoReflect.Descriptor instead.
+func (*DeleteScheduleRequest) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *DeleteScheduleRequest) GetPipelineSlug() string {
+	if x != nil {
+		return x.PipelineSlug
+	}
+	return ""
+}
+
+func (x *DeleteScheduleRequest) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *DeleteScheduleRequest) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+// DeleteScheduleResponse confirms the deletion.
+type DeleteScheduleResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteScheduleResponse) Reset() {
+	*x = DeleteScheduleResponse{}
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[67]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteScheduleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteScheduleResponse) ProtoMessage() {}
+
+func (x *DeleteScheduleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[67]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteScheduleResponse.ProtoReflect.Descriptor instead.
+func (*DeleteScheduleResponse) Descriptor() ([]byte, []int) {
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{67}
+}
+
 // CreateTokenRequest describes the token to issue.
 type CreateTokenRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -3091,7 +3617,7 @@ type CreateTokenRequest struct {
 
 func (x *CreateTokenRequest) Reset() {
 	*x = CreateTokenRequest{}
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[58]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[68]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3103,7 +3629,7 @@ func (x *CreateTokenRequest) String() string {
 func (*CreateTokenRequest) ProtoMessage() {}
 
 func (x *CreateTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[58]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[68]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3116,7 +3642,7 @@ func (x *CreateTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTokenRequest.ProtoReflect.Descriptor instead.
 func (*CreateTokenRequest) Descriptor() ([]byte, []int) {
-	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{58}
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{68}
 }
 
 func (x *CreateTokenRequest) GetToken() *Token {
@@ -3146,7 +3672,7 @@ type CreateTokenResponse struct {
 
 func (x *CreateTokenResponse) Reset() {
 	*x = CreateTokenResponse{}
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[59]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[69]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3158,7 +3684,7 @@ func (x *CreateTokenResponse) String() string {
 func (*CreateTokenResponse) ProtoMessage() {}
 
 func (x *CreateTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[59]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[69]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3171,7 +3697,7 @@ func (x *CreateTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateTokenResponse.ProtoReflect.Descriptor instead.
 func (*CreateTokenResponse) Descriptor() ([]byte, []int) {
-	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{59}
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{69}
 }
 
 func (x *CreateTokenResponse) GetToken() *Token {
@@ -3201,7 +3727,7 @@ type ListTokensRequest struct {
 
 func (x *ListTokensRequest) Reset() {
 	*x = ListTokensRequest{}
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[60]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[70]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3213,7 +3739,7 @@ func (x *ListTokensRequest) String() string {
 func (*ListTokensRequest) ProtoMessage() {}
 
 func (x *ListTokensRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[60]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[70]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3226,7 +3752,7 @@ func (x *ListTokensRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTokensRequest.ProtoReflect.Descriptor instead.
 func (*ListTokensRequest) Descriptor() ([]byte, []int) {
-	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{60}
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{70}
 }
 
 func (x *ListTokensRequest) GetIncludeRevoked() bool {
@@ -3262,7 +3788,7 @@ type ListTokensResponse struct {
 
 func (x *ListTokensResponse) Reset() {
 	*x = ListTokensResponse{}
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[61]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[71]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3274,7 +3800,7 @@ func (x *ListTokensResponse) String() string {
 func (*ListTokensResponse) ProtoMessage() {}
 
 func (x *ListTokensResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[61]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[71]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3287,7 +3813,7 @@ func (x *ListTokensResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListTokensResponse.ProtoReflect.Descriptor instead.
 func (*ListTokensResponse) Descriptor() ([]byte, []int) {
-	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{61}
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{71}
 }
 
 func (x *ListTokensResponse) GetTokens() []*Token {
@@ -3316,7 +3842,7 @@ type RevokeTokenRequest struct {
 
 func (x *RevokeTokenRequest) Reset() {
 	*x = RevokeTokenRequest{}
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[62]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[72]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3328,7 +3854,7 @@ func (x *RevokeTokenRequest) String() string {
 func (*RevokeTokenRequest) ProtoMessage() {}
 
 func (x *RevokeTokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[62]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[72]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3341,7 +3867,7 @@ func (x *RevokeTokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeTokenRequest.ProtoReflect.Descriptor instead.
 func (*RevokeTokenRequest) Descriptor() ([]byte, []int) {
-	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{62}
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{72}
 }
 
 func (x *RevokeTokenRequest) GetTokenId() string {
@@ -3369,7 +3895,7 @@ type RevokeTokenResponse struct {
 
 func (x *RevokeTokenResponse) Reset() {
 	*x = RevokeTokenResponse{}
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[63]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[73]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3381,7 +3907,7 @@ func (x *RevokeTokenResponse) String() string {
 func (*RevokeTokenResponse) ProtoMessage() {}
 
 func (x *RevokeTokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_thresh_v1_operator_service_proto_msgTypes[63]
+	mi := &file_thresh_v1_operator_service_proto_msgTypes[73]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3394,7 +3920,7 @@ func (x *RevokeTokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeTokenResponse.ProtoReflect.Descriptor instead.
 func (*RevokeTokenResponse) Descriptor() ([]byte, []int) {
-	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{63}
+	return file_thresh_v1_operator_service_proto_rawDescGZIP(), []int{73}
 }
 
 func (x *RevokeTokenResponse) GetToken() *Token {
@@ -3408,7 +3934,7 @@ var File_thresh_v1_operator_service_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\n" +
-	" thresh/v1/operator_service.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a!steading/surface/v1/options.proto\x1a\x18thresh/v1/capacity.proto\x1a\x17thresh/v1/cluster.proto\x1a\x1bthresh/v1/environment.proto\x1a\x17thresh/v1/options.proto\x1a\x18thresh/v1/pipeline.proto\x1a\x15thresh/v1/queue.proto\x1a\x16thresh/v1/secret.proto\x1a\x15thresh/v1/token.proto\"R\n" +
+	" thresh/v1/operator_service.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a google/protobuf/field_mask.proto\x1a!steading/surface/v1/options.proto\x1a\x18thresh/v1/capacity.proto\x1a\x17thresh/v1/cluster.proto\x1a\x1bthresh/v1/environment.proto\x1a\x17thresh/v1/options.proto\x1a\x18thresh/v1/pipeline.proto\x1a\x15thresh/v1/queue.proto\x1a\x18thresh/v1/schedule.proto\x1a\x16thresh/v1/secret.proto\x1a\x15thresh/v1/token.proto\"R\n" +
 	"\x10GetLimitsRequest\x12\x19\n" +
 	"\bqueue_id\x18\x01 \x01(\tR\aqueueId\x12#\n" +
 	"\rpipeline_slug\x18\x02 \x01(\tR\fpipelineSlug\"=\n" +
@@ -3597,7 +4123,40 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\x03key\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x03key\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tR\trequestId\"\x16\n" +
-	"\x14DeleteSecretResponse\"a\n" +
+	"\x14DeleteSecretResponse\"U\n" +
+	"\x12GetScheduleRequest\x12)\n" +
+	"\rpipeline_slug\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\fpipelineSlug\x12\x14\n" +
+	"\x02id\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x02id\"F\n" +
+	"\x13GetScheduleResponse\x12/\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleR\bschedule\"\x85\x01\n" +
+	"\x14ListSchedulesRequest\x12)\n" +
+	"\rpipeline_slug\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\fpipelineSlug\x12#\n" +
+	"\tpage_size\x18\x02 \x01(\x05B\x06\x92\xe7\x18\x02\bdR\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x03 \x01(\tR\tpageToken\"r\n" +
+	"\x15ListSchedulesResponse\x121\n" +
+	"\tschedules\x18\x01 \x03(\v2\x13.thresh.v1.ScheduleR\tschedules\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"m\n" +
+	"\x15CreateScheduleRequest\x125\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleB\x04\xe2A\x01\x02R\bschedule\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\"I\n" +
+	"\x16CreateScheduleResponse\x12/\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleR\bschedule\"\xaa\x01\n" +
+	"\x15UpdateScheduleRequest\x125\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleB\x04\xe2A\x01\x02R\bschedule\x12;\n" +
+	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
+	"updateMask\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"I\n" +
+	"\x16UpdateScheduleResponse\x12/\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleR\bschedule\"w\n" +
+	"\x15DeleteScheduleRequest\x12)\n" +
+	"\rpipeline_slug\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\fpipelineSlug\x12\x14\n" +
+	"\x02id\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x02id\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x03 \x01(\tR\trequestId\"\x18\n" +
+	"\x16DeleteScheduleResponse\"a\n" +
 	"\x12CreateTokenRequest\x12,\n" +
 	"\x05token\x18\x01 \x01(\v2\x10.thresh.v1.TokenB\x04\xe2A\x01\x02R\x05token\x12\x1d\n" +
 	"\n" +
@@ -3632,7 +4191,7 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\x0fCapacityService\x12O\n" +
 	"\tGetLimits\x12\x1b.thresh.v1.GetLimitsRequest\x1a\x1c.thresh.v1.GetLimitsResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12L\n" +
 	"\bGetUsage\x12\x1a.thresh.v1.GetUsageRequest\x1a\x1b.thresh.v1.GetUsageResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12m\n" +
-	"\x13GetSpendingEstimate\x12%.thresh.v1.GetSpendingEstimateRequest\x1a&.thresh.v1.GetSpendingEstimateResponse\"\a\xc0\xf3\x18\x01\x90\x02\x012\xb7\x14\n" +
+	"\x13GetSpendingEstimate\x12%.thresh.v1.GetSpendingEstimateRequest\x1a&.thresh.v1.GetSpendingEstimateResponse\"\a\xc0\xf3\x18\x01\x90\x02\x012\x88\x18\n" +
 	"\x0fOperatorService\x12U\n" +
 	"\vGetPipeline\x12\x1d.thresh.v1.GetPipelineRequest\x1a\x1e.thresh.v1.GetPipelineResponse\"\a\xc0\xf3\x18\x03\x90\x02\x01\x12[\n" +
 	"\rListPipelines\x12\x1f.thresh.v1.ListPipelinesRequest\x1a .thresh.v1.ListPipelinesResponse\"\a\xc0\xf3\x18\x03\x90\x02\x01\x12[\n" +
@@ -3666,6 +4225,12 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"\fCreateSecret\x12\x1e.thresh.v1.CreateSecretRequest\x1a\x1f.thresh.v1.CreateSecretResponse\"\x04\xc0\xf3\x18\x03\x12U\n" +
 	"\fUpdateSecret\x12\x1e.thresh.v1.UpdateSecretRequest\x1a\x1f.thresh.v1.UpdateSecretResponse\"\x04\xc0\xf3\x18\x03\x12[\n" +
 	"\fDeleteSecret\x12\x1e.thresh.v1.DeleteSecretRequest\x1a\x1f.thresh.v1.DeleteSecretResponse\"\n" +
+	"\x8a\xe7\x18\x02\x18\x01\xc0\xf3\x18\x03\x12U\n" +
+	"\vGetSchedule\x12\x1d.thresh.v1.GetScheduleRequest\x1a\x1e.thresh.v1.GetScheduleResponse\"\a\xc0\xf3\x18\x03\x90\x02\x01\x12[\n" +
+	"\rListSchedules\x12\x1f.thresh.v1.ListSchedulesRequest\x1a .thresh.v1.ListSchedulesResponse\"\a\xc0\xf3\x18\x03\x90\x02\x01\x12[\n" +
+	"\x0eCreateSchedule\x12 .thresh.v1.CreateScheduleRequest\x1a!.thresh.v1.CreateScheduleResponse\"\x04\xc0\xf3\x18\x03\x12[\n" +
+	"\x0eUpdateSchedule\x12 .thresh.v1.UpdateScheduleRequest\x1a!.thresh.v1.UpdateScheduleResponse\"\x04\xc0\xf3\x18\x03\x12a\n" +
+	"\x0eDeleteSchedule\x12 .thresh.v1.DeleteScheduleRequest\x1a!.thresh.v1.DeleteScheduleResponse\"\n" +
 	"\x8a\xe7\x18\x02\x18\x01\xc0\xf3\x18\x03\x12R\n" +
 	"\vCreateToken\x12\x1d.thresh.v1.CreateTokenRequest\x1a\x1e.thresh.v1.CreateTokenResponse\"\x04\xc0\xf3\x18\x03\x12R\n" +
 	"\n" +
@@ -3688,7 +4253,7 @@ func file_thresh_v1_operator_service_proto_rawDescGZIP() []byte {
 }
 
 var file_thresh_v1_operator_service_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_thresh_v1_operator_service_proto_msgTypes = make([]protoimpl.MessageInfo, 64)
+var file_thresh_v1_operator_service_proto_msgTypes = make([]protoimpl.MessageInfo, 74)
 var file_thresh_v1_operator_service_proto_goTypes = []any{
 	(OperatorErrorReason)(0),             // 0: thresh.v1.OperatorErrorReason
 	(*GetLimitsRequest)(nil),             // 1: thresh.v1.GetLimitsRequest
@@ -3749,137 +4314,165 @@ var file_thresh_v1_operator_service_proto_goTypes = []any{
 	(*UpdateSecretResponse)(nil),         // 56: thresh.v1.UpdateSecretResponse
 	(*DeleteSecretRequest)(nil),          // 57: thresh.v1.DeleteSecretRequest
 	(*DeleteSecretResponse)(nil),         // 58: thresh.v1.DeleteSecretResponse
-	(*CreateTokenRequest)(nil),           // 59: thresh.v1.CreateTokenRequest
-	(*CreateTokenResponse)(nil),          // 60: thresh.v1.CreateTokenResponse
-	(*ListTokensRequest)(nil),            // 61: thresh.v1.ListTokensRequest
-	(*ListTokensResponse)(nil),           // 62: thresh.v1.ListTokensResponse
-	(*RevokeTokenRequest)(nil),           // 63: thresh.v1.RevokeTokenRequest
-	(*RevokeTokenResponse)(nil),          // 64: thresh.v1.RevokeTokenResponse
-	(*Limit)(nil),                        // 65: thresh.v1.Limit
-	(*Usage)(nil),                        // 66: thresh.v1.Usage
-	(*SpendingEstimate)(nil),             // 67: thresh.v1.SpendingEstimate
-	(*Pipeline)(nil),                     // 68: thresh.v1.Pipeline
-	(*fieldmaskpb.FieldMask)(nil),        // 69: google.protobuf.FieldMask
-	(*Cluster)(nil),                      // 70: thresh.v1.Cluster
-	(*Queue)(nil),                        // 71: thresh.v1.Queue
-	(*QueuePrice)(nil),                   // 72: thresh.v1.QueuePrice
-	(*Environment)(nil),                  // 73: thresh.v1.Environment
-	(*Secret)(nil),                       // 74: thresh.v1.Secret
-	(*Token)(nil),                        // 75: thresh.v1.Token
+	(*GetScheduleRequest)(nil),           // 59: thresh.v1.GetScheduleRequest
+	(*GetScheduleResponse)(nil),          // 60: thresh.v1.GetScheduleResponse
+	(*ListSchedulesRequest)(nil),         // 61: thresh.v1.ListSchedulesRequest
+	(*ListSchedulesResponse)(nil),        // 62: thresh.v1.ListSchedulesResponse
+	(*CreateScheduleRequest)(nil),        // 63: thresh.v1.CreateScheduleRequest
+	(*CreateScheduleResponse)(nil),       // 64: thresh.v1.CreateScheduleResponse
+	(*UpdateScheduleRequest)(nil),        // 65: thresh.v1.UpdateScheduleRequest
+	(*UpdateScheduleResponse)(nil),       // 66: thresh.v1.UpdateScheduleResponse
+	(*DeleteScheduleRequest)(nil),        // 67: thresh.v1.DeleteScheduleRequest
+	(*DeleteScheduleResponse)(nil),       // 68: thresh.v1.DeleteScheduleResponse
+	(*CreateTokenRequest)(nil),           // 69: thresh.v1.CreateTokenRequest
+	(*CreateTokenResponse)(nil),          // 70: thresh.v1.CreateTokenResponse
+	(*ListTokensRequest)(nil),            // 71: thresh.v1.ListTokensRequest
+	(*ListTokensResponse)(nil),           // 72: thresh.v1.ListTokensResponse
+	(*RevokeTokenRequest)(nil),           // 73: thresh.v1.RevokeTokenRequest
+	(*RevokeTokenResponse)(nil),          // 74: thresh.v1.RevokeTokenResponse
+	(*Limit)(nil),                        // 75: thresh.v1.Limit
+	(*Usage)(nil),                        // 76: thresh.v1.Usage
+	(*SpendingEstimate)(nil),             // 77: thresh.v1.SpendingEstimate
+	(*Pipeline)(nil),                     // 78: thresh.v1.Pipeline
+	(*fieldmaskpb.FieldMask)(nil),        // 79: google.protobuf.FieldMask
+	(*Cluster)(nil),                      // 80: thresh.v1.Cluster
+	(*Queue)(nil),                        // 81: thresh.v1.Queue
+	(*QueuePrice)(nil),                   // 82: thresh.v1.QueuePrice
+	(*Environment)(nil),                  // 83: thresh.v1.Environment
+	(*Secret)(nil),                       // 84: thresh.v1.Secret
+	(*Schedule)(nil),                     // 85: thresh.v1.Schedule
+	(*Token)(nil),                        // 86: thresh.v1.Token
 }
 var file_thresh_v1_operator_service_proto_depIdxs = []int32{
-	65, // 0: thresh.v1.GetLimitsResponse.limits:type_name -> thresh.v1.Limit
-	66, // 1: thresh.v1.GetUsageResponse.usages:type_name -> thresh.v1.Usage
-	67, // 2: thresh.v1.GetSpendingEstimateResponse.estimate:type_name -> thresh.v1.SpendingEstimate
-	68, // 3: thresh.v1.GetPipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
-	68, // 4: thresh.v1.ListPipelinesResponse.pipelines:type_name -> thresh.v1.Pipeline
-	68, // 5: thresh.v1.CreatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
-	68, // 6: thresh.v1.CreatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
-	68, // 7: thresh.v1.UpdatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
-	69, // 8: thresh.v1.UpdatePipelineRequest.update_mask:type_name -> google.protobuf.FieldMask
-	68, // 9: thresh.v1.UpdatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
-	70, // 10: thresh.v1.GetClusterResponse.cluster:type_name -> thresh.v1.Cluster
-	70, // 11: thresh.v1.ListClustersResponse.clusters:type_name -> thresh.v1.Cluster
-	70, // 12: thresh.v1.CreateClusterRequest.cluster:type_name -> thresh.v1.Cluster
-	70, // 13: thresh.v1.CreateClusterResponse.cluster:type_name -> thresh.v1.Cluster
-	70, // 14: thresh.v1.UpdateClusterRequest.cluster:type_name -> thresh.v1.Cluster
-	69, // 15: thresh.v1.UpdateClusterRequest.update_mask:type_name -> google.protobuf.FieldMask
-	70, // 16: thresh.v1.UpdateClusterResponse.cluster:type_name -> thresh.v1.Cluster
-	71, // 17: thresh.v1.GetQueueResponse.queue:type_name -> thresh.v1.Queue
-	71, // 18: thresh.v1.ListQueuesResponse.queues:type_name -> thresh.v1.Queue
-	71, // 19: thresh.v1.CreateQueueRequest.queue:type_name -> thresh.v1.Queue
-	71, // 20: thresh.v1.CreateQueueResponse.queue:type_name -> thresh.v1.Queue
-	71, // 21: thresh.v1.UpdateQueueRequest.queue:type_name -> thresh.v1.Queue
-	69, // 22: thresh.v1.UpdateQueueRequest.update_mask:type_name -> google.protobuf.FieldMask
-	71, // 23: thresh.v1.UpdateQueueResponse.queue:type_name -> thresh.v1.Queue
-	65, // 24: thresh.v1.SetLimitsRequest.limits:type_name -> thresh.v1.Limit
-	65, // 25: thresh.v1.SetLimitsResponse.limits:type_name -> thresh.v1.Limit
-	67, // 26: thresh.v1.SetSpendingLimitResponse.estimate:type_name -> thresh.v1.SpendingEstimate
-	72, // 27: thresh.v1.SetPricesRequest.prices:type_name -> thresh.v1.QueuePrice
-	72, // 28: thresh.v1.SetPricesResponse.prices:type_name -> thresh.v1.QueuePrice
-	73, // 29: thresh.v1.GetEnvironmentResponse.environment:type_name -> thresh.v1.Environment
-	73, // 30: thresh.v1.ListEnvironmentsResponse.environments:type_name -> thresh.v1.Environment
-	73, // 31: thresh.v1.TerminateEnvironmentResponse.environment:type_name -> thresh.v1.Environment
-	74, // 32: thresh.v1.GetSecretResponse.secret:type_name -> thresh.v1.Secret
-	74, // 33: thresh.v1.ListSecretsResponse.secrets:type_name -> thresh.v1.Secret
-	74, // 34: thresh.v1.CreateSecretRequest.secret:type_name -> thresh.v1.Secret
-	74, // 35: thresh.v1.CreateSecretResponse.secret:type_name -> thresh.v1.Secret
-	74, // 36: thresh.v1.UpdateSecretRequest.secret:type_name -> thresh.v1.Secret
-	69, // 37: thresh.v1.UpdateSecretRequest.update_mask:type_name -> google.protobuf.FieldMask
-	74, // 38: thresh.v1.UpdateSecretResponse.secret:type_name -> thresh.v1.Secret
-	75, // 39: thresh.v1.CreateTokenRequest.token:type_name -> thresh.v1.Token
-	75, // 40: thresh.v1.CreateTokenResponse.token:type_name -> thresh.v1.Token
-	75, // 41: thresh.v1.ListTokensResponse.tokens:type_name -> thresh.v1.Token
-	75, // 42: thresh.v1.RevokeTokenResponse.token:type_name -> thresh.v1.Token
-	1,  // 43: thresh.v1.CapacityService.GetLimits:input_type -> thresh.v1.GetLimitsRequest
-	3,  // 44: thresh.v1.CapacityService.GetUsage:input_type -> thresh.v1.GetUsageRequest
-	5,  // 45: thresh.v1.CapacityService.GetSpendingEstimate:input_type -> thresh.v1.GetSpendingEstimateRequest
-	7,  // 46: thresh.v1.OperatorService.GetPipeline:input_type -> thresh.v1.GetPipelineRequest
-	9,  // 47: thresh.v1.OperatorService.ListPipelines:input_type -> thresh.v1.ListPipelinesRequest
-	11, // 48: thresh.v1.OperatorService.CreatePipeline:input_type -> thresh.v1.CreatePipelineRequest
-	13, // 49: thresh.v1.OperatorService.UpdatePipeline:input_type -> thresh.v1.UpdatePipelineRequest
-	15, // 50: thresh.v1.OperatorService.DeletePipeline:input_type -> thresh.v1.DeletePipelineRequest
-	17, // 51: thresh.v1.OperatorService.GetCluster:input_type -> thresh.v1.GetClusterRequest
-	19, // 52: thresh.v1.OperatorService.ListClusters:input_type -> thresh.v1.ListClustersRequest
-	21, // 53: thresh.v1.OperatorService.CreateCluster:input_type -> thresh.v1.CreateClusterRequest
-	23, // 54: thresh.v1.OperatorService.UpdateCluster:input_type -> thresh.v1.UpdateClusterRequest
-	25, // 55: thresh.v1.OperatorService.DeleteCluster:input_type -> thresh.v1.DeleteClusterRequest
-	27, // 56: thresh.v1.OperatorService.GetQueue:input_type -> thresh.v1.GetQueueRequest
-	29, // 57: thresh.v1.OperatorService.ListQueues:input_type -> thresh.v1.ListQueuesRequest
-	31, // 58: thresh.v1.OperatorService.CreateQueue:input_type -> thresh.v1.CreateQueueRequest
-	33, // 59: thresh.v1.OperatorService.UpdateQueue:input_type -> thresh.v1.UpdateQueueRequest
-	35, // 60: thresh.v1.OperatorService.DeleteQueue:input_type -> thresh.v1.DeleteQueueRequest
-	37, // 61: thresh.v1.OperatorService.SetLimits:input_type -> thresh.v1.SetLimitsRequest
-	39, // 62: thresh.v1.OperatorService.SetSpendingLimit:input_type -> thresh.v1.SetSpendingLimitRequest
-	41, // 63: thresh.v1.OperatorService.SetPrices:input_type -> thresh.v1.SetPricesRequest
-	43, // 64: thresh.v1.OperatorService.GetEnvironment:input_type -> thresh.v1.GetEnvironmentRequest
-	45, // 65: thresh.v1.OperatorService.ListEnvironments:input_type -> thresh.v1.ListEnvironmentsRequest
-	47, // 66: thresh.v1.OperatorService.TerminateEnvironment:input_type -> thresh.v1.TerminateEnvironmentRequest
-	49, // 67: thresh.v1.OperatorService.GetSecret:input_type -> thresh.v1.GetSecretRequest
-	51, // 68: thresh.v1.OperatorService.ListSecrets:input_type -> thresh.v1.ListSecretsRequest
-	53, // 69: thresh.v1.OperatorService.CreateSecret:input_type -> thresh.v1.CreateSecretRequest
-	55, // 70: thresh.v1.OperatorService.UpdateSecret:input_type -> thresh.v1.UpdateSecretRequest
-	57, // 71: thresh.v1.OperatorService.DeleteSecret:input_type -> thresh.v1.DeleteSecretRequest
-	59, // 72: thresh.v1.OperatorService.CreateToken:input_type -> thresh.v1.CreateTokenRequest
-	61, // 73: thresh.v1.OperatorService.ListTokens:input_type -> thresh.v1.ListTokensRequest
-	63, // 74: thresh.v1.OperatorService.RevokeToken:input_type -> thresh.v1.RevokeTokenRequest
-	2,  // 75: thresh.v1.CapacityService.GetLimits:output_type -> thresh.v1.GetLimitsResponse
-	4,  // 76: thresh.v1.CapacityService.GetUsage:output_type -> thresh.v1.GetUsageResponse
-	6,  // 77: thresh.v1.CapacityService.GetSpendingEstimate:output_type -> thresh.v1.GetSpendingEstimateResponse
-	8,  // 78: thresh.v1.OperatorService.GetPipeline:output_type -> thresh.v1.GetPipelineResponse
-	10, // 79: thresh.v1.OperatorService.ListPipelines:output_type -> thresh.v1.ListPipelinesResponse
-	12, // 80: thresh.v1.OperatorService.CreatePipeline:output_type -> thresh.v1.CreatePipelineResponse
-	14, // 81: thresh.v1.OperatorService.UpdatePipeline:output_type -> thresh.v1.UpdatePipelineResponse
-	16, // 82: thresh.v1.OperatorService.DeletePipeline:output_type -> thresh.v1.DeletePipelineResponse
-	18, // 83: thresh.v1.OperatorService.GetCluster:output_type -> thresh.v1.GetClusterResponse
-	20, // 84: thresh.v1.OperatorService.ListClusters:output_type -> thresh.v1.ListClustersResponse
-	22, // 85: thresh.v1.OperatorService.CreateCluster:output_type -> thresh.v1.CreateClusterResponse
-	24, // 86: thresh.v1.OperatorService.UpdateCluster:output_type -> thresh.v1.UpdateClusterResponse
-	26, // 87: thresh.v1.OperatorService.DeleteCluster:output_type -> thresh.v1.DeleteClusterResponse
-	28, // 88: thresh.v1.OperatorService.GetQueue:output_type -> thresh.v1.GetQueueResponse
-	30, // 89: thresh.v1.OperatorService.ListQueues:output_type -> thresh.v1.ListQueuesResponse
-	32, // 90: thresh.v1.OperatorService.CreateQueue:output_type -> thresh.v1.CreateQueueResponse
-	34, // 91: thresh.v1.OperatorService.UpdateQueue:output_type -> thresh.v1.UpdateQueueResponse
-	36, // 92: thresh.v1.OperatorService.DeleteQueue:output_type -> thresh.v1.DeleteQueueResponse
-	38, // 93: thresh.v1.OperatorService.SetLimits:output_type -> thresh.v1.SetLimitsResponse
-	40, // 94: thresh.v1.OperatorService.SetSpendingLimit:output_type -> thresh.v1.SetSpendingLimitResponse
-	42, // 95: thresh.v1.OperatorService.SetPrices:output_type -> thresh.v1.SetPricesResponse
-	44, // 96: thresh.v1.OperatorService.GetEnvironment:output_type -> thresh.v1.GetEnvironmentResponse
-	46, // 97: thresh.v1.OperatorService.ListEnvironments:output_type -> thresh.v1.ListEnvironmentsResponse
-	48, // 98: thresh.v1.OperatorService.TerminateEnvironment:output_type -> thresh.v1.TerminateEnvironmentResponse
-	50, // 99: thresh.v1.OperatorService.GetSecret:output_type -> thresh.v1.GetSecretResponse
-	52, // 100: thresh.v1.OperatorService.ListSecrets:output_type -> thresh.v1.ListSecretsResponse
-	54, // 101: thresh.v1.OperatorService.CreateSecret:output_type -> thresh.v1.CreateSecretResponse
-	56, // 102: thresh.v1.OperatorService.UpdateSecret:output_type -> thresh.v1.UpdateSecretResponse
-	58, // 103: thresh.v1.OperatorService.DeleteSecret:output_type -> thresh.v1.DeleteSecretResponse
-	60, // 104: thresh.v1.OperatorService.CreateToken:output_type -> thresh.v1.CreateTokenResponse
-	62, // 105: thresh.v1.OperatorService.ListTokens:output_type -> thresh.v1.ListTokensResponse
-	64, // 106: thresh.v1.OperatorService.RevokeToken:output_type -> thresh.v1.RevokeTokenResponse
-	75, // [75:107] is the sub-list for method output_type
-	43, // [43:75] is the sub-list for method input_type
-	43, // [43:43] is the sub-list for extension type_name
-	43, // [43:43] is the sub-list for extension extendee
-	0,  // [0:43] is the sub-list for field type_name
+	75, // 0: thresh.v1.GetLimitsResponse.limits:type_name -> thresh.v1.Limit
+	76, // 1: thresh.v1.GetUsageResponse.usages:type_name -> thresh.v1.Usage
+	77, // 2: thresh.v1.GetSpendingEstimateResponse.estimate:type_name -> thresh.v1.SpendingEstimate
+	78, // 3: thresh.v1.GetPipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
+	78, // 4: thresh.v1.ListPipelinesResponse.pipelines:type_name -> thresh.v1.Pipeline
+	78, // 5: thresh.v1.CreatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
+	78, // 6: thresh.v1.CreatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
+	78, // 7: thresh.v1.UpdatePipelineRequest.pipeline:type_name -> thresh.v1.Pipeline
+	79, // 8: thresh.v1.UpdatePipelineRequest.update_mask:type_name -> google.protobuf.FieldMask
+	78, // 9: thresh.v1.UpdatePipelineResponse.pipeline:type_name -> thresh.v1.Pipeline
+	80, // 10: thresh.v1.GetClusterResponse.cluster:type_name -> thresh.v1.Cluster
+	80, // 11: thresh.v1.ListClustersResponse.clusters:type_name -> thresh.v1.Cluster
+	80, // 12: thresh.v1.CreateClusterRequest.cluster:type_name -> thresh.v1.Cluster
+	80, // 13: thresh.v1.CreateClusterResponse.cluster:type_name -> thresh.v1.Cluster
+	80, // 14: thresh.v1.UpdateClusterRequest.cluster:type_name -> thresh.v1.Cluster
+	79, // 15: thresh.v1.UpdateClusterRequest.update_mask:type_name -> google.protobuf.FieldMask
+	80, // 16: thresh.v1.UpdateClusterResponse.cluster:type_name -> thresh.v1.Cluster
+	81, // 17: thresh.v1.GetQueueResponse.queue:type_name -> thresh.v1.Queue
+	81, // 18: thresh.v1.ListQueuesResponse.queues:type_name -> thresh.v1.Queue
+	81, // 19: thresh.v1.CreateQueueRequest.queue:type_name -> thresh.v1.Queue
+	81, // 20: thresh.v1.CreateQueueResponse.queue:type_name -> thresh.v1.Queue
+	81, // 21: thresh.v1.UpdateQueueRequest.queue:type_name -> thresh.v1.Queue
+	79, // 22: thresh.v1.UpdateQueueRequest.update_mask:type_name -> google.protobuf.FieldMask
+	81, // 23: thresh.v1.UpdateQueueResponse.queue:type_name -> thresh.v1.Queue
+	75, // 24: thresh.v1.SetLimitsRequest.limits:type_name -> thresh.v1.Limit
+	75, // 25: thresh.v1.SetLimitsResponse.limits:type_name -> thresh.v1.Limit
+	77, // 26: thresh.v1.SetSpendingLimitResponse.estimate:type_name -> thresh.v1.SpendingEstimate
+	82, // 27: thresh.v1.SetPricesRequest.prices:type_name -> thresh.v1.QueuePrice
+	82, // 28: thresh.v1.SetPricesResponse.prices:type_name -> thresh.v1.QueuePrice
+	83, // 29: thresh.v1.GetEnvironmentResponse.environment:type_name -> thresh.v1.Environment
+	83, // 30: thresh.v1.ListEnvironmentsResponse.environments:type_name -> thresh.v1.Environment
+	83, // 31: thresh.v1.TerminateEnvironmentResponse.environment:type_name -> thresh.v1.Environment
+	84, // 32: thresh.v1.GetSecretResponse.secret:type_name -> thresh.v1.Secret
+	84, // 33: thresh.v1.ListSecretsResponse.secrets:type_name -> thresh.v1.Secret
+	84, // 34: thresh.v1.CreateSecretRequest.secret:type_name -> thresh.v1.Secret
+	84, // 35: thresh.v1.CreateSecretResponse.secret:type_name -> thresh.v1.Secret
+	84, // 36: thresh.v1.UpdateSecretRequest.secret:type_name -> thresh.v1.Secret
+	79, // 37: thresh.v1.UpdateSecretRequest.update_mask:type_name -> google.protobuf.FieldMask
+	84, // 38: thresh.v1.UpdateSecretResponse.secret:type_name -> thresh.v1.Secret
+	85, // 39: thresh.v1.GetScheduleResponse.schedule:type_name -> thresh.v1.Schedule
+	85, // 40: thresh.v1.ListSchedulesResponse.schedules:type_name -> thresh.v1.Schedule
+	85, // 41: thresh.v1.CreateScheduleRequest.schedule:type_name -> thresh.v1.Schedule
+	85, // 42: thresh.v1.CreateScheduleResponse.schedule:type_name -> thresh.v1.Schedule
+	85, // 43: thresh.v1.UpdateScheduleRequest.schedule:type_name -> thresh.v1.Schedule
+	79, // 44: thresh.v1.UpdateScheduleRequest.update_mask:type_name -> google.protobuf.FieldMask
+	85, // 45: thresh.v1.UpdateScheduleResponse.schedule:type_name -> thresh.v1.Schedule
+	86, // 46: thresh.v1.CreateTokenRequest.token:type_name -> thresh.v1.Token
+	86, // 47: thresh.v1.CreateTokenResponse.token:type_name -> thresh.v1.Token
+	86, // 48: thresh.v1.ListTokensResponse.tokens:type_name -> thresh.v1.Token
+	86, // 49: thresh.v1.RevokeTokenResponse.token:type_name -> thresh.v1.Token
+	1,  // 50: thresh.v1.CapacityService.GetLimits:input_type -> thresh.v1.GetLimitsRequest
+	3,  // 51: thresh.v1.CapacityService.GetUsage:input_type -> thresh.v1.GetUsageRequest
+	5,  // 52: thresh.v1.CapacityService.GetSpendingEstimate:input_type -> thresh.v1.GetSpendingEstimateRequest
+	7,  // 53: thresh.v1.OperatorService.GetPipeline:input_type -> thresh.v1.GetPipelineRequest
+	9,  // 54: thresh.v1.OperatorService.ListPipelines:input_type -> thresh.v1.ListPipelinesRequest
+	11, // 55: thresh.v1.OperatorService.CreatePipeline:input_type -> thresh.v1.CreatePipelineRequest
+	13, // 56: thresh.v1.OperatorService.UpdatePipeline:input_type -> thresh.v1.UpdatePipelineRequest
+	15, // 57: thresh.v1.OperatorService.DeletePipeline:input_type -> thresh.v1.DeletePipelineRequest
+	17, // 58: thresh.v1.OperatorService.GetCluster:input_type -> thresh.v1.GetClusterRequest
+	19, // 59: thresh.v1.OperatorService.ListClusters:input_type -> thresh.v1.ListClustersRequest
+	21, // 60: thresh.v1.OperatorService.CreateCluster:input_type -> thresh.v1.CreateClusterRequest
+	23, // 61: thresh.v1.OperatorService.UpdateCluster:input_type -> thresh.v1.UpdateClusterRequest
+	25, // 62: thresh.v1.OperatorService.DeleteCluster:input_type -> thresh.v1.DeleteClusterRequest
+	27, // 63: thresh.v1.OperatorService.GetQueue:input_type -> thresh.v1.GetQueueRequest
+	29, // 64: thresh.v1.OperatorService.ListQueues:input_type -> thresh.v1.ListQueuesRequest
+	31, // 65: thresh.v1.OperatorService.CreateQueue:input_type -> thresh.v1.CreateQueueRequest
+	33, // 66: thresh.v1.OperatorService.UpdateQueue:input_type -> thresh.v1.UpdateQueueRequest
+	35, // 67: thresh.v1.OperatorService.DeleteQueue:input_type -> thresh.v1.DeleteQueueRequest
+	37, // 68: thresh.v1.OperatorService.SetLimits:input_type -> thresh.v1.SetLimitsRequest
+	39, // 69: thresh.v1.OperatorService.SetSpendingLimit:input_type -> thresh.v1.SetSpendingLimitRequest
+	41, // 70: thresh.v1.OperatorService.SetPrices:input_type -> thresh.v1.SetPricesRequest
+	43, // 71: thresh.v1.OperatorService.GetEnvironment:input_type -> thresh.v1.GetEnvironmentRequest
+	45, // 72: thresh.v1.OperatorService.ListEnvironments:input_type -> thresh.v1.ListEnvironmentsRequest
+	47, // 73: thresh.v1.OperatorService.TerminateEnvironment:input_type -> thresh.v1.TerminateEnvironmentRequest
+	49, // 74: thresh.v1.OperatorService.GetSecret:input_type -> thresh.v1.GetSecretRequest
+	51, // 75: thresh.v1.OperatorService.ListSecrets:input_type -> thresh.v1.ListSecretsRequest
+	53, // 76: thresh.v1.OperatorService.CreateSecret:input_type -> thresh.v1.CreateSecretRequest
+	55, // 77: thresh.v1.OperatorService.UpdateSecret:input_type -> thresh.v1.UpdateSecretRequest
+	57, // 78: thresh.v1.OperatorService.DeleteSecret:input_type -> thresh.v1.DeleteSecretRequest
+	59, // 79: thresh.v1.OperatorService.GetSchedule:input_type -> thresh.v1.GetScheduleRequest
+	61, // 80: thresh.v1.OperatorService.ListSchedules:input_type -> thresh.v1.ListSchedulesRequest
+	63, // 81: thresh.v1.OperatorService.CreateSchedule:input_type -> thresh.v1.CreateScheduleRequest
+	65, // 82: thresh.v1.OperatorService.UpdateSchedule:input_type -> thresh.v1.UpdateScheduleRequest
+	67, // 83: thresh.v1.OperatorService.DeleteSchedule:input_type -> thresh.v1.DeleteScheduleRequest
+	69, // 84: thresh.v1.OperatorService.CreateToken:input_type -> thresh.v1.CreateTokenRequest
+	71, // 85: thresh.v1.OperatorService.ListTokens:input_type -> thresh.v1.ListTokensRequest
+	73, // 86: thresh.v1.OperatorService.RevokeToken:input_type -> thresh.v1.RevokeTokenRequest
+	2,  // 87: thresh.v1.CapacityService.GetLimits:output_type -> thresh.v1.GetLimitsResponse
+	4,  // 88: thresh.v1.CapacityService.GetUsage:output_type -> thresh.v1.GetUsageResponse
+	6,  // 89: thresh.v1.CapacityService.GetSpendingEstimate:output_type -> thresh.v1.GetSpendingEstimateResponse
+	8,  // 90: thresh.v1.OperatorService.GetPipeline:output_type -> thresh.v1.GetPipelineResponse
+	10, // 91: thresh.v1.OperatorService.ListPipelines:output_type -> thresh.v1.ListPipelinesResponse
+	12, // 92: thresh.v1.OperatorService.CreatePipeline:output_type -> thresh.v1.CreatePipelineResponse
+	14, // 93: thresh.v1.OperatorService.UpdatePipeline:output_type -> thresh.v1.UpdatePipelineResponse
+	16, // 94: thresh.v1.OperatorService.DeletePipeline:output_type -> thresh.v1.DeletePipelineResponse
+	18, // 95: thresh.v1.OperatorService.GetCluster:output_type -> thresh.v1.GetClusterResponse
+	20, // 96: thresh.v1.OperatorService.ListClusters:output_type -> thresh.v1.ListClustersResponse
+	22, // 97: thresh.v1.OperatorService.CreateCluster:output_type -> thresh.v1.CreateClusterResponse
+	24, // 98: thresh.v1.OperatorService.UpdateCluster:output_type -> thresh.v1.UpdateClusterResponse
+	26, // 99: thresh.v1.OperatorService.DeleteCluster:output_type -> thresh.v1.DeleteClusterResponse
+	28, // 100: thresh.v1.OperatorService.GetQueue:output_type -> thresh.v1.GetQueueResponse
+	30, // 101: thresh.v1.OperatorService.ListQueues:output_type -> thresh.v1.ListQueuesResponse
+	32, // 102: thresh.v1.OperatorService.CreateQueue:output_type -> thresh.v1.CreateQueueResponse
+	34, // 103: thresh.v1.OperatorService.UpdateQueue:output_type -> thresh.v1.UpdateQueueResponse
+	36, // 104: thresh.v1.OperatorService.DeleteQueue:output_type -> thresh.v1.DeleteQueueResponse
+	38, // 105: thresh.v1.OperatorService.SetLimits:output_type -> thresh.v1.SetLimitsResponse
+	40, // 106: thresh.v1.OperatorService.SetSpendingLimit:output_type -> thresh.v1.SetSpendingLimitResponse
+	42, // 107: thresh.v1.OperatorService.SetPrices:output_type -> thresh.v1.SetPricesResponse
+	44, // 108: thresh.v1.OperatorService.GetEnvironment:output_type -> thresh.v1.GetEnvironmentResponse
+	46, // 109: thresh.v1.OperatorService.ListEnvironments:output_type -> thresh.v1.ListEnvironmentsResponse
+	48, // 110: thresh.v1.OperatorService.TerminateEnvironment:output_type -> thresh.v1.TerminateEnvironmentResponse
+	50, // 111: thresh.v1.OperatorService.GetSecret:output_type -> thresh.v1.GetSecretResponse
+	52, // 112: thresh.v1.OperatorService.ListSecrets:output_type -> thresh.v1.ListSecretsResponse
+	54, // 113: thresh.v1.OperatorService.CreateSecret:output_type -> thresh.v1.CreateSecretResponse
+	56, // 114: thresh.v1.OperatorService.UpdateSecret:output_type -> thresh.v1.UpdateSecretResponse
+	58, // 115: thresh.v1.OperatorService.DeleteSecret:output_type -> thresh.v1.DeleteSecretResponse
+	60, // 116: thresh.v1.OperatorService.GetSchedule:output_type -> thresh.v1.GetScheduleResponse
+	62, // 117: thresh.v1.OperatorService.ListSchedules:output_type -> thresh.v1.ListSchedulesResponse
+	64, // 118: thresh.v1.OperatorService.CreateSchedule:output_type -> thresh.v1.CreateScheduleResponse
+	66, // 119: thresh.v1.OperatorService.UpdateSchedule:output_type -> thresh.v1.UpdateScheduleResponse
+	68, // 120: thresh.v1.OperatorService.DeleteSchedule:output_type -> thresh.v1.DeleteScheduleResponse
+	70, // 121: thresh.v1.OperatorService.CreateToken:output_type -> thresh.v1.CreateTokenResponse
+	72, // 122: thresh.v1.OperatorService.ListTokens:output_type -> thresh.v1.ListTokensResponse
+	74, // 123: thresh.v1.OperatorService.RevokeToken:output_type -> thresh.v1.RevokeTokenResponse
+	87, // [87:124] is the sub-list for method output_type
+	50, // [50:87] is the sub-list for method input_type
+	50, // [50:50] is the sub-list for extension type_name
+	50, // [50:50] is the sub-list for extension extendee
+	0,  // [0:50] is the sub-list for field type_name
 }
 
 func init() { file_thresh_v1_operator_service_proto_init() }
@@ -3893,6 +4486,7 @@ func file_thresh_v1_operator_service_proto_init() {
 	file_thresh_v1_options_proto_init()
 	file_thresh_v1_pipeline_proto_init()
 	file_thresh_v1_queue_proto_init()
+	file_thresh_v1_schedule_proto_init()
 	file_thresh_v1_secret_proto_init()
 	file_thresh_v1_token_proto_init()
 	file_thresh_v1_operator_service_proto_msgTypes[38].OneofWrappers = []any{}
@@ -3903,7 +4497,7 @@ func file_thresh_v1_operator_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_thresh_v1_operator_service_proto_rawDesc), len(file_thresh_v1_operator_service_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   64,
+			NumMessages:   74,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

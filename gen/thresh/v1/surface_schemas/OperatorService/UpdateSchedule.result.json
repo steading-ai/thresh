@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.UpdateScheduleResponse (tool result)",
+  "type": "object",
+  "description": "UpdateScheduleResponse holds the changed schedule.",
+  "properties": {
+    "schedule": {
+      "description": "schedule is the schedule after the change.",
+      "$ref": "#/$defs/thresh.v1.Schedule"
+    },
+    "request_id": {
+      "type": "string",
+      "description": "The request_id the call was made with; pass it back to retry without repeating the mutation."
+    }
+  },
+  "$defs": {
+    "thresh.v1.Schedule": {
+      "type": "object",
+      "description": "Schedule is one of a pipeline's cron schedules: at each time its cronline names, it creates a build of its branch's latest commit, whose jobs see BUILDKITE_SOURCE as \"schedule\".",
+      "properties": {
+        "pipeline_slug": {
+          "description": "pipeline_slug names its pipeline.",
+          "type": "string"
+        },
+        "id": {
+          "description": "id is assigned on create.",
+          "type": "string"
+        },
+        "label": {
+          "description": "label describes the schedule; its builds' message by default.",
+          "type": "string"
+        },
+        "cronline": {
+          "description": "cronline is crontab's five fields or a macro, then an optional IANA zone: \"0 6 * * MON-FRI Europe/London\".",
+          "type": "string"
+        },
+        "branch": {
+          "description": "branch defaults to the pipeline's.",
+          "type": "string"
+        },
+        "commit": {
+          "description": "commit defaults to HEAD.",
+          "type": "string"
+        },
+        "message": {
+          "description": "message defaults to label.",
+          "type": "string"
+        },
+        "env": {
+          "description": "env is set in its builds' jobs.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "description": "enabled defaults to true.",
+          "type": "boolean"
+        },
+        "next_build_at": {
+          "description": "next_build_at is its next build, if enabled.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "created_at": {
+          "description": "created_at is its creation.",
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "description": "updated_at is its last change.",
+          "type": "string",
+          "format": "date-time"
+        }
+      }
+    }
+  }
+}

@@ -60,7 +60,7 @@ Thresh runs Buildkite-compatible CI builds. Submit a build with submit_build, fo
 | `list_pipelines` | yes | no | no | ListPipelines returns pipelines, by creation, one page at a time. |
 | `create_pipeline` | no | no | no | CreatePipeline creates a pipeline. |
 | `update_pipeline` | no | no | no | UpdatePipeline changes the fields of a pipeline that update_mask names. |
-| `delete_pipeline` | no | yes | no | DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't. |
+| `delete_pipeline` | no | yes | no | DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended, an environment that hasn't, a secret or a schedule. |
 | `get_cluster` | yes | no | no | GetCluster returns one cluster. |
 | `list_clusters` | yes | no | no | ListClusters returns clusters, by creation, one page at a time. |
 | `create_cluster` | no | no | no | CreateCluster creates a cluster. |
@@ -82,6 +82,11 @@ Thresh runs Buildkite-compatible CI builds. Submit a build with submit_build, fo
 | `create_secret` | no | no | no | CreateSecret creates a secret with its value. |
 | `update_secret` | no | no | no | UpdateSecret replaces a secret's value. |
 | `delete_secret` | no | yes | no | DeleteSecret deletes a secret and its value. |
+| `get_schedule` | yes | no | no | GetSchedule returns one of a pipeline's schedules. |
+| `list_schedules` | yes | no | no | ListSchedules returns a pipeline's schedules, by ID, one page at a time. |
+| `create_schedule` | no | no | no | CreateSchedule creates a schedule that builds a pipeline on a cronline. |
+| `update_schedule` | no | no | no | UpdateSchedule changes the fields of a schedule that update_mask names. |
+| `delete_schedule` | no | yes | no | DeleteSchedule deletes a schedule; builds it created are kept. |
 | `create_token` | no | no | no | CreateToken issues a native API token, returned once. |
 | `list_tokens` | yes | no | no | ListTokens returns tokens' descriptions, newest first, one page at a time, never the tokens. |
 | `revoke_token` | no | yes | no | RevokeToken revokes a token; requests presenting it fail from then on. |

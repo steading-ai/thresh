@@ -58,7 +58,7 @@ var _ = Describe("Native API authentication", Label(testsupport.Unit, testsuppor
 			served = append(served, spec.Procedure)
 		}
 		want := procedures()
-		Expect(want).To(HaveLen(48))
+		Expect(want).To(HaveLen(53))
 		Expect(served).To(ConsistOf(slices.Collect(func(yield func(string) bool) {
 			for p := range want {
 				if !yield(p) {
@@ -123,7 +123,7 @@ var _ = Describe("Native API authentication", Label(testsupport.Unit, testsuppor
 				checked++
 			}
 		}
-		Expect(checked).To(Equal(48 * len(credentials)))
+		Expect(checked).To(Equal(53 * len(credentials)))
 		Expect(w.logs.String()).To(ContainSubstring(`"code":"permission_denied"`))
 		for _, bearer := range []string{read, submit, operate, revoked, expired, job} {
 			Expect(w.logs.String()).NotTo(ContainSubstring(bearer), "the access log never holds a token")

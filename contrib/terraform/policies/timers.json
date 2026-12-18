@@ -36,6 +36,17 @@
       ]
     },
     {
+      "Sid": "WriteGraphs",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:PutObjectTagging"
+      ],
+      "Resource": [
+        "${store}/graphs/*"
+      ]
+    },
+    {
       "Sid": "Send",
       "Effect": "Allow",
       "Action": "sqs:SendMessage",

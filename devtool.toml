@@ -21,7 +21,7 @@ name = "interface-footprint"
 run = ["go", "tool", "devtool", "footprint", "--describe-cmd", "go run ./cmd/thresh mcp --describe"]
 
 [footprint]
-total = 40000
+total = 46000
 per_tool = 4000
 instructions = 2000
 # gk:end interfaces

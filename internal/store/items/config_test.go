@@ -35,6 +35,8 @@ func (noSecrets) ClusterKeys(context.Context, string) ([]string, error) { return
 
 func (noSecrets) PipelineKeys(context.Context, string) ([]string, error) { return nil, nil }
 
+func (noSecrets) PipelineScheduleIDs(context.Context, string) ([]string, error) { return nil, nil }
+
 // devFile is the local stack's configuration, relative to this package.
 const devFile = "../../../config/dev.yaml"
 
@@ -244,7 +246,7 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 					Set(expression.Name("last_build_at"), expression.Value(items.Time(submitted))), expression.ConditionBuilder{}))).To(Succeed())
 			Expect(refs(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"build #1, which isn't listed yet"}))
 
-			later := &config.Service{Store: items.Config{Table: table, Now: func() time.Time { return submitted.Add(items.IndexLag) }}, Secrets: noSecrets{}}
+			later := &config.Service{Store: items.Config{Table: table, Now: func() time.Time { return submitted.Add(items.IndexLag) }}, Secrets: noSecrets{}, Schedules: noSecrets{}}
 			Expect(later.DeletePipeline(ctx, p.ID, nil)).To(Succeed(), "past the index's lag, an unlisted number is a build retention removed")
 		})
 

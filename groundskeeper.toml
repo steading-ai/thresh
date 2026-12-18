@@ -3,6 +3,7 @@ components = ['editor', 'tools', 'tasks', 'checks', 'lint', 'specs', 'interfaces
 
 [vars]
 describe_cmd = 'go run ./cmd/thresh mcp --describe'
+footprint_total = '46000'
 go_package_prefix = 'github.com/steading-ai/thresh/gen'
 project = 'thresh'
 proto = 'true'

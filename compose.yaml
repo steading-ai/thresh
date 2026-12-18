@@ -486,9 +486,13 @@ services:
       # makes in Moto after the stack is up; the function first reads it
       # on its first invocation, when the emulator starts it.
       THRESH_KMS_HASH_KEYS: alias/thresh-request-hash
+      # Pipeline schedules send their timers here, through the Scheduler.
+      THRESH_TIMERS_QUEUE_ARN: arn:aws:sqs:us-east-1:000000000000:thresh-timers
+      THRESH_TIMERS_ROLE_ARN: arn:aws:iam::000000000000:role/thresh-timers
     depends_on:
       dynamodb: {condition: service_healthy}
       s3: {condition: service_healthy}
+      shim-timers: {condition: service_healthy}
       # A cluster's delete lists its secrets, and the hash key is, in moto.
       moto: {condition: service_healthy}
 

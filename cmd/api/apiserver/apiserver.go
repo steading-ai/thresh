@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"time"
 
+	adtimers "github.com/steading-ai/thresh/internal/adapters/timers"
+
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
@@ -39,6 +41,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/observe"
+	"github.com/steading-ai/thresh/internal/domain/schedule"
 	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -60,6 +63,8 @@ type Settings struct {
 	ArtifactEndpoint string `config:"artifact_endpoint_url"`
 	ArtifactExpiry   int    `config:"artifact_url_expiry_seconds"`
 	StreamMax        int    `config:"stream_max_seconds"`
+	TimersQueueARN   string `config:"timers_queue_arn"`
+	TimersRole       string `config:"timers_role_arn"`
 	// KMSHashKeys name the KMS HMAC keys the request-hash keys derive
 	// from, the current first and then those receipts may still have been
 	// hashed under.
@@ -80,6 +85,8 @@ var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact download URLs it presigns name, when callers reach S3 at another address than the function does"},
 	{Name: "artifact_url_expiry_seconds", Default: "600", Usage: "how long an artifact download URL works"},
 	{Name: "kms_hash_keys", Usage: "KMS HMAC key IDs, ARNs or aliases the idempotency request-hash keys derive from, the current one first; required where THRESH_ENV is aws, and with none a request's hash is unkeyed"},
+	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, thresh-timers, which pipeline schedules target; without it and timers_role_arn the API keeps no schedules"},
+	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send a pipeline schedule's timer to the timers queue"},
 	{Name: "stream_max_seconds", Default: "840", Usage: "how long a Watch procedure streams before it ends with its cursor; at most 840, under REST STREAM's 15 minutes"},
 }}
 
@@ -172,6 +179,14 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		Secrets: secretKeys, Pipelines: items.Config{Table: t}, Submitter: submitter,
 		Receipts: store.Receipts{Table: t}, Log: log.New("api"),
 	})
+	var schedules *schedule.Service
+	if s.TimersQueueARN != "" || s.TimersRole != "" {
+		timers, err := adtimers.OpenSchedules(ctx, adtimers.Target{QueueARN: s.TimersQueueARN, Role: s.TimersRole})
+		if err != nil {
+			return nil, fmt.Errorf("api: %w", err)
+		}
+		schedules = &schedule.Service{Store: items.Schedules{Table: t}, Timers: timers, NewID: newID}
+	}
 	connecthttp.Mount(mux, api.NewServer(api.Options{
 		Tokens:   &apitoken.Service{Store: items.APITokens{Table: t}, NewID: newID},
 		Receipts: store.Receipts{Table: t},
@@ -183,8 +198,9 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 			Retrier: &build.Retrier{Store: items.Builds{Table: t, Blobs: bucket}, NewID: newID, Lifetime: after[state.BuildLifetimeTimer]}, Unblocker: unblocker,
 		},
 		Operator: &operator.Handlers{
-			Config: &config.Service{Store: items.Config{Table: t}, Secrets: secretKeys, NewID: newID},
-			Usage:  items.Scheduling{Table: t}, Spending: items.Spending{Table: t},
+			Config:    &config.Service{Store: items.Config{Table: t}, Secrets: secretKeys, Schedules: items.Schedules{Table: t}, NewID: newID},
+			Schedules: schedules,
+			Usage:     items.Scheduling{Table: t}, Spending: items.Spending{Table: t},
 			Envs:    &agent.Service{Store: items.Agents{Table: t}},
 			Secrets: &secret.Service{Values: secretKeys, Meta: items.Secrets{Table: t}},
 		},

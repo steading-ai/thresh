@@ -68,7 +68,7 @@ path = 'devtool.toml'
 class = 'managed section'
 component = 'interfaces'
 section = 'interfaces'
-sha256 = '0c1133ee443b9431f908a404f204f66294439964cfe0d8968b5955fac6939f36'
+sha256 = '576eec5a5af98aa62a8a7299fe1530598824962fef380e5d83b1140396065aed'
 
 [[files]]
 path = 'devtool.toml'

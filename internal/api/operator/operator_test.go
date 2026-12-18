@@ -18,6 +18,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/agent"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/schedule"
 	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -42,6 +43,21 @@ var _ = Describe("Operator conversions", Label(testsupport.Unit, testsupport.Req
 		Expect(pipelineOf(Pipeline(p), p)).To(Equal(p))
 		c := config.Cluster{ID: "C1", Name: "main", Description: "the main cluster", Version: 2}
 		Expect(clusterOf(Cluster(c), c)).To(Equal(c))
+	})
+
+	It("carries a schedule both ways, enabling one that doesn't say, and gives its next build only while enabled", func() {
+		sc := schedule.Schedule{
+			ID: "S1", PipelineID: "P1", Label: "Nightly", Cronline: "17 9 * * *", Branch: "release", Commit: "abc", Message: "m",
+			Env: map[string]string{"A": "1"}, Enabled: true, Epoch: 4, CreatedAt: t0, UpdatedAt: t0,
+		}
+		m := Schedule("web", sc, t0)
+		Expect(m.GetPipelineSlug()).To(Equal("web"))
+		Expect(m.GetNextBuildAt().AsTime()).To(Equal(time.Date(2026, 12, 4, 9, 17, 0, 0, time.UTC)))
+		Expect(scheduleOf(m, sc)).To(Equal(sc))
+		m.Enabled = nil
+		Expect(scheduleOf(m, sc).Enabled).To(BeTrue())
+		sc.Enabled = false
+		Expect(Schedule("web", sc, t0).GetNextBuildAt()).To(BeNil())
 	})
 
 	It("gives an entity the time of its ULID as created_at", func() {

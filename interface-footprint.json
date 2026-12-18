@@ -1,10 +1,10 @@
 {
   "inventory": {
-    "tools": 48,
-    "model_visible_bytes": 39549,
+    "tools": 53,
+    "model_visible_bytes": 44510,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
-    "defs": 65,
+    "defs": 71,
     "duplicated_sentence_bytes": 0
   },
   "tools": [
@@ -41,6 +41,14 @@
       "model_visible_bytes": 2867
     },
     {
+      "name": "create_schedule",
+      "name_bytes": 17,
+      "description_bytes": 73,
+      "input_schema_bytes": 1533,
+      "output_schema_bytes": 1827,
+      "model_visible_bytes": 1623
+    },
+    {
       "name": "create_secret",
       "name_bytes": 15,
       "description_bytes": 47,
@@ -67,10 +75,10 @@
     {
       "name": "delete_pipeline",
       "name_bytes": 17,
-      "description_bytes": 111,
+      "description_bytes": 133,
       "input_schema_bytes": 350,
       "output_schema_bytes": 348,
-      "model_visible_bytes": 478
+      "model_visible_bytes": 500
     },
     {
       "name": "delete_queue",
@@ -79,6 +87,14 @@
       "input_schema_bytes": 350,
       "output_schema_bytes": 342,
       "model_visible_bytes": 483
+    },
+    {
+      "name": "delete_schedule",
+      "name_bytes": 17,
+      "description_bytes": 64,
+      "input_schema_bytes": 455,
+      "output_schema_bytes": 348,
+      "model_visible_bytes": 536
     },
     {
       "name": "delete_secret",
@@ -167,6 +183,14 @@
       "input_schema_bytes": 313,
       "output_schema_bytes": 2790,
       "model_visible_bytes": 353
+    },
+    {
+      "name": "get_schedule",
+      "name_bytes": 14,
+      "description_bytes": 52,
+      "input_schema_bytes": 418,
+      "output_schema_bytes": 1679,
+      "model_visible_bytes": 484
     },
     {
       "name": "get_secret",
@@ -263,6 +287,14 @@
       "input_schema_bytes": 381,
       "output_schema_bytes": 2869,
       "model_visible_bytes": 455
+    },
+    {
+      "name": "list_schedules",
+      "name_bytes": 16,
+      "description_bytes": 74,
+      "input_schema_bytes": 413,
+      "output_schema_bytes": 1749,
+      "model_visible_bytes": 503
     },
     {
       "name": "list_secrets",
@@ -367,6 +399,14 @@
       "input_schema_bytes": 3036,
       "output_schema_bytes": 2951,
       "model_visible_bytes": 3117
+    },
+    {
+      "name": "update_schedule",
+      "name_bytes": 17,
+      "description_bytes": 73,
+      "input_schema_bytes": 1703,
+      "output_schema_bytes": 1840,
+      "model_visible_bytes": 1793
     },
     {
       "name": "update_secret",

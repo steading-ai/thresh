@@ -29,6 +29,7 @@ var _ = Describe("deleting configuration", Label(testsupport.Unit, testsupport.R
 		mem     *memory
 		svc     *config.Service
 		secrets secretKeys
+		sched   scheduleIDs
 		c       config.Cluster
 		q       config.Queue
 		p       config.Pipeline
@@ -39,8 +40,8 @@ var _ = Describe("deleting configuration", Label(testsupport.Unit, testsupport.R
 		ctx = context.Background()
 		mem = newMemory()
 		n := 0
-		secrets = secretKeys{}
-		svc = &config.Service{Store: mem, Secrets: secrets, NewID: func() string { n++; return fmt.Sprintf("id%d", n) }}
+		secrets, sched = secretKeys{}, scheduleIDs{}
+		svc = &config.Service{Store: mem, Secrets: secrets, Schedules: sched, NewID: func() string { n++; return fmt.Sprintf("id%d", n) }}
 		var err error
 		c, err = svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
 		Expect(err).NotTo(HaveOccurred())
@@ -114,6 +115,15 @@ var _ = Describe("deleting configuration", Label(testsupport.Unit, testsupport.R
 		delete(secrets, p.ID)
 		svc.Secrets = nil
 		Expect(svc.DeletePipeline(ctx, p.ID, nil)).To(MatchError(config.ErrSecretsUnchecked))
+		Expect(mem.writes).To(BeZero())
+	})
+
+	It("refuses a pipeline with schedules, and a pipeline's delete by a service that can't list them", Label(testsupport.Req(30)), func() {
+		sched[p.ID] = []string{"sc1"}
+		Expect(references(svc.DeletePipeline(ctx, p.ID, nil))).To(Equal([]string{"schedule sc1"}))
+		delete(sched, p.ID)
+		svc.Schedules = nil
+		Expect(svc.DeletePipeline(ctx, p.ID, nil)).To(MatchError(config.ErrSchedulesUnchecked))
 		Expect(mem.writes).To(BeZero())
 	})
 

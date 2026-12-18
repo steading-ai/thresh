@@ -570,6 +570,72 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		Expect(string(logs)).NotTo(Or(ContainSubstring(first), ContainSubstring(second)))
 	})
 
+	It("creates, updates, gets, lists and deletes a pipeline's schedule, only for operate tokens and through its pipeline, and refuses the pipeline's delete while it has one", func(ctx SpecContext) {
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+		cl, err := operator.CreateCluster(as(ctx, operate), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: "sch-" + suffix}})
+		Expect(err).NotTo(HaveOccurred())
+		slug := "sch-" + suffix
+		_, err = operator.CreatePipeline(as(ctx, operate), &threshv1.CreatePipelineRequest{Pipeline: &threshv1.Pipeline{
+			Slug: slug, ClusterId: cl.GetCluster().GetClusterId(), Repository: "git://git/fixture.git", DefaultBranch: "main", Steps: "steps: []\n",
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		create := &threshv1.CreateScheduleRequest{Schedule: &threshv1.Schedule{
+			PipelineSlug: slug, Label: "Weekday mornings", Cronline: "0 6 * * MON-FRI Europe/London", Env: map[string]string{"NIGHTLY": "1"},
+		}, RequestId: ids.ULID(time.Now())}
+		created, err := operator.CreateSchedule(as(ctx, operate), create)
+		Expect(err).NotTo(HaveOccurred())
+		sc := created.GetSchedule()
+		Expect(sc.GetId()).NotTo(BeEmpty())
+		Expect(sc.GetEnabled()).To(BeTrue(), "a new schedule is enabled unless it says otherwise")
+		Expect(sc.GetNextBuildAt().AsTime().In(must(time.LoadLocation("Europe/London"))).Hour()).To(Equal(6))
+		again, err := operator.CreateSchedule(as(ctx, operate), create)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.GetSchedule()).To(BeComparableTo(sc, protocmp.Transform()), "a repeated create answers from its receipt")
+
+		_, err = operator.CreateSchedule(as(ctx, operate), &threshv1.CreateScheduleRequest{Schedule: &threshv1.Schedule{PipelineSlug: slug, Label: "both days", Cronline: "0 0 1 * MON"}})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
+
+		By("keeping it to operate tokens, and to its pipeline")
+		for _, bearer := range []string{read, submit} {
+			_, err = operator.ListSchedules(as(ctx, bearer), &threshv1.ListSchedulesRequest{PipelineSlug: slug})
+			Expect(connect.CodeOf(err)).To(Equal(connect.CodePermissionDenied), "schedules are operate's, as pipelines are")
+		}
+		_, err = operator.GetSchedule(as(ctx, operate), &threshv1.GetScheduleRequest{PipelineSlug: "hello", Id: sc.GetId()})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound), "another pipeline has no such schedule")
+		_, err = operator.DeleteSchedule(as(ctx, operate), &threshv1.DeleteScheduleRequest{PipelineSlug: "hello", Id: sc.GetId()})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+
+		By("disabling it through the mask")
+		updated, err := operator.UpdateSchedule(as(ctx, operate), &threshv1.UpdateScheduleRequest{
+			Schedule: &threshv1.Schedule{PipelineSlug: slug, Id: sc.GetId(), Enabled: proto.Bool(false)}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"enabled"}},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(updated.GetSchedule().GetEnabled()).To(BeFalse())
+		Expect(updated.GetSchedule().GetNextBuildAt()).To(BeNil())
+		Expect(updated.GetSchedule().GetCronline()).To(Equal(sc.GetCronline()))
+		Expect(updated.GetSchedule().GetEnv()).To(Equal(sc.GetEnv()))
+		_, err = operator.UpdateSchedule(as(ctx, operate), &threshv1.UpdateScheduleRequest{
+			Schedule: &threshv1.Schedule{PipelineSlug: slug, Id: "other"}, UpdateMask: &fieldmaskpb.FieldMask{Paths: []string{"id"}},
+		})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+		listed, err := operator.ListSchedules(as(ctx, operate), &threshv1.ListSchedulesRequest{PipelineSlug: slug})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.GetSchedules()).To(HaveLen(1))
+		Expect(listed.GetSchedules()[0]).To(BeComparableTo(updated.GetSchedule(), protocmp.Transform()))
+
+		_, err = operator.DeletePipeline(as(ctx, operate), &threshv1.DeletePipelineRequest{Slug: slug})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeFailedPrecondition), "a pipeline with a schedule refuses its delete")
+		Expect(rpcerror.Detail(err).GetMetadata()).To(HaveKeyWithValue("references.0", "schedule "+sc.GetId()))
+
+		_, err = operator.DeleteSchedule(as(ctx, operate), &threshv1.DeleteScheduleRequest{PipelineSlug: slug, Id: sc.GetId()})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = operator.GetSchedule(as(ctx, operate), &threshv1.GetScheduleRequest{PipelineSlug: slug, Id: sc.GetId()})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeNotFound))
+		_, err = operator.DeletePipeline(as(ctx, operate), &threshv1.DeletePipelineRequest{Slug: slug})
+		Expect(err).NotTo(HaveOccurred())
+	})
+
 	It("refuses a configuration that breaks a rule, listing each problem", func(ctx SpecContext) {
 		_, err := operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{}})
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument))
@@ -578,3 +644,9 @@ var _ = Describe("OperatorService and CapacityService through the gateway", Orde
 		Expect(rpcerror.Detail(err).GetMetadata()).To(HaveKey("problems.0"))
 	})
 })
+
+func must[T any](v T, err error) T {
+	GinkgoHelper()
+	Expect(err).NotTo(HaveOccurred())
+	return v
+}

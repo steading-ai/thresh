@@ -341,6 +341,13 @@ func (s secretKeys) ClusterKeys(_ context.Context, id string) ([]string, error) 
 
 func (s secretKeys) PipelineKeys(_ context.Context, id string) ([]string, error) { return s[id], nil }
 
+// scheduleIDs lists a pipeline's schedules by pipeline ID.
+type scheduleIDs map[string][]string
+
+func (s scheduleIDs) PipelineScheduleIDs(_ context.Context, id string) ([]string, error) {
+	return s[id], nil
+}
+
 // laggingClusters answers ClusterUse with use, as a lagging index and the
 // children's count give it, and deletes what memory does.
 type laggingClusters struct {

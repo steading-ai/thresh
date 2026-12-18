@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.GetScheduleRequest",
+  "type": "object",
+  "description": "GetScheduleRequest names the schedule to return.",
+  "properties": {
+    "pipeline_slug": {
+      "description": "pipeline_slug names the schedule's pipeline.",
+      "type": "string"
+    },
+    "id": {
+      "description": "id identifies the schedule.",
+      "type": "string"
+    }
+  },
+  "required": [
+    "pipeline_slug",
+    "id"
+  ],
+  "additionalProperties": false
+}

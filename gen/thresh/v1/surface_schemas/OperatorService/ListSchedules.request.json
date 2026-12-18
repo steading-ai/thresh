@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "thresh.v1.ListSchedulesRequest",
+  "type": "object",
+  "description": "ListSchedulesRequest selects a page of a pipeline's schedules.",
+  "properties": {
+    "pipeline_slug": {
+      "description": "pipeline_slug names the pipeline.",
+      "type": "string"
+    },
+    "page_size": {
+      "type": "integer"
+    },
+    "page_token": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "pipeline_slug"
+  ],
+  "additionalProperties": false
+}

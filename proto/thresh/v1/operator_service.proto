@@ -11,6 +11,7 @@ import "thresh/v1/environment.proto";
 import "thresh/v1/options.proto";
 import "thresh/v1/pipeline.proto";
 import "thresh/v1/queue.proto";
+import "thresh/v1/schedule.proto";
 import "thresh/v1/secret.proto";
 import "thresh/v1/token.proto";
 
@@ -56,7 +57,7 @@ service OperatorService {
     option (required_scope) = SCOPE_OPERATE;
   }
   // DeletePipeline deletes a pipeline, refusing one with a build that
-  // hasn't ended or an environment that hasn't.
+  // hasn't ended, an environment that hasn't, a secret or a schedule.
   rpc DeletePipeline(DeletePipelineRequest) returns (DeletePipelineResponse) {
     option (required_scope) = SCOPE_OPERATE;
     option (steading.surface.v1.method).destructive = true;
@@ -159,6 +160,29 @@ service OperatorService {
   }
   // DeleteSecret deletes a secret and its value.
   rpc DeleteSecret(DeleteSecretRequest) returns (DeleteSecretResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+    option (steading.surface.v1.method).destructive = true;
+  }
+  // GetSchedule returns one of a pipeline's schedules.
+  rpc GetSchedule(GetScheduleRequest) returns (GetScheduleResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // ListSchedules returns a pipeline's schedules, by ID, one page at a time.
+  rpc ListSchedules(ListSchedulesRequest) returns (ListSchedulesResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // CreateSchedule creates a schedule that builds a pipeline on a cronline.
+  rpc CreateSchedule(CreateScheduleRequest) returns (CreateScheduleResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // UpdateSchedule changes the fields of a schedule that update_mask names.
+  rpc UpdateSchedule(UpdateScheduleRequest) returns (UpdateScheduleResponse) {
+    option (required_scope) = SCOPE_OPERATE;
+  }
+  // DeleteSchedule deletes a schedule; builds it created are kept.
+  rpc DeleteSchedule(DeleteScheduleRequest) returns (DeleteScheduleResponse) {
     option (required_scope) = SCOPE_OPERATE;
     option (steading.surface.v1.method).destructive = true;
   }
@@ -576,6 +600,75 @@ message DeleteSecretRequest {
 
 // DeleteSecretResponse confirms the deletion.
 message DeleteSecretResponse {}
+
+// GetScheduleRequest names the schedule to return.
+message GetScheduleRequest {
+  // pipeline_slug names the schedule's pipeline.
+  string pipeline_slug = 1 [(google.api.field_behavior) = REQUIRED];
+  // id identifies the schedule.
+  string id = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// GetScheduleResponse holds the schedule.
+message GetScheduleResponse {
+  // schedule is the requested schedule.
+  Schedule schedule = 1;
+}
+
+// ListSchedulesRequest selects a page of a pipeline's schedules.
+message ListSchedulesRequest {
+  // pipeline_slug names the pipeline.
+  string pipeline_slug = 1 [(google.api.field_behavior) = REQUIRED];
+  int32 page_size = 2 [(steading.surface.v1.field).max_page_size = 100];
+  string page_token = 3;
+}
+
+// ListSchedulesResponse holds one page of schedules.
+message ListSchedulesResponse {
+  // schedules is this page, by ID.
+  repeated Schedule schedules = 1;
+  string next_page_token = 2;
+}
+
+// CreateScheduleRequest describes the schedule to create.
+message CreateScheduleRequest {
+  // schedule is the schedule to create.
+  Schedule schedule = 1 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 2;
+}
+
+// CreateScheduleResponse holds the new schedule.
+message CreateScheduleResponse {
+  // schedule is the created schedule.
+  Schedule schedule = 1;
+}
+
+// UpdateScheduleRequest changes a schedule.
+message UpdateScheduleRequest {
+  // schedule names a schedule by pipeline_slug and id, with the new values.
+  Schedule schedule = 1 [(google.api.field_behavior) = REQUIRED];
+  // update_mask names the fields to change; omitted, the fields schedule sets.
+  google.protobuf.FieldMask update_mask = 2;
+  string request_id = 3;
+}
+
+// UpdateScheduleResponse holds the changed schedule.
+message UpdateScheduleResponse {
+  // schedule is the schedule after the change.
+  Schedule schedule = 1;
+}
+
+// DeleteScheduleRequest names the schedule to delete.
+message DeleteScheduleRequest {
+  // pipeline_slug names the schedule's pipeline.
+  string pipeline_slug = 1 [(google.api.field_behavior) = REQUIRED];
+  // id identifies the schedule.
+  string id = 2 [(google.api.field_behavior) = REQUIRED];
+  string request_id = 3;
+}
+
+// DeleteScheduleResponse confirms the deletion.
+message DeleteScheduleResponse {}
 
 // CreateTokenRequest describes the token to issue.
 message CreateTokenRequest {

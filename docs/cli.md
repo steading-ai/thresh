@@ -410,7 +410,7 @@ thresh pipeline create [flags]
 
 ### thresh pipeline delete
 
-DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended or an environment that hasn't.
+DeletePipeline deletes a pipeline, refusing one with a build that hasn't ended, an environment that hasn't, a secret or a schedule.
 
 ```text
 thresh pipeline delete [flags]
@@ -538,6 +538,74 @@ thresh queues list [flags]
       --page-size string      
       --page-token string     
       --schema[=true|false]   print the request's JSON Schema and send nothing
+```
+
+### thresh schedule create
+
+CreateSchedule creates a schedule that builds a pipeline on a cronline.
+
+```text
+thresh schedule create [flags]
+
+      --file string           read the whole request as a JSON object from this path, or - for stdin
+      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schedule string       schedule is the schedule to create. (a JSON object; required)
+      --schema[=true|false]   print the request's JSON Schema and send nothing
+```
+
+### thresh schedule delete
+
+DeleteSchedule deletes a schedule; builds it created are kept.
+
+```text
+thresh schedule delete [flags]
+
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --id string              id identifies the schedule. (required)
+      --pipeline-slug string   pipeline_slug names the schedule's pipeline. (required)
+      --request-id string      the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]    print the request's JSON Schema and send nothing
+```
+
+### thresh schedule get
+
+GetSchedule returns one of a pipeline's schedules.
+
+```text
+thresh schedule get [flags]
+
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --id string              id identifies the schedule. (required)
+      --pipeline-slug string   pipeline_slug names the schedule's pipeline. (required)
+      --schema[=true|false]    print the request's JSON Schema and send nothing
+```
+
+### thresh schedule update
+
+UpdateSchedule changes the fields of a schedule that update_mask names.
+
+```text
+thresh schedule update [flags]
+
+      --file string               read the whole request as a JSON object from this path, or - for stdin
+      --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schedule string           schedule names a schedule by pipeline_slug and id, with the new values. (a JSON object; required)
+      --schema[=true|false]       print the request's JSON Schema and send nothing
+      --update-mask stringArray   update_mask names the fields to change; omitted, the fields schedule sets. (field paths, comma-separated) (repeatable)
+```
+
+### thresh schedules list
+
+ListSchedules returns a pipeline's schedules, by ID, one page at a time.
+
+```text
+thresh schedules list [flags]
+
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --page-size string       
+      --page-token string      
+      --pipeline-slug string   pipeline_slug names the pipeline. (required)
+      --schema[=true|false]    print the request's JSON Schema and send nothing
 ```
 
 ### thresh secret create

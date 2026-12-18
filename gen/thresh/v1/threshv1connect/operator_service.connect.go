@@ -105,6 +105,21 @@ const (
 	// OperatorServiceDeleteSecretProcedure is the procedure name of the OperatorService's DeleteSecret
 	// RPC.
 	OperatorServiceDeleteSecretProcedure = "/thresh.v1.OperatorService/DeleteSecret"
+	// OperatorServiceGetScheduleProcedure is the procedure name of the OperatorService's GetSchedule
+	// RPC.
+	OperatorServiceGetScheduleProcedure = "/thresh.v1.OperatorService/GetSchedule"
+	// OperatorServiceListSchedulesProcedure is the procedure name of the OperatorService's
+	// ListSchedules RPC.
+	OperatorServiceListSchedulesProcedure = "/thresh.v1.OperatorService/ListSchedules"
+	// OperatorServiceCreateScheduleProcedure is the procedure name of the OperatorService's
+	// CreateSchedule RPC.
+	OperatorServiceCreateScheduleProcedure = "/thresh.v1.OperatorService/CreateSchedule"
+	// OperatorServiceUpdateScheduleProcedure is the procedure name of the OperatorService's
+	// UpdateSchedule RPC.
+	OperatorServiceUpdateScheduleProcedure = "/thresh.v1.OperatorService/UpdateSchedule"
+	// OperatorServiceDeleteScheduleProcedure is the procedure name of the OperatorService's
+	// DeleteSchedule RPC.
+	OperatorServiceDeleteScheduleProcedure = "/thresh.v1.OperatorService/DeleteSchedule"
 	// OperatorServiceCreateTokenProcedure is the procedure name of the OperatorService's CreateToken
 	// RPC.
 	OperatorServiceCreateTokenProcedure = "/thresh.v1.OperatorService/CreateToken"
@@ -453,6 +468,43 @@ var (
 			Procedure:  OperatorServiceDeleteSecretProcedure,
 		}
 	})
+	operatorServiceGetScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_thresh_v1_operator_service_proto.Services().ByName("OperatorService").Methods().ByName("GetSchedule"),
+			Procedure:        OperatorServiceGetScheduleProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	operatorServiceListSchedulesSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType:       connect.StreamTypeUnary,
+			Schema:           v1.File_thresh_v1_operator_service_proto.Services().ByName("OperatorService").Methods().ByName("ListSchedules"),
+			Procedure:        OperatorServiceListSchedulesProcedure,
+			IdempotencyLevel: connect.IdempotencyNoSideEffects,
+		}
+	})
+	operatorServiceCreateScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_thresh_v1_operator_service_proto.Services().ByName("OperatorService").Methods().ByName("CreateSchedule"),
+			Procedure:  OperatorServiceCreateScheduleProcedure,
+		}
+	})
+	operatorServiceUpdateScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_thresh_v1_operator_service_proto.Services().ByName("OperatorService").Methods().ByName("UpdateSchedule"),
+			Procedure:  OperatorServiceUpdateScheduleProcedure,
+		}
+	})
+	operatorServiceDeleteScheduleSpec = sync.OnceValue(func() connect.Spec {
+		return connect.Spec{
+			StreamType: connect.StreamTypeUnary,
+			Schema:     v1.File_thresh_v1_operator_service_proto.Services().ByName("OperatorService").Methods().ByName("DeleteSchedule"),
+			Procedure:  OperatorServiceDeleteScheduleProcedure,
+		}
+	})
 	operatorServiceCreateTokenSpec = sync.OnceValue(func() connect.Spec {
 		return connect.Spec{
 			StreamType: connect.StreamTypeUnary,
@@ -488,7 +540,7 @@ type OperatorServiceClient interface {
 	// UpdatePipeline changes the fields of a pipeline that update_mask names.
 	UpdatePipeline(context.Context, *v1.UpdatePipelineRequest) (*v1.UpdatePipelineResponse, error)
 	// DeletePipeline deletes a pipeline, refusing one with a build that
-	// hasn't ended or an environment that hasn't.
+	// hasn't ended, an environment that hasn't, a secret or a schedule.
 	DeletePipeline(context.Context, *v1.DeletePipelineRequest) (*v1.DeletePipelineResponse, error)
 	// GetCluster returns one cluster.
 	GetCluster(context.Context, *v1.GetClusterRequest) (*v1.GetClusterResponse, error)
@@ -537,6 +589,16 @@ type OperatorServiceClient interface {
 	UpdateSecret(context.Context, *v1.UpdateSecretRequest) (*v1.UpdateSecretResponse, error)
 	// DeleteSecret deletes a secret and its value.
 	DeleteSecret(context.Context, *v1.DeleteSecretRequest) (*v1.DeleteSecretResponse, error)
+	// GetSchedule returns one of a pipeline's schedules.
+	GetSchedule(context.Context, *v1.GetScheduleRequest) (*v1.GetScheduleResponse, error)
+	// ListSchedules returns a pipeline's schedules, by ID, one page at a time.
+	ListSchedules(context.Context, *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error)
+	// CreateSchedule creates a schedule that builds a pipeline on a cronline.
+	CreateSchedule(context.Context, *v1.CreateScheduleRequest) (*v1.CreateScheduleResponse, error)
+	// UpdateSchedule changes the fields of a schedule that update_mask names.
+	UpdateSchedule(context.Context, *v1.UpdateScheduleRequest) (*v1.UpdateScheduleResponse, error)
+	// DeleteSchedule deletes a schedule; builds it created are kept.
+	DeleteSchedule(context.Context, *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error)
 	// CreateToken issues a native API token, returned once.
 	CreateToken(context.Context, *v1.CreateTokenRequest) (*v1.CreateTokenResponse, error)
 	// ListTokens returns tokens' descriptions, newest first, one page at a time, never the tokens.
@@ -562,7 +624,7 @@ type OperatorServiceHandler interface {
 	// UpdatePipeline changes the fields of a pipeline that update_mask names.
 	UpdatePipeline(context.Context, *v1.UpdatePipelineRequest) (*v1.UpdatePipelineResponse, error)
 	// DeletePipeline deletes a pipeline, refusing one with a build that
-	// hasn't ended or an environment that hasn't.
+	// hasn't ended, an environment that hasn't, a secret or a schedule.
 	DeletePipeline(context.Context, *v1.DeletePipelineRequest) (*v1.DeletePipelineResponse, error)
 	// GetCluster returns one cluster.
 	GetCluster(context.Context, *v1.GetClusterRequest) (*v1.GetClusterResponse, error)
@@ -611,6 +673,16 @@ type OperatorServiceHandler interface {
 	UpdateSecret(context.Context, *v1.UpdateSecretRequest) (*v1.UpdateSecretResponse, error)
 	// DeleteSecret deletes a secret and its value.
 	DeleteSecret(context.Context, *v1.DeleteSecretRequest) (*v1.DeleteSecretResponse, error)
+	// GetSchedule returns one of a pipeline's schedules.
+	GetSchedule(context.Context, *v1.GetScheduleRequest) (*v1.GetScheduleResponse, error)
+	// ListSchedules returns a pipeline's schedules, by ID, one page at a time.
+	ListSchedules(context.Context, *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error)
+	// CreateSchedule creates a schedule that builds a pipeline on a cronline.
+	CreateSchedule(context.Context, *v1.CreateScheduleRequest) (*v1.CreateScheduleResponse, error)
+	// UpdateSchedule changes the fields of a schedule that update_mask names.
+	UpdateSchedule(context.Context, *v1.UpdateScheduleRequest) (*v1.UpdateScheduleResponse, error)
+	// DeleteSchedule deletes a schedule; builds it created are kept.
+	DeleteSchedule(context.Context, *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error)
 	// CreateToken issues a native API token, returned once.
 	CreateToken(context.Context, *v1.CreateTokenRequest) (*v1.CreateTokenResponse, error)
 	// ListTokens returns tokens' descriptions, newest first, one page at a time, never the tokens.
@@ -650,6 +722,11 @@ func RegisterOperatorServiceHandler(server *connect.Server, svc OperatorServiceH
 		connect.Method{Spec: operatorServiceCreateSecretSpec(), Handler: adapter.createSecret},
 		connect.Method{Spec: operatorServiceUpdateSecretSpec(), Handler: adapter.updateSecret},
 		connect.Method{Spec: operatorServiceDeleteSecretSpec(), Handler: adapter.deleteSecret},
+		connect.Method{Spec: operatorServiceGetScheduleSpec(), Handler: adapter.getSchedule},
+		connect.Method{Spec: operatorServiceListSchedulesSpec(), Handler: adapter.listSchedules},
+		connect.Method{Spec: operatorServiceCreateScheduleSpec(), Handler: adapter.createSchedule},
+		connect.Method{Spec: operatorServiceUpdateScheduleSpec(), Handler: adapter.updateSchedule},
+		connect.Method{Spec: operatorServiceDeleteScheduleSpec(), Handler: adapter.deleteSchedule},
 		connect.Method{Spec: operatorServiceCreateTokenSpec(), Handler: adapter.createToken},
 		connect.Method{Spec: operatorServiceListTokensSpec(), Handler: adapter.listTokens},
 		connect.Method{Spec: operatorServiceRevokeTokenSpec(), Handler: adapter.revokeToken},
@@ -761,6 +838,26 @@ func (UnimplementedOperatorServiceHandler) UpdateSecret(context.Context, *v1.Upd
 
 func (UnimplementedOperatorServiceHandler) DeleteSecret(context.Context, *v1.DeleteSecretRequest) (*v1.DeleteSecretResponse, error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, "thresh.v1.OperatorService.DeleteSecret is not implemented")
+}
+
+func (UnimplementedOperatorServiceHandler) GetSchedule(context.Context, *v1.GetScheduleRequest) (*v1.GetScheduleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "thresh.v1.OperatorService.GetSchedule is not implemented")
+}
+
+func (UnimplementedOperatorServiceHandler) ListSchedules(context.Context, *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "thresh.v1.OperatorService.ListSchedules is not implemented")
+}
+
+func (UnimplementedOperatorServiceHandler) CreateSchedule(context.Context, *v1.CreateScheduleRequest) (*v1.CreateScheduleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "thresh.v1.OperatorService.CreateSchedule is not implemented")
+}
+
+func (UnimplementedOperatorServiceHandler) UpdateSchedule(context.Context, *v1.UpdateScheduleRequest) (*v1.UpdateScheduleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "thresh.v1.OperatorService.UpdateSchedule is not implemented")
+}
+
+func (UnimplementedOperatorServiceHandler) DeleteSchedule(context.Context, *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, "thresh.v1.OperatorService.DeleteSchedule is not implemented")
 }
 
 func (UnimplementedOperatorServiceHandler) CreateToken(context.Context, *v1.CreateTokenRequest) (*v1.CreateTokenResponse, error) {
@@ -982,6 +1079,46 @@ func (c *operatorServiceClient) UpdateSecret(ctx context.Context, req *v1.Update
 func (c *operatorServiceClient) DeleteSecret(ctx context.Context, req *v1.DeleteSecretRequest) (*v1.DeleteSecretResponse, error) {
 	var res v1.DeleteSecretResponse
 	if err := c.client.CallUnary(ctx, operatorServiceDeleteSecretSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *operatorServiceClient) GetSchedule(ctx context.Context, req *v1.GetScheduleRequest) (*v1.GetScheduleResponse, error) {
+	var res v1.GetScheduleResponse
+	if err := c.client.CallUnary(ctx, operatorServiceGetScheduleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *operatorServiceClient) ListSchedules(ctx context.Context, req *v1.ListSchedulesRequest) (*v1.ListSchedulesResponse, error) {
+	var res v1.ListSchedulesResponse
+	if err := c.client.CallUnary(ctx, operatorServiceListSchedulesSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *operatorServiceClient) CreateSchedule(ctx context.Context, req *v1.CreateScheduleRequest) (*v1.CreateScheduleResponse, error) {
+	var res v1.CreateScheduleResponse
+	if err := c.client.CallUnary(ctx, operatorServiceCreateScheduleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *operatorServiceClient) UpdateSchedule(ctx context.Context, req *v1.UpdateScheduleRequest) (*v1.UpdateScheduleResponse, error) {
+	var res v1.UpdateScheduleResponse
+	if err := c.client.CallUnary(ctx, operatorServiceUpdateScheduleSpec(), req, &res); err != nil {
+		return nil, err
+	}
+	return &res, nil
+}
+
+func (c *operatorServiceClient) DeleteSchedule(ctx context.Context, req *v1.DeleteScheduleRequest) (*v1.DeleteScheduleResponse, error) {
+	var res v1.DeleteScheduleResponse
+	if err := c.client.CallUnary(ctx, operatorServiceDeleteScheduleSpec(), req, &res); err != nil {
 		return nil, err
 	}
 	return &res, nil
@@ -1319,6 +1456,66 @@ func (h operatorServiceHandler) deleteSecret(ctx context.Context, _ connect.Spec
 		return err
 	}
 	res, err := h.svc.DeleteSecret(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h operatorServiceHandler) getSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.GetScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.GetSchedule(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h operatorServiceHandler) listSchedules(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.ListSchedulesRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.ListSchedules(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h operatorServiceHandler) createSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.CreateScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.CreateSchedule(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h operatorServiceHandler) updateSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.UpdateScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.UpdateSchedule(ctx, &req)
+	if err != nil {
+		return err
+	}
+	return stream.Send(res)
+}
+
+func (h operatorServiceHandler) deleteSchedule(ctx context.Context, _ connect.Spec, stream connect.ServerStream) error {
+	var req v1.DeleteScheduleRequest
+	if err := stream.Receive(&req); err != nil {
+		return err
+	}
+	res, err := h.svc.DeleteSchedule(ctx, &req)
 	if err != nil {
 		return err
 	}

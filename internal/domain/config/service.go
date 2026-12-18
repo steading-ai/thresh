@@ -65,6 +65,9 @@ type Service struct {
 	// Secrets, when set, lists a cluster's secrets, which refuse its
 	// delete.
 	Secrets Secrets
+	// Schedules lists a pipeline's schedules, which its delete refuses to
+	// leave behind.
+	Schedules Schedules
 	// Now and NewID default to the clock and a ULID at it.
 	Now   func() time.Time
 	NewID func() string

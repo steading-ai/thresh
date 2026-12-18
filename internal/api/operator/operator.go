@@ -27,6 +27,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/capacity"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/observe"
+	"github.com/steading-ai/thresh/internal/domain/schedule"
 	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/spending"
 )
@@ -44,12 +45,15 @@ type Tokens interface {
 // Handlers serves OperatorService and CapacityService.
 type Handlers struct {
 	threshv1connect.UnimplementedOperatorServiceHandler
-	Tokens   Tokens
-	Config   *config.Service
-	Envs     *agent.Service
-	Secrets  *secret.Service
-	Usage    capacity.UsageStore
-	Spending spending.Store
+	Tokens  Tokens
+	Config  *config.Service
+	Envs    *agent.Service
+	Secrets *secret.Service
+	// Schedules keeps pipelines' schedules; a call to one without it is
+	// unimplemented.
+	Schedules *schedule.Service
+	Usage     capacity.UsageStore
+	Spending  spending.Store
 	// Viewer is what the call's token may read; api.Viewer.
 	Viewer func(ctx context.Context) observe.Viewer
 	// Now is the clock that picks the spending month; time.Now when nil.

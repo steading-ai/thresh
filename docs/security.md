@@ -52,6 +52,8 @@ The table below is every statement of every policy, and a unit spec (`contrib/te
 | `api` | `ssm:PutParameter`, `ssm:DeleteParameter`, `ssm:GetParametersByPath` | `<parameters>/thresh/secrets/*` | `OperatorService` writes and deletes secrets, and lists a cluster's or a pipeline's secret names, without a value, before deleting it. |
 | `api` | `ssm:GetParameter` | `<parameters>/thresh/webhooks/github` | Reads the GitHub webhook's secret, which verifies each delivery (`docs/webhooks.md`). |
 | `api` | `kms:GenerateMac` | `<request_hash>` | Derives the idempotency request-hash key from the `thresh-request-hash` HMAC key once per cold start ("Secrets"). |
+| `api` | `scheduler:CreateSchedule`, `scheduler:UpdateSchedule`, `scheduler:DeleteSchedule` | `<schedules>` | `OperatorService` keeps each pipeline schedule's recurring cron schedule, `pipeline-schedule-<id>` (`internal/adapters/timers`, ADR 0003 "Pipeline schedules"). |
+| `api` | `iam:PassRole` | `<timers_role>` | Every pipeline schedule runs as the Scheduler's role, passed only to Scheduler. |
 | `api` | `logs:CreateLogStream`, `logs:PutLogEvents` | `<log_group>:*` | Its log group. |
 | `api.rotation` | `kms:GenerateMac` | `<previous_hash>` | Derives the key of the request-hash key a rotation replaced, only with `previous_request_hash_key` set ("Secrets"). |
 | `reactor` | `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:ConditionCheckItem`, `dynamodb:Query`, `dynamodb:BatchGetItem` | `<table>` | `internal/store` calls on the table through the handlers `cmd/reactor` wires. |
@@ -83,6 +85,7 @@ The table below is every statement of every policy, and a unit spec (`contrib/te
 | `timers` | `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:ConditionCheckItem`, `dynamodb:Query`, `dynamodb:BatchGetItem` | `<table>` | `internal/store` calls on the table when a deadline expires a job, an environment or a build, and from the reconciler's sweep. |
 | `timers` | `dynamodb:Query` | `<table>/index/due`, `<table>/index/by_parent`, `<table>/index/limited` | Sweeps overdue deadlines on `due`, a deployment's concurrency groups on `by_parent`, and offers a group's next job on `limited`. |
 | `timers` | `s3:GetObject` | `<store>/graphs/*` | Reads a build's graph when its lifetime ends it. |
+| `timers` | `s3:PutObject`, `s3:PutObjectTagging` | `<store>/graphs/*` | Writes the graph of a build a pipeline schedule submits when it is too large for its item, and tags one a failed submission left, as the API does (`items.Submissions`). |
 | `timers` | `sqs:SendMessage` | `<queue_thresh_scheduling_fifo>` | Enqueues scheduling passes for queue backoff and the spending month. |
 | `timers` | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` | `<queue_thresh_timers>` | Its event-source mapping reads the timers queue. |
 | `timers` | `logs:CreateLogStream`, `logs:PutLogEvents` | `<log_group>:*` | Its log group. |

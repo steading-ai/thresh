@@ -51,6 +51,7 @@ locals {
         [f.name],
         f.name == "edge" && var.oidc_issuer != null ? ["edge.oidc"] : [],
         f.name == "edge" && var.workload_identity != null ? ["edge.workload"] : [],
+        f.name == "edge" && var.github_app_id != null ? ["edge.github"] : [],
         f.name == "api" && var.previous_request_hash_key != null ? ["api.rotation"] : [],
         f.name == "reactor" && var.github_app_id != null ? ["reactor.github"] : [],
         f.name == "reactor" && var.backend == "ec2" ? ["reactor.ec2"] : [],
@@ -84,6 +85,10 @@ locals {
       var.workload_identity == null ? {} : {
         THRESH_WORKLOAD_ROLE_ARN        = var.workload_identity.role_arn
         THRESH_WORKLOAD_CREDENTIALS_URL = var.workload_identity.credentials_url
+      },
+      var.github_app_id == null ? {} : {
+        THRESH_GITHUB_APP_ID            = var.github_app_id
+        THRESH_GITHUB_APP_KEY_PARAMETER = "/thresh/github/app-private-key"
       },
     )
     api = {

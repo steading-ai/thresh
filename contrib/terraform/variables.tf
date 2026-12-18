@@ -50,7 +50,7 @@ variable "oidc_issuer" {
 }
 
 variable "github_app_id" {
-  description = "The GitHub App the reactor reports webhook builds' states as, whose private key is the SecureString parameter /thresh/github/app-private-key (docs/webhooks.md, \"Commit statuses\"); null reports nothing, and leaves the reactor without the parameter."
+  description = "The GitHub App the reactor reports webhook builds' states as and the edge mints each job's GITHUB_TOKEN from, whose private key is the SecureString parameter /thresh/github/app-private-key (docs/webhooks.md, \"Commit statuses\"); null reports nothing, mints no token, and leaves both without the parameter."
   type        = string
   default     = null
 }

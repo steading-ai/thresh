@@ -147,6 +147,15 @@ run "every_function_and_mapping" {
     condition     = !contains(keys(local.function_environment["reactor"]), "THRESH_GITHUB_APP_ID") && !strcontains(local.policies["reactor"], "GitHubAppKey")
     error_message = "Without a GitHub App the reactor should report nothing, and be unable to read the app's key."
   }
+
+  assert {
+    condition = (
+      !contains(keys(local.function_environment["edge"]), "THRESH_GITHUB_APP_ID") &&
+      !contains(keys(local.function_environment["edge"]), "THRESH_GITHUB_APP_KEY_PARAMETER") &&
+      !strcontains(local.policies["edge"], "GitHubAppKey")
+    )
+    error_message = "Without a GitHub App the edge should mint no GITHUB_TOKEN, and be unable to read the app's key."
+  }
 }
 
 run "a_request_hash_key_rotation" {
@@ -184,6 +193,20 @@ run "a_github_app_reporting_statuses" {
     condition = contains([for s in jsondecode(local.policies["reactor"]).Statement : s.Resource if s.Action == "ssm:GetParameter"],
     "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter/thresh/github/app-private-key")
     error_message = "With a GitHub App the reactor should be allowed to read the app's private key, and no other parameter."
+  }
+
+  assert {
+    condition = (
+      local.function_environment["edge"].THRESH_GITHUB_APP_ID == "1234" &&
+      local.function_environment["edge"].THRESH_GITHUB_APP_KEY_PARAMETER == "/thresh/github/app-private-key"
+    )
+    error_message = "With a GitHub App the edge should be told its ID and the parameter holding its key."
+  }
+
+  assert {
+    condition = [for s in jsondecode(local.policies["edge"]).Statement : [s.Action, s.Resource] if s.Sid == "GitHubAppKey"] == [[
+    "ssm:GetParameter", "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter/thresh/github/app-private-key"]]
+    error_message = "With a GitHub App the edge should be allowed to read the app's private key and nothing more."
   }
 }
 

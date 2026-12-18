@@ -166,6 +166,32 @@ steps:
 		Expect(store.created).To(BeEmpty())
 	})
 
+	It("refuses a step whose stored definition passes its bound, naming it, and a message past its bound", func(ctx SpecContext) {
+		yaml := "steps:\n  - command: a\n  - wait\n  - command: " + strings.Repeat("x", 310<<10) + "\n"
+		Expect(len(yaml)).To(BeNumerically(">", 300<<10))
+		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: yaml})
+		Expect(err).To(MatchError(build.ErrUnsupported))
+		var un *build.Unsupported
+		Expect(errors.As(err, &un)).To(BeTrue())
+		Expect(un.Path).To(Equal("steps[2]"))
+		Expect(un.Reason).To(HaveSuffix(fmt.Sprintf("submission takes at most %d for a step", build.MaxStepBytes)))
+
+		_, err = u.Submit(ctx, build.Submission{PipelineSlug: "hello", Message: strings.Repeat("m", build.MaxMessageBytes+1), YAML: "steps:\n  - command: a\n"})
+		Expect(err).To(MatchError(build.ErrUnsupported))
+		Expect(err.Error()).To(HavePrefix(fmt.Sprintf("message: %d bytes; submission takes at most %d", build.MaxMessageBytes+1, build.MaxMessageBytes)))
+		Expect(store.created).To(BeEmpty())
+	})
+
+	It("takes a definition past 300 KB spread over steps each within the bound", func(ctx SpecContext) {
+		yaml := "steps:\n"
+		for range 3 {
+			yaml += "  - command: " + strings.Repeat("x", 120<<10) + "\n"
+		}
+		Expect(len(yaml)).To(BeNumerically(">", 300<<10))
+		Expect(u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: yaml})).Error().NotTo(HaveOccurred())
+		Expect(store.created[0].Steps).To(HaveLen(3))
+	})
+
 	It("runs the pipeline's own steps when the submission brings none, and the submission's when it does", func(ctx SpecContext) {
 		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "stepped"})
 		Expect(err).NotTo(HaveOccurred())

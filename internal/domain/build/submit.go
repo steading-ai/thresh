@@ -3,6 +3,7 @@ package build
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
@@ -35,6 +36,16 @@ const submitActions = 5
 // bytes together: each step's item holds a copy, under DynamoDB's item
 // size limit.
 const MaxEnvBytes = 16 << 10
+
+// MaxStepBytes bounds a submitted step's definition as its step item
+// holds it, JSON with its environment inherited: the item holds little
+// else, so it stays under DynamoDB's 400 KB item size limit
+// (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html#limits-items).
+const MaxStepBytes = 256 << 10
+
+// MaxMessageBytes bounds a submission's message, which its build item
+// holds beside its environment, under the same limit.
+const MaxMessageBytes = 64 << 10
 
 // maxSubmitActions is the most actions a submission's transaction takes.
 const maxSubmitActions = 100
@@ -198,11 +209,17 @@ func (u *Submitter) prepare(ctx context.Context, s Submission) (NewBuild, Submit
 	if n := envBytes(s.Env); n > MaxEnvBytes {
 		return NewBuild{}, Submitted{}, &Unsupported{Path: "env", Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxEnvBytes)}
 	}
+	if n := len(s.Message); n > MaxMessageBytes {
+		return NewBuild{}, Submitted{}, &Unsupported{Path: "message", Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxMessageBytes)}
+	}
 	if err := pipeline.Validate(p, pipeline.Build{}); err != nil {
 		return NewBuild{}, Submitted{}, err
 	}
 	pipeline.InheritSecrets(p)
 	inheritEnv(p, s.Env)
+	if err := stepSizes(p); err != nil {
+		return NewBuild{}, Submitted{}, err
+	}
 	g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
 	if err != nil {
 		return NewBuild{}, Submitted{}, err
@@ -290,6 +307,24 @@ func supported(p *pipeline.Pipeline, metaData int) error {
 			return &Unsupported{Path: path, Reason: "a skipped or branch-filtered step; submission takes steps that always run"}
 		case st.If != "" || len(st.DependsOn) > 0:
 			return &Unsupported{Path: path, Reason: "a conditional or dependent step; submission takes independent steps only"}
+		}
+	}
+	return nil
+}
+
+// stepSizes refuses a step whose definition, as its step item holds it,
+// passes MaxStepBytes.
+func stepSizes(p *pipeline.Pipeline) error {
+	for i, st := range p.Steps {
+		if st.Kind == pipeline.KindWait {
+			continue
+		}
+		def, err := json.Marshal(st)
+		if err != nil {
+			return err
+		}
+		if len(def) > MaxStepBytes {
+			return &Unsupported{Path: fmt.Sprintf("steps[%d]", i), Reason: fmt.Sprintf("%d bytes stored; submission takes at most %d for a step", len(def), MaxStepBytes)}
 		}
 	}
 	return nil

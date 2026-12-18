@@ -268,6 +268,28 @@ pipelines:
 		}
 	})
 
+	It("stores a definition past 300 KB in its steps' items, which each hold their own step", func(ctx SpecContext) {
+		yaml := "steps:\n"
+		for i := range 3 {
+			yaml += fmt.Sprintf("  - {key: s%d, command: %s}\n", i, strings.Repeat("x", 120<<10))
+		}
+		Expect(len(yaml)).To(BeNumerically(">", 300<<10))
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Branch: "main", YAML: yaml})
+		Expect(err).NotTo(HaveOccurred())
+		b := get(ctx, items.BuildKey(out.BuildID))
+		Expect(b).NotTo(HaveKey("steps"), "the build item holds no definition")
+		for i, id := range out.JobIDs {
+			j, err := items.Decode[items.Job](get(ctx, items.JobKey(id)))
+			Expect(err).NotTo(HaveOccurred())
+			st, err := items.Decode[items.Step](get(ctx, items.StepKey(out.BuildID, j.StepID)))
+			Expect(err).NotTo(HaveOccurred())
+			var def pipeline.Step
+			Expect(json.Unmarshal([]byte(st.Definition), &def)).To(Succeed())
+			Expect(def.Key).To(Equal(fmt.Sprintf("s%d", i)))
+			Expect(def.Command.Command).To(HaveLen(120 << 10))
+		}
+	})
+
 	It("keeps a new build's graph in the bucket when its item can't hold it, and reads it back", func(ctx SpecContext) {
 		e := stack.Use(ctx)
 		bucket := blobs.Bucket{API: provision.NewClients(e.Provision(), devstack.Credentials()).S3, Name: defs.Store.Name}

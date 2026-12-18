@@ -45,6 +45,8 @@ type store struct {
 	// writes of it.
 	backoff       map[string]time.Time
 	backoffWrites int
+	// unplaced holds the reason of each job Unplace moved.
+	unplaced map[string]string
 }
 
 // Backoff records until for queue unless a backoff still holds at now, as
@@ -76,7 +78,7 @@ func (s *store) Queue(_ context.Context, id string) (config.Queue, error) {
 }
 
 func newStore(limit int) *store {
-	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}, queues: map[string]config.Queue{}, backoff: map[string]time.Time{}}
+	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}, queues: map[string]config.Queue{}, backoff: map[string]time.Time{}, unplaced: map[string]string{}}
 }
 
 func (s *store) addRunnable(id string) { s.addRunnableIn(id, "q") }
@@ -91,6 +93,22 @@ func (s *store) addRunnableOf(id, queue, pipeline string) {
 		s.queues[queue] = queueNamed(queue)
 	}
 	s.order = append(s.order, id)
+}
+
+// Unplace moves runnable j to waiting, unplaced with reason, as the
+// store's transaction does; unplaced holds each reason.
+func (s *store) Unplace(_ context.Context, j provision.Job, reason string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.jobs[j.ID]
+	if cur.State != state.JobRunnable || cur.Version != j.Version {
+		return provision.ErrStale
+	}
+	cur.State, cur.Version, cur.QueueID, cur.Unplaced = state.JobWaiting, cur.Version.Next(), "", true
+	s.jobs[j.ID] = cur
+	s.order = slices.DeleteFunc(s.order, func(id string) bool { return id == j.ID })
+	s.unplaced[j.ID] = reason
+	return nil
 }
 
 func (s *store) Wait(_ context.Context, queue string) error {

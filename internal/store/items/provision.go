@@ -487,6 +487,43 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	return nil
 }
 
+// Unplace implements provision.Store: one transaction moves the job to
+// waiting with reason, leaving its queue and the runnable indexes and
+// disarming its expiry, conditioned on its state and version, takes it
+// from its pipeline's runnable count in the queue, and marks it unplaced
+// in its cluster.
+func (s Provisioning) Unplace(ctx context.Context, pj provision.Job, reason string) error {
+	j, err := provisionGet[Job](ctx, s.Table, JobKey(pj.ID))
+	if err != nil {
+		return err
+	}
+	if j.State != state.JobRunnable || j.Version != pj.Version {
+		return fmt.Errorf("job %s: %w", j.ID, provision.ErrStale)
+	}
+	marker, err := Encode(UnplacedJob{ClusterID: j.ClusterID, JobID: j.ID})
+	if err != nil {
+		return err
+	}
+	tx := new(store.Tx).
+		Update(JobKey(j.ID), s.Table.Deadlines(runnableRemove(expression.
+			Set(expression.Name("state"), expression.Value(state.JobWaiting)).
+			Set(expression.Name("version"), expression.Value(j.Version.Next())).
+			Set(expression.Name("wait_reason"), expression.Value(reason)).
+			Remove(expression.Name("queue_id"))),
+			state.EntityJob, state.Job.Timers(state.JobRunnable, state.JobWaiting)),
+			expression.Name("state").Equal(expression.Value(state.JobRunnable)).And(expression.Name("version").Equal(expression.Value(j.Version)))).
+		Put(marker, expression.ConditionBuilder{})
+	if j.PipelineID != "" {
+		tx.Update(ShareKey(j.QueueID, j.PipelineID), shareRunnable(-1), expression.ConditionBuilder{})
+	}
+	err = s.Table.Write(ctx, tx)
+	var txErr *store.TxError
+	if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0 {
+		return fmt.Errorf("job %s: %w: %w", j.ID, provision.ErrStale, err)
+	}
+	return err
+}
+
 // lostJob is the update that ends j, in state from, lost with f, the
 // server's receive time of its outcome now.
 func (s Provisioning) lostJob(j Job, from state.JobState, f job.Finish) expression.UpdateBuilder {

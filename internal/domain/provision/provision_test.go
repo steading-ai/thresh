@@ -116,6 +116,24 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.used()).To(Equal(1))
 		})
 
+		It("returns a runnable job whose queue no longer exists to waiting, unplaced, reserving nothing", Label(testsupport.Req(11)), func() {
+			setup(2)
+			s.addRunnableIn("j1", "gone")
+			delete(s.queues, "gone")
+			err := p.ReserveRound(ctx, s.job("j1"), 1)
+			Expect(err).To(MatchError(provision.ErrQueueGone))
+			Expect(err).To(MatchError(provision.ErrStale), "a scheduling pass passes over it")
+			Expect(s.reserves).To(BeZero())
+			Expect(s.envs).To(BeEmpty())
+			Expect(s.used()).To(BeZero())
+			j := s.job("j1")
+			Expect(j.State).To(Equal(state.JobWaiting))
+			Expect(j.Unplaced).To(BeTrue())
+			Expect(s.order).To(BeEmpty())
+			Expect(p.ReserveRound(ctx, j, 1)).To(MatchError(provision.ErrStale), "a waiting job isn't reserved again")
+			Expect(s.envs).To(BeEmpty())
+		})
+
 		It("records the queue of a job the limit turned away as waiting", func() {
 			setup(1)
 			s.addRunnableIn("a1", "a")
@@ -154,7 +172,7 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			}))
 		})
 
-		It("fails an environment whose queue no longer exists, releases its slot and returns its job to runnable", Label(testsupport.Req(11)), func() {
+		It("fails an environment whose queue no longer exists, releases its slot and returns its job to waiting, unplaced, so it isn't reserved again", Label(testsupport.Req(11)), func() {
 			setup(1)
 			s.addRunnableIn("j1", "gone")
 			Expect(reserve("j1")).To(Succeed())
@@ -164,7 +182,27 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(b.count(b.provisions, envID)).To(BeZero())
 			Expect(s.env(envID).State).To(Equal(state.EnvFailed))
 			Expect(s.used()).To(BeZero())
-			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
+			j := s.job("j1")
+			Expect(j.State).To(Equal(state.JobWaiting))
+			Expect(j.Unplaced).To(BeTrue())
+			Expect(j.QueueID).To(BeEmpty())
+			Expect(s.unplaced).To(HaveKeyWithValue("j1", "queue gone no longer exists"))
+			Expect(s.order).To(BeEmpty(), "nothing is left to reserve")
+
+			Expect(p.ReserveRound(ctx, j, 1)).To(MatchError(provision.ErrStale), "a waiting job isn't reserved again")
+			Expect(s.envs).To(HaveLen(1))
+		})
+
+		It("leaves a job that moved before Launch could unplace it", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnableIn("j1", "gone")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			delete(s.queues, "gone")
+			s.jobMoved = 1
+			Expect(p.Launch(ctx, envID)).To(MatchError(provision.ErrJobMoved), "End's own error, for the record to be redelivered")
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.job("j1").State).To(Equal(state.JobWaiting))
 		})
 
 		It("fails a call the backend refuses for now, leaving the environment requested and its queue backing off until the refusal's RetryAfter, jittered", Label(testsupport.Req(19), testsupport.Req(20)), func() {

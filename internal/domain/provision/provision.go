@@ -117,6 +117,13 @@ type Store interface {
 	// It fails with ErrStale when env moved, and with ErrJobMoved when
 	// env's job moved after End read it.
 	End(ctx context.Context, env Env, to state.EnvState) error
+	// Unplace moves runnable j to waiting, unplaced with reason, in one
+	// write conditioned on j's version: j leaves its queue's runnable
+	// count and the runnable indexes, and is marked unplaced in its
+	// cluster, so targeting places it when a queue matches its agents
+	// rules (internal/domain/targeting). It fails with ErrStale when j
+	// moved.
+	Unplace(ctx context.Context, j Job, reason string) error
 	// Wait records that queue has runnable jobs the limit turned away,
 	// so the end of an environment schedules it again.
 	Wait(ctx context.Context, queue string) error
@@ -157,8 +164,11 @@ const GiveUpSignalReason = "stack_error"
 
 // The use cases' errors.
 var (
-	ErrNotFound = errors.New("provision: not found")
-	ErrStale    = errors.New("provision: changed")
+	// ErrQueueGone means a job's queue no longer exists, so the job was
+	// returned to waiting for a queue instead of reserved.
+	ErrQueueGone = errors.New("provision: the job's queue no longer exists")
+	ErrNotFound  = errors.New("provision: not found")
+	ErrStale     = errors.New("provision: changed")
 	// ErrJobMoved is a write that read a job another writer has since
 	// moved: unlike ErrStale, the write still has to happen, against the
 	// job's new state.
@@ -214,9 +224,22 @@ func (p *Provisioner) ReserveRound(ctx context.Context, j Job, round uint64) err
 
 // reserve reserves an environment for j. When the limit refuses, it
 // records j's queue as waiting, so a released slot finds it, and returns
-// ErrLimit; when j moved, it returns ErrStale.
+// ErrLimit; when j moved, it returns ErrStale. When j's queue no longer
+// exists, j waits unplaced for a queue instead, and the error wraps
+// ErrQueueGone as well as ErrStale.
 func (p *Provisioner) reserve(ctx context.Context, j Job, round uint64) error {
-	spend, err := p.price(ctx, j)
+	var q *config.Queue
+	if j.QueueID != "" {
+		got, err := p.Store.Queue(ctx, j.QueueID)
+		if errors.Is(err, ErrNotFound) {
+			return p.unplace(ctx, j)
+		}
+		if err != nil {
+			return err
+		}
+		q = &got
+	}
+	spend, err := p.price(ctx, q)
 	if err != nil {
 		return err
 	}
@@ -233,24 +256,28 @@ func (p *Provisioner) reserve(ctx context.Context, j Job, round uint64) error {
 	return err
 }
 
-// price is the spending j's environment reserves: its queue's hourly
-// price for the queue's expected duration. No step-key durations are
-// recorded yet, so the queue's default is the expectation, and a job's
-// timeout is set only when it is acquired, so it doesn't cut it
-// (docs/adr/0005-capacity-and-scheduling.md, "Spending").
-func (p *Provisioner) price(ctx context.Context, j Job) (spending.Reservation, error) {
+// unplace returns runnable j, whose queue no longer exists, to waiting
+// for a queue its agents rules match, so no scheduling pass reserves it
+// again, and returns an error wrapping ErrStale and ErrQueueGone, as j
+// is no longer the runnable job the caller read.
+func (p *Provisioner) unplace(ctx context.Context, j Job) error {
+	if err := p.Store.Unplace(ctx, j, fmt.Sprintf("queue %s no longer exists", j.QueueID)); err != nil {
+		return err
+	}
+	return fmt.Errorf("job %s: queue %s: %w", j.ID, j.QueueID, errors.Join(ErrStale, ErrQueueGone))
+}
+
+// price is the spending an environment on queue q reserves: q's hourly
+// price for its expected duration, or nothing for a job with no queue. No
+// step-key durations are recorded yet, so the queue's default is the
+// expectation, and a job's timeout is set only when it is acquired, so it
+// doesn't cut it (docs/adr/0005-capacity-and-scheduling.md, "Spending").
+func (p *Provisioner) price(ctx context.Context, q *config.Queue) (spending.Reservation, error) {
 	now := p.now()
-	if p.Prices == nil || j.QueueID == "" {
+	if p.Prices == nil || q == nil {
 		return spending.Reserve(now, 0, spending.Expectation{}), nil
 	}
-	q, err := p.Store.Queue(ctx, j.QueueID)
-	if errors.Is(err, ErrNotFound) {
-		return spending.Reserve(now, 0, spending.Expectation{}), nil
-	}
-	if err != nil {
-		return spending.Reservation{}, err
-	}
-	hourly, err := p.Prices.HourlyMicros(ctx, q)
+	hourly, err := p.Prices.HourlyMicros(ctx, *q)
 	if err != nil {
 		return spending.Reservation{}, fmt.Errorf("provision: pricing queue %s: %w", q.ID, err)
 	}
@@ -259,7 +286,8 @@ func (p *Provisioner) price(ctx context.Context, j Job) (spending.Reservation, e
 
 // Launch provisions environment id if it is still requested, from its
 // queue's template (targeting.EnvSpecFor). An environment whose queue no
-// longer exists fails as one the backend refused does. A backend
+// longer exists fails as one the backend refused does, and its job waits
+// unplaced for a queue instead of becoming runnable again. A backend
 // that refuses outright, with a CapacityError that isn't retryable, fails
 // the environment, which releases its slot and returns its job to
 // runnable. A refusal for now, a retryable CapacityError, also records
@@ -289,8 +317,25 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	q, err := p.Store.Queue(ctx, env.QueueID)
 	if errors.Is(err, ErrNotFound) {
 		// No queue to provision from: fail the environment, as a
-		// backend refusing it would, rather than retry forever.
-		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
+		// backend refusing it would, and return its job, runnable again,
+		// to waiting for a queue, so no pass reserves it again.
+		if err := p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted)); err != nil {
+			return err
+		}
+		j, err := p.Store.Job(ctx, env.JobID)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if j.State != state.JobRunnable || j.QueueID != env.QueueID {
+			return nil
+		}
+		if err := p.unplace(ctx, j); !errors.Is(err, ErrQueueGone) {
+			return p.ignoreStale(err)
+		}
+		return nil
 	}
 	if err != nil {
 		return err

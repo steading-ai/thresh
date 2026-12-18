@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -53,6 +55,7 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 
 		var (
 			uploadAs func(context.Context, string, targeting.Cluster)
+			writeAs  func(context.Context, string, targeting.Cluster)
 			listings *listingCount
 		)
 
@@ -116,6 +119,14 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 		// creator read it.
 		uploadAs = func(ctx context.Context, yaml string, cluster targeting.Cluster) {
 			GinkgoHelper()
+			writeAs(ctx, yaml, cluster)
+			Expect(eval.Evaluate(ctx, "b")).To(Succeed())
+		}
+
+		// writeAs is uploadAs without the evaluation, so the job stays
+		// pending.
+		writeAs = func(ctx context.Context, yaml string, cluster targeting.Cluster) {
+			GinkgoHelper()
 			p, err := pipeline.Parse(strings.NewReader(yaml))
 			Expect(err).NotTo(HaveOccurred())
 			g, err := pipeline.Graph(p, func(*pipeline.Step) bool { return true })
@@ -137,7 +148,6 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 				Expect(table.Create(ctx, it)).To(Succeed())
 			}
 			Expect(itemstest.CountActivity(ctx, table, "b")).To(Succeed())
-			Expect(eval.Evaluate(ctx, "b")).To(Succeed())
 		}
 
 		jobA := func(ctx context.Context) items.Job {
@@ -220,6 +230,69 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			}).WithTimeout(30 * time.Second).Should(Succeed())
 			Expect(marked(ctx)).To(BeFalse())
 		})
+
+		// A queue's delete refuses while it has runnable jobs, but a
+		// pending job on it becomes runnable after the delete: the
+		// reservation finds the queue gone and returns the job to
+		// waiting, unplaced, so targeting places it again (thresh#117).
+		DescribeTable("returns a job that became runnable on a deleted queue to waiting, with no environment, and places it on a queue its rules match",
+			Label(testsupport.Req(11)),
+			func(ctx SpecContext, replacementFirst bool) {
+				cluster, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
+				Expect(err).NotTo(HaveOccurred())
+				writeAs(ctx, `steps: [{key: a, command: "true"}]`, cluster)
+				Expect(jobA(ctx).QueueID).To(Equal(defaultQ.ID))
+				Expect(svc.DeleteQueue(ctx, defaultQ.ID, nil)).To(Succeed())
+				var spare config.Queue
+				create := func() {
+					spare, err = svc.CreateQueue(ctx, queueOf(main.ID, "spare", true, nil), nil)
+					Expect(err).NotTo(HaveOccurred())
+				}
+				if replacementFirst {
+					create()
+					Eventually(listings.n.Load).WithTimeout(30*time.Second).Should(BeNumerically(">=", 2), "the spare queue's change was handled before the job is unplaced")
+				}
+
+				Expect(eval.Evaluate(ctx, "b")).To(Succeed())
+				Expect(jobA(ctx).State).To(Equal(state.JobRunnable), "evaluation doesn't read the queue")
+				p := &provision.Provisioner{Store: items.Provisioning{Table: table}, NewID: func() string { return "env-gone" }}
+				err = p.ReserveRound(ctx, items.ProvisionJob(jobA(ctx)), 1)
+				Expect(err).To(MatchError(provision.ErrQueueGone))
+				Expect(err).To(MatchError(provision.ErrStale), "a scheduling pass passes over it, reserving nothing")
+
+				_, err = table.Get(ctx, items.EnvironmentKey("env-gone"), true)
+				Expect(err).To(MatchError(store.ErrNotFound), "no environment was requested")
+				_, err = table.Get(ctx, items.QueueCapacityKey(defaultQ.ID), true)
+				Expect(err).To(MatchError(store.ErrNotFound), "no reservation recreated the deleted queue's counter")
+				it, err := table.Get(ctx, items.ShareKey(defaultQ.ID, "p"), true)
+				Expect(err).NotTo(HaveOccurred())
+				sh, err := items.Decode[items.Share](it)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(sh.Runnable).To(BeZero(), "the job left the deleted queue's runnable count")
+
+				if !replacementFirst {
+					j := jobA(ctx)
+					Expect(j.State).To(Equal(state.JobWaiting))
+					Expect(j.QueueID).To(BeEmpty())
+					Expect(j.RunnablePK).To(BeEmpty())
+					Expect(j.WaitReason).To(Equal(fmt.Sprintf("queue %s no longer exists", defaultQ.ID)))
+					Expect(marked(ctx)).To(BeTrue())
+					Consistently(func(g Gomega) {
+						g.Expect(jobA(ctx).State).To(Equal(state.JobWaiting))
+					}).WithTimeout(time.Second).Should(Succeed(), "no queue matches it yet")
+					create()
+				}
+				Eventually(func(g Gomega) {
+					j := jobA(ctx)
+					g.Expect(j.State).To(Equal(state.JobRunnable))
+					g.Expect(j.QueueID).To(Equal(spare.ID))
+					g.Expect(j.WaitReason).To(BeEmpty())
+				}).WithTimeout(30 * time.Second).Should(Succeed())
+				Expect(marked(ctx)).To(BeFalse())
+			},
+			Entry("waiting until a queue matches it", false),
+			Entry("placed at once on a queue that already matches it", true),
+		)
 
 		It("leaves a job waiting when a queue that doesn't match it changes", func(ctx SpecContext) {
 			upload(ctx, `steps: [{key: a, command: "true", agents: {os: windows}}]`)

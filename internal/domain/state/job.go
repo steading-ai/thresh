@@ -81,6 +81,9 @@ const (
 	// environments and sends JobGiveUp at the third.
 	JobRequeue JobEvent = "requeue"
 	JobGiveUp  JobEvent = "give_up"
+	// The runnable job's queue no longer exists: it waits, unplaced, for
+	// a queue its agents rules match (internal/domain/targeting).
+	JobUnplace JobEvent = "unplace"
 	// The agent's job.acquire, job.start and job.finish, once accepted.
 	JobAcquire JobEvent = "acquire"
 	JobStart   JobEvent = "start"
@@ -134,7 +137,7 @@ var Job = newMachine("job",
 		JobWait, JobDependenciesMet, JobDependencyFailed, JobReopen, JobBlock, JobUnblock, JobInvalid,
 		JobTrigger, JobChildCreated, JobChildCreatedAsync, JobTriggerFailed, JobChildEnded,
 		JobLimit, JobSlotUnavailable, JobSlotAcquired, JobCancel, JobExpire, JobReserve,
-		JobRequeue, JobGiveUp, JobAcquire, JobStart, JobStartRefused, JobFinish, JobTimeout, JobTerminationGrace,
+		JobRequeue, JobGiveUp, JobUnplace, JobAcquire, JobStart, JobStartRefused, JobFinish, JobTimeout, JobTerminationGrace,
 		JobAcceptedNotStarted, JobHeartbeatLoss, JobPing, JobEnvExited, JobEnvTerminated, JobEnvLost,
 	},
 	JobPending, nil,
@@ -164,6 +167,7 @@ var Job = newMachine("job",
 		// expires.
 		{From: []JobState{JobRunnable}, On: JobExpire, To: JobExpired, Effects: jobEnded},
 		{From: []JobState{JobRunnable}, On: JobReserve, To: JobProvisioning},
+		{From: []JobState{JobRunnable}, On: JobUnplace, To: JobWaiting, Effects: []Effect{DisarmTimer{JobExpiryTimer}}},
 		// Requeueing arms the expiry again at its first due time, counted
 		// from the job's creation: a timer that fired while the job was
 		// provisioning is spent.

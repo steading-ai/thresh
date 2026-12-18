@@ -2,13 +2,14 @@
 #
 # Images Ivy's projects publish are signed with cosign and an AWS KMS key
 # (awskms://), not keyless Sigstore, whose public instance doesn't accept
-# Thresh's OIDC issuer. Only jobs of the pipelines named in
-# image_signing_pipelines may sign, through the job-runner role the edge
-# narrows to one job and tags with thresh:pipeline (docs/security.md,
-# "Workload identity").
+# Thresh's OIDC issuer. Only jobs of builds of main, not of a pull request,
+# in the pipelines named in image_signing_pipelines may sign, through the
+# job-runner role the edge narrows to one job and tags with thresh:pipeline,
+# thresh:branch and thresh:pull_request (docs/security.md, "Workload
+# identity").
 
 variable "image_signing_pipelines" {
-  description = "Slugs of the pipelines whose jobs may sign images with the image-signing key (the session tag thresh:pipeline carries the slug)."
+  description = "Slugs of the pipelines whose builds of main, not of a pull request, may sign images with the image-signing key (the session tag thresh:pipeline carries the slug)."
   type        = list(string)
   # thresh-signing-spec is the aws suite's signing spec (test/aws), which
   # signs only images in a registry inside its own job.
@@ -62,6 +63,19 @@ data "aws_iam_policy_document" "jobs" {
       variable = "aws:PrincipalTag/thresh:pipeline"
       # A list that matches nothing when no pipeline is named.
       values = length(var.image_signing_pipelines) > 0 ? var.image_signing_pipelines : ["none"]
+    }
+    # The edge sets both from the origin of the build's trigger chain, and
+    # leaves thresh:branch out for a branch a tag value can't hold, which
+    # then matches nothing.
+    condition {
+      test     = "StringEquals"
+      variable = "aws:PrincipalTag/thresh:branch"
+      values   = ["main"]
+    }
+    condition {
+      test     = "StringEquals"
+      variable = "aws:PrincipalTag/thresh:pull_request"
+      values   = ["false"]
     }
   }
 }

@@ -3,12 +3,15 @@ package streamreplay_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"math/big"
 	"strconv"
 
 	"github.com/aws/aws-lambda-go/events"
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams/types"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	. "github.com/onsi/ginkgo/v2"
@@ -203,5 +206,126 @@ var _ = Describe("replaying the stream-recovery queue", Label(testsupport.Unit, 
 		Expect(out[0].Replayed).To(BeTrue())
 		Expect(rx.batches).To(BeEmpty())
 		Expect(q.deleted).To(Equal([]string{"m"}))
+	})
+})
+
+// bigStream is one shard whose records' sequence numbers run from base,
+// one apart, with the iterator naming the next record's index; open, it
+// gives empty pages forever once its records are read.
+type bigStream struct {
+	base  *big.Int
+	n     int
+	open  bool
+	pages int
+}
+
+func (s *bigStream) seq(i int) string { return new(big.Int).Add(s.base, big.NewInt(int64(i))).String() }
+
+func (s *bigStream) GetShardIterator(_ context.Context, in *dynamodbstreams.GetShardIteratorInput, _ ...func(*dynamodbstreams.Options)) (*dynamodbstreams.GetShardIteratorOutput, error) {
+	at, _ := new(big.Int).SetString(aws.ToString(in.SequenceNumber), 10)
+	return &dynamodbstreams.GetShardIteratorOutput{ShardIterator: aws.String(strconv.FormatInt(new(big.Int).Sub(at, s.base).Int64(), 10))}, nil
+}
+
+func (s *bigStream) GetRecords(_ context.Context, in *dynamodbstreams.GetRecordsInput, _ ...func(*dynamodbstreams.Options)) (*dynamodbstreams.GetRecordsOutput, error) {
+	s.pages++
+	at, _ := strconv.Atoi(aws.ToString(in.ShardIterator))
+	var out dynamodbstreams.GetRecordsOutput
+	if at < s.n {
+		out.Records = append(out.Records, types.Record{EventID: aws.String(s.seq(at)), Dynamodb: &types.StreamRecord{
+			SequenceNumber: aws.String(s.seq(at)),
+			Keys:           map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: "J"}, "sk": &types.AttributeValueMemberS{Value: "JOB"}},
+		}})
+		at++
+	}
+	if at < s.n || s.open {
+		out.NextShardIterator = aws.String(strconv.Itoa(at))
+	}
+	return &out, nil
+}
+
+func bigFailure(start, end string) string {
+	var f streams.OnFailure
+	f.DDBStreamBatchInfo = streams.DDBStreamBatchInfo{ShardID: "shard", StartSequenceNumber: start, EndSequenceNumber: end, StreamArn: "arn"}
+	b, err := json.Marshal(f)
+	Expect(err).NotTo(HaveOccurred())
+	return string(b)
+}
+
+var _ = Describe("reading a batch's range from the stream", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	var (
+		q  *queue
+		rx *reactor
+	)
+	BeforeEach(func() {
+		q = &queue{bodies: map[string]string{}}
+		rx = &reactor{response: `{"batchItemFailures":[]}`}
+	})
+
+	It("compares sequence numbers above 2^63 as numbers, across a change in their length", func(ctx SpecContext) {
+		base, _ := new(big.Int).SetString("999999999999999999999998", 10)
+		s := &bigStream{base: base, n: 5}
+		Expect(len(s.seq(1))).To(BeNumerically("<", len(s.seq(2))), "the range crosses from 24 digits to 25")
+		q.bodies["m"] = bigFailure(s.seq(1), s.seq(3))
+		r := &streamreplay.Replayer{Queue: q, Stream: s, Invoker: rx, QueueName: "recovery", Mapping: defs.ReactorStream}
+		out, err := r.Run(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out[0].Replayed).To(BeTrue(), out[0].Reason)
+		Expect(rx.batches).To(Equal([][]string{{s.seq(1), s.seq(2), s.seq(3)}}))
+	})
+
+	It("gives up on an open shard after its empty pages, keeping the message with a reason", func(ctx SpecContext) {
+		base, _ := new(big.Int).SetString("2136600003888021811419237", 10)
+		s := &bigStream{base: base, n: 2, open: true}
+		q.bodies["m"] = bigFailure(s.seq(0), s.seq(4))
+		r := &streamreplay.Replayer{Queue: q, Stream: s, Invoker: rx, QueueName: "recovery", Mapping: defs.ReactorStream, EmptyPause: 1}
+		out, err := r.Run(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out[0].Replayed).To(BeFalse())
+		Expect(out[0].Reason).To(ContainSubstring("short of the batch's last record " + s.seq(4)))
+		Expect(s.pages).To(Equal(2+streamreplay.EmptyPages), "its records' pages, then the empty ones")
+		Expect(rx.batches).To(BeEmpty())
+		Expect(q.deleted).To(BeEmpty())
+	})
+})
+
+// lambdaAPI answers every invocation with out, or err.
+type lambdaAPI struct {
+	out *lambda.InvokeOutput
+	err error
+	in  *lambda.InvokeInput
+}
+
+func (l *lambdaAPI) Invoke(_ context.Context, in *lambda.InvokeInput, _ ...func(*lambda.Options)) (*lambda.InvokeOutput, error) {
+	l.in = in
+	return l.out, l.err
+}
+
+var _ = Describe("invoking the reactor through Lambda", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	It("returns the function's payload, naming the function", func(ctx SpecContext) {
+		api := &lambdaAPI{out: &lambda.InvokeOutput{Payload: []byte(`{"batchItemFailures":[]}`)}}
+		got, err := streamreplay.NewLambdaInvoker(api, "thresh-prod-reactor").Invoke(ctx, []byte(`{}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(got)).To(Equal(`{"batchItemFailures":[]}`))
+		Expect(aws.ToString(api.in.FunctionName)).To(Equal("thresh-prod-reactor"))
+	})
+
+	It("returns a function error's payload, which carries its errorType, for the caller to read as a failure", func(ctx SpecContext) {
+		payload := []byte(`{"errorType":"errorString","errorMessage":"boom"}`)
+		api := &lambdaAPI{out: &lambda.InvokeOutput{FunctionError: aws.String("Unhandled"), Payload: payload}}
+		got, err := streamreplay.NewLambdaInvoker(api, "f").Invoke(ctx, []byte(`{}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(streams.FunctionError(got)).To(BeTrue())
+	})
+
+	It("fails on a function error whose payload it doesn't recognise", func(ctx SpecContext) {
+		api := &lambdaAPI{out: &lambda.InvokeOutput{FunctionError: aws.String("Unhandled"), Payload: []byte(`not json`)}}
+		_, err := streamreplay.NewLambdaInvoker(api, "f").Invoke(ctx, []byte(`{}`))
+		Expect(err).To(MatchError(ContainSubstring("function error Unhandled")))
+	})
+
+	It("fails when the invocation does", func(ctx SpecContext) {
+		api := &lambdaAPI{err: errors.New("throttled")}
+		_, err := streamreplay.NewLambdaInvoker(api, "f").Invoke(ctx, []byte(`{}`))
+		Expect(err).To(MatchError("throttled"))
 	})
 })

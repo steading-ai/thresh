@@ -16,6 +16,7 @@
 package streamreplay
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -66,6 +67,9 @@ type Replayer struct {
 	// DryRun reads each batch's records and invokes nothing, leaving
 	// every message in the queue.
 	DryRun bool
+	// EmptyPause is how long a read of an open shard waits after an empty
+	// page; zero means emptyPause.
+	EmptyPause time.Duration
 }
 
 // Outcome is what became of one message.
@@ -199,7 +203,7 @@ var ErrRetention = errors.New("the stream no longer holds the batch's records")
 
 // emptyPages bounds how many empty pages in a row a read of an open shard
 // takes before giving up on reaching the batch's last record, with
-// emptyPause between them.
+// emptyPause between them unless the Replayer says otherwise.
 const (
 	emptyPages = 10
 	emptyPause = 250 * time.Millisecond
@@ -238,7 +242,7 @@ func (r *Replayer) records(ctx context.Context, info streams.DDBStreamBatchInfo)
 				break
 			}
 			select {
-			case <-time.After(emptyPause):
+			case <-time.After(cmp.Or(r.EmptyPause, emptyPause)):
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}

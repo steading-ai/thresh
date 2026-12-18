@@ -3,6 +3,7 @@ package pipelines_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -166,6 +167,15 @@ var _ = Describe("pipeline.upload and pipeline.upload_status", Label(testsupport
 		st, msg := upload(ctx, client("b1-j"), "b1-j", c)
 		Expect(st).To(Equal("rejected"))
 		Expect(msg).To(And(ContainSubstring("cycle"), ContainSubstring(`"a"`), ContainSubstring(`"b"`)))
+		Expect(store.Applied).To(BeZero())
+	}, SpecTimeout(30*time.Second))
+
+	It("rejects an upload whose graph the store can't hold, naming the limit", func(ctx SpecContext) {
+		store.ApplyErr = fmt.Errorf("%w: the build's graph would take 400000 bytes; with no store bucket Thresh stores at most 307200", build.ErrUploadTooLarge)
+		applying()
+		st, msg := upload(ctx, client("b1-j"), "b1-j", change(uuid1, "x"))
+		Expect(st).To(Equal("rejected"))
+		Expect(msg).To(ContainSubstring("Thresh stores at most 307200"))
 		Expect(store.Applied).To(BeZero())
 	}, SpecTimeout(30*time.Second))
 

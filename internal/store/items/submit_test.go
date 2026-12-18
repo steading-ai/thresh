@@ -351,6 +351,8 @@ pipelines:
 			Jobs:  []build.NewJob{{ID: staged.JobID, StepID: staged.StepID, Node: dag.ID(len(steps) - 1), State: initial, UploadOrder: 2}},
 		})
 		Expect(err).To(MatchError(items.ErrNoBlobs))
+		Expect(err).To(MatchError(build.ErrUploadTooLarge), "which the upload's apply rejects, naming the limit")
+		Expect(err.Error()).To(ContainSubstring(fmt.Sprintf("with no store bucket Thresh stores at most %d", items.GraphInline)))
 		for _, key := range []store.Key{items.JobKey(staged.JobID), items.StepKey(out.BuildID, staged.StepID)} {
 			_, err := table.Get(ctx, key, true)
 			Expect(err).To(MatchError(store.ErrNotFound), "%s was staged", key)

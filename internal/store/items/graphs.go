@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
@@ -66,10 +67,10 @@ func (g *BuildGraph) setGraph(ctx context.Context, blobs Blobs, graph []byte, re
 		return nil
 	}
 	if records > MaxGraphRecords {
-		return fmt.Errorf("%w: build %s: %d bytes of node records; at most %d", ErrGraphTooLarge, g.BuildID, records, MaxGraphRecords)
+		return fmt.Errorf("%w: %w", ErrGraphTooLarge, &build.Unsupported{Path: "steps", Reason: fmt.Sprintf("the build's graph would take %d bytes of node records; Thresh stores at most %d", records, MaxGraphRecords)})
 	}
 	if blobs == nil {
-		return fmt.Errorf("build %s: %d bytes: %w", g.BuildID, len(graph), ErrNoBlobs)
+		return fmt.Errorf("%w: %w", ErrNoBlobs, &build.Unsupported{Path: "steps", Reason: noBlobs(graph, records)})
 	}
 	key := GraphObjectKey(g.BuildID, g.Version, sha256.Sum256(graph))
 	if err := blobs.Put(ctx, key, graph); err != nil {
@@ -77,6 +78,12 @@ func (g *BuildGraph) setGraph(ctx context.Context, blobs Blobs, graph []byte, re
 	}
 	g.GraphKey = key
 	return nil
+}
+
+// noBlobs is why a graph of graph and records bytes is refused with no
+// bucket.
+func noBlobs(graph []byte, records int) string {
+	return fmt.Sprintf("the build's graph would take %d bytes; with no store bucket Thresh stores at most %d", len(graph)+records, GraphInline)
 }
 
 // spills is whether a graph and records bytes of node records, as JSON,

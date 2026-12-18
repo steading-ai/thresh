@@ -216,7 +216,7 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 	// With no bucket, a graph that would need one is refused before any
 	// job is staged.
 	if s.Blobs == nil && spills(graph, len(records)) {
-		return fmt.Errorf("build %s: %d bytes: %w", a.Upload.BuildID, len(graph), ErrNoBlobs)
+		return fmt.Errorf("%w: %s: %w", build.ErrUploadTooLarge, noBlobs(graph, len(records)), ErrNoBlobs)
 	}
 	key := UploadKey(a.Upload.JobID, a.Upload.UUID)
 	if a.Upload.Staged < len(a.Jobs) {

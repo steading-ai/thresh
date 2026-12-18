@@ -22,7 +22,7 @@ Uploaded steps go directly after the uploading job's top-level step, or after it
 
 ## Q-010-06
 
-`pipeline.upload` answers `422` only for a request it can't store: a body that isn't JSON, a `uuid` that isn't a lower-case UUID, a `pipeline` that isn't an object, the same `uuid` with another body, or a pipeline larger than Thresh stores (4 MiB of JSON, 350 KB compressed). Everything about the pipeline itself, its parse, its steps' attributes, keys, dependencies, cycles, conditions and limits, is checked when the upload is applied, and a problem makes it `rejected`, so the agent shows every problem at once in the status's `message`.
+`pipeline.upload` answers `422` only for a request it can't store: a body that isn't JSON, a `uuid` that isn't a lower-case UUID, a `pipeline` that isn't an object, the same `uuid` with another body, or a pipeline larger than Thresh stores (4 MiB of JSON, 350 KB compressed). Everything about the pipeline itself, its parse, its steps' attributes, keys, dependencies, cycles, conditions and limits, the size of the graph it makes among them, is checked when the upload is applied, and a problem makes it `rejected`, so the agent shows every problem at once in the status's `message`.
 
 ## Q-010-09
 

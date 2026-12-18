@@ -38,6 +38,9 @@ type Uploads struct {
 	// jobs and before it checks the graph's version, with the build, as a
 	// concurrent write would.
 	BeforeCommit func(*build.UploadTarget)
+	// ApplyErr, when set, is what ApplyUpload fails with before it writes
+	// anything, as the store refuses a graph it can't store.
+	ApplyErr error
 }
 
 var _ build.UploadStore = (*Uploads)(nil)
@@ -167,6 +170,9 @@ func (s *Uploads) ApplyUpload(_ context.Context, a build.AppliedUpload) error {
 	u := s.uploads[k]
 	if u.State != build.UploadPending {
 		return build.ErrUploadSettled
+	}
+	if s.ApplyErr != nil {
+		return s.ApplyErr
 	}
 	u.Staged = max(u.Staged, len(a.Jobs))
 	s.uploads[k] = u

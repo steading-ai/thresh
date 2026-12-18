@@ -240,6 +240,9 @@ var _ = Describe("BuildService and JobService", func() {
 			pipeline.Errors{{Path: "steps[0].command", Message: "is required"}}, "pipeline_invalid", connect.CodeInvalidArgument, map[string]string{"path": "steps[0].command"}),
 		Entry("a step submission doesn't take", Label(testsupport.Unit, testsupport.Req(30)),
 			&build.Unsupported{Path: "steps[1]", Reason: "a matrix or parallel step"}, "pipeline_unsupported", connect.CodeInvalidArgument, map[string]string{"path": "steps[1]"}),
+		Entry("a graph too large to store, as the store refuses it", Label(testsupport.Unit, testsupport.Req(30)),
+			fmt.Errorf("%w: %w", errors.New("items: the build's graph is too large to store"), &build.Unsupported{Path: "steps", Reason: "the build's graph would take 400000 bytes of node records; Thresh stores at most 389120"}),
+			"pipeline_unsupported", connect.CodeInvalidArgument, map[string]string{"path": "steps"}),
 	)
 
 	DescribeTable("answers a retry or unblock the use case refuses with its reason",

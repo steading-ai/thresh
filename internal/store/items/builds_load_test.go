@@ -3,6 +3,7 @@ package items_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync/atomic"
@@ -133,6 +134,17 @@ var _ = Describe("Loading a large build for evaluation", Label(testsupport.Integ
 		Expect(small.GraphKey).To(BeEmpty())
 		Expect(small.SetGraph(ctx, nil, make([]byte, items.GraphInline-100), 101)).To(MatchError(items.ErrNoBlobs), "the records count toward the limit")
 		Expect(small.SetGraph(ctx, bucket, []byte("{}"), items.MaxGraphRecords+1)).To(MatchError(items.ErrGraphTooLarge), "records the item can't hold even without its graph")
+		// Each refusal is also one a submitter can correct, naming the
+		// limit, which the native API answers as pipeline_unsupported.
+		for err, limit := range map[error]int{
+			small.SetGraph(ctx, bucket, []byte("{}"), items.MaxGraphRecords+1): items.MaxGraphRecords,
+			small.SetGraph(ctx, nil, make([]byte, items.GraphInline-100), 101): items.GraphInline,
+		} {
+			var un *build.Unsupported
+			Expect(errors.As(err, &un)).To(BeTrue(), err.Error())
+			Expect(un.Path).To(Equal("steps"))
+			Expect(un.Reason).To(ContainSubstring(fmt.Sprintf("at most %d", limit)))
+		}
 	})
 })
 

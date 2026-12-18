@@ -79,6 +79,9 @@ func Register(rt *edge.Router, o Options) error {
 	rt.Register("dispatch.ping", http.MethodGet, "/ping", agentOnly, http.HandlerFunc(h.ping))
 	rt.Register("agent.disconnect", http.MethodPost, "/disconnect", agentOnly, http.HandlerFunc(h.disconnect))
 	rt.Register("agent.stop", http.MethodPost, "/stop", []edge.CredKind{edge.AgentAccessToken, edge.JobAccessToken}, http.HandlerFunc(h.stop))
+	jobOnly := []edge.CredKind{edge.JobAccessToken}
+	rt.Register("agent.pause", http.MethodPost, "/pause", jobOnly, http.HandlerFunc(h.inapplicable))
+	rt.Register("agent.resume", http.MethodPost, "/resume", jobOnly, http.HandlerFunc(h.inapplicable))
 	return nil
 }
 
@@ -211,6 +214,15 @@ func (h *handlers) stop(w http.ResponseWriter, r *http.Request) {
 		h.fail(w, r, "agent.stop", err)
 		return
 	}
+	writeJSON(w, map[string]string{})
+}
+
+// inapplicable answers agent.pause and agent.resume, which a job's
+// buildkite-agent pause and resume send, as their compatibility entries
+// decide (docs/compatibility/matrix.yaml): Thresh never answers a ping
+// with pause, which is all these calls could ask of an acquire-job agent,
+// so it accepts them and changes nothing.
+func (h *handlers) inapplicable(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]string{})
 }
 

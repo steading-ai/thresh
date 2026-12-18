@@ -202,6 +202,30 @@ var _ = Describe("The agent lifecycle", Label(testsupport.Unit), func() {
 			Expect(store.env("env-1").State).To(Equal(state.EnvDraining))
 		})
 
+		It("accepts a job's pause and resume, with or without a note or timeout, and changes nothing", Label(testsupport.Op("agent.pause"), testsupport.Op("agent.resume"), testsupport.Req(25)), func() {
+			job, err := svc.IssueJob(ctx, "env-1", "job-1")
+			Expect(err).NotTo(HaveOccurred())
+			before := store.env("env-1")
+			for _, c := range []struct{ path, body string }{
+				{"/pause", `{}`},
+				{"/pause", `{"note":"maintenance","timeout_in_minutes":60}`},
+				{"/resume", ""},
+			} {
+				rec := do(http.MethodPost, c.path, job, c.body)
+				Expect(rec.Code).To(Equal(http.StatusOK), c.path)
+				Expect(decode(rec)).To(BeEmpty(), c.path)
+			}
+			Expect(store.env("env-1")).To(Equal(before), "the environment is as it was")
+			rec := do(http.MethodGet, "/ping", agentToken, "")
+			Expect(decode(rec)).To(Equal(map[string]any{"action": "disconnect"}), "the agent is never told to pause")
+		})
+
+		It("refuses pause and resume with the agent's own token, which the agent never sends them with", Label(testsupport.Op("agent.pause"), testsupport.Op("agent.resume"), testsupport.Req(25)), func() {
+			for _, path := range []string{"/pause", "/resume"} {
+				Expect(do(http.MethodPost, path, agentToken, `{}`).Code).To(Equal(http.StatusUnauthorized), path)
+			}
+		})
+
 		It("refuses every call with a revoked agent token with 401", Label(testsupport.Req(24), testsupport.Op("agent.connect"), testsupport.Op("agent.heartbeat"), testsupport.Op("dispatch.ping"), testsupport.Op("agent.disconnect"), testsupport.Op("agent.stop")), func() {
 			Expect(svc.RevokeAgentToken(ctx, "env-1")).To(Succeed())
 			for _, c := range []struct{ method, path string }{

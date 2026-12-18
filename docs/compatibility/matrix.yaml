@@ -50,13 +50,17 @@ operations:
     milestone: M4
     owner: t-job-misc
     reason: "A job's buildkite-agent pause and resume send these to the control plane, which acts on them only by answering the agent's next ping with action pause (docs/specs/003-agent-lifecycle.md \"agent.pause\"). An acquire-job agent runs its job before its dispatch loop starts, and that loop then only waits for the first action other than pause before the worker exits (docs/specs/004-dispatch-polling.md \"Job dispatch semantics\", docs/specs/006-job-acquisition.md \"Acquire-job mode end to end\"). Thresh never answers a ping with pause, so the edge accepts both calls and changes nothing."
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: accepts a job's pause and resume, with or without a note or timeout, and changes nothing"
+      - "internal/edge/lifecycle/lifecycle_test.go: refuses pause and resume with the agent's own token, which the agent never sends them with"
   - id: agent.resume
     disposition: inapplicable
     milestone: M4
     owner: t-job-misc
     reason: "A job's buildkite-agent pause and resume send these to the control plane, which acts on them only by answering the agent's next ping with action pause (docs/specs/003-agent-lifecycle.md \"agent.pause\"). An acquire-job agent runs its job before its dispatch loop starts, and that loop then only waits for the first action other than pause before the worker exits (docs/specs/004-dispatch-polling.md \"Job dispatch semantics\", docs/specs/006-job-acquisition.md \"Acquire-job mode end to end\"). Thresh never answers a ping with pause, so the edge accepts both calls and changes nothing."
-    tests: []
+    tests:
+      - "internal/edge/lifecycle/lifecycle_test.go: accepts a job's pause and resume, with or without a note or timeout, and changes nothing"
+      - "internal/edge/lifecycle/lifecycle_test.go: refuses pause and resume with the agent's own token, which the agent never sends them with"
   - id: dispatch.ping
     disposition: supported
     milestone: M1

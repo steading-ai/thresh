@@ -53,7 +53,7 @@ type Endpoints struct {
 	Project string
 	Mode
 	// AWS service endpoints, as URLs. Scheduler is the scheduler shim.
-	DynamoDB, SQS, S3, STS, SSM, Scheduler string
+	DynamoDB, SQS, S3, STS, SSM, KMS, Scheduler string
 	// Git is the git daemon's base URL; repositories are below it, such
 	// as Git + "/fixture.git".
 	Git string
@@ -86,6 +86,7 @@ func (e Endpoints) Env() []string {
 		"AWS_ENDPOINT_URL_S3=" + e.S3,
 		"AWS_ENDPOINT_URL_STS=" + e.STS,
 		"AWS_ENDPOINT_URL_SSM=" + e.SSM,
+		"AWS_ENDPOINT_URL_KMS=" + e.KMS,
 		"AWS_ENDPOINT_URL_SCHEDULER=" + e.Scheduler,
 		"THRESH_GIT_URL=" + e.Git,
 		"THRESH_GATEWAY_URL=" + e.Gateway,
@@ -96,7 +97,7 @@ func (e Endpoints) Env() []string {
 // reach are in Moto, the STS that issues their sessions
 // (defs.Bucket.JobReached).
 func (e Endpoints) Provision() provision.Endpoints {
-	return provision.Endpoints{DynamoDB: e.DynamoDB, SQS: e.SQS, S3: e.S3, JobS3: e.STS}
+	return provision.Endpoints{DynamoDB: e.DynamoDB, SQS: e.SQS, S3: e.S3, JobS3: e.STS, KMS: e.KMS}
 }
 
 // Credentials returns the credential every local service accepts.
@@ -105,7 +106,7 @@ func Credentials() provision.Credentials {
 }
 
 // ports names each service's container port and the scheme its endpoint
-// uses. STS and SSM share Moto.
+// uses. STS, SSM and KMS share Moto.
 var ports = []struct{ service, port, scheme string }{
 	{"dynamodb", "18080", "http"},
 	{"sqs", "9324", "http"},
@@ -413,7 +414,7 @@ func discover(ctx context.Context, root, project string, m Mode) (Endpoints, err
 		case "s3":
 			e.S3 = url
 		case "moto":
-			e.STS, e.SSM = url, url
+			e.STS, e.SSM, e.KMS = url, url, url
 		case "git":
 			e.Git = url
 		case "shim-timers":
@@ -514,6 +515,7 @@ func Load(root, project string) (Endpoints, error) {
 		S3:        vars["AWS_ENDPOINT_URL_S3"],
 		STS:       vars["AWS_ENDPOINT_URL_STS"],
 		SSM:       vars["AWS_ENDPOINT_URL_SSM"],
+		KMS:       vars["AWS_ENDPOINT_URL_KMS"],
 		Scheduler: vars["AWS_ENDPOINT_URL_SCHEDULER"],
 		Gateway:   vars["THRESH_GATEWAY_URL"],
 		Git:       vars["THRESH_GIT_URL"],

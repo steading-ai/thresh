@@ -30,9 +30,17 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 	})
 
 	It("starts in a deployment without the development route", func() {
-		s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENV": "aws"}))
+		s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENV": "aws", "THRESH_KMS_HASH_KEYS": "alias/thresh-request-hash"}))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.DevRoutes).To(BeFalse())
+	})
+
+	It("refuses to start in a deployment without a request-hash key, current first", Label(testsupport.Req(27)), func() {
+		_, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENV": "aws"}))
+		Expect(err).To(MatchError(ContainSubstring("THRESH_KMS_HASH_KEYS is required")))
+		s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENV": "aws", "THRESH_KMS_HASH_KEYS": "alias/new,alias/old"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.KMSHashKeys).To(Equal([]string{"alias/new", "alias/old"}))
 	})
 
 	It("answers 404 on the development route when it isn't enabled", func(ctx SpecContext) {

@@ -27,6 +27,7 @@ locals {
     stream          = module.data.table.stream_arn
     store           = module.data.buckets["thresh"].arn
     signing_key     = module.data.signing_key.arn
+    request_hash    = module.data.keys["thresh-request-hash"].arn
     parameters      = "arn:aws:ssm:${local.region}:${local.account}:parameter"
     schedules       = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
     timers_role     = module.data.scheduler.role_arn
@@ -77,7 +78,10 @@ locals {
         THRESH_WORKLOAD_CREDENTIALS_URL = var.workload_identity.credentials_url
       },
     )
-    api = { THRESH_ENV = "aws" }
+    api = {
+      THRESH_ENV           = "aws"
+      THRESH_KMS_HASH_KEYS = module.data.keys["thresh-request-hash"].arn
+    }
     reactor = merge(local.timers_environment, {
       THRESH_BACKEND              = var.backend
       THRESH_EDGE_ENDPOINT        = var.edge_endpoint

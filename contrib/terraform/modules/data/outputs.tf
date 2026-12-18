@@ -26,6 +26,15 @@ output "signing_key" {
   }
 }
 
+output "keys" {
+  description = "Each key defs declares, its ID, ARN and alias, by its name in defs."
+  value = { for n, k in aws_kms_key.this : n => {
+    id    = k.key_id
+    arn   = k.arn
+    alias = aws_kms_alias.this[n].name
+  } }
+}
+
 output "parameter_prefixes" {
   description = "The SSM Parameter Store paths Thresh's code writes under: secrets (internal/domain/secret.Name) and acquisition tokens (internal/adapters/acquisition.Name). The code fixes them under /thresh/, whatever the deployment's name."
   value = {

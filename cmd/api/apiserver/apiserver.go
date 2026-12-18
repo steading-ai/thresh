@@ -21,6 +21,7 @@ import (
 	_ "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/internal/adapters/artifacts"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
+	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/secrets"
 	"github.com/steading-ai/thresh/internal/api"
 	"github.com/steading-ai/thresh/internal/api/builds"
@@ -58,6 +59,10 @@ type Settings struct {
 	ArtifactEndpoint string `config:"artifact_endpoint_url"`
 	ArtifactExpiry   int    `config:"artifact_url_expiry_seconds"`
 	StreamMax        int    `config:"stream_max_seconds"`
+	// KMSHashKeys name the KMS HMAC keys the request-hash keys derive
+	// from, the current first and then those receipts may still have been
+	// hashed under.
+	KMSHashKeys []string `config:"kms_hash_keys"`
 }
 
 // Table is how Settings are read from flags and THRESH_ variables.
@@ -73,6 +78,7 @@ var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact download URLs it presigns name, when callers reach S3 at another address than the function does"},
 	{Name: "artifact_url_expiry_seconds", Default: "600", Usage: "how long an artifact download URL works"},
+	{Name: "kms_hash_keys", Usage: "KMS HMAC key IDs, ARNs or aliases the idempotency request-hash keys derive from, the current one first; required where THRESH_ENV is aws, and with none a request's hash is unkeyed"},
 	{Name: "stream_max_seconds", Default: "840", Usage: "how long a Watch procedure streams before it ends with its cursor; at most 840, under REST STREAM's 15 minutes"},
 }}
 
@@ -107,6 +113,8 @@ func check(s Settings) error {
 		return errors.New("api: THRESH_DEV_ROUTES is for development and is refused where THRESH_ENV is aws")
 	case s.DevRoutes && s.DevToken == "":
 		return errors.New("api: THRESH_DEV_ROUTES needs THRESH_DEV_TOKEN")
+	case s.Env == "aws" && len(s.KMSHashKeys) == 0:
+		return errors.New("api: THRESH_KMS_HASH_KEYS is required where THRESH_ENV is aws, so no receipt confirms a guess of a secret")
 	}
 	return nil
 }
@@ -136,6 +144,12 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
+	var hashKeys [][]byte
+	if len(s.KMSHashKeys) > 0 {
+		if hashKeys, err = kms.OpenHashKeys(ctx, s.KMSHashKeys...); err != nil {
+			return nil, err
+		}
+	}
 	logService := &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour}
 	reads := &observe.Service{
 		Store:          items.Observe{Table: t, Blobs: bucket},
@@ -155,6 +169,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	connecthttp.Mount(mux, api.NewServer(api.Options{
 		Tokens:   &apitoken.Service{Store: items.APITokens{Table: t}, NewID: newID},
 		Receipts: store.Receipts{Table: t},
+		HashKeys: hashKeys,
 		Logger:   log.New("api"),
 		Observe:  &apiobserve.Handlers{MaxStream: time.Duration(s.StreamMax) * time.Second, Service: reads},
 		Builds: &builds.Handlers{

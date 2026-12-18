@@ -10,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
@@ -60,6 +61,15 @@ var _ = Describe("provisioning the local stack", Ordered, Label(testsupport.Inte
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ttl.TimeToLiveDescription.TimeToLiveStatus).To(Equal(ddbtypes.TimeToLiveStatusEnabled))
 		Expect(*ttl.TimeToLiveDescription.AttributeName).To(Equal(t.TTLAttribute))
+	})
+
+	It("makes each key, under its alias, with its spec and usage", func(ctx SpecContext) {
+		for _, k := range defs.Keys {
+			out, err := c.KMS.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: aws.String(k.Alias())})
+			Expect(err).NotTo(HaveOccurred(), k.Name)
+			Expect(string(out.KeyMetadata.KeySpec)).To(Equal(k.Spec), k.Name)
+			Expect(string(out.KeyMetadata.KeyUsage)).To(Equal(k.Usage), k.Name)
+		}
 	})
 
 	It("makes each queue with its attributes and redrive policy", func(ctx SpecContext) {

@@ -21,6 +21,9 @@ type Options struct {
 	Tokens *apitoken.Service
 	// Receipts keeps the idempotency receipts of calls with a request_id.
 	Receipts idempotency.Store
+	// HashKeys are the keys a receipt's request hash is taken under, the
+	// current first (idempotency.WithHashKey); with none it is unkeyed.
+	HashKeys [][]byte
 	// Logger receives the access log; Workshop's default when nil.
 	Logger *log.Logger
 	// Observe serves LogService, EventService and ArtifactService;
@@ -49,18 +52,22 @@ func Viewer(ctx context.Context) domainobserve.Viewer {
 // thresh.v1, behind the access log, panic recovery, Authenticate and the
 // idempotency interceptor, in that order, so every call is authenticated
 // before anything else reads state, and a request_id is scoped to the
-// token that sent it. A procedure without a handler answers
+// token that sent it and its request hashed under HashKeys. A procedure without a handler answers
 // unimplemented, once its caller is authenticated and in scope.
 func NewServer(o Options) *connect.Server {
 	var access []rpclog.Option
 	if o.Logger != nil {
 		access = append(access, rpclog.WithLogger(o.Logger))
 	}
+	var hashing []idempotency.Option
+	if len(o.HashKeys) > 0 {
+		hashing = append(hashing, idempotency.WithHashKey(o.HashKeys[0], o.HashKeys[1:]...))
+	}
 	srv := connect.NewServer(
 		rpclog.Access(access...),
 		rpclog.Recover(access...),
 		Authenticate(o.Tokens),
-		idempotency.Interceptor(o.Receipts, Principal),
+		idempotency.Interceptor(o.Receipts, Principal, hashing...),
 	)
 	if h := o.Builds; h != nil {
 		if h.Viewer == nil {

@@ -8,9 +8,11 @@ locals {
     [var.defs.table.name],
     [for b in var.defs.buckets : b.name],
     [for q in var.defs.queues : q.name],
+    [for k in var.defs.keys : k.name],
   )) : n => "${var.name}${trimprefix(n, "thresh")}" }
 
   buckets = { for b in var.defs.buckets : b.name => b }
+  keys    = { for k in var.defs.keys : k.name => k }
   queues  = { for q in var.defs.queues : q.name => q }
 
   # Every attribute the table or an index keys on. All are strings, as the
@@ -188,6 +190,25 @@ resource "aws_kms_key" "signing" {
 resource "aws_kms_alias" "signing" {
   name          = "alias/${var.name}-signing"
   target_key_id = aws_kms_key.signing.key_id
+}
+
+# The symmetric keys defs declares, such as the HMAC key the API derives its
+# idempotency request-hash key from (docs/security.md, "Secrets").
+resource "aws_kms_key" "this" {
+  for_each = local.keys
+
+  description              = "${local.rename[each.key]}, as internal/infra/defs declares it."
+  customer_master_key_spec = each.value.spec
+  key_usage                = each.value.usage
+  deletion_window_in_days  = 30
+  tags                     = var.tags
+}
+
+resource "aws_kms_alias" "this" {
+  for_each = local.keys
+
+  name          = "alias/${local.rename[each.key]}"
+  target_key_id = aws_kms_key.this[each.key].key_id
 }
 
 # Deadlines are one-time schedules that send to the timers queue

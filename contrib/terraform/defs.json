@@ -107,6 +107,13 @@
     "stream_max_seconds": 900
   },
   "job_runner_role": "thresh-job-runner",
+  "keys": [
+    {
+      "name": "thresh-request-hash",
+      "spec": "HMAC_256",
+      "usage": "GENERATE_VERIFY_MAC"
+    }
+  ],
   "queue_mappings": [
     {
       "batch_size": 10,

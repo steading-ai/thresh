@@ -218,8 +218,18 @@ run "the_table_as_defs_declares_it" {
   }
 
   assert {
+    condition = alltrue([for k in var.defs.keys : (
+      aws_kms_key.this[k.name].customer_master_key_spec == k.spec &&
+      aws_kms_key.this[k.name].key_usage == k.usage &&
+      aws_kms_alias.this[k.name].name == "alias/deploy${trimprefix(k.name, "thresh")}"
+    )])
+    error_message = "A key isn't as defs.json declares it, or its alias isn't renamed under the deployment's name."
+  }
+
+  assert {
     condition = alltrue([for t in concat(
       [aws_dynamodb_table.this.tags, aws_kms_key.signing.tags, aws_scheduler_schedule_group.this.tags, aws_iam_role.scheduler.tags],
+      [for k in aws_kms_key.this : k.tags],
       [for b in aws_s3_bucket.this : b.tags], [for q in aws_sqs_queue.this : q.tags],
     ) : lookup(t, "thresh:deployment", "") == "deploy"])
     error_message = "A resource that takes tags lacks thresh:deployment."

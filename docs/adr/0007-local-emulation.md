@@ -28,7 +28,7 @@ Every service in `compose.yaml` stands in for one AWS service and is reached onl
 | DynamoDB and DynamoDB Streams | ExtendDB, `extenddb/extenddb-dev` | it raises transaction conflicts, which Thresh's conditional writes must handle, deletes expired items within a minute, and gives streams more than one shard, so per-shard ordering is exercised; DynamoDB Local never raises transaction conflicts and documents its shards as ephemeral |
 | SQS, standard and FIFO | ElasticMQ v1.7.1 | FIFO with message groups and deduplication, delay, visibility timeout and dead-letter queues, as ADR 0003 uses them |
 | S3 | versitygw v1.11.0 | the pinned agent's form POST, presigned PUT, multipart and download all work against it unmodified, it refuses what AWS refuses with the status codes AWS documents, and it is an Apache-2.0 single binary that answered the spike's first readiness poll; see [S3 store](#s3-store) |
-| STS and SSM | Moto 5.2.6 | credential vending (`docs/security.md`, ADR 0004) and parameter reads go through real clients |
+| STS, SSM and KMS | Moto 5.2.6 | credential vending (`docs/security.md`, ADR 0004), parameter reads and the request-hash key's `GenerateMac` go through real clients |
 | a git host | `git daemon` in the official `buildpack-deps` image, serving bare repositories read-only | jobs check out code, and the agent's checkout runs unmodified; the Alpine git image ships neither `git daemon` nor `git http-backend` |
 
 DynamoDB Local remains the fallback if ExtendDB fails a store spec that DynamoDB Local passes. Switching is a change to `compose.yaml` and nothing else, and the switch records which limitations it adds.

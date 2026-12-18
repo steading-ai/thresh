@@ -87,6 +87,12 @@ type queueMapping struct {
 	ReportBatchItemFailures bool   `json:"report_batch_item_failures"`
 }
 
+type key struct {
+	Name  string `json:"name"`
+	Spec  string `json:"spec"`
+	Usage string `json:"usage"`
+}
+
 type function struct {
 	Name    string `json:"name"`
 	Timeout int    `json:"timeout_seconds"`
@@ -118,6 +124,7 @@ type Doc struct {
 	StreamMappings []streamMapping `json:"stream_mappings"`
 	QueueMappings  []queueMapping  `json:"queue_mappings"`
 	Functions      []function      `json:"functions"`
+	Keys           []key           `json:"keys"`
 	Ingress        ingress         `json:"ingress"`
 	JobRunnerRole  string          `json:"job_runner_role"`
 }
@@ -127,7 +134,7 @@ type Doc struct {
 func Build() Doc {
 	d := Doc{
 		Buckets: []bucket{}, Queues: []queue{}, StreamMappings: []streamMapping{},
-		QueueMappings: []queueMapping{}, Functions: []function{},
+		QueueMappings: []queueMapping{}, Functions: []function{}, Keys: []key{},
 		Table: table{
 			Indexes: []index{}, Items: []itemKey{},
 			Name: defs.Thresh.Name, PartitionKey: defs.Thresh.PartitionKey, SortKey: defs.Thresh.SortKey,
@@ -175,6 +182,9 @@ func Build() Doc {
 	}
 	for _, f := range defs.Functions {
 		d.Functions = append(d.Functions, function{Name: f.Name, Timeout: f.DeployedTimeout(), Memory: f.Memory})
+	}
+	for _, k := range defs.Keys {
+		d.Keys = append(d.Keys, key(k))
 	}
 	for _, r := range routes.Routes {
 		d.Ingress.Routes = append(d.Ingress.Routes, route{Mapping: r.Mapping, Method: r.Method, Path: r.Path, Integration: string(r.Integration), Function: r.Function})

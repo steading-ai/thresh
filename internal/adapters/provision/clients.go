@@ -7,6 +7,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 )
@@ -16,6 +17,8 @@ type Endpoints struct {
 	DynamoDB, SQS, S3 string
 	// JobS3 is the S3 endpoint of the buckets jobs reach; S3 when empty.
 	JobS3 string
+	// KMS is the KMS endpoint; with none, provisioning makes no keys.
+	KMS string
 }
 
 // Credentials are a static key pair and region for the clients.
@@ -44,6 +47,9 @@ func NewClients(e Endpoints, cr Credentials) Clients {
 	}
 	if e.JobS3 != "" {
 		c.JobS3 = s3At(e.JobS3)
+	}
+	if e.KMS != "" {
+		c.KMS = kms.NewFromConfig(cfg, func(o *kms.Options) { o.BaseEndpoint = aws.String(e.KMS) })
 	}
 	return c
 }

@@ -19,6 +19,7 @@ import (
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
+	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/api"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
@@ -32,9 +33,11 @@ import (
 
 var _ = Describe("The native API through the gateway", Ordered, Label(testsupport.Integration, testsupport.Req(31), testsupport.Req(34)), func() {
 	var (
-		operate  string
-		operator threshv1connect.OperatorServiceClient
-		builds   threshv1connect.BuildServiceClient
+		operate   string
+		operateID string
+		table     *store.Table
+		operator  threshv1connect.OperatorServiceClient
+		builds    threshv1connect.BuildServiceClient
 	)
 
 	BeforeAll(func(ctx SpecContext) {
@@ -43,11 +46,13 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 			k, v, _ := strings.Cut(kv, "=")
 			GinkgoT().Setenv(k, v)
 		}
-		table, err := store.Open(ctx, store.Options{Table: defs.Thresh.Name})
+		var err error
+		table, err = store.Open(ctx, store.Options{Table: defs.Thresh.Name})
 		Expect(err).NotTo(HaveOccurred())
 		tokens := &apitoken.Service{Store: items.APITokens{Table: table}, NewID: func() string { return ids.ULID(time.Now()) }}
-		_, operate, err = tokens.Issue(ctx, apitoken.Token{Description: "the bootstrap token", Scope: apitoken.Operate}, nil)
+		bootstrap, bearer, err := tokens.Issue(ctx, apitoken.Token{Description: "the bootstrap token", Scope: apitoken.Operate}, nil)
 		Expect(err).NotTo(HaveOccurred())
+		operate, operateID = bearer, bootstrap.ID
 		client := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, e.Gateway))
 		operator = threshv1connect.NewOperatorServiceClient(client)
 		builds = threshv1connect.NewBuildServiceClient(client)
@@ -66,6 +71,22 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 		Expect(connect.CodeOf(err)).To(Equal(connect.CodeInvalidArgument), "admitted, and refused only for the empty queue: %v", err)
 		_, err = operator.ListTokens(as(ctx, operate), &threshv1.ListTokensRequest{})
 		Expect(err).NotTo(HaveOccurred())
+	})
+
+	It("hashes a receipt's request under the key derived from the stack's KMS key, never unkeyed", Label(testsupport.Req(27)), func(ctx SpecContext) {
+		req := &threshv1.CreateTokenRequest{
+			Token: &threshv1.Token{Description: "hashed under a key", Scope: threshv1.Scope_SCOPE_READ}, RequestId: ids.ULID(time.Now()),
+		}
+		_, err := operator.CreateToken(as(ctx, operate), req)
+		Expect(err).NotTo(HaveOccurred())
+		procedure := threshv1connect.OperatorServiceCreateTokenProcedure
+		r, ok, err := store.Receipts{Table: table}.Lookup(ctx, idempotency.Key{Principal: "token:" + operateID, Procedure: procedure, RequestID: req.GetRequestId()})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		keys, err := kms.OpenHashKeys(ctx, defs.RequestHash.Alias())
+		Expect(err).NotTo(HaveOccurred())
+		Expect(r.Hash).To(Equal(idempotency.KeyedHash(keys[0], procedure, req)))
+		Expect(r.Hash).NotTo(Equal(idempotency.Hash(procedure, req)))
 	})
 
 	It("issues a read token that reads, can't submit, and stops working once revoked", func(ctx SpecContext) {

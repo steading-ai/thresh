@@ -1,6 +1,6 @@
 // Package provision creates the AWS resources internal/infra/defs
-// describes (the table with its indexes, stream and TTL, the queues and
-// the buckets) through the real AWS SDK clients. The local stack runs it
+// describes (the table with its indexes, stream and TTL, the queues, the
+// buckets and the KMS keys) through the real AWS SDK clients. The local stack runs it
 // against the emulators; it changes nothing that already exists, so a
 // second run is a no-op.
 package provision
@@ -19,6 +19,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+	kmstypes "github.com/aws/aws-sdk-go-v2/service/kms/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -35,6 +37,8 @@ type Clients struct {
 	// JobS3 holds the buckets jobs reach (defs.Bucket.JobReached); S3
 	// when nil.
 	JobS3 *s3.Client
+	// KMS holds the keys; Run makes none when it is nil.
+	KMS *kms.Client
 }
 
 // Changed names one resource a run created or brought into line with its
@@ -78,7 +82,45 @@ func Run(ctx context.Context, c Clients) ([]Changed, error) {
 			created = append(created, Changed{"bucket", b.Name})
 		}
 	}
+	if c.KMS == nil {
+		return created, nil
+	}
+	for _, k := range defs.Keys {
+		made, err := key(ctx, c.KMS, k)
+		if err != nil {
+			return created, fmt.Errorf("key %s: %w", k.Name, err)
+		}
+		if made {
+			created = append(created, Changed{"key", k.Name})
+		}
+	}
 	return created, nil
+}
+
+// key creates k, and its alias, when no key has the alias, and otherwise
+// checks the key it names is k's spec and usage.
+func key(ctx context.Context, c *kms.Client, k defs.Key) (bool, error) {
+	out, err := c.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: aws.String(k.Alias())})
+	var missing *kmstypes.NotFoundException
+	switch {
+	case err == nil:
+		if got := out.KeyMetadata; string(got.KeySpec) != k.Spec || string(got.KeyUsage) != k.Usage {
+			return false, fmt.Errorf("%s is %s for %s, not %s for %s; only recreating it can change that", k.Alias(), got.KeySpec, got.KeyUsage, k.Spec, k.Usage)
+		}
+		return false, nil
+	case !errors.As(err, &missing):
+		return false, err
+	}
+	made, err := c.CreateKey(ctx, &kms.CreateKeyInput{
+		KeySpec:     kmstypes.KeySpec(k.Spec),
+		KeyUsage:    kmstypes.KeyUsageType(k.Usage),
+		Description: aws.String(k.Name + ", as internal/infra/defs declares it"),
+	})
+	if err != nil {
+		return false, err
+	}
+	_, err = c.CreateAlias(ctx, &kms.CreateAliasInput{AliasName: aws.String(k.Alias()), TargetKeyId: made.KeyMetadata.KeyId})
+	return err == nil, err
 }
 
 // DropTable deletes the table name, for specs that made a copy of a

@@ -58,6 +58,12 @@
       "Resource": "${parameters}/thresh/secrets/*"
     },
     {
+      "Sid": "RequestHash",
+      "Effect": "Allow",
+      "Action": "kms:GenerateMac",
+      "Resource": "${request_hash}"
+    },
+    {
       "Sid": "Logs",
       "Effect": "Allow",
       "Action": [

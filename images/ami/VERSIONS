@@ -8,11 +8,11 @@
 # owned by Canonical (099720109477), named
 # ubuntu/images/hvm-ssd-gp3/ubuntu-<codename>-<release>-<arm64|amd64>-server-<serial>
 # (https://documentation.ubuntu.com/aws/aws-how-to/instances/find-ubuntu-images/).
-# Checked 2026-12-18: 20261213 is the newest release listed at
-# https://cloud-images.ubuntu.com/releases/noble/. The newest serial's image
-# is named by the public SSM parameter
-# /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id
-# (amd64 for x86_64), which is what a pin update reads.
+# Checked 2026-12-18: the public SSM parameter
+# /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id,
+# and its amd64 twin, name serial 20261211's images in us-east-1. A pin
+# update reads those parameters: cloud-images.ubuntu.com lists serials
+# before Canonical publishes them to EC2.
 #
 # ARCHES are the architectures the image is meant for, as EC2 names them;
 # one component serves each, installing the downloads for the architecture
@@ -26,7 +26,7 @@
 # gives it, before the sums were recorded.
 UBUNTU_RELEASE=24.04
 UBUNTU_CODENAME=noble
-UBUNTU_SERIAL=20261213
+UBUNTU_SERIAL=20261211
 ARCHES="arm64 x86_64"
 AWSCLI_VERSION=2.44.3
 AWSCLI_SHA256_AMD64=e01caa764c28810d6384793e39c25a93fa98a6bb7c4acde01d835776b297aa55

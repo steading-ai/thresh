@@ -57,7 +57,7 @@ That the pinned serial's images resolve by these names in the deployment's Regio
 aws imagebuilder start-image-pipeline-execution   --image-pipeline-arn "$(tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .environment_image.pipelines.arm64.pipeline_arn)"
 ```
 
-To move to a newer Ubuntu serial, read the newest from https://cloud-images.ubuntu.com/releases/noble/ or the SSM parameter `/aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id`, and update `UBUNTU_SERIAL` and `CHECKED` in `images/ami/VERSIONS`. To move to a newer AWS CLI, download both zips and their `.sig` files from `https://awscli.amazonaws.com/awscli-exe-linux-<aarch64|x86_64>-<version>.zip`, check each signature with `gpg --verify` against the key the AWS CLI's install guide prints, and record the version and sums.
+To move to a newer Ubuntu serial, read the image the SSM parameters `/aws/service/canonical/ubuntu/server/24.04/stable/current/<arm64|amd64>/hvm/ebs-gp3/ami-id` name, which is the serial Canonical has published to EC2 (cloud-images.ubuntu.com lists serials earlier), and update `UBUNTU_SERIAL` and `CHECKED` in `images/ami/VERSIONS`. To move to a newer AWS CLI, download both zips and their `.sig` files from `https://awscli.amazonaws.com/awscli-exe-linux-<aarch64|x86_64>-<version>.zip`, check each signature with `gpg --verify` against the key the AWS CLI's install guide prints, and record the version and sums.
 
 ## The local stack
 

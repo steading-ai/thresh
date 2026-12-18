@@ -47,3 +47,8 @@ output "environment_image" {
   description = "The EC2 environment image's pipeline ARN and pins, or null where environment_image is false."
   value       = try(module.environments[0].image, null)
 }
+
+output "environment_network" {
+  description = "The EC2 environments' VPC, subnets and security group, or null where environment_network is false."
+  value       = try(module.network[0].network, null)
+}

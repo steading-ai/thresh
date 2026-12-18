@@ -110,3 +110,9 @@ variable "image_build_instance_types" {
   type        = list(string)
   default     = ["c7g.large"]
 }
+
+variable "environment_network" {
+  description = "Whether to declare the network EC2 environments run in: a VPC with a public subnet per availability zone and an egress-only security group (modules/network)."
+  type        = bool
+  default     = false
+}

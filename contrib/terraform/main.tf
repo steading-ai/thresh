@@ -145,3 +145,11 @@ module "environments" {
   image_dir            = "${path.module}/../../images/ami"
   build_instance_types = var.image_build_instance_types
 }
+
+module "network" {
+  source = "./modules/network"
+  count  = var.environment_network ? 1 : 0
+
+  name = var.name
+  tags = local.tags
+}

@@ -69,6 +69,16 @@ var deployerNeeds = map[string][]string{
 	"aws_iam_instance_profile":                           {"iam:CreateInstanceProfile", "iam:GetInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:DeleteInstanceProfile", "iam:TagInstanceProfile"},
 	"aws_region":                                         {},
 	"aws_iam_policy_document":                            {},
+	"aws_availability_zones":                             {"ec2:DescribeAvailabilityZones"},
+	"aws_vpc":                                            {"ec2:CreateVpc", "ec2:DescribeVpcs", "ec2:DescribeVpcAttribute", "ec2:ModifyVpcAttribute", "ec2:CreateTags", "ec2:DeleteVpc"},
+	"aws_default_security_group":                         {"ec2:DescribeSecurityGroups", "ec2:RevokeSecurityGroupIngress", "ec2:RevokeSecurityGroupEgress", "ec2:CreateTags"},
+	"aws_internet_gateway":                               {"ec2:CreateInternetGateway", "ec2:AttachInternetGateway", "ec2:DescribeInternetGateways", "ec2:DetachInternetGateway", "ec2:DeleteInternetGateway", "ec2:CreateTags"},
+	"aws_route_table":                                    {"ec2:CreateRouteTable", "ec2:DescribeRouteTables", "ec2:DeleteRouteTable", "ec2:CreateTags"},
+	"aws_route":                                          {"ec2:CreateRoute", "ec2:ReplaceRoute", "ec2:DescribeRouteTables", "ec2:DeleteRoute"},
+	"aws_subnet":                                         {"ec2:CreateSubnet", "ec2:DescribeSubnets", "ec2:ModifySubnetAttribute", "ec2:DeleteSubnet", "ec2:DescribeNetworkInterfaces", "ec2:CreateTags"},
+	"aws_route_table_association":                        {"ec2:AssociateRouteTable", "ec2:DescribeRouteTables", "ec2:DisassociateRouteTable"},
+	"aws_security_group":                                 {"ec2:CreateSecurityGroup", "ec2:DescribeSecurityGroups", "ec2:RevokeSecurityGroupEgress", "ec2:DeleteSecurityGroup", "ec2:CreateTags"},
+	"aws_vpc_security_group_egress_rule":                 {"ec2:AuthorizeSecurityGroupEgress", "ec2:DescribeSecurityGroupRules", "ec2:ModifySecurityGroupRules", "ec2:RevokeSecurityGroupEgress"},
 }
 
 // allows reports whether a policy element's pattern covers value, with

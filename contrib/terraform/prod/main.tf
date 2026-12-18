@@ -62,6 +62,7 @@ module "thresh" {
   edge_endpoint       = "https://${var.domain_name}/v3"
   domain_name         = var.domain_name
   zone_id             = var.zone_id
+  environment_network = true
   tags                = { "thresh:environment" = "prod" }
 
   # The job-runner role is declared in signing.tf; its ARN is built from its

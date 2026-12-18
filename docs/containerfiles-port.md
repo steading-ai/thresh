@@ -94,7 +94,7 @@ That is an estimate, and its errors run both ways. It runs high because it keeps
 
 The requests line takes 2026-12-18's whole-deployment figure, about $0.04 for a day whose containerfiles builds ran up to number 52, with the day's test and smoke builds besides, as a day's worth; containerfiles averaged about 33 builds a day over the month, so the figure is about right for it.
 
-Not in the total, since Cost Explorer will give them once a month of usage has settled there: CloudWatch Logs ingestion and storage, S3 storage of job logs and artifacts, DynamoDB storage past its free 25 GB, and the point-in-time recovery the module turns on for the table, priced by the table's size. The total leaves the deployment's $100 a month budget about $58 for them and for other pipelines, and about $23 if the instance rate doubles.
+Not in the total, since Cost Explorer will give them once a month of usage has settled there: CloudWatch Logs ingestion and storage, S3 storage of job logs and artifacts, DynamoDB storage past its free 25 GB, and the point-in-time recovery the module turns on for the table, priced by the table's size. The total leaves the deployment's $100 a month budget about $58 for them and for other pipelines, and about $24 if the instance rate doubles.
 
 ## Spot interruptions
 

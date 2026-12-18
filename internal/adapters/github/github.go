@@ -145,6 +145,10 @@ func (a *App) CreateStatus(ctx context.Context, repo status.Repo, sha string, s 
 // errNotInstalled is a repository the app isn't installed on.
 var errNotInstalled = errors.New("github: the app isn't installed")
 
+// errMintRefused is GitHub refusing a token it will refuse again, such as
+// one for a permission the app isn't granted.
+var errMintRefused = errors.New("github: GitHub refused the token")
+
 // installationToken returns a token of repo's installation, minting one
 // when it has none that lasts past renew.
 func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, error) {
@@ -205,6 +209,9 @@ func (a *App) ContentsToken(ctx context.Context, owner, name string) (string, er
 	minted, err := a.mint(ctx, jwt, id, narrow)
 	if err != nil {
 		a.forget(repo)
+		if errors.Is(err, errMintRefused) {
+			return "", fmt.Errorf("%w: %w", err, secret.ErrUnavailable)
+		}
 		return "", err
 	}
 	return minted.value, nil
@@ -249,12 +256,18 @@ func (a *App) mint(ctx context.Context, jwt string, id int64, narrow map[string]
 			return token{}, err
 		}
 	}
-	code, _, out, err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), "Bearer "+jwt, body)
+	code, header, out, err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), "Bearer "+jwt, body)
 	if err != nil {
 		return token{}, err
 	}
 	if code != http.StatusCreated {
-		return token{}, fmt.Errorf("github: installation %d's token: HTTP %d", id, code)
+		err := fmt.Errorf("github: installation %d's token: HTTP %d", id, code)
+		if (code == http.StatusForbidden || code == http.StatusNotFound || code == http.StatusUnprocessableEntity) && !rateLimited(header) {
+			// Asked for what the installation doesn't grant, or for a
+			// repository it doesn't hold: asking again won't change it.
+			err = fmt.Errorf("%w: %w", err, errMintRefused)
+		}
+		return token{}, err
 	}
 	var minted struct {
 		Token     string    `json:"token"`

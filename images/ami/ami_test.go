@@ -482,7 +482,7 @@ var _ = Describe("the environment image's agent hooks", Label(testsupport.Unit, 
 		Expect(string(boot)).To(ContainSubstring("--hooks-path /etc/buildkite-agent/hooks "))
 		hook, err := os.ReadFile("../hooks/environment")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(string(hook)).NotTo(ContainSubstring("${"), "templatefile would interpolate it")
+		Expect(string(hook)).NotTo(Or(ContainSubstring("${"), ContainSubstring("%{")), "templatefile would interpolate it")
 	})
 })
 

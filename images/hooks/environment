@@ -12,7 +12,7 @@
 # no shell options, never exits, and leaves nothing behind but the exports.
 
 thresh_github_credentials() {
-  local repo n
+  local repo own n
   # No braced expansions here: templatefile renders this file into the image's
   # component (images/ami/component.yaml).
   repo=$(printf '%s' "$BUILDKITE_REPO" | tr '[:upper:]' '[:lower:]')
@@ -20,6 +20,11 @@ thresh_github_credentials() {
     https://github.com/* | git@github.com:* | ssh://git@github.com/*) ;;
     *) return 0 ;;
   esac
+  # git's insteadOf matches case-sensitively, so the repository's own SSH
+  # prefix, as written, is rewritten too: git@GitHub.com: or
+  # ssh://git@GitHub.com/.
+  own=$(printf '%s' "$BUILDKITE_REPO" | sed -E -n 's#^((ssh://)?[^/:@]+@[^/:]+[:/]).*#\1#p')
+  [ -n "$own" ] || own=git@github.com:
   n=$GIT_CONFIG_COUNT
   [ -n "$n" ] || n=0
   # An empty helper drops those configured before it, so git offers
@@ -30,7 +35,8 @@ thresh_github_credentials() {
     credential.https://github.com.helper '' \
     credential.https://github.com.helper '!f() { test "$1" = get || exit 0; token=$(buildkite-agent secret get GITHUB_TOKEN) || exit 0; printf "username=x-access-token\npassword=%s\n" "$token"; }; f' \
     url.https://github.com/.insteadOf git@github.com: \
-    url.https://github.com/.insteadOf ssh://git@github.com/
+    url.https://github.com/.insteadOf ssh://git@github.com/ \
+    url.https://github.com/.insteadOf "$own"
   while [ $# -gt 0 ]; do
     export "GIT_CONFIG_KEY_$n=$1" "GIT_CONFIG_VALUE_$n=$2"
     n=$((n + 1))

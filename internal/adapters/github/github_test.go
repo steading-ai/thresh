@@ -6,6 +6,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"net/http"
 	"time"
 
@@ -176,6 +177,20 @@ var _ = Describe("minting a token that reads one repository", Label(testsupport.
 		Expect(grants[1].Token).NotTo(Equal(tok))
 		Expect(grants[1].Repositories).To(BeEmpty())
 	})
+
+	DescribeTable("answers a token GitHub refuses for good as unavailable, and one it may give later as an error",
+		func(ctx SpecContext, code int, header http.Header, unavailable bool) {
+			gh.FailMint, gh.FailHeader = code, header
+			_, err := app.ContentsToken(ctx, "ivy", "app")
+			Expect(err).To(HaveOccurred())
+			Expect(errors.Is(err, secret.ErrUnavailable)).To(Equal(unavailable), "%v", err)
+		},
+		Entry("a permission the app isn't granted", http.StatusUnprocessableEntity, nil, true),
+		Entry("forbidden", http.StatusForbidden, nil, true),
+		Entry("the rate limit, as 403", http.StatusForbidden, http.Header{"X-Ratelimit-Remaining": {"0"}}, false),
+		Entry("a secondary rate limit", http.StatusForbidden, http.Header{"Retry-After": {"60"}}, false),
+		Entry("GitHub failing", http.StatusBadGateway, nil, false),
+	)
 
 	It("answers a repository the app isn't installed on as unavailable", func(ctx SpecContext) {
 		_, err := app.ContentsToken(ctx, "ivy", "other")

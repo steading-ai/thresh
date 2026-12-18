@@ -55,6 +55,8 @@ type Server struct {
 	statuses []Posted
 	// Fail answers every status with this code when non-zero.
 	Fail int
+	// FailMint answers every token's mint with this code when non-zero.
+	FailMint int
 	// Hang holds every request until the client gives up, when set.
 	Hang bool
 	// FailHeader is sent with Fail's answers.
@@ -126,6 +128,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		var id int64
 		if _, err := fmt.Sscan(parts[2], &id); err != nil {
 			http.NotFound(w, r)
+			return
+		}
+		s.mu.Lock()
+		failMint, header := s.FailMint, s.FailHeader
+		s.mu.Unlock()
+		if failMint != 0 {
+			for k, v := range header {
+				w.Header()[k] = v
+			}
+			http.Error(w, "refused by the stand-in", failMint)
 			return
 		}
 		var narrow struct {

@@ -92,6 +92,18 @@ env >"$FAKE_DIR/after"
 		Entry("SSH, in capitals", "ssh://git@GitHub.com/ivy/app.git"),
 	)
 
+	DescribeTable("fetches the repository over HTTPS, however its host is written",
+		func(repo, https string) {
+			r := run(repo, nil, `git ls-remote --get-url "$BUILDKITE_REPO"`)
+			Expect(r.err).NotTo(HaveOccurred(), r.stderr)
+			Expect(r.stdout).To(Equal(https + "\n"))
+		},
+		Entry("scp-like SSH", "git@github.com:ivy/app.git", "https://github.com/ivy/app.git"),
+		Entry("scp-like SSH, in capitals", "git@GitHub.com:ivy/app.git", "https://github.com/ivy/app.git"),
+		Entry("SSH, in capitals", "ssh://git@GitHub.COM/ivy/app.git", "https://github.com/ivy/app.git"),
+		Entry("HTTPS, as it is", "https://github.com/ivy/app.git", "https://github.com/ivy/app.git"),
+	)
+
 	It("fetches github.com's SSH URLs over HTTPS, which the token reads", func() {
 		r := run("git@github.com:ivy/app.git", nil, `git ls-remote --get-url git@github.com:ivy/app.git; git ls-remote --get-url ssh://git@github.com/ivy/lib.git`)
 		Expect(r.err).NotTo(HaveOccurred(), r.stderr)
@@ -103,7 +115,7 @@ env >"$FAKE_DIR/after"
 			`git config user.name; git config --get-all credential.https://github.com.helper | wc -l`)
 		Expect(r.err).NotTo(HaveOccurred(), r.stderr)
 		Expect(strings.Fields(r.stdout)).To(Equal([]string{"job", "2"}))
-		Expect(r.env).To(ContainSubstring("GIT_CONFIG_COUNT=5\n"))
+		Expect(r.env).To(ContainSubstring("GIT_CONFIG_COUNT=6\n"))
 	})
 
 	It("offers git no credential when the agent has no token for the job", func() {

@@ -192,7 +192,7 @@ sandbox-exec -p "$P" env MISE_OFFLINE=1 mise run acceptance
 
 The `aws` specs live under `test/aws` and reach a deployment in AWS, such as the sandbox (`docs/deployment.md`). No task runs them, and every task's and `hk`'s label filter leaves them out. They need:
 
-- `THRESH_AWS_PROFILE`, a local AWS profile in the deployment's account and Region; without it the suite skips. The suite sets `AWS_PROFILE` to it and unsets static keys and `AWS_ENDPOINT_URL*`, so neither it nor the `threshctl` it runs can reach anything else.
+- `THRESH_AWS_PROFILE`, a local AWS profile in the deployment's account whose Region is the deployment's; without it the suite skips. The suite sets `AWS_PROFILE` to it and unsets every variable that would override the profile's credentials or Region, static keys, web identity and container credentials, `AWS_REGION` and `AWS_DEFAULT_REGION` among them, and `AWS_ENDPOINT_URL*`, so neither it nor the `threshctl` it runs can reach anything else.
 - `THRESH_AWS_ENDPOINT`, the native API's URL, the deployment's `endpoints.api` output (`tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .endpoints.api`). The edge is its `/v3`.
 - `THRESH_AWS_TABLE`, the deployment's table, which is its `name`: `thresh-sandbox` when unset.
 

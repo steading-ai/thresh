@@ -52,16 +52,23 @@ var suite struct {
 	Bin string
 }
 
-// overriding are the variables that would send the AWS SDK somewhere
-// other than the profile: static keys, which take precedence over a
-// profile, and endpoint overrides, such as a local stack's endpoints.env
-// sets.
+// overriding are the variables that would have the AWS SDK use something
+// other than the profile: static keys and web identity or container
+// credentials, which take precedence over a profile; a Region other than
+// the profile's; and endpoint overrides, such as a local stack's
+// endpoints.env sets.
 func overriding(env []string) []string {
 	var out []string
 	for _, kv := range env {
 		k, _, _ := strings.Cut(kv, "=")
-		switch {
-		case k == "AWS_ACCESS_KEY_ID", k == "AWS_SECRET_ACCESS_KEY", k == "AWS_SESSION_TOKEN", strings.HasPrefix(k, "AWS_ENDPOINT_URL"):
+		switch k {
+		case "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+			"AWS_WEB_IDENTITY_TOKEN_FILE", "AWS_ROLE_ARN", "AWS_ROLE_SESSION_NAME",
+			"AWS_REGION", "AWS_DEFAULT_REGION":
+			out = append(out, k)
+			continue
+		}
+		if strings.HasPrefix(k, "AWS_ENDPOINT_URL") || strings.HasPrefix(k, "AWS_CONTAINER_CREDENTIALS_") || strings.HasPrefix(k, "AWS_CONTAINER_AUTHORIZATION_TOKEN") {
 			out = append(out, k)
 		}
 	}

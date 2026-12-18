@@ -154,6 +154,7 @@ func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n u
 		bi := Build{
 			ID: b.ID, PipelineID: b.PipelineID, Number: n, State: b.State.State, Version: b.State.Version,
 			Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: Time(b.CreatedAt), Env: b.Env, Source: b.Source,
+			OriginBranch: b.Origin.Branch, OriginPullRequest: &b.Origin.PullRequest,
 		}
 		if p := b.Parent; p != nil {
 			bi.TriggeredFromBuild, bi.TriggeredFromJob, bi.TriggerDepth = p.BuildID, p.JobID, p.Depth
@@ -235,4 +236,14 @@ func jobItems(buildID, pipelineID string, scheduledAt, created time.Time, steps 
 		}
 	}
 	return fixed, nil
+}
+
+// Origin returns the build.Origin of b's chain. A build with none recorded
+// has an unknown origin, which Origin gives as a pull request on no branch,
+// so nothing that needs a known branch or no pull request is granted it.
+func (b Build) Origin() build.Origin {
+	if b.OriginPullRequest == nil {
+		return build.Origin{PullRequest: true}
+	}
+	return build.Origin{Branch: b.OriginBranch, PullRequest: *b.OriginPullRequest}
 }

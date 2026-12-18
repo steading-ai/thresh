@@ -143,6 +143,20 @@ var _ = Describe("trigger steps run against the table", Label(testsupport.Integr
 		}))
 	})
 
+	It("gives a child its parent's origin, which a child's job's session is tagged with, whatever branch and environment the step names", func(ctx SpecContext) {
+		out, err := submitter.Submit(ctx, build.Submission{
+			PipelineSlug: "app", Branch: "evil", Message: "a pull request", Env: map[string]string{build.EnvPullRequest: "7"},
+			YAML: "steps:\n  - trigger: leaf\n    build:\n      branch: main\n      env: {BUILDKITE_PULL_REQUEST: \"false\"}\n",
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(evaluator.Evaluate(ctx, out.BuildID)).To(Succeed())
+		Expect(triggers.Trigger(ctx, out.JobIDs[0])).To(Succeed())
+		child := buildOf(ctx, jobOf(ctx, out.JobIDs[0]).TriggeredBuild)
+		Expect(child.Branch).To(Equal("main"))
+		Expect(child.Origin()).To(Equal(build.Origin{Branch: "evil", PullRequest: true}))
+		Expect(buildOf(ctx, out.BuildID).Origin()).To(Equal(build.Origin{Branch: "evil", PullRequest: true}))
+	})
+
 	It("fails a synchronous step whose child fails, which skips its dependents and fails the build", func(ctx SpecContext) {
 		parent := start(ctx, "app", "steps:\n  - trigger: leaf\n  - wait\n  - command: after\n")
 		t := parent.JobIDs[0]

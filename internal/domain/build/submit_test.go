@@ -212,6 +212,17 @@ steps:
 		Expect(store.created[0].Branch).To(Equal("main"))
 	})
 
+	DescribeTable("makes a submitted build the origin of its chain: its branch, and whether BUILDKITE_PULL_REQUEST names a pull request",
+		func(ctx SpecContext, branch string, env map[string]string, want build.Origin) {
+			_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Branch: branch, Env: env, YAML: "steps:\n  - command: a\n"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(store.created[0].Origin).To(Equal(want))
+		},
+		Entry("a push", "main", map[string]string{"BUILDKITE_PULL_REQUEST": "false"}, build.Origin{Branch: "main"}),
+		Entry("a build without the variable", "", nil, build.Origin{Branch: "main"}),
+		Entry("a pull request", "renovate/x", map[string]string{"BUILDKITE_PULL_REQUEST": "42"}, build.Origin{Branch: "renovate/x", PullRequest: true}),
+	)
+
 	DescribeTable("refuses what submission doesn't take, naming it, and creates nothing",
 		func(ctx SpecContext, yaml, names string) {
 			_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: yaml})

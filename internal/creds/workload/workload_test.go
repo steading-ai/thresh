@@ -130,6 +130,17 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 		Expect(workload.TagValue(strings.Repeat("ü", 257))).To(BeFalse())
 	})
 
+	It("refuses a value over 256 UTF-16 code units, though under 256 characters", func() {
+		Expect(workload.TagValue(strings.Repeat("𝒜", 128))).To(BeTrue())
+		Expect(workload.TagValue(strings.Repeat("𝒜", 129))).To(BeFalse())
+	})
+
+	It("refuses a value with a space at either end, which might be trimmed into another branch's name", func() {
+		Expect(workload.TagValue("main ")).To(BeFalse())
+		Expect(workload.TagValue(" main")).To(BeFalse())
+		Expect(workload.TagValue("a b")).To(BeTrue())
+	})
+
 	Describe("IssueFor", func() {
 		var (
 			now time.Time

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf16"
 
 	"golang.org/x/sync/singleflight"
 )
@@ -51,8 +52,13 @@ const (
 // (https://docs.aws.amazon.com/STS/latest/APIReference/API_Tag.html).
 var tagValue = regexp.MustCompile(`^[\p{L}\p{Z}\p{N}_.:/=+\-@]{0,256}$`)
 
-// TagValue reports whether s can be a session tag's value as it is.
-func TagValue(s string) bool { return tagValue.MatchString(s) }
+// TagValue reports whether s can be a session tag's value as it is: it
+// matches tagValue, is at most 256 UTF-16 code units as well as 256 code
+// points, since the reference doesn't say which it counts, and has no
+// space at either end that a reader might trim.
+func TagValue(s string) bool {
+	return tagValue.MatchString(s) && len(utf16.Encode([]rune(s))) <= 256 && strings.TrimSpace(s) == s
+}
 
 // Tags are the session tags of j's session. A branch a tag can't hold is
 // left out, never shortened, so no grant naming a branch matches it.

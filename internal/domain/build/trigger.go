@@ -34,6 +34,29 @@ const (
 	EnvTriggeredFromBuildPipelineSlug = "BUILDKITE_TRIGGERED_FROM_BUILD_PIPELINE_SLUG"
 )
 
+// EnvPullRequest is the variable that names the pull request a build is
+// for, or is "false" for one no pull request started
+// (pipelines/configure/environment_variables.md).
+const EnvPullRequest = "BUILDKITE_PULL_REQUEST"
+
+// PullRequest reports whether a build submitted with env is for a pull
+// request: whether its EnvPullRequest is set and not "false".
+func PullRequest(env map[string]string) bool {
+	pr := env[EnvPullRequest]
+	return pr != "" && pr != "false"
+}
+
+// Origin is the branch of the build that began a chain of triggered
+// builds, and whether a pull request started that build: a build's own for
+// one nothing triggered, and its parent's origin for a triggered build. A
+// trigger step names any branch, commit and environment for the build it
+// creates, so a triggered build's own branch says nothing of what code
+// began it; its origin does, and nothing a job sets changes it.
+type Origin struct {
+	Branch      string
+	PullRequest bool
+}
+
 // Parent is the trigger step's job that created a build, and how deep the
 // build is in its chain of triggered builds: 1 for a build a submitted
 // build triggered.
@@ -65,6 +88,8 @@ type TriggerBuild struct {
 	// Depth is how deep the build is in its chain of triggered builds; 0
 	// for one nothing triggered.
 	Depth int
+	// Origin is the origin of the build's chain, which its child takes.
+	Origin Origin
 }
 
 // TriggerStore reads trigger steps' jobs and writes their outcomes. Each
@@ -156,6 +181,7 @@ func (t *Triggerer) trigger(ctx context.Context, id string) error {
 	}
 	child.Source = SourceTrigger
 	child.Parent = &Parent{BuildID: j.Build.ID, JobID: j.ID, Depth: depth}
+	child.Origin = j.Build.Origin
 	ev := state.JobChildCreated
 	if j.Trigger.Async {
 		ev = state.JobChildCreatedAsync

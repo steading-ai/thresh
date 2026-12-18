@@ -35,6 +35,11 @@ type Build struct {
 	TriggeredFromBuild string `dynamodbav:"triggered_from_build_id,omitempty"`
 	TriggeredFromJob   string `dynamodbav:"triggered_from_job_id,omitempty"`
 	TriggerDepth       int    `dynamodbav:"trigger_depth,omitempty"`
+	// OriginBranch and OriginPullRequest are the build.Origin of its chain
+	// of triggered builds. A build written before Thresh recorded origins
+	// has no OriginPullRequest.
+	OriginBranch      string `dynamodbav:"origin_branch,omitempty"`
+	OriginPullRequest *bool  `dynamodbav:"origin_pull_request,omitempty"`
 	Canceled
 }
 

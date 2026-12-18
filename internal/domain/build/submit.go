@@ -131,6 +131,8 @@ type NewBuild struct {
 	Source string
 	// Parent is the trigger step's job that created it, nil for none.
 	Parent *Parent
+	// Origin is the origin of its chain of triggered builds.
+	Origin Origin
 	Graph  *dag.Graph
 	Steps  []NewStep
 	Jobs   []NewJob
@@ -254,6 +256,7 @@ func (u *Submitter) prepare(ctx context.Context, s Submission) (NewBuild, Submit
 		ID: u.NewID(), PipelineID: pl.ID, Commit: s.Commit, Branch: cmp.Or(s.Branch, pl.DefaultBranch), Message: s.Message,
 		CreatedAt: u.now(), State: scheduled, Graph: g, Env: s.Env, MetaData: s.MetaData, Source: s.Source,
 	}
+	b.Origin = Origin{Branch: b.Branch, PullRequest: PullRequest(s.Env)}
 	initial, _ := state.Job.Create()
 	out := Submitted{BuildID: b.ID}
 	order := uint64(0)

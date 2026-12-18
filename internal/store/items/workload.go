@@ -21,10 +21,8 @@ type WorkloadJobs struct {
 var _ workload.Jobs = WorkloadJobs{}
 
 // WorkloadJob implements workload.Jobs: the job, its pipeline's slug, its
-// queue's key and whether the queue gives its jobs workload identity, its
-// build's branch and whether a pull request started the build, from the
-// BUILDKITE_PULL_REQUEST the build was submitted with, and when it times
-// out.
+// queue's key and whether the queue gives its jobs workload identity, the
+// build.Origin of its build's chain, and when it times out.
 func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job, bool, error) {
 	it, err := w.Table.Get(ctx, JobKey(id), true)
 	if errors.Is(err, store.ErrNotFound) {
@@ -40,16 +38,16 @@ func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job,
 	if j.QueueID == "" {
 		return workload.Job{}, false, fmt.Errorf("items: job %s has no queue: %w", id, workload.ErrNotFound)
 	}
-	keys := []store.Key{PipelineKey(j.PipelineID), QueueKey(j.QueueID)}
-	if j.BuildID != "" {
-		keys = append(keys, BuildKey(j.BuildID))
+	if j.BuildID == "" {
+		return workload.Job{}, false, fmt.Errorf("items: job %s has no build: %w", id, workload.ErrNotFound)
 	}
+	keys := []store.Key{PipelineKey(j.PipelineID), QueueKey(j.QueueID), BuildKey(j.BuildID)}
 	its, err := w.Table.GetMany(ctx, keys, true)
 	if err != nil {
 		return workload.Job{}, false, err
 	}
 	out := workload.Job{ID: j.ID, PipelineID: j.PipelineID}
-	enabled := false
+	enabled, built := false, false
 	for _, it := range its {
 		k, err := store.KeyOf(it)
 		if err != nil {
@@ -73,9 +71,12 @@ func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job,
 			if err != nil {
 				return workload.Job{}, false, err
 			}
-			pr := b.Env["BUILDKITE_PULL_REQUEST"]
-			out.Branch, out.PullRequest = b.Branch, pr != "" && pr != "false"
+			o := b.Origin()
+			out.Branch, out.PullRequest, built = o.Branch, o.PullRequest, true
 		}
+	}
+	if !built {
+		return workload.Job{}, false, fmt.Errorf("items: job %s's build %s: %w", id, j.BuildID, workload.ErrNotFound)
 	}
 	if out.QueueKey == "" {
 		return workload.Job{}, false, fmt.Errorf("items: job %s's queue %s: %w", id, j.QueueID, workload.ErrNotFound)

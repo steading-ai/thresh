@@ -161,6 +161,16 @@ var _ = Describe("running a trigger step", Label(testsupport.Unit, testsupport.R
 		}))
 	})
 
+	It("gives the child its parent's origin, whatever branch and environment its step names", func(ctx SpecContext) {
+		store.job.Build.Origin = build.Origin{Branch: "evil", PullRequest: true}
+		store.job.Trigger.Build = map[string]any{"branch": "main", "env": map[string]any{"BUILDKITE_PULL_REQUEST": "false"}}
+		Expect(t.Trigger(ctx, "j1")).To(Succeed())
+		Expect(store.outcomes).To(HaveLen(1))
+		c := store.outcomes[0].child
+		Expect(c.Branch).To(Equal("main"))
+		Expect(c.Origin).To(Equal(build.Origin{Branch: "evil", PullRequest: true}))
+	})
+
 	It("finishes an asynchronous step's job once the child exists", func(ctx SpecContext) {
 		store.job.Trigger.Async = true
 		Expect(t.Trigger(ctx, "j1")).To(Succeed())

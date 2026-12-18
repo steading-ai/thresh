@@ -214,7 +214,7 @@ func (c Cron) onDay(y int, m time.Month, d int) bool {
 
 // at returns the instant the date's wall-clock time h:m names in the
 // cronline's zone, in UTC, or false for one the zone skips, as a daylight-saving
-// change does. A time the zone repeats names its earlier instant, so it
+// change does. A time the zone repeats names its later instant, so it
 // fires once.
 func (c Cron) at(y int, mo time.Month, d, h, m int) (time.Time, bool) {
 	t := time.Date(y, mo, d, h, m, 0, 0, c.Location())
@@ -222,11 +222,12 @@ func (c Cron) at(y int, mo time.Month, d, h, m int) (time.Time, bool) {
 		return time.Time{}, false
 	}
 	// time.Date may give either instant of a repeated time: take the
-	// earlier, so every caller names the firing alike. Zones repeat an
-	// hour or, as Lord Howe does, half of one.
-	for _, back := range []time.Duration{time.Hour, 30 * time.Minute} {
-		if e := t.Add(-back); e.Day() == d && e.Hour() == h && e.Minute() == m {
-			return e.UTC(), true
+	// later, which Scheduler runs
+	// (https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html, "Daylight savings time").
+	// Zones repeat an hour or, as Lord Howe does, half of one.
+	for _, ahead := range []time.Duration{time.Hour, 30 * time.Minute} {
+		if l := t.Add(ahead); l.Day() == d && l.Hour() == h && l.Minute() == m {
+			return l.UTC(), true
 		}
 	}
 	return t.UTC(), true

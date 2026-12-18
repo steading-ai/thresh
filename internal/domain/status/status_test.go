@@ -101,7 +101,7 @@ var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.
 
 	It("posts to the pipeline's GitHub repository, at the build's commit, under the pipeline's context", func(ctx SpecContext) {
 		r := &recorder{}
-		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git")}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git"), Builds: &commitBuilds{}}
 		Expect(s.Report(ctx, webhook(state.BuildFailed))).To(Succeed())
 		Expect(r.repo).To(Equal(status.Repo{Owner: "ivy", Name: "app"}))
 		Expect(r.sha).To(Equal("c0ffee"))
@@ -110,20 +110,20 @@ var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.
 
 	It("drops a status GitHub refuses for good, so its record isn't retried", func(ctx SpecContext) {
 		r := &recorder{err: fmt.Errorf("not installed: %w", status.ErrRefused)}
-		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git")}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git"), Builds: &commitBuilds{}}
 		Expect(s.Report(ctx, webhook(state.BuildPassed))).To(Succeed())
 	})
 
 	It("fails, for its record to be retried, on any other error", func(ctx SpecContext) {
 		r := &recorder{err: errors.New("connection reset")}
-		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git")}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git"), Builds: &commitBuilds{}}
 		Expect(s.Report(ctx, webhook(state.BuildPassed))).To(MatchError(ContainSubstring("connection reset")))
-		Expect((&status.Service{GitHub: &recorder{}, Pipelines: missingPipeline{}}).Report(ctx, webhook(state.BuildPassed))).To(MatchError(config.ErrNotFound))
+		Expect((&status.Service{GitHub: &recorder{}, Pipelines: missingPipeline{}, Builds: &commitBuilds{}}).Report(ctx, webhook(state.BuildPassed))).To(MatchError(config.ErrNotFound))
 	})
 
 	It("posts nothing for a commit that isn't a hex name", func(ctx SpecContext) {
 		r := &recorder{}
-		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git")}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git"), Builds: &commitBuilds{}}
 		b := webhook(state.BuildPassed)
 		b.Commit = "../../x"
 		Expect(s.Report(ctx, b)).To(Succeed())
@@ -132,7 +132,7 @@ var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.
 
 	It("posts nothing for a pipeline whose repository isn't on GitHub", func(ctx SpecContext) {
 		r := &recorder{}
-		s := &status.Service{GitHub: r, Pipelines: pipelineOf("https://gitlab.com/ivy/app.git")}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("https://gitlab.com/ivy/app.git"), Builds: &commitBuilds{}}
 		Expect(s.Report(ctx, webhook(state.BuildPassed))).To(Succeed())
 		Expect(r.posted).To(BeEmpty())
 	})

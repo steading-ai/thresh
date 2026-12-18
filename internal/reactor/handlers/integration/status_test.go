@@ -95,6 +95,7 @@ var _ = Describe("a webhook build's commit statuses, from the table's stream", O
 			handlers.Status(reg, &status.Service{
 				GitHub:    &github.App{ID: "1234", Key: key, BaseURL: gh.URL, HTTP: gh.Client()},
 				Pipelines: items.Config{Table: table},
+				Builds:    items.Builds{Table: table},
 			})
 			log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
 			cfg := streams.FromMapping(defs.ReactorStream)
@@ -136,6 +137,18 @@ var _ = Describe("a webhook build's commit statuses, from the table's stream", O
 			Expect(len(gh.Statuses())).To(BeNumerically("<=", 2*transitions))
 			last := gh.Statuses()[len(gh.Statuses())-1]
 			Expect(last).To(Equal(githubtest.Posted{Repo: "ivy/app", SHA: "c0ffee", State: status.Error, Description: "Canceled", Context: "thresh/app"}))
+		})
+
+		It("leaves a newer build's status when an older build of the same commit is canceled", func(ctx SpecContext) {
+			push, err := submitter.Submit(ctx, build.Submission{PipelineSlug: "app", Commit: "c0ffee", Branch: "feature", Source: build.SourceWebhook})
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(states).WithTimeout(60 * time.Second).Should(Equal([]string{status.Pending}))
+			_, err = submitter.Submit(ctx, build.Submission{PipelineSlug: "app", Commit: "c0ffee", Branch: "feature", Source: build.SourceWebhook, Env: map[string]string{build.EnvPullRequest: "212"}})
+			Expect(err).NotTo(HaveOccurred())
+			posted := func() int { return len(gh.Statuses()) }
+			Eventually(posted).WithTimeout(60*time.Second).Should(BeNumerically(">", 2), "the pull request's build posts its own pending")
+			Expect(cancels.CancelBuild(ctx, push.BuildID, build.Cancel{Reason: "build #2 of branch feature superseded it"}, nil)).To(Succeed())
+			Consistently(states).WithTimeout(10*time.Second).Should(Equal([]string{status.Pending}), "the push build's Canceled is never posted")
 		})
 
 		It("posts nothing for a build submitted through the API", func(ctx SpecContext) {

@@ -32,6 +32,11 @@ func (p *posted) CreateStatus(_ context.Context, _ status.Repo, _ string, s stat
 	return nil
 }
 
+// noNewer finds no newer build of any commit.
+type noNewer struct{}
+
+func (noNewer) NewerOfCommit(context.Context, build.View, int) (bool, error) { return false, nil }
+
 type onePipeline struct{}
 
 func (onePipeline) Pipeline(context.Context, string) (config.Pipeline, error) {
@@ -46,7 +51,7 @@ var _ = Describe("reporting a webhook build's state to GitHub", Label(testsuppor
 	BeforeEach(func() {
 		testsupport.ForbidNetwork()
 		reg, gh = &reactor.Registry{}, &posted{}
-		handlers.Status(reg, &status.Service{GitHub: gh, Pipelines: onePipeline{}})
+		handlers.Status(reg, &status.Service{GitHub: gh, Pipelines: onePipeline{}, Builds: noNewer{}})
 	})
 
 	view := func(source string, s state.BuildState) build.View {

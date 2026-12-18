@@ -69,8 +69,7 @@ const SuccessorScan = 100
 type Service struct {
 	GitHub    Poster
 	Pipelines Pipelines
-	// Builds finds a newer build of the same commit; nil reports every
-	// build.
+	// Builds finds a newer build of the same commit.
 	Builds Successors
 	// Log records the statuses GitHub refused; nil discards them.
 	Log *slog.Logger
@@ -137,14 +136,12 @@ func (s *Service) Report(ctx context.Context, b build.View) error {
 		s.log().Warn("status: not a commit GitHub names", "build", b.ID, "commit", b.Commit)
 		return nil
 	}
-	if s.Builds != nil {
-		newer, err := s.Builds.NewerOfCommit(ctx, b, SuccessorScan)
-		if err != nil {
-			return fmt.Errorf("status of build %s: %w", b.ID, err)
-		}
-		if newer {
-			return nil
-		}
+	newer, err := s.Builds.NewerOfCommit(ctx, b, SuccessorScan)
+	if err != nil {
+		return fmt.Errorf("status of build %s: %w", b.ID, err)
+	}
+	if newer {
+		return nil
 	}
 	st, desc := Of(b.State)
 	err = s.GitHub.CreateStatus(ctx, repo, b.Commit, Status{State: st, Description: desc, Context: "thresh/" + p.Slug})

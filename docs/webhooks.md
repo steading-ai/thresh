@@ -31,7 +31,7 @@ A pipeline is built for a repository when its `repository` names it in any form 
 | `pull_request` opened, synchronize (pushed to) or reopened | each pipeline of the repository, unless the pull request's head is in a fork | the head commit, the head branch, the pull request's title |
 | any other action or event | nothing | |
 
-A pull request from a fork is never built, since its code is its author's and the build would run it with the pipeline's secrets. A push to a branch with an open pull request builds twice, once for the push and once for the pull request's `synchronize`, as Buildkite does unless told otherwise.
+A pull request from a fork is never built, since its code is its author's and the build would run it with the pipeline's secrets. A push to a branch with an open pull request builds twice, once for the push and once for the pull request's `synchronize`. Thresh has no setting to skip the second, where Buildkite's GitHub settings skip a pull request's build for a commit and branch already built (<https://buildkite.com/docs/pipelines/source-control/github>); [Commit statuses](#commit-statuses) says which of the two a commit's status shows.
 
 A webhook build's environment carries `BUILDKITE_SOURCE=webhook` and, as Buildkite sets them (<https://buildkite.com/docs/pipelines/configure/environment-variables>), `BUILDKITE_PULL_REQUEST`, which is the pull request's number or `false`, `BUILDKITE_PULL_REQUEST_BASE_BRANCH` and `BUILDKITE_PULL_REQUEST_REPO`, the head repository's clone URL, both empty for a push.
 

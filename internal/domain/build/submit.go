@@ -216,9 +216,9 @@ func (u *Submitter) prepare(ctx context.Context, s Submission) (NewBuild, Submit
 	if n := len(s.Message); n > MaxMessageBytes {
 		return NewBuild{}, Submitted{}, &Unsupported{Path: "message", Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxMessageBytes)}
 	}
-	for path, ref := range map[string]string{"commit": s.Commit, "branch": s.Branch} {
-		if n := len(ref); n > MaxRefBytes {
-			return NewBuild{}, Submitted{}, &Unsupported{Path: path, Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxRefBytes)}
+	for _, ref := range []struct{ path, value string }{{"commit", s.Commit}, {"branch", s.Branch}} {
+		if n := len(ref.value); n > MaxRefBytes {
+			return NewBuild{}, Submitted{}, &Unsupported{Path: ref.path, Reason: fmt.Sprintf("%d bytes; submission takes at most %d", n, MaxRefBytes)}
 		}
 	}
 	if err := pipeline.Validate(p, pipeline.Build{}); err != nil {

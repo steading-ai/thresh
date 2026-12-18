@@ -123,7 +123,7 @@ The sum is `$0.012 + $1.84 + $0.03 + $1.10 + $1.23 + $0.15 + $1.50 = $5.86`. Dat
      -var="zone_id=<hosted zone ID>" -var="edge_endpoint=https://<domain>/v3"
    ```
 
-   The sandbox turns the table's deletion protection off; a deployment that left it on must turn it off and apply before destroying. The KMS key is scheduled for deletion after its 30-day waiting period, not deleted at once, and costs nothing while it waits.[^kms-pending]
+   Where `environment_image` was true, `destroy` keeps the environment image's Image Builder component versions, since their versions come from their content, and a later apply with the same `images/ami/` files would try to create a version that exists; delete them first (`aws imagebuilder list-component-build-versions` and `aws imagebuilder delete-component`). That such an apply fails is **unverified** until it is tried in the sandbox. The sandbox turns the table's deletion protection off; a deployment that left it on must turn it off and apply before destroying. The KMS key is scheduled for deletion after its 30-day waiting period, not deleted at once, and costs nothing while it waits.[^kms-pending]
 
 3. Look for leftovers. Every resource that takes tags carries `thresh:deployment = <name>`, so the Resource Groups Tagging API, which costs nothing,[^tagging-price] lists the tagged resources in a Region that survived:
 

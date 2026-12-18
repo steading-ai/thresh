@@ -17,6 +17,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/devroute"
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/test/load/monitor"
 	"github.com/steading-ai/thresh/test/load/report"
@@ -55,15 +56,12 @@ func begin(name string) *scenario {
 	return sc
 }
 
-// maxSteps is the most steps with a job one submission takes.
-const maxSteps = 32
-
 // submit submits pipeline's steps, each a YAML step mapping on one line,
-// in builds of at most maxSteps, and returns their job IDs in order.
+// in builds of at most build.MaxSubmittedSteps, and returns their job IDs in order.
 func (sc *scenario) submit(ctx context.Context, pipeline string, steps []string) []string {
 	GinkgoHelper()
 	var ids []string
-	for part := range slices.Chunk(steps, maxSteps) {
+	for part := range slices.Chunk(steps, build.MaxSubmittedSteps) {
 		ids = append(ids, sc.build(ctx, pipeline, part)...)
 	}
 	return ids

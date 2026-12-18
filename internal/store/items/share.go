@@ -14,10 +14,10 @@ type Share struct {
 	// Runnable its runnable jobs in the queue.
 	Envs     int `dynamodbav:"envs"`
 	Runnable int `dynamodbav:"runnable"`
+	// Writes counts the writes that moved Envs or Runnable (counted).
+	Writes int `dynamodbav:"writes,omitempty"`
 	// Since is the round from which it has waited, and Eligible whether
 	// the last pass found it eligible.
-	// Writes counts the writes that moved Envs or Runnable (counted).
-	Writes   int    `dynamodbav:"writes,omitempty"`
 	Since    uint64 `dynamodbav:"since,omitempty"`
 	Eligible bool   `dynamodbav:"eligible,omitempty"`
 }

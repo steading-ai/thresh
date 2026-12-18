@@ -1,0 +1,167 @@
+package fleet_test
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/credentials"
+	awsec2 "github.com/aws/aws-sdk-go-v2/service/ec2"
+	"github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	"github.com/aws/aws-sdk-go-v2/service/ssm"
+	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/adapters/fleet"
+	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/exec/ec2"
+	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/testsupport/stack"
+)
+
+func suffix() string {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+// What Moto can't show, and test/aws does: that the instant fleet honours
+// its client token, chooses among the overrides by price and capacity,
+// and launches Spot; that the instance profile, metadata options and
+// root volume reach the instance; and EC2's events.
+var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport.Integration, testsupport.Req(4)), func() {
+	var (
+		ec2c   *awsec2.Client
+		ssmc   *ssm.Client
+		client *fleet.Client
+		images []string
+	)
+
+	BeforeAll(func(ctx SpecContext) {
+		endpoints := stack.Use(ctx)
+		cfg := aws.Config{
+			Region:      devstack.Region,
+			Credentials: credentials.NewStaticCredentialsProvider(devstack.AccessKeyID, devstack.SecretAccessKey, ""),
+		}
+		// Moto serves EC2 beside SSM.
+		ec2c = awsec2.NewFromConfig(cfg, func(o *awsec2.Options) { o.BaseEndpoint = aws.String(endpoints.SSM) })
+		ssmc = ssm.NewFromConfig(cfg, func(o *ssm.Options) { o.BaseEndpoint = aws.String(endpoints.SSM) })
+
+		vpc, err := ec2c.CreateVpc(ctx, &awsec2.CreateVpcInput{CidrBlock: aws.String("10.9.0.0/16")})
+		Expect(err).NotTo(HaveOccurred())
+		subnet, err := ec2c.CreateSubnet(ctx, &awsec2.CreateSubnetInput{VpcId: vpc.Vpc.VpcId, CidrBlock: aws.String("10.9.1.0/24")})
+		Expect(err).NotTo(HaveOccurred())
+		sg, err := ec2c.CreateSecurityGroup(ctx, &awsec2.CreateSecurityGroupInput{
+			GroupName: aws.String("thresh-env-" + suffix()), Description: aws.String("environments"), VpcId: vpc.Vpc.VpcId,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		// Two environment images for arm64, the second newer, and one for
+		// another agent.
+		for i, version := range []string{"4.15.0", "4.15.0", "4.14.0"} {
+			img, err := ec2c.RegisterImage(ctx, &awsec2.RegisterImageInput{
+				Name: aws.String("thresh-env-" + suffix()), Architecture: types.ArchitectureValuesArm64,
+				RootDeviceName: aws.String("/dev/xvda"),
+			})
+			Expect(err).NotTo(HaveOccurred(), "image %d", i)
+			// Moto drops RegisterImage's tag specifications.
+			_, err = ec2c.CreateTags(ctx, &awsec2.CreateTagsInput{Resources: []string{aws.ToString(img.ImageId)}, Tags: []types.Tag{
+				{Key: aws.String("thresh:arch"), Value: aws.String("arm64")},
+				{Key: aws.String("thresh:agent-version"), Value: aws.String(version)},
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			images = append(images, aws.ToString(img.ImageId))
+			time.Sleep(1100 * time.Millisecond) // CreationDate has whole seconds.
+		}
+		client = &fleet.Client{
+			EC2: ec2c, SSM: ssmc, Partition: "aws", Region: devstack.Region, Account: "123456789012",
+			Config: fleet.Config{
+				Deployment: "it-" + suffix(), SubnetIDs: []string{aws.ToString(subnet.Subnet.SubnetId)},
+				SecurityGroupID: aws.ToString(sg.GroupId), AgentVersion: "4.15.0",
+				InstanceProfileARN: "arn:aws:iam::123456789012:instance-profile/thresh-environment",
+			},
+		}
+	})
+
+	It("chooses the newest environment image of the arch and agent", func(ctx SpecContext) {
+		id, err := client.Image(ctx, "arm64")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(id).To(Equal(images[1]))
+		_, err = client.Image(ctx, "amd64")
+		Expect(err).To(MatchError(ContainSubstring("no environment image for amd64")))
+	})
+
+	It("launches a tagged instance, finds it by its environment, lets it read its token, and terminates it", func(ctx SpecContext) {
+		env := "env-" + suffix()
+		credential := "/thresh/env/" + env + "/acquisition-token"
+		_, err := ssmc.PutParameter(ctx, &ssm.PutParameterInput{Name: aws.String(credential), Value: aws.String("token"), Type: ssmtypes.ParameterTypeSecureString})
+		Expect(err).NotTo(HaveOccurred())
+
+		id, errs, err := client.Launch(ctx, ec2.Launch{
+			EnvID: env, JobID: "job-1", Queue: "default", Credential: credential, Endpoint: "https://ci.example.com",
+			Arch: "arm64", Types: []string{"c7g.large", "m7g.large"}, DiskGiB: 50,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(errs).To(BeEmpty())
+		Expect(id).To(HavePrefix("i-"))
+
+		got, err := ec2c.DescribeInstances(ctx, &awsec2.DescribeInstancesInput{InstanceIds: []string{id}})
+		Expect(err).NotTo(HaveOccurred())
+		inst := got.Reservations[0].Instances[0]
+		Expect(aws.ToString(inst.ImageId)).To(Equal(images[1]))
+		tags := map[string]string{}
+		for _, t := range inst.Tags {
+			tags[aws.ToString(t.Key)] = aws.ToString(t.Value)
+		}
+		Expect(tags).To(HaveKeyWithValue(fleet.TagEnvID, env))
+		Expect(tags).To(HaveKeyWithValue(fleet.TagJobID, "job-1"))
+		Expect(tags).To(HaveKeyWithValue(fleet.TagQueue, "default"))
+		Expect(tags).To(HaveKeyWithValue(fleet.TagCredential, credential))
+		Expect(tags).To(HaveKeyWithValue(fleet.TagDeployment, client.Config.Deployment))
+
+		found, err := client.Instances(ctx, env)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(ConsistOf(HaveField("ID", id)))
+		Expect(found[0].EnvID).To(Equal(env))
+		one, ok, err := client.Instance(ctx, id)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeTrue())
+		Expect(one.EnvID).To(Equal(env))
+
+		Expect(client.Bind(ctx, credential, id)).To(Succeed())
+		ptags, err := ssmc.ListTagsForResource(ctx, &ssm.ListTagsForResourceInput{ResourceType: ssmtypes.ResourceTypeForTaggingParameter, ResourceId: aws.String(credential)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ptags.TagList).To(ContainElement(And(
+			HaveField("Key", HaveValue(Equal(fleet.TagInstanceARN))),
+			HaveField("Value", HaveValue(Equal("arn:aws:ec2:us-east-1:123456789012:instance/"+id))),
+		)))
+
+		Expect(client.Terminate(ctx, []string{id})).To(Succeed())
+		Expect(client.Terminate(ctx, []string{id})).To(Succeed(), "again")
+		found, err = client.Instances(ctx, env)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(found).To(ConsistOf(HaveField("State", BeElementOf("shutting-down", "terminated"))))
+	})
+
+	It("makes the deployment's launch template once", func(ctx SpecContext) {
+		for range 2 {
+			_, _, err := client.Launch(ctx, ec2.Launch{
+				EnvID: "env-" + suffix(), Credential: "/thresh/env/x/acquisition-token", Endpoint: "https://other.example.com",
+				Arch: "arm64", Types: []string{"c7g.large"}, DiskGiB: 8,
+			})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		out, err := ec2c.DescribeLaunchTemplates(ctx, &awsec2.DescribeLaunchTemplatesInput{Filters: []types.Filter{
+			{Name: aws.String("tag:" + fleet.TagDeployment), Values: []string{client.Config.Deployment}},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out.LaunchTemplates).To(HaveLen(2), "one for each endpoint")
+	})
+
+	It("reports an instance EC2 doesn't know as unknown", func(ctx SpecContext) {
+		_, ok, err := client.Instance(ctx, "i-0123456789abcdef0")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse())
+	})
+})

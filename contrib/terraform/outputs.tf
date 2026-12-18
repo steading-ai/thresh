@@ -18,6 +18,11 @@ output "signing_key" {
   value       = module.data.signing_key
 }
 
+output "request_hash_key" {
+  description = "The KMS HMAC key's ID, ARN and alias, which the API derives its idempotency request-hash key from (docs/security.md, \"Secrets\")."
+  value       = module.data.keys["thresh-request-hash"]
+}
+
 output "parameter_prefixes" {
   description = "The SSM Parameter Store paths under which Thresh keeps secrets and acquisition tokens."
   value       = module.data.parameter_prefixes

@@ -143,7 +143,7 @@ func (h *Handlers) UpdateCluster(ctx context.Context, req *threshv1.UpdateCluste
 			return err
 		}
 		m := Cluster(was)
-		if err := merge(m, req.GetCluster(), req.GetUpdateMask().GetPaths(), "cluster", []string{"name", "description"}, nil); err != nil {
+		if err := merge(m, req.GetCluster(), req.GetUpdateMask().GetPaths(), "cluster", []string{"name", "description"}, []string{"cluster_id"}); err != nil {
 			return err
 		}
 		_, err = h.Config.UpdateCluster(ctx, clusterOf(m, was), func(c config.Cluster) (idempotency.Write, error) {
@@ -242,7 +242,7 @@ func (h *Handlers) UpdateQueue(ctx context.Context, req *threshv1.UpdateQueueReq
 		}
 		m := Queue(was)
 		if err := merge(m, req.GetQueue(), req.GetUpdateMask().GetPaths(), "queue",
-			[]string{"description", "template", "cluster_default"}, []string{"cluster_id", "key"}); err != nil {
+			[]string{"description", "template", "cluster_default"}, []string{"queue_id", "cluster_id", "key"}); err != nil {
 			return err
 		}
 		_, err = h.Config.UpdateQueue(ctx, queueOf(m, was), func(q config.Queue) (idempotency.Write, error) {
@@ -341,7 +341,7 @@ func (h *Handlers) UpdatePipeline(ctx context.Context, req *threshv1.UpdatePipel
 				"default_timeout_minutes", "maximum_timeout_minutes", "oidc_audiences",
 				"skip_queued_branch_builds", "skip_queued_branch_builds_filter",
 				"cancel_running_branch_builds", "cancel_running_branch_builds_filter",
-			}, []string{"cluster_id"}); err != nil {
+			}, []string{"slug", "cluster_id"}); err != nil {
 			return err
 		}
 		_, err = h.Config.UpdatePipeline(ctx, pipelineOf(m, was), func(p config.Pipeline) (idempotency.Write, error) {

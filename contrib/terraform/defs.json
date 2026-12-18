@@ -8,6 +8,12 @@
           "id": "log-chunks",
           "tag_key": "thresh-object",
           "tag_value": "log-chunk"
+        },
+        {
+          "days": 1,
+          "id": "retired-graphs",
+          "tag_key": "thresh-object",
+          "tag_value": "graph-retired"
         }
       ],
       "job_reached": false,

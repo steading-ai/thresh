@@ -252,6 +252,13 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 			expression.Name("state").Equal(expression.Value(build.UploadPending))).
 		ConditionCheck(BuildKey(a.Upload.BuildID), liveBuild())
 	err = s.Table.Write(ctx, tx)
+	if err == nil {
+		if gi.GraphKey != ng.GraphKey {
+			retireGraph(ctx, s.Blobs, gi.GraphKey)
+		}
+		return nil
+	}
+	retireLost(ctx, s.Table, s.Blobs, ng.BuildID, ng.Version, ng.GraphKey)
 	var txErr *store.TxError
 	if errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed {
 		switch txErr.Index {

@@ -28,6 +28,7 @@ type API interface {
 	UploadPart(ctx context.Context, in *s3.UploadPartInput, opts ...func(*s3.Options)) (*s3.UploadPartOutput, error)
 	CompleteMultipartUpload(ctx context.Context, in *s3.CompleteMultipartUploadInput, opts ...func(*s3.Options)) (*s3.CompleteMultipartUploadOutput, error)
 	AbortMultipartUpload(ctx context.Context, in *s3.AbortMultipartUploadInput, opts ...func(*s3.Options)) (*s3.AbortMultipartUploadOutput, error)
+	PutObjectTagging(ctx context.Context, in *s3.PutObjectTaggingInput, opts ...func(*s3.Options)) (*s3.PutObjectTaggingOutput, error)
 }
 
 // Bucket keeps objects in one bucket: logs.Blobs.
@@ -86,6 +87,18 @@ func (b Bucket) Put(ctx context.Context, key string, body []byte) error {
 	_, err := b.API.PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(b.Name), Key: aws.String(key), Body: bytes.NewReader(body)})
 	if err != nil {
 		return fmt.Errorf("blobs: put %s: %w", key, err)
+	}
+	return nil
+}
+
+// Tag replaces the tags of the object at key with the one tag name=value.
+func (b Bucket) Tag(ctx context.Context, key, name, value string) error {
+	_, err := b.API.PutObjectTagging(ctx, &s3.PutObjectTaggingInput{
+		Bucket: aws.String(b.Name), Key: aws.String(key),
+		Tagging: &types.Tagging{TagSet: []types.Tag{{Key: aws.String(name), Value: aws.String(value)}}},
+	})
+	if err != nil {
+		return fmt.Errorf("blobs: tag %s: %w", key, err)
 	}
 	return nil
 }

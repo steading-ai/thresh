@@ -53,10 +53,20 @@ func (s Submissions) Create(ctx context.Context, b build.NewBuild, receipt func(
 // create is Create, with also's actions added to the transaction after
 // the build's, when also isn't nil.
 func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(number uint64) (idempotency.Write, error), also func(*store.Tx)) (uint64, error) {
-	items, err := newBuildItems(ctx, s.Blobs, b)
+	items, graphKey, err := newBuildItems(ctx, s.Blobs, b)
 	if err != nil {
 		return 0, err
 	}
+	n, err := s.write(ctx, b, items, receipt, also)
+	if err != nil {
+		retireLost(ctx, s.Table, s.Blobs, b.ID, b.State.Version, graphKey)
+	}
+	return n, err
+}
+
+// write takes b's pipeline's next build number and writes items for it,
+// with receipt's write and also's actions, in one transaction.
+func (s Submissions) write(ctx context.Context, b build.NewBuild, items func(n uint64) ([]store.Item, error), receipt func(number uint64) (idempotency.Write, error), also func(*store.Tx)) (uint64, error) {
 	for range submitAttempts {
 		p, err := get[Pipeline](ctx, s.Table, PipelineKey(b.PipelineID))
 		if err != nil {
@@ -106,36 +116,37 @@ func (s Submissions) create(ctx context.Context, b build.NewBuild, receipt func(
 }
 
 // newBuildItems encodes b, returning the items for build number n. A
-// graph its item can't hold beside its node records goes in blobs first.
-func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n uint64) ([]store.Item, error), error) {
+// graph its item can't hold beside its node records goes in blobs first,
+// and its key is returned.
+func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n uint64) ([]store.Item, error), string, error) {
 	graph, err := json.Marshal(b.Graph)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if len(b.Jobs) > len(b.Graph.Nodes) {
-		return nil, fmt.Errorf("build %s: %d jobs for a graph of %d nodes", b.ID, len(b.Jobs), len(b.Graph.Nodes))
+		return nil, "", fmt.Errorf("build %s: %d jobs for a graph of %d nodes", b.ID, len(b.Jobs), len(b.Graph.Nodes))
 	}
 	gi := BuildGraph{BuildID: b.ID, Version: b.State.Version, Nodes: make([]GraphNode, len(b.Graph.Nodes))}
 	fixed, err := jobItems(b.ID, b.PipelineID, b.CreatedAt, b.CreatedAt, b.Steps, b.Jobs, gi.Nodes)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	records, err := json.Marshal(gi.Nodes)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := gi.setGraph(ctx, blobs, graph, len(records)); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	git, err := Encode(gi)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	fixed = append(fixed, git)
 	for _, k := range slices.Sorted(maps.Keys(b.MetaData)) {
 		it, err := Encode(MetaData{BuildID: b.ID, Name: k, Value: b.MetaData[k]})
 		if err != nil {
-			return nil, err
+			return nil, "", err
 		}
 		fixed = append(fixed, it)
 	}
@@ -149,7 +160,7 @@ func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n u
 		}
 		it, err := Encode(bi)
 		return append([]store.Item{it}, fixed...), err
-	}, nil
+	}, gi.GraphKey, nil
 }
 
 // jobItems returns the items of steps and of jobs, each job scheduled at

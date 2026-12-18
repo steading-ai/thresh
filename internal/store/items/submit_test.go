@@ -2,6 +2,8 @@ package items_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -11,6 +13,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/testkit"
@@ -295,6 +298,88 @@ pipelines:
 		snap, err := items.Builds{Table: table, Blobs: bucket}.Snapshot(ctx, nb.ID)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(snap.Graph.Nodes).To(HaveLen(250))
+	})
+
+	It("tags for expiry the graph object an upload replaced and one a lost write put, never the one the item names", Label(testsupport.Req(30)), func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		client := provision.NewClients(e.Provision(), devstack.Credentials()).S3
+		bucket := blobs.Bucket{API: client, Name: defs.Store.Name}
+		Expect(defs.Store.Expiry).To(ContainElement(defs.RetiredGraphs))
+		retired := func(key string) bool {
+			GinkgoHelper()
+			out, err := client.GetObjectTagging(ctx, &s3.GetObjectTaggingInput{Bucket: aws.String(bucket.Name), Key: aws.String(key)})
+			Expect(err).NotTo(HaveOccurred())
+			for _, t := range out.TagSet {
+				if aws.ToString(t.Key) == defs.RetiredGraphs.TagKey && aws.ToString(t.Value) == defs.RetiredGraphs.TagValue {
+					return true
+				}
+			}
+			return false
+		}
+		big := func(n int) *dag.Graph {
+			GinkgoHelper()
+			steps := make([]dag.Step, n)
+			for i := range steps {
+				steps[i] = dag.Step{Kind: dag.Command, Path: fmt.Sprintf("steps[%d]%s", i, strings.Repeat(".", 2<<10))}
+			}
+			g, err := dag.New(steps, nil)
+			Expect(err).NotTo(HaveOccurred())
+			return g
+		}
+		graphKey := func(id string) (string, state.Version) {
+			GinkgoHelper()
+			gi, err := items.Decode[items.BuildGraph](get(ctx, items.BuildGraphKey(id)))
+			Expect(err).NotTo(HaveOccurred())
+			return gi.GraphKey, gi.Version
+		}
+		p, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+		Expect(err).NotTo(HaveOccurred())
+		created, _ := state.Build.Create()
+		scheduled, _, err := state.Build.Apply(created, state.BuildSchedule)
+		Expect(err).NotTo(HaveOccurred())
+		nb := build.NewBuild{ID: ids.ULID(time.Now()), PipelineID: p.ID, CreatedAt: time.Now(), State: scheduled, Graph: big(200)}
+		_, err = items.Submissions{Table: table, Blobs: bucket}.Create(ctx, nb, nil)
+		Expect(err).NotTo(HaveOccurred())
+		first, v := graphKey(nb.ID)
+		Expect(first).NotTo(BeEmpty())
+
+		jobID := ids.ULID(time.Now())
+		_, err = items.Uploads{Table: table}.CreateUpload(ctx, build.Upload{
+			JobID: jobID, UUID: "u", BuildID: nb.ID, Digest: "u", Pipeline: []byte("{}"), State: build.UploadPending, AcceptedAt: time.Now(),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		apply := func(s items.Uploads, at state.Version, g *dag.Graph) error {
+			return s.ApplyUpload(ctx, build.AppliedUpload{Upload: build.Upload{JobID: jobID, UUID: "u", BuildID: nb.ID}, PipelineID: p.ID, Graph: g, GraphVersion: at, ScheduledAt: time.Now()})
+		}
+		// The first apply loses its race to a write that moves the
+		// graph's version and not its graph, as an evaluation's does.
+		bumped := false
+		bump := func(ctx context.Context) error {
+			if bumped {
+				return nil
+			}
+			bumped = true
+			_, err := table.Update(ctx, items.BuildGraphKey(nb.ID), expression.Add(expression.Name("version"), expression.Value(1)), expression.ConditionBuilder{})
+			return err
+		}
+		racing := items.UploadsBeforeCommit(table, bump)
+		racing.Blobs = bucket
+		next := big(201)
+		Expect(apply(racing, v, next)).To(MatchError(build.ErrStale))
+		encoded, err := json.Marshal(next)
+		Expect(err).NotTo(HaveOccurred())
+		lost := items.GraphObjectKey(nb.ID, v.Next(), sha256.Sum256(encoded))
+		Expect(retired(lost)).To(BeTrue(), "the lost write's object, at a version the item has taken")
+		Expect(retired(first)).To(BeFalse(), "the object the item still names")
+
+		Expect(apply(items.Uploads{Table: table, Blobs: bucket}, v.Next(), next)).To(Succeed())
+		live, _ := graphKey(nb.ID)
+		Expect(live).NotTo(BeElementOf(first, lost))
+		Expect(retired(first)).To(BeTrue(), "the object the upload replaced")
+		Expect(retired(live)).To(BeFalse(), "the object the item names")
+		snap, err := items.Builds{Table: table, Blobs: bucket}.Snapshot(ctx, nb.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(snap.Graph.Nodes).To(HaveLen(201))
 	})
 
 	It("counts a build as activity in its shard from its creation to its end, and again once a retry reopens it", Label(testsupport.Req(17), testsupport.Req(23)), func(ctx SpecContext) {

@@ -57,13 +57,20 @@ var LogChunks = Expiry{
 	Days: (MaxJobRuntime + CompactorWindow + 23) / 24,
 }
 
+// RetiredGraphs expires the build graph objects under graphs/ that no
+// graph item names or ever will: the one a graph item named before a
+// write replaced it, and one a write that lost its race put
+// (internal/store/items, GraphObjectKey). A day leaves a reader that read
+// the item before the write time to fetch the object it named.
+var RetiredGraphs = Expiry{ID: "retired-graphs", TagKey: "thresh-object", TagValue: "graph-retired", Days: 1}
+
 // Store holds job logs, artifacts and caches, under the per-job prefixes
 // docs/security.md scopes credentials to.
 // A compactor killed by its timeout, and an artifact whose agent never
 // reports its state, leave a multipart upload's parts, which S3 bills
 // until they are aborted; the rule aborts them once no compaction could
 // still complete them, long after an artifact's part URLs have expired.
-var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks}, AbortUploadsAfter: 2}
+var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks, RetiredGraphs}, AbortUploadsAfter: 2}
 
 // CacheBlobs expires the cache's archives a retention after each was last
 // written. The agent rewrites an archive it restores by an exact hit, by

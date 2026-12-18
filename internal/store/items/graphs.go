@@ -6,6 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/store"
 )
 
 // GraphInline bounds a graph item's graph and node records together, as
@@ -31,6 +35,8 @@ type Blobs interface {
 	Put(ctx context.Context, key string, body []byte) error
 	// Get reads an object whole.
 	Get(ctx context.Context, key string) ([]byte, error)
+	// Tag replaces an object's tags with the one tag name=value.
+	Tag(ctx context.Context, key, name, value string) error
 }
 
 // ErrNoBlobs means a graph is too large for its item, or kept in the
@@ -38,12 +44,14 @@ type Blobs interface {
 var ErrNoBlobs = errors.New("items: a graph past its item's limit needs a bucket, and none is configured")
 
 // GraphObjectKey is where buildID's graph, as JSON with the SHA-256 sum
-// sum, is kept in the bucket: under graphs/, outside every prefix a job's
-// session reaches (docs/security.md "Workload identity"). The key names
-// the content, so a write that lost its race leaves an object no item
-// names, and never changes one an item does.
-func GraphObjectKey(buildID string, sum [sha256.Size]byte) string {
-	return "graphs/" + buildID + "/" + hex.EncodeToString(sum[:]) + ".json"
+// sum, written for its graph item's version, is kept in the bucket: under
+// graphs/, outside every prefix a job's session reaches
+// (docs/security.md "Workload identity"). The key names the content, so
+// a write that lost its race never changes an object an item names, and
+// the version, which one write at most takes, so once the item is past
+// it, no item will ever name the object again (retireGraph).
+func GraphObjectKey(buildID string, version state.Version, sum [sha256.Size]byte) string {
+	return "graphs/" + buildID + "/" + N10(uint64(version)) + "-" + hex.EncodeToString(sum[:]) + ".json"
 }
 
 // setGraph sets g's graph to graph, or, when graph and g's node records,
@@ -62,7 +70,7 @@ func (g *BuildGraph) setGraph(ctx context.Context, blobs Blobs, graph []byte, re
 	if blobs == nil {
 		return fmt.Errorf("build %s: %d bytes: %w", g.BuildID, len(graph), ErrNoBlobs)
 	}
-	key := GraphObjectKey(g.BuildID, sha256.Sum256(graph))
+	key := GraphObjectKey(g.BuildID, g.Version, sha256.Sum256(graph))
 	if err := blobs.Put(ctx, key, graph); err != nil {
 		return fmt.Errorf("build %s: graph: %w", g.BuildID, err)
 	}
@@ -83,4 +91,31 @@ func (g BuildGraph) graph(ctx context.Context, blobs Blobs) ([]byte, error) {
 		return nil, fmt.Errorf("build %s: graph %s: %w", g.BuildID, g.GraphKey, err)
 	}
 	return b, nil
+}
+
+// retireGraph tags the graph object at key for defs.RetiredGraphs to
+// expire. A failure leaves the object, which costs its storage and
+// nothing else, so it is not returned: the write it follows has its own
+// outcome.
+func retireGraph(ctx context.Context, blobs Blobs, key string) {
+	if blobs == nil || key == "" {
+		return
+	}
+	_ = blobs.Tag(ctx, key, defs.RetiredGraphs.TagKey, defs.RetiredGraphs.TagValue)
+}
+
+// retireLost retires key, the object a write of buildID's graph item at
+// version put before its transaction failed, once the item is at that
+// version or past it and names another object: the version is taken, so
+// no write will name key. Otherwise, as when the item is behind or can't
+// be read, it leaves the object, since a write may yet name it.
+func retireLost(ctx context.Context, t *store.Table, blobs Blobs, buildID string, version state.Version, key string) {
+	if blobs == nil || key == "" {
+		return
+	}
+	gi, err := buildGet[BuildGraph](ctx, t, BuildGraphKey(buildID))
+	if err != nil || gi.Version < version || gi.GraphKey == key {
+		return
+	}
+	retireGraph(ctx, blobs, key)
 }

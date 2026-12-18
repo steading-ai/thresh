@@ -8,9 +8,9 @@
 # "Workload identity").
 
 variable "image_signing_pipelines" {
-  description = "IDs of the pipelines whose jobs may sign images with the image-signing key."
+  description = "Slugs of the pipelines whose jobs may sign images with the image-signing key (the session tag thresh:pipeline carries the slug)."
   type        = list(string)
-  default     = []
+  default     = ["containerfiles"]
 }
 
 locals {

@@ -192,6 +192,22 @@ steps:
 		Expect(p.Empty()).To(BeTrue())
 	})
 
+	DescribeTable("starts a scheduled build once a job has begun its command, as Buildkite's started_at", func(a, b state.JobState, want state.BuildState) {
+		s := snapshot(chain, state.BuildScheduled, map[string]build.Job{
+			"a": {State: a, ExitStatus: "0"},
+			"b": {State: b, ExitStatus: "0"},
+		})
+		p, err := build.Decide(s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.State).To(Equal(want))
+	},
+		Entry("not while its job waits for an environment", state.JobProvisioning, state.JobWaiting, state.BuildScheduled),
+		Entry("not once an agent acquired it", state.JobAcquired, state.JobWaiting, state.BuildScheduled),
+		Entry("once it runs", state.JobRunning, state.JobWaiting, state.BuildRunning),
+		Entry("once it finished, between evaluations", state.JobFinished, state.JobWaiting, state.BuildRunning),
+		Entry("or straight to passed once every job has", state.JobFinished, state.JobFinished, state.BuildPassed),
+	)
+
 	It("plans nothing for a build already as the rules leave it", func() {
 		s := snapshot(chain, state.BuildRunning, map[string]build.Job{
 			"a": {State: state.JobFinished, ExitStatus: "0"},

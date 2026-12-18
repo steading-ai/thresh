@@ -308,6 +308,17 @@ steps:
 			return func() string { return graph(ctx, t).Nodes[0].Jobs[0].ID }
 		}
 
+		It("starts a scheduled build when its first job starts running, and passes it once the job does", Label(testsupport.Op("job.start")), func(ctx SpecContext) {
+			f := newFixture(ctx, true)
+			createWith(ctx, f.table, "steps:\n  - {key: a, command: x}\n", state.BuildScheduled, map[string]state.JobState{"a": state.JobRunnable}, nil)
+			buildState := func() state.BuildState { return buildOf(ctx, f.table).State }
+			Consistently(buildState).WithTimeout(2 * time.Second).Should(Equal(state.BuildScheduled))
+			start(ctx, f.table, "a")
+			Eventually(buildState).WithTimeout(30 * time.Second).Should(Equal(state.BuildRunning))
+			finish(ctx, f.table, "a", "0")
+			Eventually(buildState).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
+		})
+
 		It("retries a job its step's rule retries as one new attempt, with every record delivered twice, and the build goes on with it", Label(testsupport.Req(21), testsupport.Req(1)), func(ctx SpecContext) {
 			f := newFixture(ctx, true)
 			yaml := "steps:\n  - key: a\n    command: x\n    retry:\n      automatic:\n        - exit_status: 255\n          limit: 1\n  - wait\n  - key: b\n    command: y\n"

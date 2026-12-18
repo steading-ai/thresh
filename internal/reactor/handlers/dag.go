@@ -30,7 +30,8 @@ func DAG(reg *reactor.Registry, e *build.Evaluator) {
 		ended := state.Job.Terminal(cur.State) && (!hadOld || !state.Job.Terminal(old.State))
 		placed := hadOld && old.Unplaced && !cur.Unplaced
 		retry := !hadOld && cur.RetryOf != ""
-		return ended || placed || retry
+		started := cur.State == state.JobRunning && (!hadOld || old.State != state.JobRunning)
+		return ended || placed || retry || started
 	}, func(ctx context.Context, c reactor.Change) error {
 		return e.Evaluate(ctx, c.New.(provision.Job).BuildID)
 	})

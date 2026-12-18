@@ -325,6 +325,11 @@ func Decide(s Snapshot) (Plan, error) {
 		return Plan{}, err
 	}
 	p.State, p.BlockedState = bs.State, bs.BlockedState
+	if p.State == state.BuildScheduled && started(s.Jobs) {
+		if p.State, _, err = state.Build.Next(p.State, state.BuildStart); err != nil {
+			return Plan{}, err
+		}
+	}
 	if state.Build.Terminal(p.State) && !state.Build.Terminal(s.State) {
 		decided := map[string]bool{}
 		for _, c := range p.Jobs {
@@ -375,4 +380,20 @@ func Status(j Job) dag.Status {
 		}
 	}
 	return dag.StatusOf(j.State, exit)
+}
+
+// started reports whether a job of jobs has begun running its command,
+// which moves a scheduled build to running: Buildkite's build starts when
+// its first job does
+// (https://buildkite.com/docs/pipelines/configure/defining-steps, started_at).
+func started(jobs map[dag.ID][]Job) bool {
+	for _, js := range jobs {
+		for _, j := range js {
+			switch j.State {
+			case state.JobRunning, state.JobFinished, state.JobTimingOut, state.JobTimedOut:
+				return true
+			}
+		}
+	}
+	return false
 }

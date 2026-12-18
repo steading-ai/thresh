@@ -7,6 +7,8 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/reactor/handlers"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -32,6 +34,21 @@ var _ = Describe("the DAG trigger on builds", Label(testsupport.Unit, testsuppor
 		changed := created
 		changed.Old = struct{}{}
 		Expect(reg.Dispatch(ctx, changed)).To(Succeed())
+		Expect(e.ids).To(Equal([]string{"b1"}))
+	})
+
+	It("evaluates a job's build when the job starts running, so the build starts, and not on its next ping", Label(testsupport.Op("job.start")), func(ctx SpecContext) {
+		reg, e := &reactor.Registry{}, &evaluated{}
+		handlers.DAG(reg, &build.Evaluator{Store: e, Attempts: 1})
+		key := reactor.Key{PK: "JOB#j1", SK: "JOB"}
+		start := reactor.Change{
+			Entity: reactor.EntityJob, Key: key, Sequence: "1",
+			Old: provision.Job{ID: "j1", BuildID: "b1", State: state.JobAcquired}, New: provision.Job{ID: "j1", BuildID: "b1", State: state.JobRunning},
+		}
+		Expect(reg.Dispatch(ctx, start)).To(MatchError(build.ErrNotFound))
+		ping := start
+		ping.Old = start.New
+		Expect(reg.Dispatch(ctx, ping)).To(Succeed())
 		Expect(e.ids).To(Equal([]string{"b1"}))
 	})
 })

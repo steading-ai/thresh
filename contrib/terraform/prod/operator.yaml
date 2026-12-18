@@ -28,6 +28,10 @@ clusters:
         limit: 4
         hourly_price_micros: 50000
         expected_minutes: 15
+      # The amd64 queues' jobs get AWS credentials narrowed to the job
+      # (docs/security.md, "Workload identity"), so that containerfiles'
+      # publish steps can sign with the image-signing key (signing.tf),
+      # which only that pipeline's sessions may use.
       - key: amd64
         image: latest
         milli_cpu: 2000
@@ -37,5 +41,20 @@ clusters:
         limit: 4
         hourly_price_micros: 50000
         expected_minutes: 15
+        workload_identity: true
+      # For images too large to build in 20 GB, such as containerfiles'
+      # steam and sunshine: a 4-vCPU type ran $0.066-$0.096 an hour on Spot
+      # on 2026-12-18 and an 8-vCPU one up to $0.188, and 60 GB of gp3 adds
+      # under $0.01 an hour, so $0.12 covers the usual case.
+      - key: amd64-large
+        image: latest
+        milli_cpu: 4000
+        memory_mib: 8192
+        disk_mib: 61440
+        arch: amd64
+        limit: 2
+        hourly_price_micros: 120000
+        expected_minutes: 30
+        workload_identity: true
 
 pipelines: []

@@ -117,3 +117,13 @@ module "functions" {
   table              = module.data.table
   queues             = module.data.queues
 }
+
+module "ingress" {
+  source = "./modules/ingress"
+
+  defs      = local.defs
+  name      = var.name
+  tags      = local.tags
+  functions = module.functions.functions
+  domain    = { name = var.domain_name, zone_id = var.zone_id }
+}

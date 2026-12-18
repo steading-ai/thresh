@@ -32,3 +32,8 @@ output "functions" {
   description = "Each function's name, ARN, role ARN and role name, by its name in defs.json."
   value       = module.functions.functions
 }
+
+output "endpoints" {
+  description = "The agent's endpoint, the native API's base URL, and each mapping's base URL by mapping."
+  value       = module.ingress.endpoints
+}

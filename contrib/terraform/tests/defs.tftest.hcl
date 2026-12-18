@@ -42,6 +42,21 @@ mock_provider "aws" {
       arn = "arn:aws:lambda:us-east-1:123456789012:function:mock"
     }
   }
+  mock_resource "aws_apigatewayv2_api" {
+    defaults = {
+      execution_arn = "arn:aws:execute-api:us-east-1:123456789012:http"
+    }
+  }
+  mock_resource "aws_api_gateway_rest_api" {
+    defaults = {
+      execution_arn = "arn:aws:execute-api:us-east-1:123456789012:rest"
+    }
+  }
+  mock_resource "aws_acm_certificate" {
+    defaults = {
+      arn = "arn:aws:acm:us-east-1:123456789012:certificate/mock"
+    }
+  }
   mock_data "aws_region" {
     defaults = {
       region = "us-east-1"
@@ -55,6 +70,8 @@ variables {
   global_env_limit = 2
   backend          = "fake"
   edge_endpoint    = "https://edge.example.com/v3"
+  domain_name      = "ci.example.com"
+  zone_id          = "Z0123456789ABCDEFGHIJ"
 }
 
 run "every_defs_resource" {

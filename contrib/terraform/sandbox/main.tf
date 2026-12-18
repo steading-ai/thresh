@@ -27,6 +27,16 @@ variable "edge_endpoint" {
   type        = string
 }
 
+variable "domain_name" {
+  description = "The sandbox's custom domain."
+  type        = string
+}
+
+variable "zone_id" {
+  description = "The ID of the Route 53 public hosted zone holding domain_name."
+  type        = string
+}
+
 provider "aws" {
   region = var.region
 }
@@ -40,6 +50,8 @@ module "thresh" {
   global_env_limit    = 2
   backend             = "fake"
   edge_endpoint       = var.edge_endpoint
+  domain_name         = var.domain_name
+  zone_id             = var.zone_id
   tags                = { "thresh:environment" = "sandbox" }
 }
 

@@ -76,3 +76,13 @@ variable "edge_endpoint" {
   description = "The edge's /v3 URL as an environment reaches it (THRESH_EDGE_ENDPOINT)."
   type        = string
 }
+
+variable "domain_name" {
+  description = "The custom domain the agent API and the native API are served under (ADR 0006)."
+  type        = string
+}
+
+variable "zone_id" {
+  description = "The ID of the Route 53 public hosted zone holding domain_name, where the module adds the certificate's validation records and the domain's alias."
+  type        = string
+}

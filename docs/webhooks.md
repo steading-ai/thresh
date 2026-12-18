@@ -31,18 +31,18 @@ A pipeline is built for a repository when its `repository` names it in any form 
 | `pull_request` opened, synchronize (pushed to) or reopened | each pipeline of the repository, unless the pull request's head is in a fork | the head commit, the head branch, the pull request's title |
 | any other action or event | nothing | |
 
-A pull request from a fork is never built, since its code is its author's and the build would run it with the pipeline's secrets.
+A pull request from a fork is never built, since its code is its author's and the build would run it with the pipeline's secrets. A push to a branch with an open pull request builds twice, once for the push and once for the pull request's `synchronize`, as Buildkite does unless told otherwise.
 
-A webhook build's environment carries `BUILDKITE_SOURCE=webhook` and, as Buildkite sets them (<https://buildkite.com/docs/pipelines/configure/environment-variables>), `BUILDKITE_PULL_REQUEST`, which is the pull request's number or `false`, and for a pull request `BUILDKITE_PULL_REQUEST_BASE_BRANCH` and `BUILDKITE_PULL_REQUEST_REPO`.
+A webhook build's environment carries `BUILDKITE_SOURCE=webhook` and, as Buildkite sets them (<https://buildkite.com/docs/pipelines/configure/environment-variables>), `BUILDKITE_PULL_REQUEST`, which is the pull request's number or `false`, `BUILDKITE_PULL_REQUEST_BASE_BRANCH` and `BUILDKITE_PULL_REQUEST_REPO`, the head repository's clone URL, both empty for a push.
 
 ## Responses
 
 - `202` names, in `builds`, each pipeline's build: its `build_id` and `number`, or the `error` with which the pipeline refused the build, such as steps it doesn't accept. A delivery that builds nothing answers `202` with no builds.
 - `200` answers a `ping`.
 - `401` refuses a delivery whose signature isn't the webhook secret's.
-- `500` means Thresh couldn't read the secret or write a build; GitHub marks the delivery failed, and redelivering it retries.
+- `500` means Thresh couldn't read the secret or write a build; GitHub marks the delivery failed, and redelivering it retries, building only the pipelines the first delivery didn't. A pipeline deleted while the delivery was handled is reported in `202` with its `error`.
 
-GitHub may deliver an event more than once, and a person may redeliver one. Each pipeline's build of a delivery is recorded under the delivery's `X-GitHub-Delivery` in an idempotency receipt, so a redelivery answers the builds the first delivery submitted and submits none. A receipt expires a day after it is written, so a redelivery after that builds again.
+GitHub may deliver an event more than once, and a person may redeliver one. Each pipeline's build of a delivery is recorded under the delivery's `X-GitHub-Delivery` in an idempotency receipt, so a redelivery answers the builds the first delivery submitted and submits none. A receipt is kept for four days, longer than GitHub keeps a delivery to redeliver.
 
 ## Locally
 

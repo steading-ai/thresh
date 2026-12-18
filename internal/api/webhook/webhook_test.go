@@ -75,6 +75,7 @@ var _ = Describe("what a delivery builds", Label(testsupport.Unit, testsupport.R
 		Expect(t.Branch).To(Equal("main"))
 		Expect(t.Message).To(Equal("fix the thing"))
 		Expect(t.Env).To(HaveKeyWithValue("BUILDKITE_PULL_REQUEST", "false"))
+		Expect(t.Env).To(HaveKeyWithValue("BUILDKITE_PULL_REQUEST_BASE_BRANCH", ""))
 		Expect(t.Env).To(HaveKeyWithValue("BUILDKITE_SOURCE", "webhook"))
 		Expect(t.Repositories).To(ContainElements("https://github.com/ivy/app.git", "git@github.com:ivy/app.git"))
 	})
@@ -378,6 +379,24 @@ var _ = Describe("the webhook receiver", Label(testsupport.Unit, testsupport.Req
 		Expect(rec.Code).To(Equal(http.StatusAccepted))
 		Expect(resp.Builds).To(HaveLen(2))
 		Expect(resp.Builds[0].Error).To(ContainSubstring("group steps"))
+	})
+
+	It("reports a pipeline deleted since it was listed, and accepts the delivery", func() {
+		submitter.refuse = fmt.Errorf("pipeline %q: %w", "app", config.ErrNotFound)
+		body := pushBody("ivy/app", "refs/heads/main")
+		rec, resp := deliver("push", "d-1", body, sign(secretValue, body))
+		Expect(rec.Code).To(Equal(http.StatusAccepted))
+		Expect(resp.Builds[0].Error).To(ContainSubstring("not found"))
+	})
+
+	It("keeps a delivery's receipts past GitHub's three days of redelivery", func() {
+		now := time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
+		h.Now = func() time.Time { return now }
+		body := pushBody("ivy/app", "refs/heads/main")
+		deliver("push", "d-1", body, sign(secretValue, body))
+		for _, r := range receipts.receipts {
+			Expect(r.ExpiresAt).To(BeTemporally(">", now.Add(72*time.Hour)))
+		}
 	})
 
 	It("fails, for GitHub to redeliver, when a build can't be written", func() {

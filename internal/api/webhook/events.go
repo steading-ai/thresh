@@ -89,7 +89,12 @@ func Parse(event string, body []byte) (Trigger, bool, error) {
 		}
 		t := Trigger{
 			Repositories: p.Repository.urls(), Commit: p.After, Branch: branch,
-			Env: map[string]string{"BUILDKITE_SOURCE": "webhook", "BUILDKITE_PULL_REQUEST": "false"},
+			Env: map[string]string{
+				"BUILDKITE_SOURCE":                   "webhook",
+				"BUILDKITE_PULL_REQUEST":             "false",
+				"BUILDKITE_PULL_REQUEST_BASE_BRANCH": "",
+				"BUILDKITE_PULL_REQUEST_REPO":        "",
+			},
 		}
 		if p.HeadCommit != nil {
 			t.Message = p.HeadCommit.Message

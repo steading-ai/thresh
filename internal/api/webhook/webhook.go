@@ -39,6 +39,11 @@ const MaxBody = 25 << 20
 // Principal is who a delivery's receipts are scoped to.
 const Principal = "github"
 
+// ReceiptTTL is how long a delivery's receipts are kept: longer than the
+// three days GitHub keeps a delivery to redeliver
+// (https://docs.github.com/en/webhooks/testing-and-troubleshooting-webhooks/redelivering-webhooks).
+const ReceiptTTL = 4 * 24 * time.Hour
+
 // Submitter creates builds: *build.Submitter.
 type Submitter interface {
 	Submit(ctx context.Context, s build.Submission) (build.Submitted, error)
@@ -193,7 +198,7 @@ func (h *Handler) once(ctx context.Context, key idempotency.Key, hash [32]byte, 
 			if err != nil {
 				return nil, err
 			}
-			return h.Receipts.ReceiptWrite(key, hash, resp, h.now().Add(idempotency.DefaultTTL))
+			return h.Receipts.ReceiptWrite(key, hash, resp, h.now().Add(ReceiptTTL))
 		},
 	})
 	var (
@@ -203,13 +208,18 @@ func (h *Handler) once(ctx context.Context, key idempotency.Key, hash [32]byte, 
 	switch {
 	case err == nil:
 		return out, nil
-	case errors.Is(err, build.ErrUnsupported), errors.As(err, &perr), errors.As(err, &perrs):
-		// The pipeline refuses this build whenever it is delivered.
+	case errors.Is(err, build.ErrUnsupported), errors.As(err, &perr), errors.As(err, &perrs), errors.Is(err, config.ErrNotFound):
+		// The pipeline refuses this build whenever it is delivered, or
+		// was deleted since it was listed.
 		return Built{PipelineSlug: p.Slug, Error: err.Error()}, nil
 	}
 	// A concurrent delivery may have committed the receipt first.
-	if b, ok, lerr := h.recorded(ctx, key, hash); ok || lerr != nil {
-		return b, lerr
+	b, ok, lerr := h.recorded(ctx, key, hash)
+	switch {
+	case ok:
+		return b, nil
+	case lerr != nil:
+		return Built{}, errors.Join(err, lerr)
 	}
 	return Built{}, err
 }

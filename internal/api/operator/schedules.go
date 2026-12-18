@@ -3,6 +3,7 @@ package operator
 import (
 	"context"
 	"errors"
+	"maps"
 	"time"
 
 	"connectrpc.com/connect"
@@ -39,6 +40,12 @@ func scheduleOf(m *threshv1.Schedule, was schedule.Schedule) schedule.Schedule {
 	was.Env = m.GetEnv()
 	was.Enabled = m.Enabled == nil || m.GetEnabled()
 	return was
+}
+
+// unchanged reports whether an update sets every field to what it was.
+func unchanged(a, b schedule.Schedule) bool {
+	return a.Label == b.Label && a.Cronline == b.Cronline && a.Branch == b.Branch && a.Commit == b.Commit &&
+		a.Message == b.Message && a.Enabled == b.Enabled && maps.Equal(a.Env, b.Env)
 }
 
 // scheduled reads the pipeline a schedule request names, which the call
@@ -135,7 +142,12 @@ func (h *Handlers) UpdateSchedule(ctx context.Context, req *threshv1.UpdateSched
 			[]string{"pipeline_slug", "id"}); err != nil {
 			return nil, err
 		}
-		_, err = h.Schedules.Update(ctx, scheduleOf(m, was), func(sc schedule.Schedule) (idempotency.Write, error) {
+		next := scheduleOf(m, was)
+		if unchanged(next, was) {
+			// Writing it would only drop its timers in flight.
+			return &threshv1.UpdateScheduleResponse{Schedule: Schedule(p.Slug, was, h.now())}, nil
+		}
+		_, err = h.Schedules.Update(ctx, next, func(sc schedule.Schedule) (idempotency.Write, error) {
 			resp = &threshv1.UpdateScheduleResponse{Schedule: Schedule(p.Slug, sc, h.now())}
 			return request.Receipt(ctx, resp)
 		})

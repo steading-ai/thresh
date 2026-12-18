@@ -23,20 +23,22 @@ locals {
 
   # What each policy template in policies/ is filled with.
   policy_vars = {
-    table            = module.data.table.arn
-    stream           = module.data.table.stream_arn
-    store            = module.data.buckets["thresh"].arn
-    signing_key      = module.data.signing_key.arn
-    request_hash     = module.data.keys["thresh-request-hash"].arn
-    previous_hash    = coalesce(var.previous_request_hash_key, "unused")
-    parameters       = "arn:aws:ssm:${local.region}:${local.account}:parameter"
-    schedules        = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
-    timers_role      = module.data.scheduler.role_arn
-    job_runner_role  = try(var.workload_identity.role_arn, "")
-    ec2              = "arn:aws:ec2:${local.region}:${local.account}"
-    ec2_region       = "arn:aws:ec2:${local.region}"
-    deployment       = var.name
-    environment_role = try(module.network[0].network.role_arn, "")
+    table         = module.data.table.arn
+    stream        = module.data.table.stream_arn
+    store         = module.data.buckets["thresh"].arn
+    signing_key   = module.data.signing_key.arn
+    request_hash  = module.data.keys["thresh-request-hash"].arn
+    previous_hash = coalesce(var.previous_request_hash_key, "unused")
+    parameters    = "arn:aws:ssm:${local.region}:${local.account}:parameter"
+    schedules     = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
+    # internal/adapters/timers.SchedulePrefix names every pipeline schedule's.
+    pipeline_schedules = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/pipeline-schedule-*"
+    timers_role        = module.data.scheduler.role_arn
+    job_runner_role    = try(var.workload_identity.role_arn, "")
+    ec2                = "arn:aws:ec2:${local.region}:${local.account}"
+    ec2_region         = "arn:aws:ec2:${local.region}"
+    deployment         = var.name
+    environment_role   = try(module.network[0].network.role_arn, "")
   }
 
   # Each queue's ARN as queue_<its name in defs, with - and . as _>.

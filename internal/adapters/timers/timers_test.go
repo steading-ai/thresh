@@ -13,6 +13,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	adapter "github.com/steading-ai/thresh/internal/adapters/timers"
+	"github.com/steading-ai/thresh/internal/domain/schedule"
 	"github.com/steading-ai/thresh/internal/testsupport"
 	"github.com/steading-ai/thresh/internal/timers"
 )
@@ -50,6 +51,7 @@ func (f *fakeScheduler) UpdateSchedule(_ context.Context, in *scheduler.UpdateSc
 	f.byName[aws.ToString(in.Name)] = &scheduler.CreateScheduleInput{
 		Name: in.Name, ScheduleExpression: in.ScheduleExpression, Target: in.Target,
 		FlexibleTimeWindow: in.FlexibleTimeWindow, ActionAfterCompletion: in.ActionAfterCompletion,
+		ScheduleExpressionTimezone: in.ScheduleExpressionTimezone, State: in.State,
 	}
 	return &scheduler.UpdateScheduleOutput{}, nil
 }
@@ -184,5 +186,53 @@ var _ = Describe("The SQS delay adapter", Label(testsupport.Unit, testsupport.Re
 	It("does nothing on Disarm, since a delayed message can't be withdrawn", func(ctx SpecContext) {
 		Expect(d.Disarm(ctx, "heartbeat_loss", "01J0ENV")).To(Succeed())
 		Expect(api.sent).To(BeEmpty())
+	})
+})
+
+var _ = Describe("The pipeline schedules adapter", Label(testsupport.Unit, testsupport.Req(30)), func() {
+	var (
+		api *fakeScheduler
+		ps  adapter.PipelineSchedules
+	)
+
+	BeforeEach(func() {
+		api = &fakeScheduler{byName: map[string]*scheduler.CreateScheduleInput{}}
+		ps = adapter.PipelineSchedules{API: api, Queue: "arn:aws:sqs:us-east-1:000000000000:thresh-timers", Role: "arn:aws:iam::000000000000:role/thresh-timers"}
+	})
+
+	put := func(ctx SpecContext, sc schedule.Schedule) *scheduler.CreateScheduleInput {
+		GinkgoHelper()
+		c, err := schedule.ParseCron(sc.Cronline)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ps.Put(ctx, sc, c)).To(Succeed())
+		return api.byName[adapter.SchedulePrefix+sc.ID]
+	}
+
+	It("keeps a recurring cron schedule sending the schedule's timer at its epoch, in UTC unless the cronline names a zone", func(ctx SpecContext) {
+		in := put(ctx, schedule.Schedule{ID: "S1", PipelineID: "P1", Cronline: "17 9 * * *", Enabled: true, Epoch: 3})
+		Expect(aws.ToString(in.ScheduleExpression)).To(Equal("cron(17 9 * * ? *)"))
+		Expect(in.ScheduleExpressionTimezone).To(BeNil())
+		Expect(in.State).To(Equal(types.ScheduleStateEnabled))
+		Expect(in.ActionAfterCompletion).To(Equal(types.ActionAfterCompletionNone))
+		Expect(aws.ToString(in.Target.Arn)).To(Equal(ps.Queue))
+		Expect(aws.ToString(in.Target.RoleArn)).To(Equal(ps.Role))
+		Expect(aws.ToString(in.Target.Input)).To(MatchJSON(`{"kind":"pipeline_schedule","entity":"P1/S1","epoch":3}`))
+
+		in = put(ctx, schedule.Schedule{ID: "S1", PipelineID: "P1", Cronline: "0 6 * * MON Europe/London", Epoch: 4})
+		Expect(api.calls).To(Equal([]string{"create pipeline-schedule-S1", "create pipeline-schedule-S1", "update pipeline-schedule-S1"}), "a schedule that exists is updated")
+		Expect(aws.ToString(in.ScheduleExpressionTimezone)).To(Equal("Europe/London"))
+		Expect(in.State).To(Equal(types.ScheduleStateDisabled), "a disabled schedule's Scheduler schedule is too")
+		Expect(aws.ToString(in.Target.Input)).To(ContainSubstring(`"epoch":4`))
+
+		Expect(ps.Delete(ctx, "S1")).To(Succeed())
+		Expect(ps.Delete(ctx, "S1")).To(Succeed(), "one already gone")
+		Expect(api.byName).To(BeEmpty())
+	})
+
+	It("refuses an ID Scheduler can't name", func(ctx SpecContext) {
+		c, err := schedule.ParseCron("@daily")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ps.Put(ctx, schedule.Schedule{ID: "has space", Cronline: "@daily"}, c)).To(HaveOccurred())
+		Expect(api.calls).To(BeEmpty())
 	})
 })

@@ -20,6 +20,8 @@ type store struct {
 	schedules map[string]schedule.Schedule
 	receipts  *receipts
 	fail      error
+	// failDelete, when set, refuses every delete with it.
+	failDelete error
 }
 
 func newStore(r *receipts) *store {
@@ -69,6 +71,9 @@ func (s *store) Put(_ context.Context, sc schedule.Schedule, prev int64, w idemp
 func (s *store) Delete(_ context.Context, pipelineID, id string, w idempotency.Write) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.failDelete != nil {
+		return s.failDelete
+	}
 	if sc, ok := s.schedules[id]; !ok || sc.PipelineID != pipelineID {
 		return schedule.ErrNotFound
 	}
@@ -79,10 +84,13 @@ func (s *store) Delete(_ context.Context, pipelineID, id string, w idempotency.W
 // timers records the Scheduler schedules the service keeps, and the
 // calls made to it.
 type timers struct {
-	mu    sync.Mutex
-	put   map[string]string
-	calls []string
-	fail  error
+	mu     sync.Mutex
+	put    map[string]string
+	epochs map[string]int64
+	calls  []string
+	fail   error
+	// failPut, when set, refuses every put.
+	failPut bool
 }
 
 func (t *timers) Put(_ context.Context, sc schedule.Schedule, c schedule.Cron) error {
@@ -91,11 +99,15 @@ func (t *timers) Put(_ context.Context, sc schedule.Schedule, c schedule.Cron) e
 	if t.fail != nil {
 		return t.fail
 	}
+	if t.failPut {
+		return errors.New("scheduler unavailable")
+	}
 	expr, err := c.Expression()
 	if err != nil {
 		return err
 	}
 	t.put[sc.ID] = expr
+	t.epochs[sc.ID] = sc.Epoch
 	t.calls = append(t.calls, "put "+sc.ID)
 	return nil
 }
@@ -107,6 +119,7 @@ func (t *timers) Delete(_ context.Context, id string) error {
 		return t.fail
 	}
 	delete(t.put, id)
+	delete(t.epochs, id)
 	t.calls = append(t.calls, "delete "+id)
 	return nil
 }

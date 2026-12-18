@@ -10,8 +10,6 @@ import (
 	"net/http"
 	"time"
 
-	adtimers "github.com/steading-ai/thresh/internal/adapters/timers"
-
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
@@ -25,6 +23,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/secrets"
+	adtimers "github.com/steading-ai/thresh/internal/adapters/timers"
 	"github.com/steading-ai/thresh/internal/api"
 	"github.com/steading-ai/thresh/internal/api/builds"
 	apiobserve "github.com/steading-ai/thresh/internal/api/observe"

@@ -91,9 +91,11 @@ type Timers interface {
 }
 
 // Service manages schedules. It writes a schedule's Scheduler schedule
-// before its record, and deletes it first, so a failure between the two
-// leaves at most a Scheduler schedule whose timers carry an epoch no
-// record has, which firing drops, and never a record that doesn't fire.
+// before its record, and deletes it first. When the record's write fails
+// after the Scheduler's, it restores the Scheduler schedule to the record
+// as it then stands, deleting it if there is none, so the two agree again;
+// only a restore that fails too leaves them apart until the schedule's
+// next write.
 type Service struct {
 	Store  Store
 	Timers Timers
@@ -177,10 +179,10 @@ func (s *Service) Create(ctx context.Context, sc Schedule, rcpt receipt.Func[Sch
 	}
 	w, err := receipt.For(rcpt, sc)
 	if err != nil {
-		return Schedule{}, err
+		return Schedule{}, s.restore(ctx, sc.PipelineID, sc.ID, err)
 	}
 	if err := s.Store.Put(ctx, sc, 0, w); err != nil {
-		return Schedule{}, err
+		return Schedule{}, s.restore(ctx, sc.PipelineID, sc.ID, err)
 	}
 	return sc, nil
 }
@@ -200,10 +202,10 @@ func (s *Service) Update(ctx context.Context, sc Schedule, rcpt receipt.Func[Sch
 	}
 	w, err := receipt.For(rcpt, sc)
 	if err != nil {
-		return Schedule{}, err
+		return Schedule{}, s.restore(ctx, sc.PipelineID, sc.ID, err)
 	}
 	if err := s.Store.Put(ctx, sc, prev, w); err != nil {
-		return Schedule{}, err
+		return Schedule{}, s.restore(ctx, sc.PipelineID, sc.ID, err)
 	}
 	return sc, nil
 }
@@ -219,9 +221,33 @@ func (s *Service) Delete(ctx context.Context, pipelineID, id string, rcpt receip
 	}
 	w, err := receipt.For(rcpt, struct{}{})
 	if err != nil {
-		return err
+		return s.restore(ctx, pipelineID, id, err)
 	}
-	return s.Store.Delete(ctx, pipelineID, id, w)
+	if err := s.Store.Delete(ctx, pipelineID, id, w); err != nil {
+		return s.restore(ctx, pipelineID, id, err)
+	}
+	return nil
+}
+
+// restore makes a schedule's Scheduler schedule match its record after
+// failed, a write of the record that followed one of the Scheduler's: it
+// puts the record's, or deletes it when there is no record. It returns
+// failed, joined with any error restoring.
+func (s *Service) restore(ctx context.Context, pipelineID, id string, failed error) error {
+	sc, err := s.Store.Schedule(ctx, pipelineID, id)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		err = s.Timers.Delete(ctx, id)
+	case err == nil:
+		var c Cron
+		if c, err = ParseCron(sc.Cronline); err == nil {
+			err = s.Timers.Put(ctx, sc, c)
+		}
+	}
+	if err != nil {
+		return errors.Join(failed, fmt.Errorf("schedule %s: restoring its Scheduler schedule: %w", id, err))
+	}
+	return failed
 }
 
 // Submitter submits builds: build.Submitter.
@@ -252,8 +278,10 @@ const (
 	Procedure = "schedule.fire"
 )
 
-// ReceiptTTL is how long a firing's receipt is kept: longer than a timer
-// is retried, SQS's longest retention of four days.
+// ReceiptTTL is how long a firing's receipt is kept: longer than the
+// timers queue keeps a message to deliver again, SQS's default four days,
+// since defs.Timers sets no retention
+// (https://docs.aws.amazon.com/AWSSimpleQueueService/latest/APIReference/API_SetQueueAttributes.html).
 const ReceiptTTL = 5 * 24 * time.Hour
 
 // Entity is a schedule's timer entity, its pipeline's ID and its own.
@@ -337,10 +365,13 @@ func (f *Firer) Fire(ctx context.Context, entity string, sent time.Time) error {
 		message = sc.Label
 	}
 	// Its jobs see the source as Buildkite's scheduled builds do
-	// (https://buildkite.com/docs/pipelines/configure/environment-variables#BUILDKITE_SOURCE);
-	// the schedule's own environment comes last.
-	env := map[string]string{"BUILDKITE_SOURCE": Source, "BUILDKITE_PULL_REQUEST": "false"}
-	maps.Copy(env, sc.Env)
+	// (https://buildkite.com/docs/pipelines/configure/environment-variables#BUILDKITE_SOURCE),
+	// whatever the schedule's own environment sets.
+	env := maps.Clone(sc.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	env["BUILDKITE_SOURCE"], env["BUILDKITE_PULL_REQUEST"] = Source, "false"
 	_, err = f.Submitter.Submit(ctx, build.Submission{
 		PipelineSlug: p.Slug, Commit: commit, Branch: branch, Message: message, Env: env, Source: Source,
 		Receipt: func(c build.Created) (idempotency.Write, error) {

@@ -77,7 +77,7 @@
         "scheduler:UpdateSchedule",
         "scheduler:DeleteSchedule"
       ],
-      "Resource": "${schedules}"
+      "Resource": "${pipeline_schedules}"
     },
     {
       "Sid": "PassTimersRole",

@@ -161,7 +161,7 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 			p config.Pipeline
 		)
 		BeforeEach(func(ctx SpecContext) {
-			svc.Secrets = noSecrets{}
+			svc.Secrets, svc.Schedules = noSecrets{}, noSecrets{}
 			var err error
 			c, err = svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
 			Expect(err).NotTo(HaveOccurred())

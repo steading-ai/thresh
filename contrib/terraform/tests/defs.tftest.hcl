@@ -137,6 +137,11 @@ run "every_function_and_mapping" {
   }
 
   assert {
+    condition     = one([for s in jsondecode(local.policies["api"]).Statement : s.Resource if s.Sid == "Schedules"]) == "arn:aws:scheduler:us-east-1:123456789012:schedule/default/pipeline-schedule-*"
+    error_message = "The API should keep only pipeline schedules, not the deadlines' or the reconciler's."
+  }
+
+  assert {
     condition     = local.function_environment["scheduler"].THRESH_DEAD_LETTER_QUEUE == "deploy-scheduling-dlq.fifo"
     error_message = "The scheduler doesn't know its dead-letter queue by the deployment's name for it."
   }

@@ -31,7 +31,7 @@ var _ = Describe("a pipeline's schedules", Label(testsupport.Unit, testsupport.R
 
 	BeforeEach(func() {
 		st = newStore(newReceipts())
-		tm = &timers{put: map[string]string{}}
+		tm = &timers{put: map[string]string{}, epochs: map[string]int64{}}
 		n = 0
 		svc = &schedule.Service{
 			Store: st, Timers: tm, Now: func() time.Time { return now },
@@ -87,6 +87,49 @@ var _ = Describe("a pipeline's schedules", Label(testsupport.Unit, testsupport.R
 		list, err := svc.List(ctx, "pl")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(list).To(BeEmpty())
+	})
+
+	It("deletes the Scheduler schedule of a create whose record wasn't written", func(ctx SpecContext) {
+		st.fail = errors.New("throttled")
+		_, err := svc.Create(ctx, daily, nil)
+		Expect(err).To(MatchError(ContainSubstring("throttled")))
+		Expect(tm.put).To(BeEmpty(), "no Scheduler schedule outlives a create that failed")
+	})
+
+	It("puts back the record's Scheduler schedule when an update's record isn't written, so its timers keep firing", func(ctx SpecContext) {
+		sc, err := svc.Create(ctx, daily, nil)
+		Expect(err).NotTo(HaveOccurred())
+		moved := sc
+		moved.Cronline = "0 6 * * MON"
+		_, err = svc.Update(ctx, moved, nil)
+		Expect(err).NotTo(HaveOccurred())
+		_, err = svc.Update(ctx, sc, nil)
+		Expect(err).To(MatchError(schedule.ErrStale), "sc was read at epoch 1")
+		Expect(tm.put).To(HaveKeyWithValue("sc01", "cron(0 6 ? * MON *)"), "the stale update's Scheduler write is undone")
+		Expect(tm.epochs).To(HaveKeyWithValue("sc01", int64(2)), "at the record's epoch, which firing checks")
+
+		Expect(svc.Delete(ctx, "pl", "sc01", nil)).To(Succeed())
+		_, err = svc.Update(ctx, moved, nil)
+		Expect(err).To(HaveOccurred())
+		Expect(tm.put).To(BeEmpty(), "an update racing a delete leaves no Scheduler schedule")
+	})
+
+	It("puts back the Scheduler schedule of a delete whose record wasn't deleted", func(ctx SpecContext) {
+		_, err := svc.Create(ctx, daily, nil)
+		Expect(err).NotTo(HaveOccurred())
+		st.failDelete = errors.New("throttled")
+		Expect(svc.Delete(ctx, "pl", "sc01", nil)).To(MatchError(ContainSubstring("throttled")))
+		Expect(tm.put).To(HaveKeyWithValue("sc01", "cron(17 9 * * ? *)"))
+	})
+
+	It("says so when the restore fails too", func(ctx SpecContext) {
+		_, err := svc.Create(ctx, daily, nil)
+		Expect(err).NotTo(HaveOccurred())
+		st.failDelete = errors.New("throttled")
+		tm.failPut = true
+		err = svc.Delete(ctx, "pl", "sc01", nil)
+		Expect(err).To(MatchError(ContainSubstring("throttled")))
+		Expect(err).To(MatchError(ContainSubstring("restoring its Scheduler schedule")))
 	})
 
 	It("bounds a pipeline's schedules", func(ctx SpecContext) {
@@ -157,8 +200,10 @@ var _ = Describe("a schedule's firing", Label(testsupport.Unit, testsupport.Req(
 	It("builds what the schedule names over its pipeline's defaults", func(ctx SpecContext) {
 		sc := st.schedules["sc01"]
 		sc.Branch, sc.Commit, sc.Message = "release", "abc123", "Weekly release"
+		sc.Env = map[string]string{"BUILDKITE_SOURCE": "webhook"}
 		st.schedules["sc01"] = sc
 		Expect(firer.Fire(ctx, entity, sent)).To(Succeed())
+		Expect(sub.submissions[0].Env).To(HaveKeyWithValue("BUILDKITE_SOURCE", "schedule"), "a schedule's environment doesn't change its source")
 		Expect(sub.submissions[0].Branch).To(Equal("release"))
 		Expect(sub.submissions[0].Commit).To(Equal("abc123"))
 		Expect(sub.submissions[0].Message).To(Equal("Weekly release"))

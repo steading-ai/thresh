@@ -122,6 +122,9 @@ func (s Schedules) Put(ctx context.Context, sc schedule.Schedule, prev int64, re
 	}
 	i, current := cancelled(err)
 	switch {
+	case conflicted(err):
+		// Another write touched it: the caller rereads.
+		return fmt.Errorf("items: schedule %s: %w: %w", sc.ID, schedule.ErrStale, err)
 	case i != 0:
 		return err
 	case prev != 0 && current == nil:

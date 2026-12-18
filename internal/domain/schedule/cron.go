@@ -7,6 +7,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	// A cronline's zone is read wherever the code runs, whether or not
+	// the host has zoneinfo.
+	_ "time/tzdata"
 )
 
 // ErrInvalid is a cronline or schedule a pipeline can't have; the error
@@ -29,7 +33,7 @@ type Cron struct {
 // (https://buildkite.com/docs/pipelines/configure/workflows/scheduled-builds).
 var macros = map[string]string{
 	"@yearly": "0 0 1 1 *", "@annually": "0 0 1 1 *", "@monthly": "0 0 1 * *",
-	"@weekly": "0 0 * * 0", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@hourly": "0 * * * *",
+	"@weekly": "0 0 * * 0", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@noon": "0 12 * * *", "@hourly": "0 * * * *",
 }
 
 var (
@@ -91,7 +95,26 @@ func ParseCron(line string) (Cron, error) {
 	if !c.anyDay && !c.anyWeekday {
 		return Cron{}, fmt.Errorf("%w: cronline %q: restrict the day of the month or the day of the week, not both", ErrInvalid, line)
 	}
+	if !c.fires() {
+		return Cron{}, fmt.Errorf("%w: cronline %q: no month has those days", ErrInvalid, line)
+	}
 	return c, nil
+}
+
+// fires reports whether some month has one of the cronline's days of the
+// month: any day of the week falls in every month.
+func (c Cron) fires() bool {
+	if c.anyDay {
+		return true
+	}
+	// February has 29 days in a leap year.
+	length := [13]int{0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+	for _, m := range c.months {
+		if c.days[0] <= length[m] {
+			return true
+		}
+	}
+	return false
 }
 
 // field parses one crontab field of values from lo to hi, which names
@@ -172,48 +195,84 @@ func (c Cron) Location() *time.Location {
 	return c.loc
 }
 
-// Matches reports whether the cronline fires at t's minute, read in its
-// time zone.
-func (c Cron) Matches(t time.Time) bool {
-	t = t.In(c.Location())
-	day := slices.Contains(c.days, t.Day())
-	weekday := slices.Contains(c.weekdays, int(t.Weekday()))
-	var onDay bool
+// onDay reports whether the cronline fires on the date y-m-d.
+func (c Cron) onDay(y int, m time.Month, d int) bool {
+	if !slices.Contains(c.months, int(m)) {
+		return false
+	}
+	// A date's weekday doesn't depend on its zone.
+	weekday := slices.Contains(c.weekdays, int(time.Date(y, m, d, 12, 0, 0, 0, time.UTC).Weekday()))
 	switch {
 	case c.anyDay && c.anyWeekday:
-		onDay = true
+		return true
 	case c.anyDay:
-		onDay = weekday
+		return weekday
 	default:
-		onDay = day
+		return slices.Contains(c.days, d)
 	}
-	return onDay && slices.Contains(c.months, int(t.Month())) &&
-		slices.Contains(c.hours, t.Hour()) && slices.Contains(c.minutes, t.Minute())
 }
 
-// horizon bounds how far Last and Next look, past any cronline's longest
-// gap, February 29th's four years.
-const horizon = 4*366*24*time.Hour + 24*time.Hour
+// at returns the instant the date's wall-clock time h:m names in the
+// cronline's zone, in UTC, or false for one the zone skips, as a daylight-saving
+// change does. A time the zone repeats names its earlier instant, so it
+// fires once.
+func (c Cron) at(y int, mo time.Month, d, h, m int) (time.Time, bool) {
+	t := time.Date(y, mo, d, h, m, 0, 0, c.Location())
+	if t.Day() != d || t.Hour() != h || t.Minute() != m {
+		return time.Time{}, false
+	}
+	// time.Date may give either instant of a repeated time: take the
+	// earlier, so every caller names the firing alike. Zones repeat an
+	// hour or, as Lord Howe does, half of one.
+	for _, back := range []time.Duration{time.Hour, 30 * time.Minute} {
+		if e := t.Add(-back); e.Day() == d && e.Hour() == h && e.Minute() == m {
+			return e.UTC(), true
+		}
+	}
+	return t.UTC(), true
+}
 
-// Last returns the latest minute at or before t the cronline fires at,
-// or false if none is within four years.
+// horizon bounds how many days Last and Next look through, past any
+// cronline's longest wait, February 29th's four years.
+const horizon = 4*366 + 1
+
+// Last returns the latest time at or before t the cronline fires at, or
+// false if none is within four years.
 func (c Cron) Last(t time.Time) (time.Time, bool) {
-	t = t.Truncate(time.Minute)
-	for m := t; t.Sub(m) <= horizon; m = m.Add(-time.Minute) {
-		if c.Matches(m) {
-			return m, true
+	end := t.Truncate(time.Minute)
+	day := end.In(c.Location())
+	for i := range horizon {
+		y, mo, d := time.Date(day.Year(), day.Month(), day.Day()-i, 0, 0, 0, 0, time.UTC).Date()
+		if !c.onDay(y, mo, d) {
+			continue
+		}
+		for _, h := range slices.Backward(c.hours) {
+			for _, m := range slices.Backward(c.minutes) {
+				if at, ok := c.at(y, mo, d, h, m); ok && !at.After(end) {
+					return at, true
+				}
+			}
 		}
 	}
 	return time.Time{}, false
 }
 
-// Next returns the earliest minute after t the cronline fires at, or
-// false if none is within four years.
+// Next returns the earliest time after t the cronline fires at, or false
+// if none is within four years.
 func (c Cron) Next(t time.Time) (time.Time, bool) {
 	start := t.Truncate(time.Minute).Add(time.Minute)
-	for m := start; m.Sub(start) <= horizon; m = m.Add(time.Minute) {
-		if c.Matches(m) {
-			return m, true
+	day := start.In(c.Location())
+	for i := range horizon {
+		y, mo, d := time.Date(day.Year(), day.Month(), day.Day()+i, 0, 0, 0, 0, time.UTC).Date()
+		if !c.onDay(y, mo, d) {
+			continue
+		}
+		for _, h := range c.hours {
+			for _, m := range c.minutes {
+				if at, ok := c.at(y, mo, d, h, m); ok && !at.Before(start) {
+					return at, true
+				}
+			}
 		}
 	}
 	return time.Time{}, false

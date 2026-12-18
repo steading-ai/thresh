@@ -106,6 +106,30 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 		Entry("past its timeout", -time.Minute, 15*time.Minute),
 	)
 
+	DescribeTable("tags a session with its build's branch and whether a pull request started it",
+		func(branch string, pr bool, want map[string]string) {
+			j := workload.Job{ID: "J", PipelineSlug: "web", QueueKey: "deploy", Branch: branch, PullRequest: pr}
+			base := map[string]string{"thresh:job": "J", "thresh:pipeline": "web", "thresh:queue": "deploy"}
+			for k, v := range want {
+				base[k] = v
+			}
+			Expect(workload.Tags(j)).To(Equal(base))
+		},
+		Entry("a push to main", "main", false, map[string]string{"thresh:branch": "main", "thresh:pull_request": "false"}),
+		Entry("a pull request's branch", "renovate/fedora-44", true, map[string]string{"thresh:branch": "renovate/fedora-44", "thresh:pull_request": "true"}),
+		Entry("a pull request whose branch is named main", "main", true, map[string]string{"thresh:branch": "main", "thresh:pull_request": "true"}),
+		Entry("a branch with every character a tag allows", "feat/ü-1_2.3:4=5+6@7 8", false,
+			map[string]string{"thresh:branch": "feat/ü-1_2.3:4=5+6@7 8", "thresh:pull_request": "false"}),
+		Entry("a branch with a character a tag refuses: no branch tag, not a shortened one", "fix#12", false, map[string]string{"thresh:pull_request": "false"}),
+		Entry("a branch longer than a tag holds", strings.Repeat("b", 257), false, map[string]string{"thresh:pull_request": "false"}),
+		Entry("no branch", "", false, map[string]string{"thresh:pull_request": "false"}),
+	)
+
+	It("takes 256 characters, counted as characters, in a tag value and no more", func() {
+		Expect(workload.TagValue(strings.Repeat("ü", 256))).To(BeTrue())
+		Expect(workload.TagValue(strings.Repeat("ü", 257))).To(BeFalse())
+	})
+
 	Describe("IssueFor", func() {
 		var (
 			now time.Time
@@ -127,7 +151,7 @@ var _ = Describe("Workload identity", Label(testsupport.Unit, testsupport.Req(28
 			r := sts.calls[0]
 			Expect(r.RoleARN).To(Equal(cfg.RoleARN))
 			Expect(r.SessionName).To(Equal("thresh-job-01JOB"))
-			Expect(r.Tags).To(Equal(map[string]string{"thresh:job": "01JOB", "thresh:pipeline": "web", "thresh:queue": "deploy"}))
+			Expect(r.Tags).To(Equal(map[string]string{"thresh:job": "01JOB", "thresh:pipeline": "web", "thresh:queue": "deploy", "thresh:pull_request": "false"}))
 			Expect(r.Duration).To(Equal(time.Hour))
 			policy, err := workload.Policy(cfg, workload.Job{ID: "01JOB", PipelineID: "01PIPE"})
 			Expect(err).NotTo(HaveOccurred())

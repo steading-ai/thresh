@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -32,12 +34,35 @@ const (
 	maxSessionName = 64
 )
 
-// The session tags a session carries.
+// The session tags a session carries. TagBranch is the build's branch,
+// absent when a tag value can't hold it (TagValue), and TagPullRequest is
+// "true" for a build a pull request started and "false" otherwise, so a
+// policy can grant to the default branch with both.
 const (
-	TagJob      = "thresh:job"
-	TagPipeline = "thresh:pipeline"
-	TagQueue    = "thresh:queue"
+	TagJob         = "thresh:job"
+	TagPipeline    = "thresh:pipeline"
+	TagQueue       = "thresh:queue"
+	TagBranch      = "thresh:branch"
+	TagPullRequest = "thresh:pull_request"
 )
+
+// tagValue is what an STS session tag's value may be: at most 256
+// letters, separators, numbers and _.:/=+-@
+// (https://docs.aws.amazon.com/STS/latest/APIReference/API_Tag.html).
+var tagValue = regexp.MustCompile(`^[\p{L}\p{Z}\p{N}_.:/=+\-@]{0,256}$`)
+
+// TagValue reports whether s can be a session tag's value as it is.
+func TagValue(s string) bool { return tagValue.MatchString(s) }
+
+// Tags are the session tags of j's session. A branch a tag can't hold is
+// left out, never shortened, so no grant naming a branch matches it.
+func Tags(j Job) map[string]string {
+	t := map[string]string{TagJob: j.ID, TagPipeline: j.PipelineSlug, TagQueue: j.QueueKey, TagPullRequest: strconv.FormatBool(j.PullRequest)}
+	if j.Branch != "" && TagValue(j.Branch) {
+		t[TagBranch] = j.Branch
+	}
+	return t
+}
 
 var (
 	// ErrConfig means a configuration that can't issue sessions.
@@ -54,6 +79,10 @@ type Job struct {
 	PipelineID   string
 	PipelineSlug string
 	QueueKey     string
+	// Branch is its build's branch, and PullRequest whether a pull
+	// request started its build, both as the build records them.
+	Branch      string
+	PullRequest bool
 	// TimeoutDue is when the job times out; zero for a job without a
 	// timeout, or one not started.
 	TimeoutDue time.Time
@@ -277,7 +306,7 @@ func (i *Issuer) assume(ctx context.Context, j Job) (Session, error) {
 	}
 	s, err := i.STS.AssumeRole(ctx, Request{
 		RoleARN: i.Config.RoleARN, SessionName: SessionName(j), Policy: policy, Duration: Duration(now, j),
-		Tags: map[string]string{TagJob: j.ID, TagPipeline: j.PipelineSlug, TagQueue: j.QueueKey},
+		Tags: Tags(j),
 	})
 	if err != nil {
 		return Session{}, fmt.Errorf("workload: session for job %s: %w", j.ID, err)

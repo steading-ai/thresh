@@ -21,8 +21,10 @@ type WorkloadJobs struct {
 var _ workload.Jobs = WorkloadJobs{}
 
 // WorkloadJob implements workload.Jobs: the job, its pipeline's slug, its
-// queue's key and whether the queue gives its jobs workload identity, and
-// when it times out.
+// queue's key and whether the queue gives its jobs workload identity, its
+// build's branch and whether a pull request started the build, from the
+// BUILDKITE_PULL_REQUEST the build was submitted with, and when it times
+// out.
 func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job, bool, error) {
 	it, err := w.Table.Get(ctx, JobKey(id), true)
 	if errors.Is(err, store.ErrNotFound) {
@@ -38,7 +40,11 @@ func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job,
 	if j.QueueID == "" {
 		return workload.Job{}, false, fmt.Errorf("items: job %s has no queue: %w", id, workload.ErrNotFound)
 	}
-	its, err := w.Table.GetMany(ctx, []store.Key{PipelineKey(j.PipelineID), QueueKey(j.QueueID)}, true)
+	keys := []store.Key{PipelineKey(j.PipelineID), QueueKey(j.QueueID)}
+	if j.BuildID != "" {
+		keys = append(keys, BuildKey(j.BuildID))
+	}
+	its, err := w.Table.GetMany(ctx, keys, true)
 	if err != nil {
 		return workload.Job{}, false, err
 	}
@@ -62,6 +68,13 @@ func (w WorkloadJobs) WorkloadJob(ctx context.Context, id string) (workload.Job,
 				return workload.Job{}, false, err
 			}
 			out.QueueKey, enabled = q.QueueKey, q.WorkloadIdentity
+		case BuildKey(j.BuildID):
+			b, err := Decode[Build](it)
+			if err != nil {
+				return workload.Job{}, false, err
+			}
+			pr := b.Env["BUILDKITE_PULL_REQUEST"]
+			out.Branch, out.PullRequest = b.Branch, pr != "" && pr != "false"
 		}
 	}
 	if out.QueueKey == "" {

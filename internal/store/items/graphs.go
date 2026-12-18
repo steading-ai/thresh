@@ -61,7 +61,7 @@ func GraphObjectKey(buildID string, version state.Version, sum [sha256.Size]byte
 // ErrGraphTooLarge, and nothing is put.
 func (g *BuildGraph) setGraph(ctx context.Context, blobs Blobs, graph []byte, records int) error {
 	g.Graph, g.GraphKey = "", ""
-	if n := len(graph) + records; n <= GraphInline {
+	if !spills(graph, records) {
 		g.Graph = string(graph)
 		return nil
 	}
@@ -78,6 +78,10 @@ func (g *BuildGraph) setGraph(ctx context.Context, blobs Blobs, graph []byte, re
 	g.GraphKey = key
 	return nil
 }
+
+// spills is whether a graph and records bytes of node records, as JSON,
+// pass GraphInline together, so the graph goes in the bucket.
+func spills(graph []byte, records int) bool { return len(graph)+records > GraphInline }
 
 // graph returns g's graph as JSON, from blobs when g holds its key.
 func (g BuildGraph) graph(ctx context.Context, blobs Blobs) ([]byte, error) {

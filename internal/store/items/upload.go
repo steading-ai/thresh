@@ -213,6 +213,11 @@ func (s Uploads) ApplyUpload(ctx context.Context, a build.AppliedUpload) error {
 	if len(records) > MaxGraphRecords {
 		return fmt.Errorf("%w: the build's graph would take %d bytes of node records; Thresh stores at most %d", build.ErrUploadTooLarge, len(records), MaxGraphRecords)
 	}
+	// A graph that needs the bucket is refused before any job is staged,
+	// when there is none.
+	if s.Blobs == nil && spills(graph, len(records)) {
+		return fmt.Errorf("build %s: %d bytes: %w", a.Upload.BuildID, len(graph), ErrNoBlobs)
+	}
 	key := UploadKey(a.Upload.JobID, a.Upload.UUID)
 	if a.Upload.Staged < len(a.Jobs) {
 		_, err := s.Table.Update(ctx, key,

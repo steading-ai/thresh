@@ -322,6 +322,44 @@ pipelines:
 		Expect(snap.Graph.Nodes).To(HaveLen(250))
 	})
 
+	It("refuses an upload whose graph needs the bucket, with none, before staging any of its jobs", Label(testsupport.Req(30), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+		out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Branch: "main", YAML: "steps:\n  - command: j\n"})
+		Expect(err).NotTo(HaveOccurred())
+		uploader := out.JobIDs[0]
+		pl, err := items.Config{Table: table}.PipelineSlugged(ctx, "hello")
+		Expect(err).NotTo(HaveOccurred())
+		snap, err := items.Builds{Table: table}.Snapshot(ctx, out.BuildID)
+		Expect(err).NotTo(HaveOccurred())
+		up, err := items.Uploads{Table: table}.CreateUpload(ctx, build.Upload{
+			JobID: uploader, UUID: "big", BuildID: out.BuildID, Digest: "big", Pipeline: []byte("{}"), State: build.UploadPending, AcceptedAt: time.Now(),
+		})
+		Expect(err).NotTo(HaveOccurred())
+		// The build's one node, then nodes enough to take the graph past
+		// GraphInline; the last is the uploaded step's, with a job.
+		steps := []dag.Step{{Kind: dag.Command, Path: "steps[0]"}}
+		for i := range 200 {
+			steps = append(steps, dag.Step{Kind: dag.Command, Path: fmt.Sprintf("upload[%d]%s", i, strings.Repeat(".", 2<<10))})
+		}
+		g, err := dag.New(steps, nil)
+		Expect(err).NotTo(HaveOccurred())
+		staged := build.Staged(up, 1)[0]
+		initial, _ := state.Job.Create()
+		step := &pipeline.Step{Kind: pipeline.KindCommand, Command: &pipeline.Command{Command: "uploaded"}}
+		err = items.Uploads{Table: table}.ApplyUpload(ctx, build.AppliedUpload{
+			Upload: up, PipelineID: pl.ID, Graph: g, GraphVersion: snap.GraphVersion, ScheduledAt: time.Now(),
+			Steps: []build.NewStep{{ID: staged.StepID, Step: step}},
+			Jobs:  []build.NewJob{{ID: staged.JobID, StepID: staged.StepID, Node: dag.ID(len(steps) - 1), State: initial, UploadOrder: 2}},
+		})
+		Expect(err).To(MatchError(items.ErrNoBlobs))
+		for _, key := range []store.Key{items.JobKey(staged.JobID), items.StepKey(out.BuildID, staged.StepID)} {
+			_, err := table.Get(ctx, key, true)
+			Expect(err).To(MatchError(store.ErrNotFound), "%s was staged", key)
+		}
+		got, err := items.Uploads{Table: table}.Upload(ctx, uploader, "big")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.Staged).To(BeZero(), "the upload records no staged job")
+	})
+
 	It("tags for expiry the graph object an upload replaced and one a lost write put, never the one the item names", Label(testsupport.Req(30)), func(ctx SpecContext) {
 		e := stack.Use(ctx)
 		client := provision.NewClients(e.Provision(), devstack.Credentials()).S3

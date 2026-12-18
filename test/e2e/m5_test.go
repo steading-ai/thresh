@@ -161,7 +161,7 @@ func milestone5(name string, open func(ctx SpecContext, endpoint, token string) 
 			}).WithTimeout(3*time.Second).WithPolling(time.Second).Should(Equal([]string{build}), "the read token's submission made nothing")
 		}, SpecTimeout(time.Minute))
 
-		It("tails a log with a read token, resuming once after a forced disconnect, and watches events until the block step is blocked", Label(testsupport.Req(10)), func(ctx SpecContext) {
+		It("tails a log with a read token, resuming once after a forced disconnect, and watches events until the block step is blocked", Label(testsupport.Req(10), testsupport.Req(33)), func(ctx SpecContext) {
 			By("tailing count's log, cut once line 0300 has arrived")
 			Eventually(ctx, func() string { return enum(job(ctx, "count"), "state") }).
 				WithTimeout(3 * time.Minute).WithPolling(time.Second).Should(Equal("running"))

@@ -1,6 +1,7 @@
 package fleet_test
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"time"
@@ -21,6 +22,17 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport/stack"
 )
 
+// recorder keeps the last fleet request it passes on.
+type recorder struct {
+	*awsec2.Client
+	fleets *awsec2.CreateFleetInput
+}
+
+func (r recorder) CreateFleet(ctx context.Context, in *awsec2.CreateFleetInput, opts ...func(*awsec2.Options)) (*awsec2.CreateFleetOutput, error) {
+	*r.fleets = *in
+	return r.Client.CreateFleet(ctx, in, opts...)
+}
+
 func suffix() string {
 	b := make([]byte, 6)
 	_, _ = rand.Read(b)
@@ -33,10 +45,11 @@ func suffix() string {
 // root volume reach the instance; and EC2's events.
 var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport.Integration, testsupport.Req(4)), func() {
 	var (
-		ec2c   *awsec2.Client
-		ssmc   *ssm.Client
-		client *fleet.Client
-		images []string
+		ec2c     *awsec2.Client
+		ssmc     *ssm.Client
+		client   *fleet.Client
+		images   []string
+		launched awsec2.CreateFleetInput
 	)
 
 	BeforeAll(func(ctx SpecContext) {
@@ -62,7 +75,7 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 		for i, version := range []string{"4.15.0", "4.15.0", "4.14.0"} {
 			img, err := ec2c.RegisterImage(ctx, &awsec2.RegisterImageInput{
 				Name: aws.String("thresh-env-" + suffix()), Architecture: types.ArchitectureValuesArm64,
-				RootDeviceName: aws.String("/dev/xvda"),
+				RootDeviceName: aws.String("/dev/sda1"),
 			})
 			Expect(err).NotTo(HaveOccurred(), "image %d", i)
 			// Moto drops RegisterImage's tag specifications.
@@ -75,7 +88,7 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 			time.Sleep(1100 * time.Millisecond) // CreationDate has whole seconds.
 		}
 		client = &fleet.Client{
-			EC2: ec2c, SSM: ssmc, Partition: "aws", Region: devstack.Region, Account: "123456789012",
+			EC2: recorder{Client: ec2c, fleets: &launched}, SSM: ssmc, Partition: "aws", Region: devstack.Region, Account: "123456789012",
 			Config: fleet.Config{
 				Deployment: "it-" + suffix(), SubnetIDs: []string{aws.ToString(subnet.Subnet.SubnetId)},
 				SecurityGroupID: aws.ToString(sg.GroupId), AgentVersion: "4.15.0",
@@ -84,12 +97,15 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 		}
 	})
 
-	It("chooses the newest environment image of the arch and agent", func(ctx SpecContext) {
-		id, err := client.Image(ctx, "arm64")
+	It("chooses the newest environment image of the arch and agent, or the one named", func(ctx SpecContext) {
+		img, err := client.Image(ctx, "latest", "arm64")
 		Expect(err).NotTo(HaveOccurred())
-		Expect(id).To(Equal(images[1]))
-		_, err = client.Image(ctx, "amd64")
-		Expect(err).To(MatchError(ContainSubstring("no environment image for amd64")))
+		Expect(img).To(Equal(fleet.Image{ID: images[1], RootDevice: "/dev/sda1"}))
+		img, err = client.Image(ctx, images[2], "arm64")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(img.ID).To(Equal(images[2]))
+		_, err = client.Image(ctx, "latest", "amd64")
+		Expect(err).To(MatchError(ContainSubstring("no environment image latest for amd64")))
 	})
 
 	It("launches a tagged instance, finds it by its environment, lets it read its token, and terminates it", func(ctx SpecContext) {
@@ -110,6 +126,11 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 		Expect(err).NotTo(HaveOccurred())
 		inst := got.Reservations[0].Instances[0]
 		Expect(aws.ToString(inst.ImageId)).To(Equal(images[1]))
+		Expect(launched.LaunchTemplateConfigs[0].Overrides).NotTo(BeEmpty())
+		for _, o := range launched.LaunchTemplateConfigs[0].Overrides {
+			Expect(o.BlockDeviceMappings).To(ConsistOf(HaveField("DeviceName", HaveValue(Equal("/dev/sda1")))), "the image's own root device, resized")
+			Expect(aws.ToInt32(o.BlockDeviceMappings[0].Ebs.VolumeSize)).To(Equal(int32(50)))
+		}
 		tags := map[string]string{}
 		for _, t := range inst.Tags {
 			tags[aws.ToString(t.Key)] = aws.ToString(t.Value)

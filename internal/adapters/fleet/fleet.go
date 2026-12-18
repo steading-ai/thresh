@@ -88,8 +88,8 @@ type Client struct {
 }
 
 type cachedImage struct {
-	id string
-	at time.Time
+	image Image
+	at    time.Time
 }
 
 // ImageTTL is how long the newest environment image is taken as newest.
@@ -144,40 +144,53 @@ func imageArch(arch string) string {
 	return arch
 }
 
-// Image returns the newest available environment image this account
-// built for arch with the configured agent.
-func (c *Client) Image(ctx context.Context, arch string) (string, error) {
+// Image is an environment image: its ID, and the device its root volume
+// is attached as, which a fleet's override sizes.
+type Image struct {
+	ID, RootDevice string
+}
+
+// Image returns the image name names: the AMI an ami- ID names, or else
+// the newest available environment image this account built for arch with
+// the configured agent.
+func (c *Client) Image(ctx context.Context, name, arch string) (Image, error) {
+	key := name
+	in := &awsec2.DescribeImagesInput{ImageIds: []string{name}}
+	if !strings.HasPrefix(name, "ami-") {
+		key = "newest:" + arch
+		in = &awsec2.DescribeImagesInput{
+			Owners: []string{"self"},
+			Filters: []types.Filter{
+				{Name: aws.String("tag:thresh:arch"), Values: []string{imageArch(arch)}},
+				{Name: aws.String("tag:thresh:agent-version"), Values: []string{c.Config.AgentVersion}},
+				{Name: aws.String("state"), Values: []string{"available"}},
+			},
+		}
+	}
 	c.mu.Lock()
-	cached, ok := c.images[arch]
+	cached, ok := c.images[key]
 	c.mu.Unlock()
 	if ok && c.now().Sub(cached.at) < ImageTTL {
-		return cached.id, nil
+		return cached.image, nil
 	}
-	out, err := c.EC2.DescribeImages(ctx, &awsec2.DescribeImagesInput{
-		Owners: []string{"self"},
-		Filters: []types.Filter{
-			{Name: aws.String("tag:thresh:arch"), Values: []string{imageArch(arch)}},
-			{Name: aws.String("tag:thresh:agent-version"), Values: []string{c.Config.AgentVersion}},
-			{Name: aws.String("state"), Values: []string{"available"}},
-		},
-	})
+	out, err := c.EC2.DescribeImages(ctx, in)
 	if err != nil {
-		return "", throttled(fmt.Errorf("fleet: environment images for %s: %w", arch, err))
+		return Image{}, throttled(fmt.Errorf("fleet: image %s for %s: %w", name, arch, err))
 	}
 	if len(out.Images) == 0 {
-		return "", fmt.Errorf("fleet: no environment image for %s with agent %s", arch, c.Config.AgentVersion)
+		return Image{}, fmt.Errorf("fleet: no environment image %s for %s with agent %s", name, arch, c.Config.AgentVersion)
 	}
 	newest := slices.MaxFunc(out.Images, func(a, b types.Image) int {
 		return strings.Compare(aws.ToString(a.CreationDate), aws.ToString(b.CreationDate))
 	})
-	id := aws.ToString(newest.ImageId)
+	img := Image{ID: aws.ToString(newest.ImageId), RootDevice: aws.ToString(newest.RootDeviceName)}
 	c.mu.Lock()
 	if c.images == nil {
 		c.images = map[string]cachedImage{}
 	}
-	c.images[arch] = cachedImage{id: id, at: c.now()}
+	c.images[key] = cachedImage{image: img, at: c.now()}
 	c.mu.Unlock()
-	return id, nil
+	return img, nil
 }
 
 // template returns the name of the deployment's launch template for
@@ -233,14 +246,11 @@ func (c *Client) template(ctx context.Context, endpoint string) (string, error) 
 // price-capacity-optimized across every type and subnet, whose client
 // token is the environment's ID.
 func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.LaunchError, error) {
-	image := l.Image
-	if !strings.HasPrefix(image, "ami-") {
-		var err error
-		if image, err = c.Image(ctx, l.Arch); err != nil {
-			return "", nil, err
-		}
+	image, err := c.Image(ctx, l.Image, l.Arch)
+	if err != nil {
+		return "", nil, err
 	}
-	name, err := c.template(ctx, l.Endpoint)
+	template, err := c.template(ctx, l.Endpoint)
 	if err != nil {
 		return "", nil, err
 	}
@@ -250,9 +260,11 @@ func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.Launch
 			overrides = append(overrides, types.FleetLaunchTemplateOverridesRequest{
 				InstanceType: types.InstanceType(t),
 				SubnetId:     aws.String(subnet),
-				ImageId:      aws.String(image),
+				ImageId:      aws.String(image.ID),
 				BlockDeviceMappings: []types.FleetBlockDeviceMappingRequest{{
-					DeviceName: aws.String("/dev/xvda"),
+					// The image's own root device, so the volume resizes it
+					// rather than adding a second.
+					DeviceName: aws.String(image.RootDevice),
 					Ebs: &types.FleetEbsBlockDeviceRequest{
 						VolumeSize: aws.Int32(int32(l.DiskGiB)), VolumeType: types.VolumeTypeGp3,
 						DeleteOnTermination: aws.Bool(true), Encrypted: aws.Bool(true),
@@ -274,7 +286,7 @@ func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.Launch
 		ClientToken: aws.String(l.EnvID),
 		LaunchTemplateConfigs: []types.FleetLaunchTemplateConfigRequest{{
 			LaunchTemplateSpecification: &types.FleetLaunchTemplateSpecificationRequest{
-				LaunchTemplateName: aws.String(name), Version: aws.String("$Latest"),
+				LaunchTemplateName: aws.String(template), Version: aws.String("$Latest"),
 			},
 			Overrides: overrides,
 		}},

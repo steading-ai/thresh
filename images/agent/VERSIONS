@@ -17,6 +17,6 @@ AGENT_SHA256_ARM64=9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cac
 # Alpine 3.24.4, the latest stable release on the date checked.
 BASE_IMAGE=alpine:3.24.4@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 APK_PACKAGES="bash ca-certificates git tini"
-# APK.lock refreshed 2026-12-18: Alpine replaced busybox, busybox-binsh and
+# APK.lock refreshed 2026-12-17: Alpine replaced busybox, busybox-binsh and
 # ssl_client 1.37.0-r32 with -r35 for amd64; arm64 still served -r32.
 CHECKED=2026-12-03

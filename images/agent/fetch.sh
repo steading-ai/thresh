@@ -10,8 +10,8 @@
 # serve now. Alpine replaces a package when a patched release lands and
 # drops the old file, so that set can differ from the lock; the fetch then
 # fails naming what changed. Set THRESH_UPDATE_APK_LOCK=1 to accept the new
-# set and rewrite the lock, then review it as docs/development.md ("The
-# one-time fetch") describes.
+# set and rewrite the lock, then review it as docs/development.md ("When
+# Alpine replaces a locked package") describes.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -81,8 +81,10 @@ for arch in amd64 arm64; do
     rm -rf "$tmp"
     {
       echo "fetch: Alpine now serves different packages for $arch than APK.lock pins:"
-      diff <(awk '{print $3, $2}' <<<"$locked" | sort) <(awk '{print $3, $2}' <<<"$got" | sort) | sed -n 's/^< /  removed /p; s/^> /  added   /p'
-      echo "fetch: rerun with THRESH_UPDATE_APK_LOCK=1 to accept them (docs/development.md, \"The one-time fetch\")"
+      # diff exits 1 when the sets differ, which they do here.
+      { diff <(awk '{print $3, $2}' <<<"$locked" | sort) <(awk '{print $3, $2}' <<<"$got" | sort) || true; } |
+        sed -n 's/^< /  removed /p; s/^> /  added   /p'
+      echo "fetch: rerun with THRESH_UPDATE_APK_LOCK=1 to accept them (docs/development.md, \"When Alpine replaces a locked package\")"
     } >&2
     exit 1
   fi

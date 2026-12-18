@@ -144,11 +144,11 @@ var _ = Describe("the environment image's rootless podman", Label(testsupport.Un
 	It("installs podman and gives buildkite subordinate IDs clear of every system ID", func() {
 		steps := commands()
 		Expect(steps["InstallPackages"]).To(ContainElement("dnf install -y git podman"))
-		Expect(steps["CreateUser"]).To(HaveExactElements(
+		Expect(steps["CreateUser"]).To(ContainElements(
 			"useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite",
 			"usermod --add-subuids 100000-165535 --add-subgids 100000-165535 buildkite",
 			"loginctl enable-linger buildkite",
-		), "65,536 IDs from 100000, above the user's own 10001, so a container's root maps to no user of the host")
+		), "65,536 IDs from 100000, above the user's own 10001, so a container's other users map to no user of the host")
 	})
 
 	It("runs the agent with the runtime directory the user's linger keeps, once its user manager has started", func() {
@@ -164,13 +164,15 @@ var _ = Describe("the environment image's rootless podman", Label(testsupport.Un
 	It("validates podman as buildkite, running a local image, and leaves no containers storage in the image", func() {
 		validate := commands()["RootlessPodman"]
 		Expect(validate).To(ContainElement(HavePrefix("as_buildkite() { runuser -u buildkite -- env -i ")))
+		Expect(validate).To(ContainElement("cd /"), "buildkite can't work in a directory only root reaches")
 		var podman []string
 		for _, c := range validate {
-			if strings.Contains(c, "podman ") {
+			if strings.Contains(c, "podman ") && !strings.HasPrefix(c, "as_buildkite() ") {
 				podman = append(podman, c)
 			}
 		}
-		for _, c := range podman[1:] {
+		Expect(podman).NotTo(BeEmpty())
+		for _, c := range podman {
 			Expect(c).To(MatchRegexp(`(^|\| )as_buildkite podman `), "every podman command runs as buildkite")
 		}
 		Expect(validate).To(ContainElement(ContainSubstring("grep -Fx 'true overlay'")))

@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +17,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/testkit"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -23,19 +26,38 @@ import (
 // The EC2 spec's job: one command on a real environment, whose log shows
 // it ran on the queue's architecture.
 const (
-	ec2Queue   = "ec2"
-	ec2Step    = "hello"
-	ec2Marker  = "hello from a thresh ec2 environment"
-	ec2Command = "echo '" + ec2Marker + "' && uname -m"
-	// ec2Repository is the public repository the agent checks out before
-	// it runs the command.
+	ec2Queue  = "ec2"
+	ec2Step   = "hello"
+	ec2Marker = "hello from a thresh ec2 environment"
+	// ec2Command prints the marker from two words that echo joins, so
+	// the agent's echo of the command, which the log shows too, doesn't
+	// match it.
+	ec2Command = "echo 'hello from a' 'thresh ec2 environment' && uname -m"
+	// ec2Repository is the public repository on GitHub the agent checks
+	// out before it runs the command.
 	ec2Repository = "https://github.com/steading-ai/workshop.git"
 	// ec2ArchVar names the queue's arch, arm64 when unset.
 	ec2ArchVar = "THRESH_AWS_EC2_ARCH"
 )
 
+// ec2Pipeline is the build the EC2 spec submits.
+const ec2Pipeline = "steps:\n  - label: " + ec2Step + "\n    command: \"" + ec2Command + "\"\n"
+
 // unames is what uname -m prints on each queue arch.
 var unames = map[string]string{"arm64": "aarch64", "amd64": "x86_64"}
+
+// jobEnded reports whether a job is in a state it won't leave. A lost job is
+// among them: its retry is another job, and this spec wants the first
+// attempt to work.
+func jobEnded(s threshv1.JobState) bool {
+	switch s {
+	case threshv1.JobState_JOB_STATE_FINISHED, threshv1.JobState_JOB_STATE_CANCELED, threshv1.JobState_JOB_STATE_TIMED_OUT,
+		threshv1.JobState_JOB_STATE_LOST, threshv1.JobState_JOB_STATE_EXPIRED, threshv1.JobState_JOB_STATE_SKIPPED,
+		threshv1.JobState_JOB_STATE_BROKEN:
+		return true
+	}
+	return false
+}
 
 var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, testsupport.EC2, testsupport.Req(4), testsupport.Req(5)), func() {
 	var (
@@ -46,7 +68,14 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 
 		tokenID, clusterID, queueID, pipeline, build string
 		job                                          *threshv1.Job
+		// envs are the environments the build's jobs were seen with.
+		envs []string
 	)
+	addEnv := func(id string) {
+		if id != "" && !slices.Contains(envs, id) {
+			envs = append(envs, id)
+		}
+	}
 
 	BeforeAll(func(ctx SpecContext) {
 		if a := os.Getenv(ec2ArchVar); a != "" {
@@ -57,15 +86,18 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		Expect(err).NotTo(HaveOccurred())
 		ec = ec2.NewFromConfig(cfg)
 		api = newNative()
-		api.bearer = threshctlToken(ctx, run)
 
-		// Cleanups run last first: the token goes last, and before it
-		// everything else, then the check that no instance of the run's
-		// environments outlives it.
+		// Cleanups run last first. The token goes last, under its own
+		// timeout, since every other removal needs it. Before it, the
+		// check that no instance of the build's environments outlives
+		// the spec, once the build has ended and everything else gone.
 		DeferCleanup(func(ctx SpecContext) {
+			if api.bearer == "" {
+				return
+			}
 			if tokenID == "" {
 				t, err := findToken(ctx, api, run)
-				Expect(err).NotTo(HaveOccurred())
+				Expect(err).NotTo(HaveOccurred(), "finding the ec2 spec's token to revoke it")
 				tokenID = t.GetTokenId()
 			}
 			if tokenID != "" {
@@ -74,13 +106,26 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 			}
 		}, NodeTimeout(time.Minute))
 		DeferCleanup(func(ctx SpecContext) {
-			if job.GetEnvironmentId() == "" {
-				return
+			var errs []error
+			for _, id := range envs {
+				errs = append(errs, noInstanceOutlives(ctx, ec, id))
 			}
-			Expect(noInstanceOutlives(ctx, ec, job.GetEnvironmentId())).To(Succeed())
+			Expect(errors.Join(errs...)).NotTo(HaveOccurred())
 		}, NodeTimeout(6*time.Minute))
 		DeferCleanup(func(ctx SpecContext) {
+			if api.bearer == "" {
+				return
+			}
 			var errs []error
+			if queueID != "" {
+				// Environments the polls missed, such as one provisioned as
+				// the build was canceled.
+				live, err := api.ops.ListEnvironments(api.as(ctx), &threshv1.ListEnvironmentsRequest{QueueId: queueID, Live: true, PageSize: 100})
+				errs = append(errs, err)
+				for _, e := range live.GetEnvironments() {
+					addEnv(e.GetEnvironmentId())
+				}
+			}
 			if build != "" {
 				errs = append(errs, endBuild(ctx, api, build))
 			}
@@ -91,6 +136,8 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 				}))
 			}
 			if queueID != "" {
+				// The queue is refused while its environments live, and an
+				// EC2 environment takes minutes to end.
 				errs = append(errs, retry(ctx, 5*time.Minute, func() error {
 					_, err := api.ops.DeleteQueue(api.as(ctx), &threshv1.DeleteQueueRequest{QueueId: queueID})
 					return gone(err)
@@ -103,8 +150,9 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 				}))
 			}
 			Expect(errors.Join(errs...)).NotTo(HaveOccurred(), "removing what the ec2 spec created")
-		}, NodeTimeout(endBuildBudget+8*time.Minute))
+		}, NodeTimeout(endBuildBudget+9*time.Minute))
 
+		api.bearer = strings.TrimSpace(threshctl(ctx, "token", "-scopes", "operate", "-description", run, "-table", suite.Table))
 		mine, err := findToken(ctx, api, run)
 		Expect(err).NotTo(HaveOccurred())
 		tokenID = mine.GetTokenId()
@@ -126,15 +174,13 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		Expect(err).NotTo(HaveOccurred())
 		pipeline = created.GetPipeline().GetSlug()
 
-		submitted, err := api.builds.SubmitBuild(api.as(ctx), &threshv1.SubmitBuildRequest{
-			PipelineSlug: pipeline, Message: "the aws suite's ec2 spec",
-			PipelineYaml: "steps:\n  - label: " + ec2Step + "\n    command: \"" + ec2Command + "\"\n",
-		})
+		submitted, err := api.builds.SubmitBuild(api.as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: pipeline, Message: "the aws suite's ec2 spec", PipelineYaml: ec2Pipeline})
 		Expect(err).NotTo(HaveOccurred())
 		build = submitted.GetBuild().GetBuildId()
 		submittedAt := time.Now()
 
-		// Each state's first sighting, polled, to time the launch.
+		// Each state's first sighting by this host's polls, every two
+		// seconds, so each is late by up to a poll.
 		seen := map[string]time.Time{}
 		mark := func(what string) {
 			if _, ok := seen[what]; !ok {
@@ -146,61 +192,77 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 			g.Expect(err).NotTo(HaveOccurred())
 			job = byLabel(graph.GetJobs(), ec2Step)
 			g.Expect(job).NotTo(BeNil())
+			addEnv(job.GetEnvironmentId())
 			g.Expect(job.GetEnvironmentId()).NotTo(BeEmpty())
 			env, err := api.ops.GetEnvironment(api.as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: job.GetEnvironmentId()})
 			g.Expect(err).NotTo(HaveOccurred())
-			switch env.GetEnvironment().GetState() {
+			state := env.GetEnvironment().GetState()
+			switch state {
 			case threshv1.EnvironmentState_ENVIRONMENT_STATE_BOOTING:
 				mark("launched")
-			case threshv1.EnvironmentState_ENVIRONMENT_STATE_BOUND:
+			case threshv1.EnvironmentState_ENVIRONMENT_STATE_BOUND, threshv1.EnvironmentState_ENVIRONMENT_STATE_DRAINING:
 				mark("launched")
 				mark("registered")
-			case threshv1.EnvironmentState_ENVIRONMENT_STATE_FAILED:
-				StopTrying("the backend failed the environment").Now()
 			}
-			g.Expect(job.GetState()).To(Equal(threshv1.JobState_JOB_STATE_FINISHED), "the job, on %s", env.GetEnvironment().GetState())
+			if job.GetState() == threshv1.JobState_JOB_STATE_FINISHED {
+				mark("finished")
+				return
+			}
+			if jobEnded(job.GetState()) {
+				StopTrying(fmt.Sprintf("the job ended %s, on an environment %s", job.GetState(), state)).Now()
+			}
+			if state == threshv1.EnvironmentState_ENVIRONMENT_STATE_FAILED || state == threshv1.EnvironmentState_ENVIRONMENT_STATE_TERMINATED {
+				StopTrying(fmt.Sprintf("the environment ended %s with the job %s", state, job.GetState())).Now()
+			}
+			g.Expect(job.GetState()).To(Equal(threshv1.JobState_JOB_STATE_FINISHED), "the job, on an environment %s", state)
 		}).WithTimeout(15 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 
 		got, err := api.jobs.GetJob(api.as(ctx), &threshv1.GetJobRequest{JobId: job.GetJobId()})
 		Expect(err).NotTo(HaveOccurred())
 		job = got.GetJob()
+		Expect(job.ExitStatus).NotTo(BeNil())
 		Expect(job.GetExitStatus()).To(Equal(int32(0)))
-		log, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job.GetJobId()})
-		Expect(err).NotTo(HaveOccurred())
-		Expect(string(log.GetContent())).To(And(ContainSubstring(ec2Marker), ContainSubstring(unames[arch])))
-
+		var log string
 		Eventually(ctx, func(g Gomega) {
-			env, err := api.ops.GetEnvironment(api.as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: job.GetEnvironmentId()})
+			l, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job.GetJobId()})
 			g.Expect(err).NotTo(HaveOccurred())
-			g.Expect(env.GetEnvironment().GetState()).To(Equal(threshv1.EnvironmentState_ENVIRONMENT_STATE_TERMINATED))
-		}).WithTimeout(5 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
-		terminated := time.Now()
+			log = string(l.GetContent())
+			g.Expect(l.GetComplete()).To(BeTrue(), "the job's log is complete")
+		}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+		Expect(log).To(MatchRegexp(`(?m)^`+regexp.QuoteMeta(ec2Marker)+`\r?$`), "the command's output")
+		Expect(log).To(MatchRegexp(`(?m)^`+unames[arch]+`\r?$`), "uname -m on a %s environment", arch)
 
-		env, err := api.ops.GetEnvironment(api.as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: job.GetEnvironmentId()})
-		Expect(err).NotTo(HaveOccurred())
-		created2 := env.GetEnvironment().GetCreatedAt().AsTime()
-		GinkgoWriter.Printf("ec2 %s: environment created %s after submission; seen launched %s and registered %s after its creation; job started %s and finished %s after it; environment seen terminated %s after the job finished\n",
-			arch, created2.Sub(submittedAt).Round(time.Second),
-			since(seen["launched"], created2), since(seen["registered"], created2),
-			job.GetStartedAt().AsTime().Sub(created2).Round(time.Second), job.GetFinishedAt().AsTime().Sub(created2).Round(time.Second),
-			terminated.Sub(job.GetFinishedAt().AsTime()).Round(time.Second))
-		Expect(noInstanceOutlives(ctx, ec, job.GetEnvironmentId())).To(Succeed())
+		var env *threshv1.Environment
+		Eventually(ctx, func(g Gomega) {
+			e, err := api.ops.GetEnvironment(api.as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: job.GetEnvironmentId()})
+			g.Expect(err).NotTo(HaveOccurred())
+			env = e.GetEnvironment()
+			g.Expect(env.GetState()).To(Equal(threshv1.EnvironmentState_ENVIRONMENT_STATE_TERMINATED))
+		}).WithTimeout(5 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+		mark("terminated")
+
+		GinkgoWriter.Printf("ec2 %s, by the deployment's clock: environment created, then job started %s later, finished %s after that, environment ended %s after that\n",
+			arch, between(env.GetCreatedAt(), job.GetStartedAt()), between(job.GetStartedAt(), job.GetFinishedAt()), between(job.GetFinishedAt(), env.GetEndedAt()))
+		GinkgoWriter.Printf("ec2 %s, by this host's polls every 2s: after submission, launched %s, registered %s, finished %s, terminated %s\n",
+			arch, since(seen["launched"], submittedAt), since(seen["registered"], submittedAt), since(seen["finished"], submittedAt), since(seen["terminated"], submittedAt))
 	}, SpecTimeout(25*time.Minute))
 })
 
-// since is how long after from at was, or "unseen": a state a poll
-// can miss.
+// between is how long after a b was, or "unknown" when either is unset.
+func between(a, b *timestamppb.Timestamp) string {
+	if !a.IsValid() || !b.IsValid() {
+		return "unknown"
+	}
+	return b.AsTime().Sub(a.AsTime()).Round(time.Second).String()
+}
+
+// since is how long after from at was, or "unseen": a state a poll can
+// miss.
 func since(at, from time.Time) string {
 	if at.IsZero() {
 		return "unseen"
 	}
 	return at.Sub(from).Round(time.Second).String()
-}
-
-// threshctlToken issues an operator token described as run.
-func threshctlToken(ctx context.Context, run string) string {
-	GinkgoHelper()
-	return strings.TrimSpace(threshctl(ctx, "token", "-scopes", "operate", "-description", run, "-table", suite.Table))
 }
 
 // noInstanceOutlives waits until every instance tagged with envID has
@@ -217,7 +279,7 @@ func noInstanceOutlives(ctx context.Context, ec *ec2.Client, envID string) error
 		var live []string
 		for _, r := range out.Reservations {
 			for _, i := range r.Instances {
-				if i.State.Name != ec2types.InstanceStateNameTerminated {
+				if i.State == nil || i.State.Name != ec2types.InstanceStateNameTerminated {
 					live = append(live, aws.ToString(i.InstanceId))
 				}
 			}

@@ -200,9 +200,16 @@ func (b *Backend) apiErr(err error) error {
 	return err
 }
 
+// NoImageBuilt is the launch error of a queue naming the newest
+// environment image for an architecture none has been built for yet:
+// waiting for the image build may cure it.
+const NoImageBuilt = "thresh:NoImageBuilt"
+
 // capacityCodes are the fleet errors that waiting may cure
-// (https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html).
+// (https://docs.aws.amazon.com/AWSEC2/latest/APIReference/errors-overview.html),
+// and NoImageBuilt.
 var capacityCodes = []string{
+	NoImageBuilt,
 	"InsufficientInstanceCapacity", "InsufficientCapacity", "InsufficientHostCapacity",
 	"MaxSpotInstanceCountExceeded", "VcpuLimitExceeded", "InstanceLimitExceeded",
 	"SpotMaxPriceTooLow", "UnfulfillableCapacity", "RequestLimitExceeded",

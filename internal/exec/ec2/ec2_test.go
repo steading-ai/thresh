@@ -66,6 +66,15 @@ var _ = Describe("the EC2 backend", Label(testsupport.Unit, testsupport.Req(4), 
 		Expect(rec.For("env-1")).To(BeEmpty())
 	})
 
+	It("refuses for now, retryably, a queue naming the newest image before one is built", func() {
+		_, err := b.Provision(ctx, spec("env-1", imageUnbuilt))
+		var capErr *exec.CapacityError
+		Expect(errors.As(err, &capErr)).To(BeTrue(), "%v", err)
+		Expect(capErr.Retryable).To(BeTrue())
+		Expect(capErr.Reason).To(ContainSubstring("no environment image"))
+		Expect(rec.For("env-1")).To(BeEmpty())
+	})
+
 	It("refuses for now, retryably, a request EC2 throttled", func() {
 		f.launchErr = &ec2.ThrottledError{Err: errors.New("RequestLimitExceeded")}
 		_, err := b.Provision(ctx, spec("env-1", imageBoots))

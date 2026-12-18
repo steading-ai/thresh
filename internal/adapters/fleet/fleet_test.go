@@ -109,14 +109,14 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 	})
 
 	It("answers a queue whose image doesn't exist as a fleet that launched nothing", func(ctx SpecContext) {
-		for _, l := range []struct{ image, arch string }{{"latest", "amd64"}, {"ami-0123456789abcdef0", "arm64"}} {
+		for _, l := range []struct{ image, arch, code string }{{"latest", "amd64", ec2.NoImageBuilt}, {"ami-0123456789abcdef0", "arm64", "InvalidAMIID.NotFound"}} {
 			id, errs, err := client.Launch(ctx, ec2.Launch{
 				EnvID: "01MISSING" + l.arch, JobID: "j", Queue: "q", Credential: "/thresh/env/x",
 				Endpoint: "https://edge.example", Arch: l.arch, Image: l.image, Types: []string{"c7g.large"}, DiskGiB: 8,
 			})
 			Expect(err).NotTo(HaveOccurred(), l.image)
 			Expect(id).To(BeEmpty(), l.image)
-			Expect(errs).To(ConsistOf(HaveField("Code", "InvalidAMIID.NotFound")), l.image)
+			Expect(errs).To(ConsistOf(HaveField("Code", l.code)), l.image)
 		}
 	})
 

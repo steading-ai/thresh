@@ -145,8 +145,12 @@ func imageArch(arch string) string {
 }
 
 // NoImageError is a queue's image that doesn't exist: an AMI ID EC2
-// doesn't know, or a name no image built for the arch answers.
-type NoImageError struct{ Message string }
+// doesn't know, or, Unbuilt, a name no image built for the arch answers
+// yet.
+type NoImageError struct {
+	Message string
+	Unbuilt bool
+}
 
 func (e *NoImageError) Error() string { return "fleet: " + e.Message }
 
@@ -188,7 +192,7 @@ func (c *Client) Image(ctx context.Context, name, arch string) (Image, error) {
 		return Image{}, throttled(fmt.Errorf("fleet: image %s for %s: %w", name, arch, err))
 	}
 	if len(out.Images) == 0 {
-		return Image{}, &NoImageError{Message: fmt.Sprintf("no environment image %s for %s with agent %s", name, arch, c.Config.AgentVersion)}
+		return Image{}, &NoImageError{Message: fmt.Sprintf("no environment image %s for %s with agent %s", name, arch, c.Config.AgentVersion), Unbuilt: true}
 	}
 	newest := slices.MaxFunc(out.Images, func(a, b types.Image) int {
 		return strings.Compare(aws.ToString(a.CreationDate), aws.ToString(b.CreationDate))
@@ -269,8 +273,11 @@ func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.Launch
 	image, err := c.Image(ctx, l.Image, l.Arch)
 	var none *NoImageError
 	if errors.As(err, &none) {
-		// The fleet would refuse it the same way: waiting won't cure it.
-		return "", []ec2.LaunchError{{Code: "InvalidAMIID.NotFound", Message: none.Message}}, nil
+		code := "InvalidAMIID.NotFound" // as the fleet would refuse it
+		if none.Unbuilt {
+			code = ec2.NoImageBuilt
+		}
+		return "", []ec2.LaunchError{{Code: code, Message: none.Message}}, nil
 	}
 	if err != nil {
 		return "", nil, err

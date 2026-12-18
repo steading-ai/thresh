@@ -10,7 +10,9 @@
 variable "image_signing_pipelines" {
   description = "Slugs of the pipelines whose jobs may sign images with the image-signing key (the session tag thresh:pipeline carries the slug)."
   type        = list(string)
-  default     = ["containerfiles"]
+  # thresh-signing-spec is the aws suite's signing spec (test/aws), which
+  # signs only images in a registry inside its own job.
+  default = ["containerfiles", "thresh-signing-spec"]
 }
 
 locals {

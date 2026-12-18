@@ -43,11 +43,11 @@ var deployerNeeds = map[string][]string{
 	"aws_lambda_permission":                              {"lambda:AddPermission", "lambda:GetPolicy", "lambda:RemovePermission"},
 	"aws_lambda_event_source_mapping":                    {"lambda:CreateEventSourceMapping", "lambda:GetEventSourceMapping", "lambda:UpdateEventSourceMapping", "lambda:DeleteEventSourceMapping"},
 	"aws_cloudwatch_log_group":                           {"logs:CreateLogGroup", "logs:DescribeLogGroups", "logs:PutRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:DeleteLogGroup"},
-	"aws_apigatewayv2_api":                               {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_apigatewayv2_api":                               {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE", "apigateway:TagResource"},
 	"aws_apigatewayv2_integration":                       {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
 	"aws_apigatewayv2_route":                             {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
-	"aws_apigatewayv2_stage":                             {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
-	"aws_apigatewayv2_domain_name":                       {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_apigatewayv2_stage":                             {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE", "apigateway:TagResource"},
+	"aws_apigatewayv2_domain_name":                       {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE", "apigateway:TagResource", "iam:CreateServiceLinkedRole"},
 	"aws_apigatewayv2_api_mapping":                       {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
 	"aws_api_gateway_rest_api":                           {"apigateway:POST", "apigateway:GET", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"},
 	"aws_api_gateway_resource":                           {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
@@ -165,13 +165,15 @@ var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupp
 
 	// The deployer may make and pass the deployment's own roles and
 	// instance profiles, attach only the two policies the image's build
-	// role needs, and create only Image Builder's service-linked role.
+	// role needs, and create only the service-linked roles of Image Builder
+	// and of API Gateway's custom domain names.
 	It("allows nothing account-wide that can grant or pass a role", func() {
 		scoped := map[string][]string{
 			"Roles":                   {"arn:aws:iam::*:role/thresh*"},
 			"BuildInstanceProfile":    {"arn:aws:iam::*:instance-profile/thresh*"},
 			"BuildRolePolicies":       {"arn:aws:iam::*:role/thresh*"},
 			"ImageBuilderServiceRole": {"arn:aws:iam::*:role/aws-service-role/imagebuilder.amazonaws.com/*"},
+			"ApiGatewayServiceRole":   {"arn:aws:iam::*:role/aws-service-role/ops.apigateway.amazonaws.com/*"},
 		}
 		for _, s := range policy {
 			for _, a := range s.Action {
@@ -182,7 +184,7 @@ var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupp
 				}
 			}
 		}
-		for _, sid := range []string{"BuildRolePolicies", "ImageBuilderServiceRole"} {
+		for _, sid := range []string{"BuildRolePolicies", "ImageBuilderServiceRole", "ApiGatewayServiceRole"} {
 			i := slices.IndexFunc(policy, func(s statement) bool { return s.Sid == sid })
 			Expect(i).To(BeNumerically(">=", 0))
 			Expect(policy[i].Condition).NotTo(BeEmpty(), "%s is conditioned", sid)

@@ -201,7 +201,10 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 			add(ctx, items.QueueCapacityKey(q.ID), "in_use", 1)
 			put(ctx, items.Environment{ID: "e1", JobID: "j1", QueueID: q.ID, State: state.EnvBound, Version: state.First, LivePK: items.LivePK("e1"), ReconciledAt: items.Time(time.Now())})
 			add(ctx, items.ShareKey(q.ID, p.ID), "runnable", 2)
-			Expect(refs(svc.DeleteQueue(ctx, q.ID, nil))).To(Equal([]string{
+			Expect(refs(svc.DeleteQueue(ctx, q.ID, nil))).To(ContainElement("2 runnable jobs of pipeline "+p.ID), "refused by its counts, even before the index lists the environment")
+			// The environment's job comes from the live_envs index, which
+			// lists it eventually.
+			Eventually(func() []string { return refs(svc.DeleteQueue(ctx, q.ID, nil)) }).Should(Equal([]string{
 				"1 environment that hasn't ended, holding job j1",
 				"2 runnable jobs of pipeline " + p.ID,
 			}))

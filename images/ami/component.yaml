@@ -1,7 +1,7 @@
 # The EC2 Image Builder component that makes an Amazon Linux 2023 image a
 # Thresh environment image (docs/adr/0009-packaging-and-deployment.md "The
 # EC2 environment image"): the pinned buildkite-agent, checked against its
-# SHA-256 sum, the unprivileged user it runs as, and the boot script with
+# SHA-256 sum, the job user it runs as, and the boot script with
 # its systemd unit. The environments module renders it with templatefile,
 # filling boot_script and service_unit from boot.sh and thresh-agent.service;
 # the agent's pins are images/ami/VERSIONS', which a unit spec keeps equal.

@@ -66,7 +66,7 @@ token=$(aws ssm get-parameter --region "$region" --name "$THRESH_BOOTSTRAP_CREDE
 exec 3< <(printf '%s\n' "$token")
 unset token
 
-# The agent runs as the unprivileged user, in an environment holding only
+# The agent runs as the job user, in an environment holding only
 # what it needs, so a job finds neither the token nor this script's
 # variables in its environment.
 status=0

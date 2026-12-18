@@ -1,0 +1,124 @@
+package terraform_test
+
+import (
+	"encoding/json"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// deployerNeeds names, for each resource and data source type the module
+// declares, the actions creating, reading and destroying it call. A type
+// the module adds fails the spec until it has an entry here, and so until
+// deployer-policy.json is weighed against it.
+var deployerNeeds = map[string][]string{
+	"aws_dynamodb_table": {
+		"dynamodb:CreateTable", "dynamodb:DescribeTable", "dynamodb:UpdateTable", "dynamodb:DeleteTable",
+		"dynamodb:DescribeTimeToLive", "dynamodb:UpdateTimeToLive",
+		"dynamodb:DescribeContinuousBackups", "dynamodb:UpdateContinuousBackups",
+		"dynamodb:ListTagsOfResource", "dynamodb:TagResource",
+	},
+	"aws_s3_bucket":                                      {"s3:CreateBucket", "s3:ListBucket", "s3:DeleteBucket", "s3:PutBucketTagging", "s3:GetBucketTagging"},
+	"aws_s3_bucket_public_access_block":                  {"s3:PutBucketPublicAccessBlock", "s3:GetBucketPublicAccessBlock"},
+	"aws_s3_bucket_ownership_controls":                   {"s3:PutBucketOwnershipControls", "s3:GetBucketOwnershipControls"},
+	"aws_s3_bucket_server_side_encryption_configuration": {"s3:PutEncryptionConfiguration", "s3:GetEncryptionConfiguration"},
+	"aws_s3_bucket_lifecycle_configuration":              {"s3:PutLifecycleConfiguration", "s3:GetLifecycleConfiguration"},
+	"aws_sqs_queue":                                      {"sqs:CreateQueue", "sqs:GetQueueAttributes", "sqs:SetQueueAttributes", "sqs:DeleteQueue", "sqs:TagQueue", "sqs:ListQueueTags"},
+	"aws_sqs_queue_redrive_policy":                       {"sqs:SetQueueAttributes", "sqs:GetQueueAttributes"},
+	"aws_kms_key":                                        {"kms:CreateKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:TagResource", "kms:ScheduleKeyDeletion"},
+	"aws_kms_alias":                                      {"kms:CreateAlias", "kms:ListAliases", "kms:UpdateAlias", "kms:DeleteAlias"},
+	"aws_scheduler_schedule_group":                       {"scheduler:CreateScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:ListTagsForResource"},
+	"aws_iam_role":                                       {"iam:CreateRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:TagRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:DeleteRole"},
+	"aws_iam_role_policy":                                {"iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy"},
+	"aws_lambda_function":                                {"lambda:CreateFunction", "lambda:GetFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:ListVersionsByFunction", "lambda:TagResource", "lambda:DeleteFunction", "iam:PassRole"},
+	"aws_lambda_permission":                              {"lambda:AddPermission", "lambda:GetPolicy", "lambda:RemovePermission"},
+	"aws_lambda_event_source_mapping":                    {"lambda:CreateEventSourceMapping", "lambda:GetEventSourceMapping", "lambda:UpdateEventSourceMapping", "lambda:DeleteEventSourceMapping"},
+	"aws_cloudwatch_log_group":                           {"logs:CreateLogGroup", "logs:DescribeLogGroups", "logs:PutRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:DeleteLogGroup"},
+	"aws_apigatewayv2_api":                               {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_apigatewayv2_integration":                       {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_apigatewayv2_route":                             {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_apigatewayv2_stage":                             {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_apigatewayv2_domain_name":                       {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_apigatewayv2_api_mapping":                       {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_api_gateway_rest_api":                           {"apigateway:POST", "apigateway:GET", "apigateway:PUT", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_api_gateway_resource":                           {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_api_gateway_method":                             {"apigateway:PUT", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_api_gateway_integration":                        {"apigateway:PUT", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_api_gateway_deployment":                         {"apigateway:POST", "apigateway:GET", "apigateway:DELETE"},
+	"aws_api_gateway_stage":                              {"apigateway:POST", "apigateway:GET", "apigateway:PATCH", "apigateway:DELETE"},
+	"aws_acm_certificate":                                {"acm:RequestCertificate", "acm:DescribeCertificate", "acm:ListTagsForCertificate", "acm:AddTagsToCertificate", "acm:DeleteCertificate"},
+	"aws_acm_certificate_validation":                     {"acm:DescribeCertificate"},
+	"aws_route53_record":                                 {"route53:ChangeResourceRecordSets", "route53:ListResourceRecordSets", "route53:GetHostedZone", "route53:GetChange"},
+	"aws_caller_identity":                                {"sts:GetCallerIdentity"},
+	"aws_region":                                         {},
+}
+
+// allows reports whether a policy statement's action pattern, with IAM's
+// * and ? wildcards and case-insensitive matching, covers action.
+func allows(pattern, action string) bool {
+	ok, err := path.Match(strings.ToLower(pattern), strings.ToLower(action))
+	Expect(err).NotTo(HaveOccurred())
+	return ok
+}
+
+var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupport.Req(24)), func() {
+	var policy []statement
+
+	BeforeEach(func() {
+		b, err := os.ReadFile("deployer-policy.json")
+		Expect(err).NotTo(HaveOccurred())
+		var p struct{ Statement []statement }
+		Expect(json.Unmarshal(b, &p)).To(Succeed())
+		policy = p.Statement
+	})
+
+	It("covers every resource and data source type the module declares", func() {
+		declared := regexp.MustCompile(`(?m)^(?:resource|data) "([a-z0-9_]+)"`)
+		types := map[string]string{}
+		Expect(filepath.WalkDir(".", func(p string, d os.DirEntry, err error) error {
+			if err != nil || d.IsDir() || filepath.Ext(p) != ".tf" {
+				return err
+			}
+			b, err := os.ReadFile(p)
+			if err != nil {
+				return err
+			}
+			for _, m := range declared.FindAllStringSubmatch(string(b), -1) {
+				types[m[1]] = p
+			}
+			return nil
+		})).To(Succeed())
+		Expect(types).NotTo(BeEmpty())
+		for t, file := range types {
+			needs, ok := deployerNeeds[t]
+			Expect(ok).To(BeTrue(), "%s declares %s, which deployerNeeds doesn't weigh against deployer-policy.json", file, t)
+			for _, action := range needs {
+				Expect(slices.ContainsFunc(policy, func(s statement) bool {
+					return s.Effect == "Allow" && slices.ContainsFunc(s.Action, func(p string) bool { return allows(p, action) })
+				})).To(BeTrue(), "%s needs %s, which deployer-policy.json doesn't allow", t, action)
+			}
+		}
+		for t := range deployerNeeds {
+			Expect(types).To(HaveKey(t), "deployerNeeds weighs %s, which the module no longer declares", t)
+		}
+	})
+
+	It("allows nothing account-wide that can grant or pass a role", func() {
+		for _, s := range policy {
+			for _, a := range s.Action {
+				Expect(a).NotTo(Equal("*"))
+				if strings.HasPrefix(a, "iam:") {
+					Expect(s.Resource).To(ConsistOf("arn:aws:iam::*:role/thresh*"), "%s in %s", a, s.Sid)
+				}
+			}
+		}
+	})
+})

@@ -43,6 +43,10 @@ const (
 // ec2Pipeline is the build the EC2 spec submits.
 const ec2Pipeline = "steps:\n  - label: " + ec2Step + "\n    command: \"" + ec2Command + "\"\n"
 
+// agentFraming is what the agent adds to its log's lines: a timestamp
+// before each (docs/specs/008-job-logs.md) and a carriage return.
+var agentFraming = regexp.MustCompile("\x1b_bk;t=[0-9]+\x07|\r")
+
 // unames is what uname -m prints on each queue arch.
 var unames = map[string]string{"arm64": "aarch64", "amd64": "x86_64"}
 
@@ -106,28 +110,26 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 			}
 		}, NodeTimeout(time.Minute))
 		DeferCleanup(func(ctx SpecContext) {
-			var errs []error
-			for _, id := range envs {
-				errs = append(errs, noInstanceOutlives(ctx, ec, id))
+			if len(envs) > 0 {
+				Expect(noInstanceOutlives(ctx, ec, envs)).To(Succeed())
 			}
-			Expect(errors.Join(errs...)).NotTo(HaveOccurred())
 		}, NodeTimeout(6*time.Minute))
 		DeferCleanup(func(ctx SpecContext) {
 			if api.bearer == "" {
 				return
 			}
 			var errs []error
+			if build != "" {
+				errs = append(errs, endBuild(ctx, api, build))
+			}
 			if queueID != "" {
 				// Environments the polls missed, such as one provisioned as
-				// the build was canceled.
+				// the build was canceled; once it has ended, no more come.
 				live, err := api.ops.ListEnvironments(api.as(ctx), &threshv1.ListEnvironmentsRequest{QueueId: queueID, Live: true, PageSize: 100})
 				errs = append(errs, err)
 				for _, e := range live.GetEnvironments() {
 					addEnv(e.GetEnvironmentId())
 				}
-			}
-			if build != "" {
-				errs = append(errs, endBuild(ctx, api, build))
 			}
 			if pipeline != "" {
 				errs = append(errs, retry(ctx, time.Minute, func() error {
@@ -226,11 +228,11 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		Eventually(ctx, func(g Gomega) {
 			l, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job.GetJobId()})
 			g.Expect(err).NotTo(HaveOccurred())
-			log = string(l.GetContent())
+			log = agentFraming.ReplaceAllString(string(l.GetContent()), "")
 			g.Expect(l.GetComplete()).To(BeTrue(), "the job's log is complete")
 		}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
-		Expect(log).To(MatchRegexp(`(?m)^`+regexp.QuoteMeta(ec2Marker)+`\r?$`), "the command's output")
-		Expect(log).To(MatchRegexp(`(?m)^`+unames[arch]+`\r?$`), "uname -m on a %s environment", arch)
+		Expect(log).To(MatchRegexp(`(?m)^`+regexp.QuoteMeta(ec2Marker)+`$`), "the command's output")
+		Expect(log).To(MatchRegexp(`(?m)^`+unames[arch]+`$`), "uname -m on a %s environment", arch)
 
 		var env *threshv1.Environment
 		Eventually(ctx, func(g Gomega) {
@@ -265,16 +267,16 @@ func since(at, from time.Time) string {
 	return at.Sub(from).Round(time.Second).String()
 }
 
-// noInstanceOutlives waits until every instance tagged with envID has
-// terminated, and terminates any still running after five minutes, which
-// fails the spec.
-func noInstanceOutlives(ctx context.Context, ec *ec2.Client, envID string) error {
-	filter := []ec2types.Filter{{Name: aws.String("tag:thresh:env-id"), Values: []string{envID}}}
+// noInstanceOutlives waits until every instance tagged with one of envIDs
+// has terminated, and terminates any still running after five minutes,
+// which fails the spec.
+func noInstanceOutlives(ctx context.Context, ec *ec2.Client, envIDs []string) error {
+	filter := []ec2types.Filter{{Name: aws.String("tag:thresh:env-id"), Values: envIDs}}
 	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		out, err := ec.DescribeInstances(ctx, &ec2.DescribeInstancesInput{Filters: filter})
 		if err != nil {
-			return fmt.Errorf("the instances of environment %s: %w", envID, err)
+			return fmt.Errorf("the instances of environments %v: %w", envIDs, err)
 		}
 		var live []string
 		for _, r := range out.Reservations {
@@ -289,7 +291,7 @@ func noInstanceOutlives(ctx context.Context, ec *ec2.Client, envID string) error
 		}
 		if time.Now().After(deadline) {
 			_, err := ec.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: live})
-			return errors.Join(fmt.Errorf("instances %v of environment %s outlived the spec", live, envID), err)
+			return errors.Join(fmt.Errorf("instances %v of environments %v outlived the spec", live, envIDs), err)
 		}
 		select {
 		case <-ctx.Done():

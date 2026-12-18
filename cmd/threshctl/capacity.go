@@ -16,11 +16,12 @@ import (
 )
 
 // counts is what threshctl capacity prints: each counter's stored count,
-// named as capacity.Key names it, each pipeline's fair share of a queue,
-// as "<queue>/<pipeline>", and with -audit every counter and share whose
-// stored count differs from its environments' and jobs' recount, of
-// those no write moved during the audit (capacity.Audit), the shares'
-// apart, since a share is counted for fairness and never limits.
+// named as capacity.Key names it, and each pipeline's fair share of a
+// queue, named "<queue>/<pipeline>". With -audit it adds every counter and
+// share whose stored count differs from its environments' and jobs'
+// recount, of those no write moved during the audit (capacity.Audit). A
+// share's drift is listed apart, since a share is counted for fairness
+// and never limits.
 type counts struct {
 	Environments map[string]int   `json:"environments"`
 	Executing    map[string]int   `json:"executing"`
@@ -32,7 +33,7 @@ type counts struct {
 // share is a pipeline's fair share of a queue: its environments there
 // that haven't ended, and its runnable jobs there.
 type share struct {
-	Environments int `json:"envs"`
+	Environments int `json:"environments"`
 	Runnable     int `json:"runnable"`
 }
 

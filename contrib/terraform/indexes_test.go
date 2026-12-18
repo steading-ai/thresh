@@ -3,6 +3,8 @@ package terraform_test
 import (
 	"fmt"
 	"go/constant"
+	"go/types"
+	"maps"
 	"slices"
 	"strings"
 
@@ -14,18 +16,19 @@ import (
 	"golang.org/x/tools/go/ssa"
 	"golang.org/x/tools/go/ssa/ssautil"
 
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-// lambdas maps each Lambda entry point to the role whose policies,
-// policies/<role>.json and policies/<role>.*.json, its function runs with.
-var lambdas = map[string]string{
-	"github.com/steading-ai/thresh/cmd/api":       "api",
-	"github.com/steading-ai/thresh/cmd/compactor": "compactor",
-	"github.com/steading-ai/thresh/cmd/edge":      "edge",
-	"github.com/steading-ai/thresh/cmd/reactor":   "reactor",
-	"github.com/steading-ai/thresh/cmd/scheduler": "scheduler",
-	"github.com/steading-ai/thresh/cmd/timers":    "timers",
+// lambdas maps each function of defs.Functions to its entry point,
+// cmd/<name>, whose policies are policies/<name>.json and
+// policies/<name>.*.json.
+func lambdas() map[string]string {
+	out := map[string]string{}
+	for _, f := range defs.Functions {
+		out["github.com/steading-ai/thresh/cmd/"+f.Name] = f.Name
+	}
+	return out
 }
 
 // indexMethods are store.Table's methods that query a secondary index,
@@ -47,7 +50,8 @@ type indexUse struct {
 func indexUses() map[string][]indexUse {
 	GinkgoHelper()
 	cfg := &packages.Config{Mode: packages.LoadAllSyntax, Tests: false}
-	pkgs, err := packages.Load(cfg, slicesSortedKeys(lambdas)...)
+	fns := lambdas()
+	pkgs, err := packages.Load(cfg, slices.Sorted(maps.Keys(fns))...)
 	Expect(err).NotTo(HaveOccurred())
 	Expect(packages.PrintErrors(pkgs)).To(BeZero())
 	prog, ssaPkgs := ssautil.AllPackages(pkgs, ssa.InstantiateGenerics)
@@ -73,12 +77,12 @@ func indexUses() map[string][]indexUse {
 				if _, ok := from[in.Caller]; !ok {
 					continue
 				}
-				for _, u := range names(cg, in, 1, nil) {
+				for _, u := range names(cg, from, in, 1, nil) {
 					u.path = append(trail(from, in.Caller), u.path[1:]...)
 					key := u.index + " " + strings.Join(u.path, " ")
 					if !seen[key] {
 						seen[key] = true
-						out[lambdas[p.Pkg.Path()]] = append(out[lambdas[p.Pkg.Path()]], u)
+						out[fns[p.Pkg.Path()]] = append(out[fns[p.Pkg.Path()]], u)
 					}
 				}
 			}
@@ -152,22 +156,34 @@ func callerOf(e *callgraph.Edge) *callgraph.Node {
 // isIndexMethod reports whether fn is one of store.Table's index methods.
 func isIndexMethod(fn *ssa.Function) bool {
 	recv := fn.Signature.Recv()
-	return recv != nil && fn.Pkg != nil && fn.Pkg.Pkg.Path() == "github.com/steading-ai/thresh/internal/store" &&
-		strings.HasSuffix(recv.Type().String(), "store.Table") && slices.Contains(indexMethods, fn.Name())
+	if recv == nil || !slices.Contains(indexMethods, fn.Name()) {
+		return false
+	}
+	t := recv.Type()
+	if p, ok := t.(*types.Pointer); ok {
+		t = p.Elem()
+	}
+	n, ok := t.(*types.Named)
+	return ok && n.Obj().Name() == "Table" && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == "github.com/steading-ai/thresh/internal/store"
 }
 
 // names returns the index names edge's call passes as argument arg (after
 // the receiver), following a parameter of the calling function back to its
 // own callers, at most a few calls deep.
-func names(cg *callgraph.Graph, edge *callgraph.Edge, arg int, path []string) []indexUse {
+//
+// An edge with no call site is one reflect.Value.Call makes, with
+// arguments the analysis can't see, so it names "?".
+func names(cg *callgraph.Graph, from map[*callgraph.Node]*callgraph.Edge, edge *callgraph.Edge, arg int, path []string) []indexUse {
 	caller := edge.Caller.Func
 	path = append([]string{caller.RelString(nil)}, path...)
-	args := edge.Site.Common().Args
-	if edge.Site.Common().Signature().Recv() != nil || edge.Site.Common().IsInvoke() {
-		arg++
+	if edge.Site == nil {
+		return []indexUse{{"?", path}}
 	}
-	if edge.Site.Common().IsInvoke() {
-		arg--
+	args := edge.Site.Common().Args
+	// A static call to a method passes its receiver as the first
+	// argument; an interface call passes it apart, as Value.
+	if c := edge.Site.Common(); !c.IsInvoke() && c.Signature().Recv() != nil {
+		arg++
 	}
 	if arg >= len(args) {
 		return []indexUse{{"?", path}}
@@ -188,26 +204,20 @@ func names(cg *callgraph.Graph, edge *callgraph.Edge, arg int, path []string) []
 		}
 		var out []indexUse
 		for _, in := range node.In {
+			if _, ok := from[in.Caller]; !ok {
+				continue
+			}
 			// names counts arguments after a receiver; caller.Params
 			// counts the receiver first.
 			j := i
 			if caller.Signature.Recv() != nil {
 				j--
 			}
-			out = append(out, names(cg, in, j, path)...)
+			out = append(out, names(cg, from, in, j, path)...)
 		}
 		return out
 	}
 	return []indexUse{{"?", path}}
-}
-
-func slicesSortedKeys(m map[string]string) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	slices.Sort(keys)
-	return keys
 }
 
 // queryableIndexes returns the indexes role's policies let it query: each
@@ -244,11 +254,10 @@ var _ = Describe("the functions' execution-role policies, against the code", Lab
 		Expect(uses).To(HaveKey("reactor"), "the analysis finds the reactor's queries at all")
 		all := policies()
 		var missing []string
-		for _, pkg := range slicesSortedKeys(lambdas) {
-			role := lambdas[pkg]
+		for _, role := range slices.Sorted(maps.Values(lambdas())) {
 			allowed := queryableIndexes(all, role)
 			for _, u := range uses[role] {
-				if !slices.Contains(allowed, u.index) && !slices.Contains(allowed, "*") {
+				if u.index == "?" || !slices.Contains(allowed, u.index) && !slices.Contains(allowed, "*") {
 					missing = append(missing, fmt.Sprintf("%s queries index %q, which policies/%s*.json doesn't allow: %s", role, u.index, role, strings.Join(u.path, " → ")))
 				}
 			}

@@ -98,6 +98,12 @@ func (a Artifacts) Job(ctx context.Context, id string) (artifact.Job, error) {
 	return artifact.Job{ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, EnvID: j.EnvID, RetriedBy: j.RetriedBy}, nil
 }
 
+// ParentBuild implements artifact.Store.
+func (a Artifacts) ParentBuild(ctx context.Context, buildID string) (string, error) {
+	b, err := lookup[Build](ctx, a.Table, BuildKey(buildID))
+	return b.TriggeredFromBuild, err
+}
+
 // EnvJob implements artifact.Store.
 func (a Artifacts) EnvJob(ctx context.Context, envID string) (string, error) {
 	e, err := lookup[Environment](ctx, a.Table, EnvironmentKey(envID))

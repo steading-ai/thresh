@@ -13,6 +13,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
+	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/metadata"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -67,6 +68,26 @@ var _ = Describe("Build meta-data in the table", Ordered, Label(testsupport.Inte
 		Expect(err).To(MatchError(metadata.ErrNotFound))
 		_, err = s.EnvJob(ctx, "nope")
 		Expect(err).To(MatchError(metadata.ErrNotFound))
+	})
+
+	It("reads the build that triggered a build, for meta-data and artifacts alike", Label(testsupport.Op("metadata.get"), testsupport.Op("artifacts.search"), testsupport.Req(25)), func(ctx SpecContext) {
+		for _, b := range []items.Build{
+			{ID: "m-P", PipelineID: "p", Number: 1, State: state.BuildRunning, Version: state.First},
+			{ID: "m-C", PipelineID: "p", Number: 2, State: state.BuildRunning, Version: state.First, TriggeredFromBuild: "m-P", TriggeredFromJob: "m-p1", TriggerDepth: 1},
+		} {
+			it, err := items.Encode(b)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
+		as := items.Artifacts{Table: table}
+		for _, c := range []struct{ build, parent string }{{"m-C", "m-P"}, {"m-P", ""}} {
+			Expect(s.ParentBuild(ctx, c.build)).To(Equal(c.parent))
+			Expect(as.ParentBuild(ctx, c.build)).To(Equal(c.parent))
+		}
+		_, err := s.ParentBuild(ctx, "nope")
+		Expect(err).To(MatchError(metadata.ErrNotFound))
+		_, err = as.ParentBuild(ctx, "nope")
+		Expect(err).To(MatchError(artifact.ErrNotFound))
 	})
 
 	It("sets, replaces and reads values, and lists only the build's keys", Label(testsupport.Op("metadata.set"), testsupport.Op("metadata.keys")), func(ctx SpecContext) {

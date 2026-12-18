@@ -361,6 +361,49 @@ var _ = Describe("Artifacts", Label(testsupport.Unit, testsupport.Req(7)), func(
 			_, err = svc.Search(ctx, own, "b9", artifact.Query{Query: "*"})
 			Expect(err).To(MatchError(artifact.ErrForbidden))
 		})
+
+		// bg triggered b1, which triggered bc (docs/security.md
+		// "Isolation", item 3).
+		Describe("across triggered builds", Label(testsupport.Req(25)), func() {
+			child := artifact.Caller{JobID: "job-c"}
+
+			BeforeEach(func() {
+				store.JobsByID["job-g"] = artifact.Job{ID: "job-g", BuildID: "bg", StepID: "sg", EnvID: "env-g"}
+				store.JobsByID["job-c"] = artifact.Job{ID: "job-c", BuildID: "bc", StepID: "sc", EnvID: "env-c"}
+				store.EnvJobs["env-c"] = "job-c"
+				store.Parents["b1"] = "bg"
+				store.Parents["bc"] = "b1"
+			})
+
+			It("lets a triggered build's job find and download its parent build's artifacts", func() {
+				upload(own, "job-1", "batch-1", "dist/app.tgz")
+				for _, c := range []artifact.Caller{child, {EnvID: "env-c"}} {
+					fs, err := svc.Search(ctx, c, "b1", artifact.Query{Query: "dist/*", State: artifact.Finished})
+					Expect(err).NotTo(HaveOccurred())
+					Expect(paths(fs)).To(Equal([]string{"dist/app.tgz"}))
+					Expect(fs[0].DownloadURL).To(ContainSubstring(fs[0].Key))
+				}
+			})
+
+			It("refuses it writes to its parent build's jobs and artifacts", Label(testsupport.Op("artifacts.batch.create"), testsupport.Op("artifacts.batch.update")), func() {
+				ids := upload(own, "job-1", "batch-1", "dist/app.tgz")
+				_, err := svc.Create(ctx, child, "job-1", request("batch-c", 1))
+				Expect(err).To(MatchError(artifact.ErrForbidden))
+				Expect(svc.Update(ctx, child, "job-c", []artifact.StateUpdate{{ID: ids[0], State: artifact.Error}})).To(MatchError(artifact.ErrForbidden))
+				Expect(store.State(ids[0])).To(Equal(artifact.Finished))
+			})
+
+			It("refuses it its grandparent build, and the parent's job its child build", func() {
+				upload(artifact.Caller{JobID: "job-g"}, "job-g", "batch-g", "g.txt")
+				upload(child, "job-c", "batch-c", "c.txt")
+				_, err := svc.Search(ctx, child, "bg", artifact.Query{Query: "*"})
+				Expect(err).To(MatchError(artifact.ErrForbidden))
+				_, err = svc.Search(ctx, own, "bc", artifact.Query{Query: "*"})
+				Expect(err).To(MatchError(artifact.ErrForbidden))
+				_, err = svc.Search(ctx, artifact.Caller{JobID: "job-g"}, "b1", artifact.Query{Query: "*"})
+				Expect(err).To(MatchError(artifact.ErrForbidden))
+			})
+		})
 	})
 
 	It("refuses a threshold or part size S3 can't honour", func() {

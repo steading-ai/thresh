@@ -42,6 +42,12 @@ func (s MetaDataStore) Job(ctx context.Context, id string) (metadata.Job, error)
 	return metadata.Job{ID: j.ID, BuildID: j.BuildID, EnvID: j.EnvID}, err
 }
 
+// ParentBuild implements metadata.Store.
+func (s MetaDataStore) ParentBuild(ctx context.Context, buildID string) (string, error) {
+	b, err := metaGet[Build](ctx, s.Table, BuildKey(buildID))
+	return b.TriggeredFromBuild, err
+}
+
 // EnvJob implements metadata.Store.
 func (s MetaDataStore) EnvJob(ctx context.Context, envID string) (string, error) {
 	e, err := metaGet[Environment](ctx, s.Table, EnvironmentKey(envID))

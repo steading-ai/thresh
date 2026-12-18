@@ -2,6 +2,7 @@ package artifact
 
 import (
 	"context"
+	"errors"
 	"regexp"
 	"slices"
 	"strings"
@@ -34,8 +35,8 @@ type Found struct {
 
 // Search returns build buildID's artifacts that q matches, oldest first
 // (docs/specs/009-artifacts.md "artifacts.search"). A job reads its own
-// build's artifacts (docs/security.md "Isolation"); no build records the
-// build that triggered it, so every other build is ErrForbidden.
+// build's artifacts and those of the build that triggered its build
+// (docs/security.md "Isolation"); every other build is ErrForbidden.
 func (s *Service) Search(ctx context.Context, c Caller, buildID string, q Query) ([]Found, error) {
 	jobID := c.JobID
 	if jobID == "" {
@@ -49,7 +50,13 @@ func (s *Service) Search(ctx context.Context, c Caller, buildID string, q Query)
 		return nil, err
 	}
 	if j.BuildID != buildID {
-		return nil, ErrForbidden
+		parent, err := s.Store.ParentBuild(ctx, j.BuildID)
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return nil, err
+		}
+		if parent == "" || parent != buildID {
+			return nil, ErrForbidden
+		}
 	}
 	as, err := s.Store.Artifacts(ctx, buildID)
 	if err != nil {

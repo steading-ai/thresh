@@ -77,6 +77,10 @@ type Store interface {
 	Get(ctx context.Context, buildID, key string) (string, error)
 	// Keys returns every key the build has, in key order.
 	Keys(ctx context.Context, buildID string) ([]string, error)
+	// ParentBuild returns the build that triggered build buildID, or ""
+	// when nothing did, or an error wrapping ErrNotFound when there is no
+	// such build.
+	ParentBuild(ctx context.Context, buildID string) (string, error)
 }
 
 // Caller is the credential a request came with: a job token names its
@@ -127,7 +131,7 @@ func (s *Service) SetBatch(ctx context.Context, c Caller, scope Scope, es []Entr
 			out = append(out, e)
 		}
 	}
-	build, err := s.build(ctx, c, scope)
+	build, err := s.build(ctx, c, scope, false)
 	if err != nil {
 		return err
 	}
@@ -137,7 +141,7 @@ func (s *Service) SetBatch(ctx context.Context, c Caller, scope Scope, es []Entr
 // Get returns the value of key on the build scope names, or an error
 // wrapping ErrNotFound (metadata.get).
 func (s *Service) Get(ctx context.Context, c Caller, scope Scope, key string) (string, error) {
-	build, err := s.build(ctx, c, scope)
+	build, err := s.build(ctx, c, scope, true)
 	if err != nil {
 		return "", err
 	}
@@ -162,7 +166,7 @@ func (s *Service) Exists(ctx context.Context, c Caller, scope Scope, key string)
 
 // Keys returns the keys of the build scope names (metadata.keys).
 func (s *Service) Keys(ctx context.Context, c Caller, scope Scope) ([]string, error) {
-	build, err := s.build(ctx, c, scope)
+	build, err := s.build(ctx, c, scope, true)
 	if err != nil {
 		return nil, err
 	}
@@ -170,10 +174,11 @@ func (s *Service) Keys(ctx context.Context, c Caller, scope Scope) ([]string, er
 }
 
 // build returns the build scope names, once the caller may reach it: the
-// caller's own build, by its ID or the ID of any of its jobs
+// caller's own build, by its ID or the ID of any of its jobs, and for a
+// read the build that triggered the caller's build, by the same means
 // (docs/security.md "Isolation"). A scope that names something unknown
 // is ErrForbidden, as one the caller may not reach is.
-func (s *Service) build(ctx context.Context, c Caller, scope Scope) (string, error) {
+func (s *Service) build(ctx context.Context, c Caller, scope Scope, read bool) (string, error) {
 	jobID := c.JobID
 	if jobID == "" {
 		id, err := s.Store.EnvJob(ctx, c.EnvID)
@@ -194,10 +199,19 @@ func (s *Service) build(ctx context.Context, c Caller, scope Scope) (string, err
 		}
 		target = j.BuildID
 	}
-	if target != own.BuildID {
-		return "", fmt.Errorf("%w: build %s", ErrForbidden, target)
+	if target == own.BuildID {
+		return target, nil
 	}
-	return target, nil
+	if read {
+		parent, err := s.Store.ParentBuild(ctx, own.BuildID)
+		if err != nil {
+			return "", forbidden(err, "build "+own.BuildID)
+		}
+		if parent != "" && target == parent {
+			return target, nil
+		}
+	}
+	return "", fmt.Errorf("%w: build %s", ErrForbidden, target)
 }
 
 // forbidden maps a missing job or environment to ErrForbidden.

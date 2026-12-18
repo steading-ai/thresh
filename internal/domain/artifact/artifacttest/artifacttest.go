@@ -20,10 +20,12 @@ var ErrLost = errors.New("artifacttest: the commit's answer was lost")
 // Store is artifact.Store in memory. Set its maps' entries to seed jobs,
 // environments and steps.
 type Store struct {
-	mu        sync.Mutex
-	JobsByID  map[string]artifact.Job
-	EnvJobs   map[string]string
-	StepsOf   map[string][]artifact.Step
+	mu       sync.Mutex
+	JobsByID map[string]artifact.Job
+	EnvJobs  map[string]string
+	StepsOf  map[string][]artifact.Step
+	// Parents maps a build to the build that triggered it.
+	Parents   map[string]string
 	batches   map[string]artifact.Batch
 	artifacts map[string]artifact.Artifact
 	// Order is the IDs of the artifacts written, in order.
@@ -42,7 +44,7 @@ type Store struct {
 // NewStore returns an empty Store.
 func NewStore() *Store {
 	return &Store{
-		JobsByID: map[string]artifact.Job{}, EnvJobs: map[string]string{}, StepsOf: map[string][]artifact.Step{},
+		JobsByID: map[string]artifact.Job{}, EnvJobs: map[string]string{}, StepsOf: map[string][]artifact.Step{}, Parents: map[string]string{},
 		batches: map[string]artifact.Batch{}, artifacts: map[string]artifact.Artifact{}, Stale: map[string]artifact.State{},
 	}
 }
@@ -56,6 +58,13 @@ func (m *Store) Job(_ context.Context, id string) (artifact.Job, error) {
 		return artifact.Job{}, fmt.Errorf("job %s: %w", id, artifact.ErrNotFound)
 	}
 	return j, nil
+}
+
+// ParentBuild implements artifact.Store.
+func (m *Store) ParentBuild(_ context.Context, buildID string) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.Parents[buildID], nil
 }
 
 // EnvJob implements artifact.Store.

@@ -139,6 +139,10 @@ type Store interface {
 	Steps(ctx context.Context, buildID string) ([]Step, error)
 	// Jobs returns the jobs with the given IDs that exist.
 	Jobs(ctx context.Context, ids []string) (map[string]Job, error)
+	// ParentBuild returns the build that triggered build buildID, or ""
+	// when nothing did, or an error wrapping ErrNotFound when there is no
+	// such build.
+	ParentBuild(ctx context.Context, buildID string) (string, error)
 }
 
 // Storage presigns uploads and downloads of artifact objects, each URL

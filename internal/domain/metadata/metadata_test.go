@@ -141,6 +141,65 @@ var _ = Describe("Build meta-data", Label(testsupport.Unit, testsupport.Req(7)),
 			Expect(store.Values("B")).To(Equal(map[string]string{"release": "B"}))
 		})
 
+		// G triggered P, which triggered C (docs/security.md "Isolation",
+		// item 3).
+		Describe("across triggered builds", func() {
+			var (
+				c1 = metadata.Caller{JobID: "c1"}
+				p1 = metadata.Caller{JobID: "p1"}
+			)
+
+			BeforeEach(func() {
+				store.AddJob(metadata.Job{ID: "g1", BuildID: "G"})
+				store.AddJob(metadata.Job{ID: "p1", BuildID: "P", EnvID: "env-p1"})
+				store.AddJob(metadata.Job{ID: "c1", BuildID: "C", EnvID: "env-c1"})
+				store.Parents["P"] = "G"
+				store.Parents["C"] = "P"
+				Expect(svc.Set(ctx, metadata.Caller{JobID: "g1"}, metadata.Scope{ID: "g1"}, "release", "G")).To(Succeed())
+				Expect(svc.Set(ctx, p1, metadata.Scope{ID: "p1"}, "release", "P")).To(Succeed())
+				Expect(svc.Set(ctx, c1, metadata.Scope{ID: "c1"}, "release", "C")).To(Succeed())
+			})
+
+			It("lets a triggered build's job read its parent build's data, by the build or any of its jobs", Label(testsupport.Op("metadata.get"), testsupport.Op("metadata.exists"), testsupport.Op("metadata.keys")), func() {
+				for _, c := range []struct {
+					caller metadata.Caller
+					scope  metadata.Scope
+				}{{c1, metadata.Scope{Build: true, ID: "P"}}, {c1, metadata.Scope{ID: "p1"}}, {metadata.Caller{EnvID: "env-c1"}, metadata.Scope{Build: true, ID: "P"}}} {
+					v, err := svc.Get(ctx, c.caller, c.scope, "release")
+					Expect(err).NotTo(HaveOccurred())
+					Expect(v).To(Equal("P"))
+					ok, err := svc.Exists(ctx, c.caller, c.scope, "release")
+					Expect(err).NotTo(HaveOccurred())
+					Expect(ok).To(BeTrue())
+					Expect(svc.Keys(ctx, c.caller, c.scope)).To(Equal([]string{"release"}))
+				}
+			})
+
+			It("refuses it writes to its parent build", Label(testsupport.Op("metadata.set"), testsupport.Op("metadata.set_batch")), func() {
+				Expect(svc.Set(ctx, c1, metadata.Scope{ID: "p1"}, "release", "C")).To(MatchError(metadata.ErrForbidden))
+				Expect(svc.SetBatch(ctx, c1, metadata.Scope{ID: "p1"}, []metadata.Entry{{"release", "C"}})).To(MatchError(metadata.ErrForbidden))
+				Expect(store.Values("P")).To(Equal(map[string]string{"release": "P"}))
+			})
+
+			It("refuses it its grandparent build, and the parent's job its child build", Label(testsupport.Op("metadata.get"), testsupport.Op("metadata.keys")), func() {
+				_, err := svc.Get(ctx, c1, metadata.Scope{Build: true, ID: "G"}, "release")
+				Expect(err).To(MatchError(metadata.ErrForbidden))
+				_, err = svc.Keys(ctx, c1, metadata.Scope{ID: "g1"})
+				Expect(err).To(MatchError(metadata.ErrForbidden))
+				_, err = svc.Get(ctx, p1, metadata.Scope{Build: true, ID: "C"}, "release")
+				Expect(err).To(MatchError(metadata.ErrForbidden))
+				_, err = svc.Keys(ctx, metadata.Caller{EnvID: "env-p1"}, metadata.Scope{ID: "c1"})
+				Expect(err).To(MatchError(metadata.ErrForbidden))
+			})
+
+			It("refuses a build nothing triggered any other build", Label(testsupport.Op("metadata.get")), func() {
+				_, err := svc.Get(ctx, metadata.Caller{JobID: "g1"}, metadata.Scope{Build: true, ID: "P"}, "release")
+				Expect(err).To(MatchError(metadata.ErrForbidden))
+				_, err = svc.Get(ctx, a1, metadata.Scope{Build: true, ID: ""}, "release")
+				Expect(err).To(MatchError(metadata.ErrForbidden))
+			})
+		})
+
 		It("answers an unknown job, build or caller as it answers a denied one", Label(testsupport.Op("metadata.exists")), func() {
 			for _, c := range []struct {
 				caller metadata.Caller

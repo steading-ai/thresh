@@ -16,6 +16,8 @@ type Store struct {
 	jobs   map[string]metadata.Job
 	envs   map[string]string
 	values map[string]map[string]string
+	// Parents maps a build to the build that triggered it.
+	Parents map[string]string
 	// Sets counts the Set calls, each one transaction.
 	Sets int
 }
@@ -24,7 +26,14 @@ var _ metadata.Store = (*Store)(nil)
 
 // NewStore returns an empty store.
 func NewStore() *Store {
-	return &Store{jobs: map[string]metadata.Job{}, envs: map[string]string{}, values: map[string]map[string]string{}}
+	return &Store{jobs: map[string]metadata.Job{}, envs: map[string]string{}, values: map[string]map[string]string{}, Parents: map[string]string{}}
+}
+
+// ParentBuild implements metadata.Store.
+func (s *Store) ParentBuild(_ context.Context, buildID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.Parents[buildID], nil
 }
 
 // AddJob records job j, held by environment j.EnvID when it is set.

@@ -190,8 +190,8 @@ github.com/spf13/cobra v1.10.2/go.mod h1:7C1pvHqHw5A4vrJfjNwvOdzYu0Gml16OCs2GRiT
 github.com/spf13/pflag v1.0.9/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
 github.com/spf13/pflag v1.1.0 h1:6W6MbVUrnMb8PEhjkqwsVLY7ryuzRfFHF4mQd7L94ag=
 github.com/spf13/pflag v1.1.0/go.mod h1:McXfInJRrz4CZXVZOBLb0bTZqETkiAhM9Iw0y3An2Bg=
-github.com/steading-ai/workshop v0.9.0 h1:CqIJGWFQOb5oMXfXm381OmfOudmb3O6Yvt2BxkqQ8GY=
-github.com/steading-ai/workshop v0.9.0/go.mod h1:QfKKih5vSM4ASKlfGPv7AKrYVm74x43FT7ehoVLSrRk=
+github.com/steading-ai/workshop v0.10.0 h1:nrhtY3ud9ha+9gNZ07b01uvFlaU/GLvuNL5n7g2bNJI=
+github.com/steading-ai/workshop v0.10.0/go.mod h1:QfKKih5vSM4ASKlfGPv7AKrYVm74x43FT7ehoVLSrRk=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tidwall/gjson v1.18.0 h1:FIDeeyB800efLX89e5a8Y0BNH+LOngJyGrIWxG2FKQY=

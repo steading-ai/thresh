@@ -87,13 +87,18 @@ func RunnablePipelinePartition(queue, pipeline string) string {
 
 // created is the creation time the deadlines counted from creation add
 // their duration to (state.TimerKind.FromCreation), or nil when the job
-// has none, and they count from the transition.
-func (j Job) created() map[state.TimerKind]time.Time {
+// has none, and they count from the transition, or an error naming j when
+// its created_at is malformed, which would otherwise leave it without the
+// expiry it is owed.
+func (j Job) created() (map[state.TimerKind]time.Time, error) {
 	t, err := parseTime(j.CreatedAt)
-	if err != nil || t.IsZero() {
-		return nil
+	if err != nil {
+		return nil, fmt.Errorf("job %s: created_at: %w", j.ID, err)
 	}
-	return map[state.TimerKind]time.Time{state.JobExpiryTimer: t}
+	if t.IsZero() {
+		return nil, nil
+	}
+	return map[state.TimerKind]time.Time{state.JobExpiryTimer: t}, nil
 }
 
 // SetRunnable puts j in the runnable indexes, as runnable since at, in
@@ -457,12 +462,16 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		} else if j.PipelineID != "" {
 			tx.Update(ShareKey(j.QueueID, j.PipelineID), shareRunnable(1), expression.ConditionBuilder{})
 		}
+		created, err := j.created()
+		if err != nil {
+			return err
+		}
 		j.SetRunnable(s.now())
 		requeue := s.Table.DeadlinesAt(runnableSet(expression.
 			Set(expression.Name("state"), expression.Value(state.JobRunnable)).
 			Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
 			Remove(expression.Name("env_id")),
-			state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable), j.created())
+			state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable), created)
 		if env.Ref != "" {
 			requeue = requeue.Add(expression.Name("unacquired_envs"), expression.Value(1))
 		}

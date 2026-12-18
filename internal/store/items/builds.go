@@ -270,9 +270,13 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			if leaving || c.BecameReady {
 				j = placed(c.Job)
 			}
+			created, err := j.created()
+			if err != nil {
+				return err
+			}
 			upd := s.Table.DeadlinesAt(expression.Set(expression.Name("state"), expression.Value(c.To)).
 				Set(expression.Name("version"), expression.Value(c.From.Version.Next())),
-				state.EntityJob, state.Job.Timers(c.From.State, c.To), j.created())
+				state.EntityJob, state.Job.Timers(c.From.State, c.To), created)
 			if state.Job.Terminal(c.To) {
 				upd = upd.Set(expression.Name("ended_at"), expression.Value(Time(now)))
 			} else if state.Job.Terminal(c.From.State) {

@@ -2,6 +2,9 @@ package items
 
 import (
 	"context"
+	"time"
+
+	"github.com/steading-ai/thresh/internal/domain/state"
 
 	"github.com/steading-ai/thresh/internal/store"
 )
@@ -29,3 +32,7 @@ func UploadsBeforeCommit(t *store.Table, f func(context.Context) error) Uploads 
 func (g *BuildGraph) SetGraph(ctx context.Context, blobs Blobs, graph []byte, records int) error {
 	return g.setGraph(ctx, blobs, graph, records)
 }
+
+// Created is the creation time j's deadlines counted from creation add
+// their duration to (created).
+func (j Job) Created() (map[state.TimerKind]time.Time, error) { return j.created() }

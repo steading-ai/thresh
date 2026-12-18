@@ -68,6 +68,7 @@ var deployerNeeds = map[string][]string{
 	"aws_iam_role_policy_attachment":                     {"iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:ListAttachedRolePolicies"},
 	"aws_iam_instance_profile":                           {"iam:CreateInstanceProfile", "iam:GetInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:DeleteInstanceProfile", "iam:TagInstanceProfile"},
 	"aws_region":                                         {},
+	"aws_iam_policy_document":                            {},
 }
 
 // allows reports whether a policy element's pattern covers value, with

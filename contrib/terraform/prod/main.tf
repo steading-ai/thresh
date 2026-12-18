@@ -63,6 +63,13 @@ module "thresh" {
   domain_name         = var.domain_name
   zone_id             = var.zone_id
   tags                = { "thresh:environment" = "prod" }
+
+  # The job-runner role is declared in signing.tf; its ARN is built from its
+  # name, since the role trusts the edge role this module makes.
+  workload_identity = {
+    role_arn        = "arn:aws:iam::${data.aws_caller_identity.current.account_id}:role/${local.jobs_role_name}"
+    credentials_url = "https://${var.domain_name}/env/credentials"
+  }
 }
 
 output "thresh" {

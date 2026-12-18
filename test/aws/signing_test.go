@@ -71,8 +71,10 @@ func cosignLinux() (url, sum string) {
 	Expect(lock.Tools["cosign"]).To(HaveLen(1), "mise.lock locks one cosign")
 	platform, ok := lock.Tools["cosign"][0]["platforms.linux-x64"].(map[string]any)
 	Expect(ok).To(BeTrue(), "mise.lock locks cosign for linux-x64")
-	url, _ = platform["url"].(string)
-	sum, _ = platform["checksum"].(string)
+	url, ok = platform["url"].(string)
+	Expect(ok).To(BeTrue(), "cosign's linux-x64 url")
+	sum, ok = platform["checksum"].(string)
+	Expect(ok).To(BeTrue(), "cosign's linux-x64 checksum")
 	Expect(url).To(HavePrefix("https://github.com/sigstore/cosign/releases/download/"))
 	Expect(sum).To(HavePrefix("sha256:"))
 	return url, strings.TrimPrefix(sum, "sha256:")
@@ -118,6 +120,14 @@ var _ = Describe("Signing an image from a job", Ordered, Label(testsupport.AWS, 
 		// instance outlives the spec, then the build, pipeline, queues and
 		// cluster, as the ec2 spec removes them.
 		DeferCleanup(func(ctx SpecContext) {
+			if api.bearer == "" {
+				return
+			}
+			if tokenID == "" {
+				t, err := findToken(ctx, api, run)
+				Expect(err).NotTo(HaveOccurred(), "finding the signing spec's token to revoke it")
+				tokenID = t.GetTokenId()
+			}
 			if tokenID != "" {
 				_, err := api.ops.RevokeToken(api.as(ctx), &threshv1.RevokeTokenRequest{TokenId: tokenID})
 				Expect(err).NotTo(HaveOccurred(), "revoking the signing spec's token")
@@ -206,6 +216,9 @@ var _ = Describe("Signing an image from a job", Ordered, Label(testsupport.AWS, 
 		Eventually(ctx, func(g Gomega) {
 			graph, err := api.builds.GetBuildGraph(api.as(ctx), &threshv1.GetBuildGraphRequest{BuildId: build})
 			g.Expect(err).NotTo(HaveOccurred())
+			// Every job is read before any is required to have ended, so one
+			// that can't is seen whichever it is.
+			var waiting []string
 			for _, label := range []string{signedStep, unsignedStep} {
 				j := byLabel(graph.GetJobs(), label)
 				g.Expect(j).NotTo(BeNil())
@@ -214,8 +227,20 @@ var _ = Describe("Signing an image from a job", Ordered, Label(testsupport.AWS, 
 				if j.GetState() == threshv1.JobState_JOB_STATE_LOST || j.GetState() == threshv1.JobState_JOB_STATE_EXPIRED {
 					StopTrying(fmt.Sprintf("the %s job ended %s", label, j.GetState())).Now()
 				}
-				g.Expect(jobEnded(j.GetState())).To(BeTrue(), "the %s job, %s", label, j.GetState())
+				if jobEnded(j.GetState()) {
+					continue
+				}
+				waiting = append(waiting, fmt.Sprintf("%s %s", label, j.GetState()))
+				if j.GetEnvironmentId() == "" {
+					continue
+				}
+				env, err := api.ops.GetEnvironment(api.as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: j.GetEnvironmentId()})
+				g.Expect(err).NotTo(HaveOccurred())
+				if st := env.GetEnvironment().GetState(); st == threshv1.EnvironmentState_ENVIRONMENT_STATE_FAILED || st == threshv1.EnvironmentState_ENVIRONMENT_STATE_TERMINATED {
+					StopTrying(fmt.Sprintf("the %s job's environment ended %s with the job %s", label, st, j.GetState())).Now()
+				}
 			}
+			g.Expect(waiting).To(BeEmpty(), "the jobs that haven't ended")
 		}).WithTimeout(20 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
 
 		logOf := func(label string) (int32, string) {
@@ -232,16 +257,19 @@ var _ = Describe("Signing an image from a job", Ordered, Label(testsupport.AWS, 
 			Expect(got.GetJob().ExitStatus).NotTo(BeNil(), "the %s job ran its command; its log:\n%s", label, log)
 			return got.GetJob().GetExitStatus(), log
 		}
-		marker := regexp.MustCompile(`(?m)^` + regexp.QuoteMeta(signedMarker) + `$`)
+		marker := `(?m)^` + regexp.QuoteMeta(signedMarker) + `$`
+		// The script prints the image it pushed just before cosign runs.
+		reached := `(?m)^image=localhost:5000/signing-spec@sha256:[0-9a-f]{64}$`
 
 		status, log := logOf(signedStep)
 		Expect(status).To(BeZero(), "the job on the queue with workload identity signs; its log:\n%s", log)
 		Expect(log).To(MatchRegexp(`(?m)^full_uri=https://`), "the job's SDK reads the edge's credential endpoint")
-		Expect(log).To(MatchRegexp(marker.String()))
+		Expect(log).To(MatchRegexp(marker))
 
 		status, log = logOf(unsignedStep)
 		Expect(status).NotTo(BeZero(), "the job on the queue without workload identity can't sign; its log:\n%s", log)
 		Expect(log).To(MatchRegexp(`(?m)^full_uri=unset$`), "the job gets no credential endpoint")
-		Expect(log).NotTo(MatchRegexp(marker.String()))
+		Expect(log).To(MatchRegexp(reached), "the job failed at cosign, not before it")
+		Expect(log).NotTo(MatchRegexp(marker))
 	}, SpecTimeout(30*time.Minute))
 })

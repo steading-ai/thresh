@@ -17,12 +17,12 @@ This guide shows how a job signs and attests a container image with cosign and a
   ```
 
   The session policy narrows only Thresh's own buckets and parameters and leaves every other resource to the role, so a grant on the role reaches the job.
-- **A queue with workload identity.** The queue the signing step runs on sets `workload_identity: true` in its template. A job on any other queue gets no AWS credentials, and cosign can't reach the key.
+- **A queue with workload identity.** The queue the signing step runs on sets `workload_identity: true` in its template. A job on any other queue gets no workload credentials: on an EC2 environment its SDK falls back to the instance's bootstrap identity, which may not use the key, so cosign is refused.
 - **cosign** in the job. `mise.toml` pins the version Thresh checks, and `mise.lock` records each platform's release URL and SHA-256.
 
 ## Sign and attest
 
-Sign by digest, never by tag, so the signature names the bytes that were built. The key's reference is `awskms:///` followed by its ARN, an alias ARN, or `alias/<name>` (sigstore's [AWS KMS reference formats](https://github.com/sigstore/sigstore/blob/main/pkg/signature/kms/aws/client.go)). cosign finds the job's credentials through the AWS SDK's default chain, which reads the `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_CONTAINER_AUTHORIZATION_TOKEN` the job's environment sets; set `AWS_REGION` to the key's Region.
+Sign by digest, never by tag, so the signature names the bytes that were built. In this step from a `pipeline.yml` that `buildkite-agent pipeline upload` uploads, earlier commands of the step set `IMAGE` to the image's name and `DIGEST` to the digest its push reported, and `provenance.json` is the predicate the build wrote. The key's reference is `awskms:///` followed by its ARN, an alias ARN, or `alias/<name>` (sigstore's [AWS KMS reference formats](https://github.com/sigstore/sigstore/blob/main/pkg/signature/kms/aws/client.go)). cosign finds the job's credentials through the AWS SDK's default chain, which reads the `AWS_CONTAINER_CREDENTIALS_FULL_URI` and `AWS_CONTAINER_AUTHORIZATION_TOKEN` the job's environment sets; set `AWS_REGION` to the key's Region.
 
 ```yaml
 steps:
@@ -37,7 +37,7 @@ steps:
       cosign attest --yes --key "$$SIGNING_KEY" --type slsaprovenance --predicate provenance.json "$$IMAGE@$$DIGEST"
 ```
 
-The doubled `$$` keeps `buildkite-agent pipeline upload`'s interpolation from replacing the variables when it uploads the file, so the step's shell does ([environment variables](https://buildkite.com/docs/pipelines/configure/environment-variables)).
+The doubled `$$` keeps `buildkite-agent pipeline upload`'s interpolation from replacing the variables when it uploads the file, so the step's shell does. A pipeline submitted through Thresh's API, `SubmitBuild`'s `pipeline_yaml`, isn't interpolated, so there write `$` once ([environment variables](https://buildkite.com/docs/pipelines/configure/environment-variables)).
 
 By default cosign 3 also records each signature in Sigstore's public transparency log, Rekor, which suits a public image. To keep a signature out of every log, give `--signing-config` a config with no services, which `cosign signing-config create --out no-tlog.json` writes without the network; a verifier then passes `--insecure-ignore-tlog=true`.
 

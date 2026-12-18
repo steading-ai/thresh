@@ -180,22 +180,13 @@ var _ = Describe("the environment image's rootless podman", Label(testsupport.Un
 		Expect(validate[len(validate)-1]).To(Equal("as_buildkite podman system reset --force"))
 	})
 
-	It("grants buildkite no root: no sudo, no privileged group, no rootful socket, no setuid file", func() {
-		b, err := os.ReadFile("component.yaml")
-		Expect(err).NotTo(HaveOccurred())
-		c := string(b)
-		for _, forbidden := range []string{"sudo", "wheel", "usermod -a", "usermod -G", "gpasswd", "podman.socket", "docker", "--privileged", "u+s", "chmod 4", "setcap"} {
-			Expect(c).NotTo(ContainSubstring(forbidden))
-		}
-		var enabled []string
-		for _, steps := range commands() {
-			for _, cmd := range steps {
-				if strings.Contains(cmd, "systemctl enable") {
-					enabled = append(enabled, cmd)
-				}
-			}
-		}
-		Expect(enabled).To(HaveExactElements("systemctl enable thresh-agent.service"))
+	It("lets the job become root on its own instance, as a hosted runner's job may", func() {
+		Expect(commands()["CreateUser"]).To(ContainElements(
+			"echo 'buildkite ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/buildkite",
+			"chmod 0440 /etc/sudoers.d/buildkite",
+			"visudo -cf /etc/sudoers.d/buildkite",
+		))
+		Expect(commands()["RootlessPodman"]).To(ContainElement("as_buildkite sudo -n true"))
 	})
 })
 

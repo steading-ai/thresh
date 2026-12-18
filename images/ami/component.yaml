@@ -44,6 +44,9 @@ phases:
             - useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite
             - usermod --add-subuids 100000-165535 --add-subgids 100000-165535 buildkite
             - loginctl enable-linger buildkite
+            - echo 'buildkite ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/buildkite
+            - chmod 0440 /etc/sudoers.d/buildkite
+            - visudo -cf /etc/sudoers.d/buildkite
       - name: InstallBootScript
         action: CreateFile
         inputs:
@@ -79,6 +82,7 @@ phases:
             - set -euo pipefail
             - cd /
             - as_buildkite() { runuser -u buildkite -- env -i HOME=/home/buildkite PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/10001 "$@"; }
+            - as_buildkite sudo -n true
             - as_buildkite podman info --format '{{.Host.Security.Rootless}} {{.Store.GraphDriverName}}' | grep -Fx 'true overlay'
             - root=$(mktemp -d)
             - for f in /usr/bin/true $(ldd /usr/bin/true | grep -o '/[^ ]*'); do cp --parents "$f" "$root"; done

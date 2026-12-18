@@ -20,6 +20,7 @@
       "Effect": "Allow",
       "Action": "dynamodb:Query",
       "Resource": [
+        "${table}/index/by_parent",
         "${table}/index/limited"
       ]
     },

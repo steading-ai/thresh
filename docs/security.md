@@ -57,7 +57,7 @@ The table below is every statement of every policy, and a unit spec (`contrib/te
 | `api` | `logs:CreateLogStream`, `logs:PutLogEvents` | `<log_group>:*` | Its log group. |
 | `api.rotation` | `kms:GenerateMac` | `<previous_hash>` | Derives the key of the request-hash key a rotation replaced, only with `previous_request_hash_key` set ("Secrets"). |
 | `reactor` | `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:ConditionCheckItem`, `dynamodb:Query`, `dynamodb:BatchGetItem` | `<table>` | `internal/store` calls on the table through the handlers `cmd/reactor` wires. |
-| `reactor` | `dynamodb:Query` | `<table>/index/limited` | Offers a concurrency group's next job on `limited`. |
+| `reactor` | `dynamodb:Query` | `<table>/index/by_parent`, `<table>/index/limited` | Lists a pipeline's unfinished builds of a branch on `by_parent`, to cancel or skip those a new build supersedes, and offers a concurrency group's next job on `limited`. |
 | `reactor` | `dynamodb:DescribeStream`, `dynamodb:GetRecords`, `dynamodb:GetShardIterator` | `<stream>` | Its event-source mapping reads the table's stream (<https://docs.aws.amazon.com/aws-managed-policy/latest/reference/AWSLambdaDynamoDBExecutionRole.html>). |
 | `reactor` | `dynamodb:ListStreams` | `*` | The same mapping lists streams, an action with no resource type (<https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazondynamodb.html>). |
 | `reactor` | `s3:GetObject`, `s3:PutObject`, `s3:PutObjectTagging` | `<store>/graphs/*` | Reads and writes build graphs when it evaluates, applies an upload or triggers a build, and tags the graph an upload replaced, or one a lost write left, for the retired-graph expiry. |

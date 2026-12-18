@@ -301,13 +301,14 @@ func (p *Provisioner) price(ctx context.Context, q *config.Queue) (spending.Rese
 // idempotent by environment ID (R19). An environment drained
 // before the backend was asked is left to Teardown, which ends it. Nor is
 // the backend asked for a job that has ended, or whose build is canceling
-// or has ended: the job's cancellation reaches its environment through
-// separate records, JobEnded's or the build's CancelJobs effect's, which
-// may come after this one, and an instance launched meanwhile would be
-// terminated within seconds. Such an environment stays requested, for
-// JobEnded to drain once the job ends, or its acquire window if it never
-// does. When
-// the environment was drained or ended while the backend was creating it,
+// or has ended, read just before asking: the job's cancellation reaches
+// its environment through separate records, JobEnded's or the build's
+// CancelJobs effect's, which may come after this one, and an instance
+// launched meanwhile would be terminated within seconds. That narrows the
+// window to a cancellation landing between the read and the backend's
+// answer. Such an environment stays requested, for JobEnded to drain once
+// the job ends, or its acquire window if it never does. When the
+// environment was drained or ended while the backend was creating it,
 // Launch records the backend's ref on a draining one, so Teardown knows
 // the backend has it, and terminates what the backend created. An
 // environment that ended while its token was being published has its

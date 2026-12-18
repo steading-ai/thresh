@@ -222,3 +222,83 @@ var _ = Describe("Secrets", Label(testsupport.Unit, testsupport.Req(7), testsupp
 		Expect(list).To(BeEmpty())
 	})
 })
+
+var _ = Describe("a repository on github.com", Label(testsupport.Unit, testsupport.Req(24)), func() {
+	DescribeTable("names its owner and repository, in every form a pipeline's repository takes",
+		func(url, owner, name string) {
+			o, n, ok := secret.GitHubRepo(url)
+			Expect(ok).To(BeTrue(), url)
+			Expect([]string{o, n}).To(Equal([]string{owner, name}))
+		},
+		Entry("HTTPS", "https://github.com/ivy/containerfiles", "ivy", "containerfiles"),
+		Entry("HTTPS with .git", "https://github.com/ivy/containerfiles.git", "ivy", "containerfiles"),
+		Entry("HTTPS with a trailing slash", "https://github.com/steading-ai/thresh/", "steading-ai", "thresh"),
+		Entry("scp-like SSH", "git@github.com:ivy/containerfiles.git", "ivy", "containerfiles"),
+		Entry("SSH", "ssh://git@github.com/ivy/containerfiles.git", "ivy", "containerfiles"),
+		Entry("a host in capitals", "https://GitHub.com/ivy/dots.files.git", "ivy", "dots.files"),
+	)
+
+	DescribeTable("names nothing for any other",
+		func(url string) {
+			_, _, ok := secret.GitHubRepo(url)
+			Expect(ok).To(BeFalse(), url)
+		},
+		Entry("another host", "https://gitlab.com/ivy/containerfiles.git"),
+		Entry("a host that only starts with github.com", "https://github.com.evil.example/ivy/x.git"),
+		Entry("a path deeper than a repository", "https://github.com/ivy/x/tree/main"),
+		Entry("plain HTTP", "http://github.com/ivy/x.git"),
+		Entry("credentials in the URL", "https://token@github.com/ivy/x.git"),
+		Entry("a dot-dot repository", "https://github.com/ivy/.."),
+		Entry("a local path", "/srv/git/x.git"),
+		Entry("nothing", ""),
+	)
+})
+
+var _ = Describe("reading GITHUB_TOKEN", Label(testsupport.Unit, testsupport.Req(7), testsupport.Req(24), testsupport.Op("secrets.get")), func() {
+	var (
+		store  *secrettest.Store
+		minted []string
+		svc    *secret.Service
+	)
+	BeforeEach(func() {
+		store = secrettest.NewStore()
+		minted = nil
+		store.AddJob(secret.Job{ID: "j", PipelineID: "p", ClusterID: "c", Repository: "https://github.com/ivy/app.git"})
+		svc = &secret.Service{Values: store, Jobs: store, Meta: store, RepoTokens: tokensFunc(func(_ context.Context, owner, name string) (string, error) {
+			minted = append(minted, owner+"/"+name)
+			return "ghs_minted", nil
+		})}
+	})
+
+	It("mints for the job's repository whatever case the key is asked in", func(ctx SpecContext) {
+		s, err := svc.ForJob(ctx, "j", "j", "github_token")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Key).To(Equal("github_token"))
+		Expect(s.Value).To(Equal("ghs_minted"))
+		Expect(minted).To(Equal([]string{"ivy/app"}))
+	})
+
+	It("prefers a cluster's stored secret too", func(ctx SpecContext) {
+		Expect(svc.Put(ctx, secret.Scope{Kind: secret.Cluster, ID: "c"}, secret.GitHubToken, "from-cluster")).To(Succeed())
+		s, err := svc.ForJob(ctx, "j", "j", secret.GitHubToken)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Value).To(Equal("from-cluster"))
+		Expect(minted).To(BeEmpty())
+	})
+
+	It("mints nothing without a GitHub App, or for another key", func(ctx SpecContext) {
+		_, err := svc.ForJob(ctx, "j", "j", "OTHER_TOKEN")
+		Expect(err).To(MatchError(secret.ErrUnavailable))
+		svc.RepoTokens = nil
+		_, err = svc.ForJob(ctx, "j", "j", secret.GitHubToken)
+		Expect(err).To(MatchError(secret.ErrUnavailable))
+		Expect(minted).To(BeEmpty())
+	})
+})
+
+// tokensFunc is a secret.RepoTokens of a function.
+type tokensFunc func(ctx context.Context, owner, name string) (string, error)
+
+func (f tokensFunc) ContentsToken(ctx context.Context, owner, name string) (string, error) {
+	return f(ctx, owner, name)
+}

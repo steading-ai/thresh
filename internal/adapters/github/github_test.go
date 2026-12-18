@@ -14,6 +14,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/github"
 	"github.com/steading-ai/thresh/internal/adapters/github/githubtest"
+	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/status"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -134,5 +135,64 @@ var _ = Describe("posting commit statuses as a GitHub App", Label(testsupport.Un
 	It("refuses a key that isn't PEM", func() {
 		_, err := github.ParseKey("not a key")
 		Expect(err).To(MatchError(ContainSubstring("isn't PEM")))
+	})
+})
+
+var _ = Describe("minting a token that reads one repository", Label(testsupport.Unit, testsupport.Req(24)), func() {
+	var (
+		key *rsa.PrivateKey
+		gh  *githubtest.Server
+		app *github.App
+	)
+
+	BeforeEach(func() {
+		testsupport.ForbidNetwork()
+		var err error
+		key, err = rsa.GenerateKey(rand.Reader, 2048)
+		Expect(err).NotTo(HaveOccurred())
+		gh = githubtest.New("1234", &key.PublicKey, map[string]int64{"ivy/app": 42, "ivy/lib": 42})
+		DeferCleanup(gh.Close)
+		app = &github.App{ID: "1234", Key: key, BaseURL: gh.URL, HTTP: gh.Client()}
+	})
+
+	It("narrows each token to the repository and to reading its contents, minting one per call", func(ctx SpecContext) {
+		first, err := app.ContentsToken(ctx, "ivy", "app")
+		Expect(err).NotTo(HaveOccurred())
+		second, err := app.ContentsToken(ctx, "ivy", "app")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(second).NotTo(Equal(first))
+		Expect(gh.Grants()).To(Equal([]githubtest.Grant{
+			{Token: first, Installation: 42, Repositories: []string{"app"}, Permissions: map[string]string{"contents": "read"}},
+			{Token: second, Installation: 42, Repositories: []string{"app"}, Permissions: map[string]string{"contents": "read"}},
+		}))
+	})
+
+	It("keeps a status's token, which the installation's whole grant mints, apart from a checkout's", func(ctx SpecContext) {
+		tok, err := app.ContentsToken(ctx, "ivy", "app")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(app.CreateStatus(ctx, status.Repo{Owner: "ivy", Name: "app"}, "c0ffee", status.Status{State: status.Pending, Context: "thresh/app"})).To(Succeed())
+		grants := gh.Grants()
+		Expect(grants).To(HaveLen(2))
+		Expect(grants[1].Token).NotTo(Equal(tok))
+		Expect(grants[1].Repositories).To(BeEmpty())
+	})
+
+	It("answers a repository the app isn't installed on as unavailable", func(ctx SpecContext) {
+		_, err := app.ContentsToken(ctx, "ivy", "other")
+		Expect(err).To(MatchError(secret.ErrUnavailable))
+		Expect(gh.Grants()).To(BeEmpty())
+	})
+
+	It("loads the app's private key once, from the parameter it names", func(ctx SpecContext) {
+		pemText := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))
+		var asked []string
+		loaded, err := github.Load(ctx, "1234", "/thresh/github/app-private-key", func(_ context.Context, name string) (string, error) {
+			asked = append(asked, name)
+			return pemText, nil
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(asked).To(Equal([]string{"/thresh/github/app-private-key"}))
+		Expect(loaded.ID).To(Equal("1234"))
+		Expect(loaded.Key.Equal(key)).To(BeTrue())
 	})
 })

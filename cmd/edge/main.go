@@ -21,6 +21,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/artifacts"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
+	"github.com/steading-ai/thresh/internal/adapters/github"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/secrets"
 	adapterworkload "github.com/steading-ai/thresh/internal/adapters/workload"
@@ -89,6 +90,8 @@ type settings struct {
 	CacheBucket       string   `config:"cache_bucket"`
 	CacheEndpoint     string   `config:"cache_endpoint_url"`
 	CacheRegion       string   `config:"cache_region"`
+	GitHubAppID       string   `config:"github_app_id"`
+	GitHubAppKey      string   `config:"github_app_key_parameter"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -121,6 +124,8 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "cache_endpoint_url", Usage: "the S3 endpoint jobs reach cache_bucket at, when not AWS's; the cache store URL then addresses it path-style"},
 	{Name: "cache_region", Usage: "cache_bucket's region, named in the cache store URL; the function's own AWS_REGION when empty"},
 	{Name: "artifact_part_size_bytes", Default: fmt.Sprint(int64(artifact.DefaultPartSize)), Usage: "the size each part of an artifact's upload is at least, in bytes; from 5 MiB to 2.5 GiB"},
+	{Name: "github_app_id", Usage: "the GitHub App that mints a job's GITHUB_TOKEN, which reads its pipeline's repository on github.com; none mints nothing"},
+	{Name: "github_app_key_parameter", Default: "/thresh/github/app-private-key", Usage: "the SSM parameter holding the GitHub App's private key, in PEM"},
 }}
 
 func main() {
@@ -320,7 +325,17 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 	if err != nil {
 		return nil, err
 	}
-	edgesecrets.Register(rt, edgesecrets.Options{Secrets: &secret.Service{Values: values, Jobs: items.Secrets{Table: t}}})
+	secrets := &secret.Service{Values: values, Jobs: items.Secrets{Table: t}}
+	if s.GitHubAppID != "" {
+		// Without its key the edge mints no GITHUB_TOKEN, and serves the
+		// rest.
+		if app, err := github.Load(ctx, s.GitHubAppID, s.GitHubAppKey, values.Get); err != nil {
+			log.New("edge").Error(ctx, "edge: minting GITHUB_TOKEN is off", "error", err.Error())
+		} else {
+			secrets.RepoTokens = app
+		}
+	}
+	edgesecrets.Register(rt, edgesecrets.Options{Secrets: secrets})
 	if s.OIDCIssuer != "" {
 		edgeoidc.Register(rt, edgeoidc.Options{Issuer: &oidc.Issuer{
 			URL: s.OIDCIssuer, Org: s.Organization, Keys: signing, SigningKey: signingKey, Jobs: items.OIDC{Table: t},

@@ -1,7 +1,8 @@
 // Package githubtest is a local stand-in for the parts of GitHub's REST API
 // the github adapter calls: a repository's installation, an installation's
-// access token, and commit statuses. It checks the app's JWT against the
-// app's public key and each status against a token it minted.
+// access token, narrowed or not, and commit statuses. It checks the app's
+// JWT against the app's public key and each status against a token it
+// minted, and records what each token was narrowed to.
 package githubtest
 
 import (
@@ -23,6 +24,16 @@ type Posted struct {
 	Repo, SHA, State, Description, Context string
 }
 
+// Grant is what one minted token may do: its installation, and the
+// repositories and permissions the request narrowed it to, none for an
+// installation's whole grant.
+type Grant struct {
+	Token        string
+	Installation int64
+	Repositories []string
+	Permissions  map[string]string
+}
+
 // Server is the stand-in.
 type Server struct {
 	*httptest.Server
@@ -40,6 +51,7 @@ type Server struct {
 	mu       sync.Mutex
 	tokens   map[string]int64
 	minted   int
+	grants   []Grant
 	statuses []Posted
 	// Fail answers every status with this code when non-zero.
 	Fail int
@@ -68,6 +80,13 @@ func (s *Server) Minted() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.minted
+}
+
+// Grants are the tokens minted so far, with what each may do.
+func (s *Server) Grants() []Grant {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]Grant(nil), s.grants...)
 }
 
 // Revoke forgets every minted token, as GitHub does when an installation
@@ -109,6 +128,16 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
+		var narrow struct {
+			Repositories []string          `json:"repositories"`
+			Permissions  map[string]string `json:"permissions"`
+		}
+		if r.ContentLength != 0 {
+			if err := json.NewDecoder(r.Body).Decode(&narrow); err != nil {
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+				return
+			}
+		}
 		ttl := s.TokenTTL
 		if ttl == 0 {
 			ttl = time.Hour
@@ -117,6 +146,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 		s.minted++
 		tok := fmt.Sprintf("ghs_%d_%d", id, s.minted)
 		s.tokens[tok] = id
+		s.grants = append(s.grants, Grant{Token: tok, Installation: id, Repositories: narrow.Repositories, Permissions: narrow.Permissions})
 		s.mu.Unlock()
 		writeJSON(w, http.StatusCreated, map[string]any{"token": tok, "expires_at": time.Now().Add(ttl).UTC().Format(time.RFC3339)})
 	case r.Method == http.MethodPost && len(parts) == 5 && parts[0] == "repos" && parts[3] == "statuses":

@@ -14,6 +14,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/secret"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -46,6 +47,26 @@ var _ = Describe("Secret records in the table", Ordered, Label(testsupport.Integ
 		table = store.New(db, def.Name)
 		recs = items.Secrets{Table: table}
 		scope = secret.Scope{Kind: secret.Cluster, ID: testkit.RunName("cluster")}
+	})
+
+	It("reads a job's pipeline, cluster and repository, and a job of a deleted pipeline without its repository", Label(testsupport.Req(24)), func(ctx SpecContext) {
+		for _, v := range []items.Keyed{
+			items.Pipeline{ID: "se-p", Slug: "app", ClusterID: "se-c", Repository: "git@github.com:ivy/app.git", Version: state.First},
+			items.Job{ID: "se-j", BuildID: "B", StepID: "s", Attempt: 1, PipelineID: "se-p", ClusterID: "se-c", State: state.JobRunning, Version: state.First},
+			items.Job{ID: "se-gone", BuildID: "B", StepID: "s", Attempt: 1, PipelineID: "se-deleted", ClusterID: "se-c", State: state.JobRunning, Version: state.First},
+		} {
+			it, err := items.Encode(v)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
+		j, err := recs.Job(ctx, "se-j")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(j).To(Equal(secret.Job{ID: "se-j", PipelineID: "se-p", ClusterID: "se-c", Repository: "git@github.com:ivy/app.git"}))
+		j, err = recs.Job(ctx, "se-gone")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(j).To(Equal(secret.Job{ID: "se-gone", PipelineID: "se-deleted", ClusterID: "se-c"}))
+		_, err = recs.Job(ctx, "se-none")
+		Expect(err).To(MatchError(secret.ErrNotFound))
 	})
 
 	It("begins, finishes, lists and removes a scope's records, refusing to create one whose value was written", func(ctx SpecContext) {

@@ -317,13 +317,5 @@ func githubApp(ctx context.Context, s settings) (*github.App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reactor: %w", err)
 	}
-	pemText, err := params.Get(ctx, s.GitHubAppKey)
-	if err != nil {
-		return nil, fmt.Errorf("reactor: the GitHub App's private key: %w", err)
-	}
-	key, err := github.ParseKey(pemText)
-	if err != nil {
-		return nil, fmt.Errorf("reactor: %w", err)
-	}
-	return &github.App{ID: s.GitHubAppID, Key: key}, nil
+	return github.Load(ctx, s.GitHubAppID, s.GitHubAppKey, params.Get)
 }

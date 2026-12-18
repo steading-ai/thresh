@@ -91,11 +91,40 @@ type Values interface {
 }
 
 // Job is what a read needs of the job: the pipeline and the cluster
-// whose secrets it may read.
+// whose secrets it may read, and its pipeline's repository.
 type Job struct {
 	ID         string
 	PipelineID string
 	ClusterID  string
+	Repository string
+}
+
+// GitHubToken is the key a job reads a token for its pipeline's GitHub
+// repository by, when neither its pipeline nor its cluster stores a
+// secret of that name (docs/webhooks.md, "Private repositories").
+const GitHubToken = "GITHUB_TOKEN"
+
+// RepoTokens mints tokens that read one GitHub repository: the github
+// adapter's App.
+type RepoTokens interface {
+	// ContentsToken returns a token that reads owner/name's contents and
+	// nothing else, or an error wrapping ErrUnavailable when it can't
+	// mint one for that repository.
+	ContentsToken(ctx context.Context, owner, name string) (string, error)
+}
+
+// githubRepo matches a repository URL on github.com, over HTTPS, SSH or
+// scp-like SSH, with or without .git.
+var githubRepo = regexp.MustCompile(`^(?i:https://github\.com/|ssh://git@github\.com/|git@github\.com:)([A-Za-z0-9-]+)/([A-Za-z0-9._-]+?)(?:\.git)?/?$`)
+
+// GitHubRepo returns the owner and name of a repository URL on
+// github.com, or false for any other.
+func GitHubRepo(url string) (owner, name string, ok bool) {
+	m := githubRepo.FindStringSubmatch(url)
+	if m == nil || m[2] == "." || m[2] == ".." {
+		return "", "", false
+	}
+	return m[1], m[2], true
 }
 
 // Jobs reads jobs: items.Secrets.
@@ -152,6 +181,9 @@ type Service struct {
 	Values Values
 	Jobs   Jobs
 	Meta   Meta
+	// RepoTokens, when set, mints GitHubToken for a job whose pipeline
+	// stores none.
+	RepoTokens RepoTokens
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -297,8 +329,9 @@ func (s *Service) List(ctx context.Context, scope Scope) ([]Info, error) {
 
 // ForJob returns key's value for job pathJobID, read by a credential of
 // job callerJobID: from the job's pipeline, or else from its cluster
-// (docs/security.md "Secrets"). Anything the job may not read, or that
-// isn't there, is ErrUnavailable.
+// (docs/security.md "Secrets"), or else, for GitHubToken, a token
+// RepoTokens mints for the pipeline's repository on github.com. Anything
+// the job may not read, or that isn't there, is ErrUnavailable.
 func (s *Service) ForJob(ctx context.Context, callerJobID, pathJobID, key string) (Secret, error) {
 	if callerJobID != pathJobID || !Valid(key) {
 		return Secret{}, ErrUnavailable
@@ -324,7 +357,18 @@ func (s *Service) ForJob(ctx context.Context, callerJobID, pathJobID, key string
 		}
 		return Secret{Key: key, Value: v, UUID: uuid.NewSHA1(uuid.NameSpaceURL, []byte(name)).String()}, nil
 	}
-	return Secret{}, ErrUnavailable
+	if Canonical(key) != GitHubToken || s.RepoTokens == nil {
+		return Secret{}, ErrUnavailable
+	}
+	owner, repo, ok := GitHubRepo(j.Repository)
+	if !ok {
+		return Secret{}, ErrUnavailable
+	}
+	v, err := s.RepoTokens.ContentsToken(ctx, owner, repo)
+	if err != nil {
+		return Secret{}, err
+	}
+	return Secret{Key: key, Value: v, UUID: uuid.NewSHA1(uuid.NameSpaceURL, []byte("https://github.com/"+owner+"/"+repo)).String()}, nil
 }
 
 // writable checks what Put stores. Error messages never carry the value.

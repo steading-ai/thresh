@@ -1,5 +1,6 @@
-// Package github posts commit statuses to GitHub as a GitHub App
-// (docs/webhooks.md, "Commit statuses"): it signs a JWT with the app's
+// Package github acts as a GitHub App: it posts commit statuses
+// (docs/webhooks.md, "Commit statuses") and mints tokens that read one
+// repository's contents ("Private repositories"). It signs a JWT with the app's
 // private key, exchanges it for an installation token of the repository's
 // installation, and keeps that token until shortly before it expires
 // (https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/authenticating-as-a-github-app-installation).
@@ -25,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/domain/status"
 )
 
@@ -68,7 +70,24 @@ type token struct {
 	expires time.Time
 }
 
-var _ status.Poster = (*App)(nil)
+var (
+	_ status.Poster     = (*App)(nil)
+	_ secret.RepoTokens = (*App)(nil)
+)
+
+// Load returns the app id names, with its private key, in PEM, read by
+// get from the parameter key names, once, at a cold start.
+func Load(ctx context.Context, id, key string, get func(context.Context, string) (string, error)) (*App, error) {
+	pemText, err := get(ctx, key)
+	if err != nil {
+		return nil, fmt.Errorf("github: the app's private key: %w", err)
+	}
+	k, err := ParseKey(pemText)
+	if err != nil {
+		return nil, err
+	}
+	return &App{ID: id, Key: k}, nil
+}
 
 // ParseKey reads a GitHub App's private key, the PEM GitHub issues
 // (PKCS #1) or PKCS #8.
@@ -123,6 +142,9 @@ func (a *App) CreateStatus(ctx context.Context, repo status.Repo, sha string, s 
 	return fmt.Errorf("github: status of %s/%s@%s: HTTP %d", repo.Owner, repo.Name, sha, code)
 }
 
+// errNotInstalled is a repository the app isn't installed on.
+var errNotInstalled = errors.New("github: the app isn't installed")
+
 // installationToken returns a token of repo's installation, minting one
 // when it has none that lasts past renew.
 func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, error) {
@@ -138,40 +160,16 @@ func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, 
 		return "", err
 	}
 	if !known {
-		path := fmt.Sprintf("/repos/%s/%s/installation", url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
-		code, _, out, err := a.do(ctx, http.MethodGet, path, "Bearer "+jwt, nil)
-		if err != nil {
+		if id, err = a.installation(ctx, jwt, repo); errors.Is(err, errNotInstalled) {
+			return "", fmt.Errorf("%w: %w", err, status.ErrRefused)
+		} else if err != nil {
 			return "", err
 		}
-		switch code {
-		case http.StatusOK:
-		case http.StatusNotFound:
-			return "", fmt.Errorf("github: the app isn't installed on %s/%s: %w", repo.Owner, repo.Name, status.ErrRefused)
-		default:
-			return "", fmt.Errorf("github: the installation of %s/%s: HTTP %d", repo.Owner, repo.Name, code)
-		}
-		var inst struct {
-			ID int64 `json:"id"`
-		}
-		if err := json.Unmarshal(out, &inst); err != nil || inst.ID == 0 {
-			return "", fmt.Errorf("github: the installation of %s/%s has no ID", repo.Owner, repo.Name)
-		}
-		id = inst.ID
 	}
-	code, _, out, err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), "Bearer "+jwt, nil)
+	minted, err := a.mint(ctx, jwt, id, nil)
 	if err != nil {
-		return "", err
-	}
-	if code != http.StatusCreated {
 		a.forget(repo)
-		return "", fmt.Errorf("github: installation %d's token: HTTP %d", id, code)
-	}
-	var minted struct {
-		Token     string    `json:"token"`
-		ExpiresAt time.Time `json:"expires_at"`
-	}
-	if err := json.Unmarshal(out, &minted); err != nil || minted.Token == "" {
-		return "", fmt.Errorf("github: installation %d's token wasn't returned", id)
+		return "", err
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -179,8 +177,93 @@ func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, 
 		a.installations, a.tokens = map[status.Repo]int64{}, map[int64]token{}
 	}
 	a.installations[repo] = id
-	a.tokens[id] = token{value: minted.Token, expires: minted.ExpiresAt}
-	return minted.Token, nil
+	a.tokens[id] = minted
+	return minted.value, nil
+}
+
+// ContentsToken implements secret.RepoTokens: a token of owner/name's
+// installation narrowed to that one repository and to reading its
+// contents, minted for each call and lasting GitHub's hour
+// (https://docs.github.com/en/rest/apps/apps#create-an-installation-access-token-for-an-app).
+func (a *App) ContentsToken(ctx context.Context, owner, name string) (string, error) {
+	repo := status.Repo{Owner: owner, Name: name}
+	jwt, err := a.jwt()
+	if err != nil {
+		return "", err
+	}
+	a.mu.Lock()
+	id, known := a.installations[repo]
+	a.mu.Unlock()
+	if !known {
+		if id, err = a.installation(ctx, jwt, repo); errors.Is(err, errNotInstalled) {
+			return "", fmt.Errorf("%w: %w", err, secret.ErrUnavailable)
+		} else if err != nil {
+			return "", err
+		}
+	}
+	narrow := map[string]any{"repositories": []string{name}, "permissions": map[string]string{"contents": "read"}}
+	minted, err := a.mint(ctx, jwt, id, narrow)
+	if err != nil {
+		a.forget(repo)
+		return "", err
+	}
+	return minted.value, nil
+}
+
+// installation looks up repo's installation's ID.
+func (a *App) installation(ctx context.Context, jwt string, repo status.Repo) (int64, error) {
+	path := fmt.Sprintf("/repos/%s/%s/installation", url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
+	code, _, out, err := a.do(ctx, http.MethodGet, path, "Bearer "+jwt, nil)
+	if err != nil {
+		return 0, err
+	}
+	switch code {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return 0, fmt.Errorf("%w on %s/%s", errNotInstalled, repo.Owner, repo.Name)
+	default:
+		return 0, fmt.Errorf("github: the installation of %s/%s: HTTP %d", repo.Owner, repo.Name, code)
+	}
+	var inst struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal(out, &inst); err != nil || inst.ID == 0 {
+		return 0, fmt.Errorf("github: the installation of %s/%s has no ID", repo.Owner, repo.Name)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.installations == nil {
+		a.installations, a.tokens = map[status.Repo]int64{}, map[int64]token{}
+	}
+	a.installations[repo] = inst.ID
+	return inst.ID, nil
+}
+
+// mint mints a token of installation id, narrowed by narrow's
+// repositories and permissions when it is set.
+func (a *App) mint(ctx context.Context, jwt string, id int64, narrow map[string]any) (token, error) {
+	var body []byte
+	if narrow != nil {
+		var err error
+		if body, err = json.Marshal(narrow); err != nil {
+			return token{}, err
+		}
+	}
+	code, _, out, err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), "Bearer "+jwt, body)
+	if err != nil {
+		return token{}, err
+	}
+	if code != http.StatusCreated {
+		return token{}, fmt.Errorf("github: installation %d's token: HTTP %d", id, code)
+	}
+	var minted struct {
+		Token     string    `json:"token"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}
+	if err := json.Unmarshal(out, &minted); err != nil || minted.Token == "" {
+		return token{}, fmt.Errorf("github: installation %d's token wasn't returned", id)
+	}
+	return token{value: minted.Token, expires: minted.ExpiresAt}, nil
 }
 
 // forget drops repo's installation and its token, so the next post looks

@@ -161,5 +161,22 @@ func (s Secrets) Job(ctx context.Context, id string) (secret.Job, error) {
 	if err != nil {
 		return secret.Job{}, err
 	}
-	return secret.Job{ID: j.ID, PipelineID: j.PipelineID, ClusterID: j.ClusterID}, nil
+	out := secret.Job{ID: j.ID, PipelineID: j.PipelineID, ClusterID: j.ClusterID}
+	if j.PipelineID == "" {
+		return out, nil
+	}
+	pit, err := s.Table.Get(ctx, PipelineKey(j.PipelineID), true)
+	if errors.Is(err, store.ErrNotFound) {
+		// A deleted pipeline's job reads no repository.
+		return out, nil
+	}
+	if err != nil {
+		return secret.Job{}, err
+	}
+	p, err := Decode[Pipeline](pit)
+	if err != nil {
+		return secret.Job{}, err
+	}
+	out.Repository = p.Repository
+	return out, nil
 }

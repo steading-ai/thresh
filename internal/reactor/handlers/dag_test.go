@@ -49,6 +49,9 @@ var _ = Describe("the DAG trigger on builds", Label(testsupport.Unit, testsuppor
 		ping := start
 		ping.Old = start.New
 		Expect(reg.Dispatch(ctx, ping)).To(Succeed())
-		Expect(e.ids).To(Equal([]string{"b1"}))
+		trigger := start
+		trigger.Old, trigger.New = provision.Job{ID: "j1", BuildID: "b2", State: state.JobRunnable}, provision.Job{ID: "j1", BuildID: "b2", State: state.JobTriggering}
+		Expect(reg.Dispatch(ctx, trigger)).To(MatchError(build.ErrNotFound), "a trigger step's job creating its child starts the build too")
+		Expect(e.ids).To(Equal([]string{"b1", "b2"}))
 	})
 })

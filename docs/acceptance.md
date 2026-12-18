@@ -77,4 +77,4 @@ The EC2 backend's own epic proves these:
 - [EC2 Fleet capacity, Spot and API rate limits](local-limitations.md#ec2-fleet-capacity-spot-and-api-rate-limits)
 - [Container resource limits](local-limitations.md#container-resource-limits)
 
-Besides those, `mise run fetch` can't reproduce the agent image's Alpine packages from a new checkout once Alpine replaces a locked package, as it had by this run, so a machine without the cache can't build the image until `images/agent/APK.lock` is updated and reviewed.
+Besides those, Alpine's repositories keep only a package's latest release, so whenever Alpine replaces a locked package, a machine without the cache can't fetch the agent image's packages until `images/agent/APK.lock` is refreshed and reviewed, as `docs/development.md` ("When Alpine replaces a locked package") describes. It had happened by this run, and the lock was refreshed after it.

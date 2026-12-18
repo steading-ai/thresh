@@ -4,9 +4,14 @@
 # pinned base image and checked against APK.lock, so the build later needs
 # no network.
 #
-# The Alpine packages are pinned by APK.lock. A fetch that finds a different
-# set fails; set THRESH_UPDATE_APK_LOCK=1 to accept the new set and rewrite
-# the lock, then review the diff.
+# The Alpine packages are pinned by APK.lock. When the cache already holds
+# an architecture's locked set, the fetch leaves it alone: the build needs
+# nothing more. Otherwise it fetches the set the base image's repositories
+# serve now. Alpine replaces a package when a patched release lands and
+# drops the old file, so that set can differ from the lock; the fetch then
+# fails naming what changed. Set THRESH_UPDATE_APK_LOCK=1 to accept the new
+# set and rewrite the lock, then review it as docs/development.md ("The
+# one-time fetch") describes.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -45,8 +50,20 @@ lock_lines() {
   done
 }
 
+# cached_lines prints lock_lines for arch's cached packages, or nothing.
+cached_lines() {
+  local arch=$1
+  if compgen -G "$cache/apk/$arch/*.apk" >/dev/null; then
+    lock_lines "$arch" "$cache/apk/$arch" | sort
+  fi
+}
+
 host=$(docker version --format '{{.Server.Arch}}')
 for arch in amd64 arm64; do
+  locked=$(grep "^$arch " "$lock" | sort || true)
+  if [[ -n $locked && $(cached_lines "$arch") == "$locked" && ${THRESH_UPDATE_APK_LOCK:-} != 1 ]]; then
+    continue
+  fi
   tmp=$(mktemp -d "$cache/apk/.$arch.XXXXXX")
   if ! docker run --rm --platform "linux/$arch" --user "$(id -u):$(id -g)" \
     -v "$tmp:/out" "$BASE_IMAGE" \
@@ -60,10 +77,13 @@ for arch in amd64 arm64; do
     continue
   fi
   got=$(lock_lines "$arch" "$tmp" | sort)
-  locked=$(grep "^$arch " "$lock" | sort || true)
   if [[ -n $locked && $got != "$locked" && ${THRESH_UPDATE_APK_LOCK:-} != 1 ]]; then
     rm -rf "$tmp"
-    echo "fetch: the Alpine packages for $arch differ from APK.lock; rerun with THRESH_UPDATE_APK_LOCK=1 to accept them" >&2
+    {
+      echo "fetch: Alpine now serves different packages for $arch than APK.lock pins:"
+      diff <(awk '{print $3, $2}' <<<"$locked" | sort) <(awk '{print $3, $2}' <<<"$got" | sort) | sed -n 's/^< /  removed /p; s/^> /  added   /p'
+      echo "fetch: rerun with THRESH_UPDATE_APK_LOCK=1 to accept them (docs/development.md, \"The one-time fetch\")"
+    } >&2
     exit 1
   fi
   if [[ $got != "$locked" ]]; then

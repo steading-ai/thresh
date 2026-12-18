@@ -48,7 +48,8 @@ linters:
         # infrastructure and call AWS APIs as it would
         # (docs/adr/0007-local-emulation.md "Same code paths"). The specs in
         # internal/timers/integration observe the schedules and queue the
-        # timers adapters write.
+        # timers adapters write, and the pipeline schedule specs see a
+        # schedule's timer the Scheduler sends.
         aws-only-in-store-and-adapters:
           files:
             - $all
@@ -59,6 +60,7 @@ linters:
             - "!**/internal/reactor/integration/*_test.go"
             - "!**/internal/reactor/handlers/integration/*_test.go"
             - "!**/internal/timers/integration/*_test.go"
+            - "!**/internal/domain/schedule/integration/*_test.go"
             # The aws specs reach a deployment in AWS themselves.
             - "!**/test/aws/*_test.go"
           deny:

@@ -115,6 +115,18 @@ The SQS kinds are short, re-armed often and guard live resources, so seconds mat
 
 Heartbeat loss is the busiest deadline: each heartbeat is a write, a stream record the reactor handles in a batch, and one SQS send. That is the price of a timer that fires seconds after the last heartbeat instead of up to a loss window later.
 
+## Pipeline schedules
+
+A pipeline schedule builds its pipeline on a cronline, as Buildkite's scheduled builds do (<https://buildkite.com/docs/pipelines/configure/workflows/scheduled-builds>). Its record, `SCHEDULE#<pipelineID>` / `ID#<scheduleID>` (`docs/data-model.md`), is the source of truth; an EventBridge Scheduler recurring schedule, `pipeline-schedule-<scheduleID>` in the default group, sends `{"kind":"pipeline_schedule","entity":"<pipelineID>/<scheduleID>","epoch":<n>}` to the timers queue at each firing. Disabling a schedule disables its Scheduler schedule.
+
+**The cronline is crontab's, translated.** The API takes five crontab fields or a macro, then an optional IANA time zone. Scheduler's `cron()` has six fields, numbers weekdays from Sunday as 1, needs `?` in the day field it ignores, and takes no step in the day of the week ([schedule types](https://docs.aws.amazon.com/scheduler/latest/UserGuide/schedule-types.html#cron-based)). So `internal/domain/schedule` expands each field to its values and writes them as lists, the weekdays by name, with `?` for the day field the cronline leaves as `*`. A cronline restricting both day fields is refused, since crontab fires on either and Scheduler can't say so, as is one whose lists pass Scheduler's 256 characters. The zone goes to `ScheduleExpressionTimezone`.
+
+**The Scheduler schedule is written first and deleted first.** Create and update put the Scheduler schedule, then write the record with the call's receipt, at the next epoch; delete removes the Scheduler schedule, then the record. A failure between the two leaves at most a Scheduler schedule whose timers carry an epoch no record has, which firing drops, never a record that doesn't fire. A pipeline with schedules refuses its delete.
+
+**One build per firing.** A timer may be delivered more than once (R20), and Scheduler may retry a firing. The timers handler drops a timer whose epoch isn't the record's. Otherwise the firing is the latest minute at or before the message's SQS `SentTimestamp` that the cronline names. Every delivery of one message shares that timestamp, and Scheduler sends within the minute of the firing. The handler submits the build with an idempotency receipt keyed by the schedule and that minute, committed in the build's transaction, so a second delivery finds the receipt and builds nothing. The build is of the schedule's branch, its pipeline's default unless set, at `HEAD`, with `BUILDKITE_SOURCE=schedule` and source `schedule`. A pipeline that refuses the build, for steps Thresh doesn't run or YAML that doesn't parse, refuses it at every delivery, so the handler logs it and asks for no retry.
+
+Scheduler skips a time a daylight-saving change removes and fires a repeated hour once; the record's next build time, `next_build_at`, is computed by reading each minute in the zone, which agrees. A missed firing isn't caught up.
+
 ## Reconciler
 
 The reconciler is the backstop for everything the event path can miss. Each pass:

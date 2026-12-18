@@ -351,6 +351,11 @@
         "sort_key": "UNPLACED#<jobID>"
       },
       {
+        "item": "pipeline schedule",
+        "partition_key": "SCHEDULE#<pipelineID>",
+        "sort_key": "ID#<scheduleID>"
+      },
+      {
         "item": "secret record",
         "partition_key": "SECRET#<kind>#<scopeID>",
         "sort_key": "KEY#<key>"

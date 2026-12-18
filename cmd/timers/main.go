@@ -18,12 +18,16 @@ import (
 
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
+	adtimers "github.com/steading-ai/thresh/internal/adapters/timers"
+	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/concurrency"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/ids"
 	"github.com/steading-ai/thresh/internal/domain/job"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
+	"github.com/steading-ai/thresh/internal/domain/schedule"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/meter"
@@ -179,6 +183,20 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	d := &timers.Dispatcher{Log: logger}
 	d.Register(scheduler.BackoffTimer, scheduler.Backoff(items.Scheduling{Table: t}, passes))
 	d.Register(scheduler.MonthTimer, scheduler.MonthStart(items.Provisioning{Table: t}, passes))
+	// A pipeline schedule's timer submits its build, once per firing.
+	fire := &schedule.Firer{
+		Store: items.Schedules{Table: t}, Pipelines: &config.Service{Store: items.Config{Table: t}},
+		Submitter: &build.Submitter{Store: items.Submissions{Table: t, Blobs: bucket}, NewID: func() string { return ids.ULID(time.Now()) }},
+		Receipts:  store.Receipts{Table: t},
+		Warn:      func(ctx context.Context, msg string, kv ...any) { logger.WarnContext(ctx, msg, kv...) },
+	}
+	d.Register(adtimers.PipelineSchedule, timers.Handler{Epoch: fire.Epoch, Fire: func(ctx context.Context, f timers.Fired) error {
+		sent := f.Sent
+		if sent.IsZero() {
+			sent = time.Now()
+		}
+		return fire.Fire(ctx, f.Entity, sent)
+	}})
 	kinds := map[state.TimerKind]bool{}
 	for k, c := range consequences {
 		d.Register(timers.Kind(k), timers.Handler{Epoch: items.Deadlines{Table: t}.Epoch(k), Fire: c(svc)})

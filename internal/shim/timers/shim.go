@@ -244,6 +244,18 @@ func (s *Shim) fire(ctx context.Context, name string) {
 			return nil
 		}
 		switch {
+		case cur.Cron:
+			// As for rate(), a firing missed while the shim was down isn't
+			// caught up.
+			from := time.Now()
+			if cur.Due.After(from) {
+				from = cur.Due
+			}
+			next, _, err := cronNext(cur.ScheduleExpression, cur.ScheduleExpressionTimezone, from)
+			if err != nil {
+				return err
+			}
+			cur.Due = next
 		case cur.Every > 0:
 			// Scheduler doesn't catch up on intervals missed while the
 			// shim was down: the next firing is an interval from now.

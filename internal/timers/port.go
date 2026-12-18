@@ -34,4 +34,7 @@ type Fired struct {
 	Kind   Kind   `json:"kind"`
 	Entity string `json:"entity,omitempty"`
 	Epoch  int64  `json:"epoch,omitempty"`
+	// Sent is when the timers queue took the message, SQS's
+	// SentTimestamp, which every delivery of it shares; zero when unknown.
+	Sent time.Time `json:"-"`
 }

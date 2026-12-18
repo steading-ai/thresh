@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/scheduler"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
@@ -25,10 +26,18 @@ func Open(ctx context.Context, t Target) (*timers.Router, Scheduler, error) {
 	if t.QueueURL == "" || t.QueueARN == "" || t.Role == "" {
 		return nil, Scheduler{}, fmt.Errorf("timers: the timers queue's URL and ARN and Scheduler's role are required, got %+v", t)
 	}
-	cfg, err := config.LoadDefaultConfig(ctx)
+	cfg, err := awsConfig(ctx)
 	if err != nil {
-		return nil, Scheduler{}, fmt.Errorf("timers: AWS configuration: %w", err)
+		return nil, Scheduler{}, err
 	}
 	s := Scheduler{API: scheduler.NewFromConfig(cfg), Queue: t.QueueARN, Role: t.Role}
 	return &timers.Router{Scheduler: s, Delay: Delay{API: sqs.NewFromConfig(cfg), QueueURL: t.QueueURL}}, s, nil
+}
+
+func awsConfig(ctx context.Context) (aws.Config, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return aws.Config{}, fmt.Errorf("timers: AWS configuration: %w", err)
+	}
+	return cfg, nil
 }

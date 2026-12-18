@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -148,6 +149,9 @@ func (d *Dispatcher) HandleSQS(ctx context.Context, ev events.SQSEvent) (events.
 	for _, m := range ev.Records {
 		var f Fired
 		err := json.Unmarshal([]byte(m.Body), &f)
+		if ms, perr := strconv.ParseInt(m.Attributes["SentTimestamp"], 10, 64); perr == nil {
+			f.Sent = time.UnixMilli(ms).UTC()
+		}
 		if err == nil {
 			err = d.Dispatch(ctx, f)
 		}

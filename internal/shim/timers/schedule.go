@@ -2,11 +2,14 @@
 // (docs/adr/0007-local-emulation.md, shim 2). It serves the schedule
 // operations the Timers adapter calls over Scheduler's REST-JSON protocol,
 // so the real AWS SDK client reaches it through an endpoint override, and
-// it fires one-time at() and recurring rate() schedules to SQS targets.
+// it fires one-time at() and recurring rate() and cron() schedules to SQS
+// targets.
 //
 // It serves CreateSchedule, UpdateSchedule, DeleteSchedule and
 // GetSchedule in the default schedule group, with at() and rate()
-// expressions and SQS targets only; anything else is refused with
+// expressions, cron() expressions as a pipeline schedule writes them
+// (schedule.ParseExpression), and SQS targets only; anything else is
+// refused with
 // ValidationException. It fires a schedule when it is due, plus the
 // configured firing delay, and keeps retrying a send SQS refuses.
 package timers
@@ -17,6 +20,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/steading-ai/thresh/internal/domain/schedule"
 )
 
 // DefaultGroup is the one schedule group the shim serves.
@@ -44,6 +49,8 @@ type Schedule struct {
 	Due time.Time
 	// Every is a rate() schedule's interval, zero for an at() one.
 	Every time.Duration `json:",omitempty"`
+	// Cron marks a cron() schedule, whose next Due its expression gives.
+	Cron bool `json:",omitempty"`
 	// Fired records a schedule that fired and stays, as one whose
 	// ActionAfterCompletion is NONE does.
 	Fired bool `json:",omitempty"`
@@ -101,6 +108,23 @@ func every(expr string, minute time.Duration) (time.Duration, bool, error) {
 	}
 	unit := map[string]time.Duration{"minute": minute, "hour": 60 * minute, "day": 24 * 60 * minute}[strings.TrimSuffix(m[2], "s")]
 	return time.Duration(n) * unit, true, nil
+}
+
+// cronNext returns when a cron() expression next fires after t, or false
+// for any other expression.
+func cronNext(expr, zone string, t time.Time) (time.Time, bool, error) {
+	if !strings.HasPrefix(expr, "cron(") {
+		return time.Time{}, false, nil
+	}
+	c, err := schedule.ParseExpression(expr, zone)
+	if err != nil {
+		return time.Time{}, true, err
+	}
+	next, ok := c.Next(t)
+	if !ok {
+		return time.Time{}, true, fmt.Errorf("%q never fires", expr)
+	}
+	return next, true, nil
 }
 
 // due returns when an at() expression fires, in its time zone, which is

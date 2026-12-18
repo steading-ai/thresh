@@ -141,7 +141,14 @@ func (s *Shim) parse(r *http.Request) (*Schedule, error) {
 		return nil, validation("%v", err)
 	}
 	when := time.Now().Add(interval)
-	if !recurring {
+	next, cron, err := cronNext(in.ScheduleExpression, in.ScheduleExpressionTimezone, time.Now())
+	if err != nil {
+		return nil, validation("%v", err)
+	}
+	if cron {
+		when = next
+	}
+	if !recurring && !cron {
 		if when, err = due(in.ScheduleExpression, in.ScheduleExpressionTimezone); err != nil {
 			return nil, validation("%v", err)
 		}
@@ -173,6 +180,7 @@ func (s *Shim) parse(r *http.Request) (*Schedule, error) {
 		ClientToken:                in.ClientToken,
 		Due:                        when,
 		Every:                      interval,
+		Cron:                       cron,
 	}, nil
 }
 
@@ -183,8 +191,9 @@ func same(a, b *Schedule) bool {
 	x, y := *a, *b
 	x.CreationDate, x.LastModificationDate, x.Fired = time.Time{}, time.Time{}, false
 	y.CreationDate, y.LastModificationDate, y.Fired = time.Time{}, time.Time{}, false
-	// A rate() schedule's first time follows its request's arrival.
-	if x.Every > 0 {
+	// A rate() or cron() schedule's first time follows its request's
+	// arrival.
+	if x.Every > 0 || x.Cron {
 		x.Due, y.Due = time.Time{}, time.Time{}
 	}
 	return reflect.DeepEqual(x, y)

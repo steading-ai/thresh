@@ -99,6 +99,24 @@ var _ = Describe("Dispatcher", Label(testsupport.Unit, testsupport.Req(23), test
 		Expect(jobs.Applied()).To(HaveLen(1))
 	})
 
+	It("hands a handler when the queue took the message, which every delivery of it shares", func(ctx SpecContext) {
+		var got []timers.Fired
+		d.Register("pipeline_schedule", timers.Handler{
+			Epoch: func(context.Context, string) (int64, error) { return 1, nil },
+			Fire:  func(_ context.Context, f timers.Fired) error { got = append(got, f); return nil },
+		})
+		body := `{"kind":"pipeline_schedule","entity":"P/S","epoch":1}`
+		resp, err := d.HandleSQS(ctx, events.SQSEvent{Records: []events.SQSMessage{
+			{MessageId: "sent", Body: body, Attributes: map[string]string{"SentTimestamp": "1797606000123"}},
+			{MessageId: "unknown", Body: body},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(resp.BatchItemFailures).To(BeEmpty())
+		Expect(got).To(HaveLen(2))
+		Expect(got[0].Sent).To(Equal(time.UnixMilli(1797606000123).UTC()))
+		Expect(got[1].Sent).To(BeZero())
+	})
+
 	It("refuses a handler missing Epoch or Fire when it is registered", func() {
 		Expect(func() { d.Register("job_expiry", timers.Handler{Fire: jobs.handler().Fire}) }).To(PanicWith(ContainSubstring("needs Epoch and Fire")))
 	})

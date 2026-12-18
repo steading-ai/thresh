@@ -2,6 +2,7 @@ package timers_test
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sync"
@@ -153,6 +154,24 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		Eventually(fake.Sent).WithTimeout(time.Second).Should(HaveLen(1), "the missed firing is sent once on restart")
 		Consistently(fake.Sent).WithTimeout(700*time.Millisecond).Should(HaveLen(1), "and the next is an interval later")
 		Eventually(fake.Sent).WithTimeout(time.Second).Should(HaveLen(2))
+	})
+
+	It("takes the cron() expressions a pipeline schedule writes, in a time zone, and refuses others", func(ctx SpecContext) {
+		start()
+		for i, expr := range []string{"cron(17 9 * * ? *)", "cron(0 6 ? * MON,TUE,WED,THU,FRI *)", "cron(* * * * ? *)"} {
+			in := oneTime(fmt.Sprintf("cron-%d", i), queueArn, "x", time.Now())
+			in.ScheduleExpression, in.ScheduleExpressionTimezone = aws.String(expr), aws.String("Europe/London")
+			in.ActionAfterCompletion = types.ActionAfterCompletionNone
+			_, err := api.CreateSchedule(ctx, in)
+			Expect(err).NotTo(HaveOccurred(), expr)
+		}
+		for i, expr := range []string{"cron(0 0 1 * MON *)", "cron(0 0 * * ? 2027)", "cron(61 0 * * ? *)"} {
+			in := oneTime(fmt.Sprintf("bad-%d", i), queueArn, "x", time.Now())
+			in.ScheduleExpression = aws.String(expr)
+			_, err := api.CreateSchedule(ctx, in)
+			Expect(errorCode(err)).To(Equal("ValidationException"), expr)
+		}
+		Consistently(fake.Sent).WithTimeout(200*time.Millisecond).Should(BeEmpty(), "a cron() schedule fires on its next minute, not when made")
 	})
 
 	It("refuses a rate() of no time", func(ctx SpecContext) {
@@ -313,7 +332,7 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 			Expect(errorCode(err)).To(Equal("ValidationException"))
 			Expect(fake.Sent()).To(BeEmpty())
 		},
-		Entry("a cron expression", func(in *scheduler.CreateScheduleInput) { in.ScheduleExpression = aws.String("cron(0 12 * * ? *)") }),
+		Entry("a cron expression naming a year", func(in *scheduler.CreateScheduleInput) { in.ScheduleExpression = aws.String("cron(0 12 * * ? 2027)") }),
 		Entry("a target that isn't an SQS queue", func(in *scheduler.CreateScheduleInput) {
 			in.Target.Arn = aws.String("arn:aws:lambda:us-east-1:000000000000:function:f")
 		}),

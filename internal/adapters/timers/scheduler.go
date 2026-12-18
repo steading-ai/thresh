@@ -51,12 +51,12 @@ var (
 
 // scheduleName is what Scheduler accepts as a schedule's name
 // (https://docs.aws.amazon.com/scheduler/latest/APIReference/API_CreateSchedule.html).
-var scheduleName = regexp.MustCompile(`^[0-9a-zA-Z_.-]{1,64}$`)
+var scheduleNamePattern = regexp.MustCompile(`^[0-9a-zA-Z_.-]{1,64}$`)
 
 // Name returns the schedule name of a deadline.
 func Name(kind timers.Kind, entityID string) (string, error) {
 	n := string(kind) + "-" + entityID
-	if !scheduleName.MatchString(n) {
+	if !scheduleNamePattern.MatchString(n) {
 		return "", fmt.Errorf("timers: %q is not a schedule name", n)
 	}
 	return n, nil

@@ -6,7 +6,7 @@ import (
 	"maps"
 	"time"
 
-	"connectrpc.com/connect"
+	"connectrpc.com/connect/v2"
 
 	surfacev1 "github.com/steading-ai/workshop/gen/steading/surface/v1"
 	"github.com/steading-ai/workshop/idempotency"
@@ -52,7 +52,7 @@ func unchanged(a, b schedule.Schedule) bool {
 // must see, as it must a pipeline.
 func (h *Handlers) scheduled(ctx context.Context, slug string) (config.Pipeline, error) {
 	if h.Schedules == nil {
-		return config.Pipeline{}, connect.NewError(connect.CodeUnimplemented, errors.New("this deployment keeps no schedules: its API has no timers queue"))
+		return config.Pipeline{}, connect.NewError(connect.CodeUnimplemented, "this deployment keeps no schedules: its API has no timers queue")
 	}
 	if slug == "" {
 		return config.Pipeline{}, request.Invalid("pipeline_slug", "pipeline_slug is required")

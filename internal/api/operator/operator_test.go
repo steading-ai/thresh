@@ -60,6 +60,14 @@ var _ = Describe("Operator conversions", Label(testsupport.Unit, testsupport.Req
 		Expect(Schedule("web", sc, t0).GetNextBuildAt()).To(BeNil())
 	})
 
+	It("answers every schedule call unimplemented on a deployment with no schedules", func(ctx SpecContext) {
+		h := &Handlers{}
+		_, err := h.ListSchedules(ctx, &threshv1.ListSchedulesRequest{PipelineSlug: "web"})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnimplemented))
+		_, err = h.CreateSchedule(ctx, &threshv1.CreateScheduleRequest{Schedule: &threshv1.Schedule{PipelineSlug: "web"}})
+		Expect(connect.CodeOf(err)).To(Equal(connect.CodeUnimplemented))
+	})
+
 	It("gives an entity the time of its ULID as created_at", func() {
 		id := ids.ULID(t0)
 		Expect(Cluster(config.Cluster{ID: id}).GetCreatedAt().AsTime()).To(Equal(t0))

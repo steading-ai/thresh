@@ -295,6 +295,7 @@ var _ = Describe("the webhook receiver", Label(testsupport.Unit, testsupport.Req
 		Expect(s.Commit).To(Equal("c0ffee"))
 		Expect(s.Branch).To(Equal("main"))
 		Expect(s.Message).To(Equal("fix the thing"))
+		Expect(s.Source).To(Equal(build.SourceWebhook), "so its state is reported to GitHub")
 	})
 
 	It("answers a redelivery with the builds the first delivery submitted, submitting none", func() {

@@ -1,0 +1,105 @@
+package github_test
+
+import (
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/x509"
+	"encoding/pem"
+	"net/http"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/adapters/github"
+	"github.com/steading-ai/thresh/internal/adapters/github/githubtest"
+	"github.com/steading-ai/thresh/internal/domain/status"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+var _ = Describe("posting commit statuses as a GitHub App", Label(testsupport.Unit, testsupport.Req(20)), func() {
+	var (
+		key *rsa.PrivateKey
+		gh  *githubtest.Server
+		app *github.App
+	)
+	repo := status.Repo{Owner: "ivy", Name: "app"}
+	pending := status.Status{State: status.Pending, Description: "Scheduled", Context: "thresh/app"}
+
+	BeforeEach(func() {
+		testsupport.ForbidNetwork()
+		var err error
+		key, err = rsa.GenerateKey(rand.Reader, 2048)
+		Expect(err).NotTo(HaveOccurred())
+		gh = githubtest.New("1234", &key.PublicKey, map[string]int64{"ivy/app": 42})
+		DeferCleanup(gh.Close)
+		app = &github.App{ID: "1234", Key: key, BaseURL: gh.URL, HTTP: gh.Client()}
+	})
+
+	It("posts a status at the commit, with a token of the repository's installation", func(ctx SpecContext) {
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(Succeed())
+		Expect(gh.Statuses()).To(Equal([]githubtest.Posted{{Repo: "ivy/app", SHA: "c0ffee", State: "pending", Description: "Scheduled", Context: "thresh/app"}}))
+	})
+
+	It("mints one token for many statuses while it lasts", func(ctx SpecContext) {
+		for range 3 {
+			Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(Succeed())
+		}
+		Expect(gh.Minted()).To(Equal(1))
+	})
+
+	It("mints another when the token is about to expire", func(ctx SpecContext) {
+		now := time.Now()
+		app.Now = func() time.Time { return now }
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(Succeed())
+		now = now.Add(56 * time.Minute)
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(Succeed())
+		Expect(gh.Minted()).To(Equal(2))
+	})
+
+	It("fails a post GitHub refuses, and mints a new token after a revoked one", func(ctx SpecContext) {
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(Succeed())
+		gh.Revoke()
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(MatchError(ContainSubstring("HTTP 401")))
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(Succeed(), "the reactor's redelivery retries it with a new token")
+		Expect(gh.Minted()).To(Equal(2))
+	})
+
+	It("fails, for the record to be redelivered, when GitHub is failing", func(ctx SpecContext) {
+		gh.Fail = http.StatusBadGateway
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(MatchError(ContainSubstring("HTTP 502")))
+	})
+
+	It("says so when the app isn't installed on the repository", func(ctx SpecContext) {
+		err := app.CreateStatus(ctx, status.Repo{Owner: "ivy", Name: "other"}, "c0ffee", pending)
+		Expect(err).To(MatchError(ContainSubstring("isn't installed on ivy/other")))
+		Expect(gh.Statuses()).To(BeEmpty())
+	})
+
+	It("is refused with another app's key", func(ctx SpecContext) {
+		other, err := rsa.GenerateKey(rand.Reader, 2048)
+		Expect(err).NotTo(HaveOccurred())
+		app.Key = other
+		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(MatchError(ContainSubstring("HTTP 401")))
+	})
+
+	DescribeTable("reads the app's private key", func(block func(*rsa.PrivateKey) *pem.Block) {
+		parsed, err := github.ParseKey(string(pem.EncodeToMemory(block(key))))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(parsed.Equal(key)).To(BeTrue())
+	},
+		Entry("as GitHub issues it, PKCS #1", func(k *rsa.PrivateKey) *pem.Block {
+			return &pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(k)}
+		}),
+		Entry("as PKCS #8", func(k *rsa.PrivateKey) *pem.Block {
+			b, err := x509.MarshalPKCS8PrivateKey(k)
+			Expect(err).NotTo(HaveOccurred())
+			return &pem.Block{Type: "PRIVATE KEY", Bytes: b}
+		}),
+	)
+
+	It("refuses a key that isn't PEM", func() {
+		_, err := github.ParseKey("not a key")
+		Expect(err).To(MatchError(ContainSubstring("isn't PEM")))
+	})
+})

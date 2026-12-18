@@ -79,6 +79,10 @@ type View struct {
 	// ParentJob is the trigger step's job that created it, empty for a
 	// build nothing triggered.
 	ParentJob string
+	// Source is how it was created, such as SourceWebhook.
+	Source string
+	// Commit is the commit it builds.
+	Commit string
 }
 
 // Snapshot is a build as the evaluation reads it, strongly consistent.

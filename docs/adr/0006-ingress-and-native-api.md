@@ -102,6 +102,12 @@ Each scope implies those before it. A token may also be restricted to named pipe
 
 The edge reads `heartbeat_interval`, `job_status_interval` and `chunks_interval_seconds` from operator configuration and returns them to agents. Configuration validation refuses zero or negative values: the agent panics on a non-positive `heartbeat_interval` or `job_status_interval` (`docs/specs/003-agent-lifecycle.md` "Zero or invalid intervals"), and silently falls back to 1 second for a non-positive `chunks_interval_seconds` (`docs/specs/008-job-logs.md`), which an operator wouldn't intend.
 
+### Reporting to GitHub
+
+The GitHub webhook (`docs/webhooks.md`) brings builds in; commit statuses report them back. The reactor posts them, from the table's stream, on a webhook build's creation and each change of its commit state. It is the component that already sees every build transition, and posting a status is idempotent, so the stream's at-least-once delivery needs no record of what was posted (R20). The API and the edge never call GitHub.
+
+Thresh authenticates as a GitHub App rather than with a personal or fine-grained token. An app's installation tokens last an hour and carry only the permission the app was granted, **Commit statuses**, on the repositories it is installed on; a person's token outlives its use, belongs to an account that may leave, and a fine-grained one names its repositories by hand (<https://docs.github.com/en/apps/creating-github-apps/about-creating-github-apps/deciding-when-to-build-a-github-app>). The app's private key is a SecureString parameter only the reactor may read.
+
 ## Rejected alternatives
 
 - **A Lambda function URL for streaming**: function URLs stream natively, but they are a second ingress with their own domain and authentication path to keep identical to the first.

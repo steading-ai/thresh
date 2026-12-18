@@ -93,6 +93,10 @@ type Submission struct {
 	// Receipt is the idempotency receipt of the call, committed with the
 	// build; nil for none.
 	Receipt Receipt[Created]
+	// Source is SourceWebhook for a build a GitHub webhook delivery
+	// submitted, whose state is reported back to GitHub; empty for the
+	// native API and the development route.
+	Source string
 }
 
 // Created is a build as a submission creates it, with its number.
@@ -248,7 +252,7 @@ func (u *Submitter) prepare(ctx context.Context, s Submission) (NewBuild, Submit
 	}
 	b := NewBuild{
 		ID: u.NewID(), PipelineID: pl.ID, Commit: s.Commit, Branch: cmp.Or(s.Branch, pl.DefaultBranch), Message: s.Message,
-		CreatedAt: u.now(), State: scheduled, Graph: g, Env: s.Env, MetaData: s.MetaData,
+		CreatedAt: u.now(), State: scheduled, Graph: g, Env: s.Env, MetaData: s.MetaData, Source: s.Source,
 	}
 	initial, _ := state.Job.Create()
 	out := Submitted{BuildID: b.ID}

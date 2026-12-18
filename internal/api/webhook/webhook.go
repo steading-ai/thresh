@@ -191,7 +191,7 @@ func (h *Handler) once(ctx context.Context, key idempotency.Key, hash [32]byte, 
 	}
 	out := Built{PipelineSlug: p.Slug}
 	_, err := h.Submitter.Submit(ctx, build.Submission{
-		PipelineSlug: p.Slug, Commit: t.Commit, Branch: t.Branch, Message: t.Message, Env: t.Env,
+		PipelineSlug: p.Slug, Commit: t.Commit, Branch: t.Branch, Message: t.Message, Env: t.Env, Source: build.SourceWebhook,
 		Receipt: func(c build.Created) (idempotency.Write, error) {
 			out.BuildID, out.Number = c.Build.ID, c.Number
 			resp, err := json.Marshal(out)

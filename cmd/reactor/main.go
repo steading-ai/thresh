@@ -20,8 +20,10 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/acquisition"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/compaction"
+	"github.com/steading-ai/thresh/internal/adapters/github"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
+	"github.com/steading-ai/thresh/internal/adapters/secrets"
 	timeradapters "github.com/steading-ai/thresh/internal/adapters/timers"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/domain/build"
@@ -35,6 +37,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/recovery"
 	"github.com/steading-ai/thresh/internal/domain/spending"
+	"github.com/steading-ai/thresh/internal/domain/status"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/fake"
@@ -74,6 +77,9 @@ type settings struct {
 	TriggerDepth     int      `config:"trigger_depth_limit"`
 	Bucket           string   `config:"bucket"`
 	S3PathStyle      bool     `config:"s3_path_style"`
+	GitHubAppID      string   `config:"github_app_id"`
+	GitHubAppKey     string   `config:"github_app_key_parameter"`
+	GitHubAPI        string   `config:"github_api_url"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -99,6 +105,9 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "trigger_depth_limit", Default: fmt.Sprint(build.DefaultTriggerDepth), Usage: "how many triggered builds deep a chain of trigger steps may go; positive"},
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
+	{Name: "github_app_id", Usage: "the GitHub App that reports webhook builds' states as commit statuses; none reports nothing"},
+	{Name: "github_app_key_parameter", Default: "/thresh/github/app-private-key", Usage: "the SSM parameter holding the GitHub App's private key, in PEM"},
+	{Name: "github_api_url", Default: github.API, Usage: "GitHub's REST API"},
 	{Name: "synthetic_endpoint", Usage: "the load driver's control API (cmd/thresh-load), for queues whose template names the synthetic backend; none when empty"},
 }}
 
@@ -266,6 +275,31 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.Concurrency(reg, &concurrency.Service{Store: items.Concurrency{Table: t}})
 	handlers.Logs(reg, compactions)
 	handlers.Events(reg, &event.Log{Store: items.Events{Table: t}})
+	if s.GitHubAppID != "" {
+		app, err := githubApp(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		handlers.Status(reg, &status.Service{GitHub: app, Pipelines: items.Config{Table: t}})
+	}
 	fn.reactor = &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}
 	return fn, nil
+}
+
+// githubApp is the GitHub App s names, with its private key read from
+// Parameter Store once, at a cold start.
+func githubApp(ctx context.Context, s settings) (*github.App, error) {
+	params, err := secrets.Open(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("reactor: %w", err)
+	}
+	pemText, err := params.Get(ctx, s.GitHubAppKey)
+	if err != nil {
+		return nil, fmt.Errorf("reactor: the GitHub App's private key: %w", err)
+	}
+	key, err := github.ParseKey(pemText)
+	if err != nil {
+		return nil, fmt.Errorf("reactor: %w", err)
+	}
+	return &github.App{ID: s.GitHubAppID, Key: key, BaseURL: s.GitHubAPI}, nil
 }

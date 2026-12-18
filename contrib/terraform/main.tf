@@ -48,6 +48,7 @@ locals {
         f.name == "edge" && var.oidc_issuer != null ? ["edge.oidc"] : [],
         f.name == "edge" && var.workload_identity != null ? ["edge.workload"] : [],
         f.name == "api" && var.previous_request_hash_key != null ? ["api.rotation"] : [],
+        f.name == "reactor" && var.github_app_id != null ? ["reactor.github"] : [],
         ) : jsondecode(templatefile("${path.module}/policies/${p}.json", merge(local.policy_vars, local.queue_vars, {
           log_group = "arn:aws:logs:${local.region}:${local.account}:log-group:/aws/lambda/${var.name}-${f.name}"
       }))).Statement
@@ -92,7 +93,7 @@ locals {
       THRESH_COMPACTION_QUEUE_URL = module.data.queues["thresh-log-compaction"].url
       THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
       THRESH_GLOBAL_ENV_LIMIT     = tostring(var.global_env_limit)
-    })
+    }, var.github_app_id == null ? {} : { THRESH_GITHUB_APP_ID = var.github_app_id })
     scheduler = merge(local.timers_environment, {
       THRESH_BACKEND              = var.backend
       THRESH_DEAD_LETTER_QUEUE    = module.data.queues["thresh-scheduling-dlq.fifo"].name

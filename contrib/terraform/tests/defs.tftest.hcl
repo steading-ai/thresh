@@ -142,6 +142,11 @@ run "every_function_and_mapping" {
     )
     error_message = "Outside a rotation the API should derive from the current request-hash key alone."
   }
+
+  assert {
+    condition     = !contains(keys(local.function_environment["reactor"]), "THRESH_GITHUB_APP_ID") && !strcontains(local.policies["reactor"], "GitHubAppKey")
+    error_message = "Without a GitHub App the reactor should report nothing, and be unable to read the app's key."
+  }
 }
 
 run "a_request_hash_key_rotation" {
@@ -160,6 +165,25 @@ run "a_request_hash_key_rotation" {
     condition = contains([for s in jsondecode(local.policies["api"]).Statement : s.Resource if s.Action == "kms:GenerateMac"],
     "arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000")
     error_message = "During a rotation the API should be allowed kms:GenerateMac with the previous key."
+  }
+}
+
+run "a_github_app_reporting_statuses" {
+  command = apply
+
+  variables {
+    github_app_id = "1234"
+  }
+
+  assert {
+    condition     = local.function_environment["reactor"].THRESH_GITHUB_APP_ID == "1234"
+    error_message = "With a GitHub App the reactor should be told its ID."
+  }
+
+  assert {
+    condition = contains([for s in jsondecode(local.policies["reactor"]).Statement : s.Resource if s.Action == "ssm:GetParameter"],
+    "arn:aws:ssm:${data.aws_region.current.region}:${data.aws_caller_identity.current.account_id}:parameter/thresh/github/app-private-key")
+    error_message = "With a GitHub App the reactor should be allowed to read the app's private key, and no other parameter."
   }
 }
 

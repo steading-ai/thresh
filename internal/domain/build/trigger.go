@@ -17,6 +17,10 @@ import (
 // Buildkite names it (build.source).
 const SourceTrigger = "trigger_job"
 
+// SourceWebhook is the source of a build a GitHub webhook delivery
+// submitted, as Buildkite names it (build.source).
+const SourceWebhook = "webhook"
+
 // DefaultTriggerDepth is how many triggered builds deep a chain may go
 // when the deployment sets no limit: a pipeline that triggers itself
 // stops there.

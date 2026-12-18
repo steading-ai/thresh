@@ -48,4 +48,26 @@ GitHub may deliver an event more than once, and a person may redeliver one. Each
 
 The Compose stack serves the route through the gateway shim. Its secret is in Moto's Parameter Store, which `aws --endpoint-url "$AWS_ENDPOINT_URL_SSM" ssm put-parameter` sets with the stack's environment exported.
 
-Thresh doesn't report a build's state back to GitHub.
+A GitHub stand-in, `internal/adapters/github/githubtest`, serves the API calls commit statuses make, for specs; the stack itself reports nothing to GitHub.
+
+## Commit statuses
+
+When a GitHub App is configured, the reactor reports each build a delivery submitted on its commit, as a commit status in the context `thresh/<pipeline slug>` (<https://docs.github.com/en/rest/commits/statuses>):
+
+| Build | Commit state |
+|---|---|
+| scheduled, running, blocked, failing or canceling | `pending` |
+| passed | `success` |
+| failed | `failure` |
+| canceled, skipped or not run | `error` |
+
+It posts when the build is created and whenever the commit state changes, so a build a retry reopens goes back to `pending`. A build from the native API or a trigger step posts nothing, nor does a pipeline whose repository isn't on github.com.
+
+To turn it on:
+
+1. Create a GitHub App with the repository permission **Commit statuses: Read and write** and no others, and no webhook of its own (<https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app>).
+2. Install it on the repositories whose pipelines report.
+3. Generate its private key, and put the PEM in the SecureString parameter `/thresh/github/app-private-key`.
+4. Set the deployment's `github_app_id` to the app's ID and apply, so the reactor is told the ID and allowed the parameter.
+
+The reactor reads the key when it starts, and mints an installation token per repository, which it keeps until five minutes before it expires. A status GitHub refuses or doesn't answer fails the stream record, which is redelivered: posting a state again repeats what GitHub shows. A repository the app isn't installed on fails the same way, and its records go to the stream's recovery queue once they run out of retries.

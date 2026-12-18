@@ -49,6 +49,12 @@ variable "oidc_issuer" {
   default     = null
 }
 
+variable "github_app_id" {
+  description = "The GitHub App the reactor reports webhook builds' states as, whose private key is the SecureString parameter /thresh/github/app-private-key (docs/webhooks.md, \"Commit statuses\"); null reports nothing, and leaves the reactor without the parameter."
+  type        = string
+  default     = null
+}
+
 variable "previous_request_hash_key" {
   description = "The ARN of the request-hash KMS key a rotation replaced, which the API still derives a key from, and may call kms:GenerateMac with, until the receipts hashed under it are deleted (docs/security.md, \"Secrets\"); null outside a rotation."
   type        = string

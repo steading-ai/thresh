@@ -39,10 +39,18 @@ const smokePipeline = "steps:\n" +
 	"  - label: " + normalStep + "\n    key: " + normalStep + "\n    command: synthetic:normal:2s:1kbps\n" +
 	"  - label: " + crashStep + "\n    key: " + crashStep + "\n    command: synthetic:crash_after:acquire\n"
 
-// acceptedNotStarted is how long after its acquisition an acquired job
-// that never starts is lost, with the deployment's deadlines left at
-// their defaults.
-var acceptedNotStarted = config.DefaultDeadlines[state.AcceptedNotStartedTimer]
+// The deadlines that can lose an acquired job whose agent is gone, with
+// the deployment's deadlines left at their defaults: accepted-not-started,
+// counted from the acquisition, and heartbeat loss, counted from the last
+// heartbeat or the registration, whichever is later.
+var (
+	acceptedNotStarted = config.DefaultDeadlines[state.AcceptedNotStartedTimer]
+	heartbeatLoss      = config.DefaultDeadlines[state.HeartbeatLossTimer]
+	// lostBy is when, after the registration, a job lost by the
+	// accepted-not-started deadline has been seen lost: halfway between
+	// the two deadlines, so a job lost by heartbeat loss is seen too late.
+	lostBy = acceptedNotStarted + (heartbeatLoss-acceptedNotStarted)/2
+)
 
 // poll is how often a spec reads a state it waits for.
 const poll = 5 * time.Second
@@ -60,9 +68,27 @@ var _ = Describe("A deployment in AWS", Ordered, Label(testsupport.AWS, testsupp
 
 	BeforeAll(func() {
 		api = newNative()
-		// Whatever the specs created goes, last first, whether or not one
-		// failed: the build ends, then the pipeline, queue and cluster go,
-		// then the token, which the others need.
+		// Cleanups run last first. The token goes last, under its own
+		// timeout, since every other removal needs it and may take its
+		// whole budget.
+		DeferCleanup(func(ctx SpecContext) {
+			if api.bearer == "" {
+				return
+			}
+			if tokenID == "" {
+				// The token was issued, but the spec that lists it failed.
+				t, err := findToken(ctx, api, run)
+				Expect(err).NotTo(HaveOccurred(), "finding the smoke spec's token to revoke it")
+				tokenID = t.GetTokenId()
+			}
+			if tokenID != "" {
+				_, err := api.ops.RevokeToken(api.as(ctx), &threshv1.RevokeTokenRequest{TokenId: tokenID})
+				Expect(err).NotTo(HaveOccurred(), "revoking the smoke spec's token")
+			}
+		}, NodeTimeout(time.Minute))
+		// Whatever else the specs created goes, whether or not one failed:
+		// the build ends, then the pipeline, queue and cluster go. The
+		// budgets add up to less than the node's timeout.
 		DeferCleanup(func(ctx SpecContext) {
 			if api.bearer == "" {
 				return
@@ -72,36 +98,26 @@ var _ = Describe("A deployment in AWS", Ordered, Label(testsupport.AWS, testsupp
 				errs = append(errs, endBuild(ctx, api, build))
 			}
 			if pipeline != "" {
-				errs = append(errs, retry(ctx, func() error {
+				errs = append(errs, retry(ctx, time.Minute, func() error {
 					_, err := api.ops.DeletePipeline(api.as(ctx), &threshv1.DeletePipelineRequest{Slug: pipeline})
 					return gone(err)
 				}))
 			}
 			if queueID != "" {
 				// The queue is refused while its environments live.
-				errs = append(errs, retry(ctx, func() error {
+				errs = append(errs, retry(ctx, 2*time.Minute, func() error {
 					_, err := api.ops.DeleteQueue(api.as(ctx), &threshv1.DeleteQueueRequest{QueueId: queueID})
 					return gone(err)
 				}))
 			}
 			if clusterID != "" {
-				errs = append(errs, retry(ctx, func() error {
+				errs = append(errs, retry(ctx, time.Minute, func() error {
 					_, err := api.ops.DeleteCluster(api.as(ctx), &threshv1.DeleteClusterRequest{ClusterId: clusterID})
 					return gone(err)
 				}))
 			}
-			if tokenID == "" {
-				// The token was issued, but the spec that lists it failed.
-				t, err := findToken(ctx, api, run)
-				errs = append(errs, err)
-				tokenID = t.GetTokenId()
-			}
-			if tokenID != "" {
-				_, err := api.ops.RevokeToken(api.as(ctx), &threshv1.RevokeTokenRequest{TokenId: tokenID})
-				errs = append(errs, err)
-			}
 			Expect(errors.Join(errs...)).NotTo(HaveOccurred(), "removing what the smoke spec created")
-		}, NodeTimeout(10*time.Minute))
+		}, NodeTimeout(endBuildBudget+5*time.Minute))
 	})
 
 	It("bootstraps an operator token into the deployment's table with threshctl", Label(testsupport.Req(31)), func(ctx SpecContext) {
@@ -206,9 +222,13 @@ var _ = Describe("A deployment in AWS", Ordered, Label(testsupport.AWS, testsupp
 		// The job is acquired and its agent is gone: no start, finish or
 		// ping will come, and the fake backend reports nothing of its
 		// own. Only a deadline ends it: accepted-not-started, due its
-		// duration after the acquisition, before the heartbeat loss. The
-		// job stays acquired until then, which the last poll that saw it
-		// so shows; the API gives a lost job no finished_at.
+		// duration after the acquisition, or heartbeat loss, due its
+		// duration after the registration at the earliest. The job stays
+		// acquired until the first, which the last poll that saw it so
+		// shows, and is seen lost before the second could have fired. The
+		// API gives a lost job no finished_at or cause.
+		Expect(lostBy).To(BeNumerically("<", heartbeatLoss-poll), "the deadlines leave room to tell them apart")
+		registered := seen.at("agent.register")
 		var (
 			lost          *threshv1.Job
 			stillAcquired time.Time
@@ -221,21 +241,22 @@ var _ = Describe("A deployment in AWS", Ordered, Label(testsupport.AWS, testsupp
 				stillAcquired = time.Now()
 			}
 			g.Expect(lost.GetState()).To(Equal(threshv1.JobState_JOB_STATE_LOST))
-		}).WithTimeout(acceptedNotStarted + 3*time.Minute).WithPolling(poll).Should(Succeed())
+		}).WithTimeout(heartbeatLoss + time.Minute).WithPolling(poll).Should(Succeed())
 		lostAt := time.Now()
+		GinkgoWriter.Printf("the %s step's job was still acquired %s after its acquisition, and seen lost %s after it, %s after its agent registered\n",
+			crashStep, stillAcquired.Sub(acquired).Round(time.Second), lostAt.Sub(acquired).Round(time.Second), lostAt.Sub(registered).Round(time.Second))
+		Expect(stillAcquired.Sub(acquired)).To(BeNumerically(">=", acceptedNotStarted-2*poll), "the job stayed acquired until its accepted-not-started deadline was nearly due")
+		Expect(lostAt.Sub(registered)).To(BeNumerically("<", lostBy), "the job was lost before its heartbeat-loss deadline could fire")
 		Expect(lost.ExitStatus).NotTo(BeNil())
 		Expect(lost.GetExitStatus()).To(Equal(int32(-1)), "an abandoned job ends with exit status -1 (R21)")
 		Expect(lost.GetStartedAt()).To(BeNil(), "the job never started")
-		Expect(stillAcquired.Sub(acquired)).To(BeNumerically(">=", acceptedNotStarted-2*poll), "the job stayed acquired until its deadline was nearly due")
-		GinkgoWriter.Printf("the %s step's job was still acquired %s after its acquisition, and seen lost %s after it\n",
-			crashStep, stillAcquired.Sub(acquired).Round(time.Second), lostAt.Sub(acquired).Round(time.Second))
 
 		Eventually(ctx, func(g Gomega) {
 			b, err := api.builds.GetBuild(api.as(ctx), &threshv1.GetBuildRequest{BuildId: build})
 			g.Expect(err).NotTo(HaveOccurred())
 			g.Expect(b.GetBuild().GetState()).To(Equal(threshv1.BuildState_BUILD_STATE_FAILED))
 		}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
-	}, SpecTimeout(acceptedNotStarted+6*time.Minute))
+	}, SpecTimeout(heartbeatLoss+5*time.Minute))
 })
 
 // findToken returns the token whose description is description, or nil.
@@ -324,8 +345,11 @@ func (e *exchanges) at(op string) time.Time {
 	return e.ok[op]
 }
 
-// endBuild cancels build unless it has ended, and waits until it has: a
-// job an agent holds ends only once its termination grace passes.
+// endBuildBudget is how long endBuild waits for a build to end: a job an
+// agent holds ends only once its termination grace passes.
+var endBuildBudget = config.DefaultDeadlines[state.TerminationGraceTimer] + 2*time.Minute
+
+// endBuild cancels build unless it has ended, and waits until it has.
 func endBuild(ctx context.Context, api *native, build string) error {
 	b, err := api.builds.GetBuild(api.as(ctx), &threshv1.GetBuildRequest{BuildId: build})
 	if err != nil {
@@ -336,7 +360,7 @@ func endBuild(ctx context.Context, api *native, build string) error {
 			return fmt.Errorf("canceling build %s: %w", build, err)
 		}
 	}
-	return retry(ctx, func() error {
+	return retry(ctx, endBuildBudget, func() error {
 		b, err := api.builds.GetBuild(api.as(ctx), &threshv1.GetBuildRequest{BuildId: build})
 		switch {
 		case err != nil:
@@ -365,13 +389,14 @@ func gone(err error) error {
 	return err
 }
 
-// retry calls f every few seconds until it succeeds, for up to three
-// minutes or until ctx is done, and returns its last error.
-func retry(ctx context.Context, f func() error) error {
-	deadline := time.Now().Add(3 * time.Minute)
+// retry calls f every few seconds until it succeeds, fails for good, or
+// budget passes or ctx is done, and returns its last error. A Connect
+// error that no retry can change fails for good.
+func retry(ctx context.Context, budget time.Duration, f func() error) error {
+	deadline := time.Now().Add(budget)
 	for {
 		err := f()
-		if err == nil || time.Now().After(deadline) {
+		if err == nil || permanent(err) || time.Now().After(deadline) {
 			return err
 		}
 		select {
@@ -380,4 +405,14 @@ func retry(ctx context.Context, f func() error) error {
 		case <-time.After(3 * time.Second):
 		}
 	}
+}
+
+// permanent reports whether err is a Connect error that says the request
+// itself is wrong, which sending it again can't change.
+func permanent(err error) bool {
+	switch connect.CodeOf(err) {
+	case connect.CodeUnauthenticated, connect.CodePermissionDenied, connect.CodeInvalidArgument:
+		return true
+	}
+	return false
 }

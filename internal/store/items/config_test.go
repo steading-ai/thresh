@@ -469,6 +469,8 @@ var _ = Describe("Operator configuration in the table", Label(testsupport.Integr
 		stalePipeline := p
 		p.Limit = 5
 		p.OIDCAudiences = []string{"sts.amazonaws.com", "https://vault.example"}
+		p.SkipQueuedBranchBuilds, p.SkipQueuedBranchBuildsFilter = true, "!main"
+		p.CancelRunningBranchBuilds, p.CancelRunningBranchBuildsFilter = true, "feature/*"
 		p, err = svc.UpdatePipeline(ctx, p, nil)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(scan(ctx)[items.PipelineCapacityKey(p.ID)]).To(HaveKeyWithValue("limit", &types.AttributeValueMemberN{Value: "5"}))

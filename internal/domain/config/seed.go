@@ -79,6 +79,12 @@ type FilePipeline struct {
 	// OIDCAudiences are the audiences its jobs' OIDC tokens may name
 	// besides the default.
 	OIDCAudiences []string `yaml:"oidc_audiences"`
+	// The intermediate-build settings, named as Buildkite's REST API
+	// names them.
+	SkipQueuedBranchBuilds          bool   `yaml:"skip_queued_branch_builds"`
+	SkipQueuedBranchBuildsFilter    string `yaml:"skip_queued_branch_builds_filter"`
+	CancelRunningBranchBuilds       bool   `yaml:"cancel_running_branch_builds"`
+	CancelRunningBranchBuildsFilter string `yaml:"cancel_running_branch_builds_filter"`
 }
 
 // Load reads and validates the file at path.
@@ -146,7 +152,9 @@ func (p FilePipeline) pipeline(clusterID string) Pipeline {
 		ClusterID: clusterID, Slug: p.Slug, Name: p.Name, Steps: p.Steps, Repository: p.Repository, DefaultBranch: branch,
 		Limit: Limit(p.Limit), Priority: p.Priority,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
-		OIDCAudiences: p.OIDCAudiences,
+		OIDCAudiences:          p.OIDCAudiences,
+		SkipQueuedBranchBuilds: p.SkipQueuedBranchBuilds, SkipQueuedBranchBuildsFilter: p.SkipQueuedBranchBuildsFilter,
+		CancelRunningBranchBuilds: p.CancelRunningBranchBuilds, CancelRunningBranchBuildsFilter: p.CancelRunningBranchBuildsFilter,
 	}
 }
 
@@ -294,7 +302,9 @@ func samePipeline(a, b Pipeline) bool {
 	return a.ID == b.ID && a.ClusterID == b.ClusterID && a.Slug == b.Slug && a.Name == b.Name && a.Steps == b.Steps && a.Repository == b.Repository &&
 		a.DefaultBranch == b.DefaultBranch && a.Limit == b.Limit && a.Priority == b.Priority &&
 		a.DefaultTimeout == b.DefaultTimeout && a.MaximumTimeout == b.MaximumTimeout && a.Version == b.Version &&
-		slices.Equal(a.OIDCAudiences, b.OIDCAudiences)
+		slices.Equal(a.OIDCAudiences, b.OIDCAudiences) &&
+		a.SkipQueuedBranchBuilds == b.SkipQueuedBranchBuilds && a.SkipQueuedBranchBuildsFilter == b.SkipQueuedBranchBuildsFilter &&
+		a.CancelRunningBranchBuilds == b.CancelRunningBranchBuilds && a.CancelRunningBranchBuildsFilter == b.CancelRunningBranchBuildsFilter
 }
 
 // sameQueue reports whether a and b are equal, tags compared by content.

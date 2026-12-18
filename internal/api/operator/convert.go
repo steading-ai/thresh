@@ -73,7 +73,9 @@ func Pipeline(p config.Pipeline) *threshv1.Pipeline {
 		Slug: p.Slug, Name: p.Name, ClusterId: p.ClusterID, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Steps: p.Steps, CreatedAt: created(p.ID), Priority: int32(p.Priority),
 		DefaultTimeoutMinutes: int32(p.DefaultTimeout), MaximumTimeoutMinutes: int32(p.MaximumTimeout),
-		OidcAudiences: p.OIDCAudiences,
+		OidcAudiences:          p.OIDCAudiences,
+		SkipQueuedBranchBuilds: p.SkipQueuedBranchBuilds, SkipQueuedBranchBuildsFilter: p.SkipQueuedBranchBuildsFilter,
+		CancelRunningBranchBuilds: p.CancelRunningBranchBuilds, CancelRunningBranchBuildsFilter: p.CancelRunningBranchBuildsFilter,
 	}
 }
 
@@ -87,6 +89,8 @@ func pipelineOf(m *threshv1.Pipeline, base config.Pipeline) config.Pipeline {
 	if len(m.GetOidcAudiences()) > 0 {
 		base.OIDCAudiences = append([]string(nil), m.GetOidcAudiences()...)
 	}
+	base.SkipQueuedBranchBuilds, base.SkipQueuedBranchBuildsFilter = m.GetSkipQueuedBranchBuilds(), m.GetSkipQueuedBranchBuildsFilter()
+	base.CancelRunningBranchBuilds, base.CancelRunningBranchBuildsFilter = m.GetCancelRunningBranchBuilds(), m.GetCancelRunningBranchBuildsFilter()
 	return base
 }
 

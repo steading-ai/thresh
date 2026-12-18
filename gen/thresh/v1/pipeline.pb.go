@@ -48,8 +48,16 @@ type Pipeline struct {
 	MaximumTimeoutMinutes int32 `protobuf:"varint,10,opt,name=maximum_timeout_minutes,json=maximumTimeoutMinutes,proto3" json:"maximum_timeout_minutes,omitempty"`
 	// oidc_audiences are the audiences its jobs' OIDC tokens may name besides the deployment's default.
 	OidcAudiences []string `protobuf:"bytes,11,rep,name=oidc_audiences,json=oidcAudiences,proto3" json:"oidc_audiences,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// skip_queued_branch_builds cancels a branch's queued builds when a newer one is created.
+	SkipQueuedBranchBuilds bool `protobuf:"varint,12,opt,name=skip_queued_branch_builds,json=skipQueuedBranchBuilds,proto3" json:"skip_queued_branch_builds,omitempty"`
+	// skip_queued_branch_builds_filter: branch patterns it applies to.
+	SkipQueuedBranchBuildsFilter string `protobuf:"bytes,13,opt,name=skip_queued_branch_builds_filter,json=skipQueuedBranchBuildsFilter,proto3" json:"skip_queued_branch_builds_filter,omitempty"`
+	// cancel_running_branch_builds cancels a branch's running builds when a newer one is created.
+	CancelRunningBranchBuilds bool `protobuf:"varint,14,opt,name=cancel_running_branch_builds,json=cancelRunningBranchBuilds,proto3" json:"cancel_running_branch_builds,omitempty"`
+	// cancel_running_branch_builds_filter: branch patterns it applies to.
+	CancelRunningBranchBuildsFilter string `protobuf:"bytes,15,opt,name=cancel_running_branch_builds_filter,json=cancelRunningBranchBuildsFilter,proto3" json:"cancel_running_branch_builds_filter,omitempty"`
+	unknownFields                   protoimpl.UnknownFields
+	sizeCache                       protoimpl.SizeCache
 }
 
 func (x *Pipeline) Reset() {
@@ -159,11 +167,39 @@ func (x *Pipeline) GetOidcAudiences() []string {
 	return nil
 }
 
+func (x *Pipeline) GetSkipQueuedBranchBuilds() bool {
+	if x != nil {
+		return x.SkipQueuedBranchBuilds
+	}
+	return false
+}
+
+func (x *Pipeline) GetSkipQueuedBranchBuildsFilter() string {
+	if x != nil {
+		return x.SkipQueuedBranchBuildsFilter
+	}
+	return ""
+}
+
+func (x *Pipeline) GetCancelRunningBranchBuilds() bool {
+	if x != nil {
+		return x.CancelRunningBranchBuilds
+	}
+	return false
+}
+
+func (x *Pipeline) GetCancelRunningBranchBuildsFilter() string {
+	if x != nil {
+		return x.CancelRunningBranchBuildsFilter
+	}
+	return ""
+}
+
 var File_thresh_v1_pipeline_proto protoreflect.FileDescriptor
 
 const file_thresh_v1_pipeline_proto_rawDesc = "" +
 	"\n" +
-	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xaf\x03\n" +
+	"\x18thresh/v1/pipeline.proto\x12\tthresh.v1\x1a\x1fgoogle/api/field_behavior.proto\x1a\x1fgoogle/protobuf/timestamp.proto\"\xc1\x05\n" +
 	"\bPipeline\x12\x19\n" +
 	"\x04slug\x18\x01 \x01(\tB\x05\xe2A\x02\x02\x05R\x04slug\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12#\n" +
@@ -180,7 +216,11 @@ const file_thresh_v1_pipeline_proto_rawDesc = "" +
 	"\x17default_timeout_minutes\x18\t \x01(\x05R\x15defaultTimeoutMinutes\x126\n" +
 	"\x17maximum_timeout_minutes\x18\n" +
 	" \x01(\x05R\x15maximumTimeoutMinutes\x12%\n" +
-	"\x0eoidc_audiences\x18\v \x03(\tR\roidcAudiencesB\x99\x01\n" +
+	"\x0eoidc_audiences\x18\v \x03(\tR\roidcAudiences\x129\n" +
+	"\x19skip_queued_branch_builds\x18\f \x01(\bR\x16skipQueuedBranchBuilds\x12F\n" +
+	" skip_queued_branch_builds_filter\x18\r \x01(\tR\x1cskipQueuedBranchBuildsFilter\x12?\n" +
+	"\x1ccancel_running_branch_builds\x18\x0e \x01(\bR\x19cancelRunningBranchBuilds\x12L\n" +
+	"#cancel_running_branch_builds_filter\x18\x0f \x01(\tR\x1fcancelRunningBranchBuildsFilterB\x99\x01\n" +
 	"\rcom.thresh.v1B\rPipelineProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +
 	"Thresh::V1b\x06proto3"
 

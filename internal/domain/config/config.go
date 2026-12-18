@@ -278,7 +278,16 @@ type Pipeline struct {
 	// OIDCAudiences are the audiences its jobs' OIDC tokens may name
 	// besides the deployment's default (docs/security.md "OIDC tokens").
 	OIDCAudiences []string
-	Version       state.Version
+	// SkipQueuedBranchBuilds has a new build cancel the pipeline's
+	// earlier builds of its branch that haven't started, and
+	// CancelRunningBranchBuilds those that are running; each filter, when
+	// set, limits it to the branches its space-separated patterns pass, as
+	// a step's branches do (cancel.Intermediate).
+	SkipQueuedBranchBuilds          bool
+	SkipQueuedBranchBuildsFilter    string
+	CancelRunningBranchBuilds       bool
+	CancelRunningBranchBuildsFilter string
+	Version                         state.Version
 }
 
 // Validate reports the rules p breaks. That its slug is unique, and that

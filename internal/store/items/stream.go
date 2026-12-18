@@ -173,7 +173,7 @@ func View(v any) (any, error) {
 	case Queue:
 		return v.domain(), nil
 	case Build:
-		return build.View{ID: v.ID, PipelineID: v.PipelineID, State: v.State, Version: v.Version, Cancel: build.Cancel{Reason: v.CancelReason, Actor: v.CanceledBy}, ParentJob: v.TriggeredFromJob, Source: v.Source, Commit: v.Commit}, nil
+		return build.View{ID: v.ID, PipelineID: v.PipelineID, State: v.State, Version: v.Version, Cancel: build.Cancel{Reason: v.CancelReason, Actor: v.CanceledBy}, ParentJob: v.TriggeredFromJob, Source: v.Source, Commit: v.Commit, Branch: v.Branch, Number: v.Number}, nil
 	default:
 		return v, nil
 	}

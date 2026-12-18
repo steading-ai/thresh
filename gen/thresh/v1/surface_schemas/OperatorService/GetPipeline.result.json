@@ -61,6 +61,22 @@
           "items": {
             "type": "string"
           }
+        },
+        "skip_queued_branch_builds": {
+          "description": "skip_queued_branch_builds cancels a branch's queued builds when a newer one is created.",
+          "type": "boolean"
+        },
+        "skip_queued_branch_builds_filter": {
+          "description": "skip_queued_branch_builds_filter: branch patterns it applies to.",
+          "type": "string"
+        },
+        "cancel_running_branch_builds": {
+          "description": "cancel_running_branch_builds cancels a branch's running builds when a newer one is created.",
+          "type": "boolean"
+        },
+        "cancel_running_branch_builds_filter": {
+          "description": "cancel_running_branch_builds_filter: branch patterns it applies to.",
+          "type": "string"
         }
       }
     }

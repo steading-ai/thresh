@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 53,
-    "model_visible_bytes": 44510,
+    "model_visible_bytes": 45676,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 71,
@@ -28,9 +28,9 @@
       "name": "create_pipeline",
       "name_bytes": 17,
       "description_bytes": 36,
-      "input_schema_bytes": 1944,
-      "output_schema_bytes": 2068,
-      "model_visible_bytes": 1997
+      "input_schema_bytes": 2527,
+      "output_schema_bytes": 2651,
+      "model_visible_bytes": 2580
     },
     {
       "name": "create_queue",
@@ -173,7 +173,7 @@
       "name_bytes": 14,
       "description_bytes": 35,
       "input_schema_bytes": 313,
-      "output_schema_bytes": 1920,
+      "output_schema_bytes": 2503,
       "model_visible_bytes": 362
     },
     {
@@ -277,7 +277,7 @@
       "name_bytes": 16,
       "description_bytes": 67,
       "input_schema_bytes": 394,
-      "output_schema_bytes": 1996,
+      "output_schema_bytes": 2579,
       "model_visible_bytes": 477
     },
     {
@@ -388,9 +388,9 @@
       "name": "update_pipeline",
       "name_bytes": 17,
       "description_bytes": 73,
-      "input_schema_bytes": 2156,
-      "output_schema_bytes": 2081,
-      "model_visible_bytes": 2246
+      "input_schema_bytes": 2739,
+      "output_schema_bytes": 2664,
+      "model_visible_bytes": 2829
     },
     {
       "name": "update_queue",

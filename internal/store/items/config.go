@@ -479,7 +479,9 @@ func (p Pipeline) domain() config.Pipeline {
 		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Name: p.Name, Steps: p.Steps, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: config.Limit(p.Limit), Priority: p.Priority, Version: p.Version,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
-		OIDCAudiences: p.OIDCAudiences,
+		OIDCAudiences:          p.OIDCAudiences,
+		SkipQueuedBranchBuilds: p.SkipQueuedBranchBuilds, SkipQueuedBranchBuildsFilter: p.SkipQueuedBranchBuildsFilter,
+		CancelRunningBranchBuilds: p.CancelRunningBranchBuilds, CancelRunningBranchBuildsFilter: p.CancelRunningBranchBuildsFilter,
 	}
 }
 
@@ -489,7 +491,9 @@ func (c Config) CreatePipeline(ctx context.Context, p config.Pipeline, receipt i
 		ID: p.ID, ClusterID: p.ClusterID, Slug: p.Slug, Name: p.Name, Steps: p.Steps, Repository: p.Repository, DefaultBranch: p.DefaultBranch,
 		Limit: int(p.Limit), Priority: p.Priority, Version: p.Version, NextBuildNumber: 1,
 		DefaultTimeout: p.DefaultTimeout, MaximumTimeout: p.MaximumTimeout,
-		OIDCAudiences: p.OIDCAudiences,
+		OIDCAudiences:          p.OIDCAudiences,
+		SkipQueuedBranchBuilds: p.SkipQueuedBranchBuilds, SkipQueuedBranchBuildsFilter: p.SkipQueuedBranchBuildsFilter,
+		CancelRunningBranchBuilds: p.CancelRunningBranchBuilds, CancelRunningBranchBuildsFilter: p.CancelRunningBranchBuildsFilter,
 	})
 	if err != nil {
 		return err
@@ -529,7 +533,15 @@ func (c Config) UpdatePipeline(ctx context.Context, was, p config.Pipeline, rece
 	} else {
 		upd = upd.Remove(expression.Name("oidc_audiences"))
 	}
+	for name, on := range map[string]bool{"skip_queued_branch_builds": p.SkipQueuedBranchBuilds, "cancel_running_branch_builds": p.CancelRunningBranchBuilds} {
+		if on {
+			upd = upd.Set(expression.Name(name), expression.Value(true))
+		} else {
+			upd = upd.Remove(expression.Name(name))
+		}
+	}
 	upd = optional(optional(upd, "name", p.Name), "steps", p.Steps)
+	upd = optional(optional(upd, "skip_queued_branch_builds_filter", p.SkipQueuedBranchBuildsFilter), "cancel_running_branch_builds_filter", p.CancelRunningBranchBuildsFilter)
 	tx := new(store.Tx).
 		Update(PipelineKey(p.ID), limitUpdate(upd, p.Limit), versioned.Equal(expression.Value(p.Version)))
 	if p.Limit != was.Limit {

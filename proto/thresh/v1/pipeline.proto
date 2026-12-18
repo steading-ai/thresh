@@ -32,4 +32,12 @@ message Pipeline {
   int32 maximum_timeout_minutes = 10;
   // oidc_audiences are the audiences its jobs' OIDC tokens may name besides the deployment's default.
   repeated string oidc_audiences = 11;
+  // skip_queued_branch_builds cancels a branch's queued builds when a newer one is created.
+  bool skip_queued_branch_builds = 12;
+  // skip_queued_branch_builds_filter: branch patterns it applies to.
+  string skip_queued_branch_builds_filter = 13;
+  // cancel_running_branch_builds cancels a branch's running builds when a newer one is created.
+  bool cancel_running_branch_builds = 14;
+  // cancel_running_branch_builds_filter: branch patterns it applies to.
+  string cancel_running_branch_builds_filter = 15;
 }

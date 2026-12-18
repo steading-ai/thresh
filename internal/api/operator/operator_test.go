@@ -39,6 +39,7 @@ var _ = Describe("Operator conversions", Label(testsupport.Unit, testsupport.Req
 		p := config.Pipeline{
 			ID: "P1", ClusterID: "C1", Slug: "web", Name: "Web", Steps: "steps: []\n", Repository: "https://example.com/web.git",
 			DefaultBranch: "main", Limit: 2, Priority: 5, DefaultTimeout: 30, MaximumTimeout: 60, OIDCAudiences: []string{"sts"}, Version: 7,
+			SkipQueuedBranchBuilds: true, SkipQueuedBranchBuildsFilter: "!main", CancelRunningBranchBuilds: true, CancelRunningBranchBuildsFilter: "feature/*",
 		}
 		Expect(pipelineOf(Pipeline(p), p)).To(Equal(p))
 		c := config.Cluster{ID: "C1", Name: "main", Description: "the main cluster", Version: 2}

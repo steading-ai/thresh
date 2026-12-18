@@ -35,6 +35,21 @@ A pull request from a fork is never built, since its code is its author's and th
 
 A webhook build's environment carries `BUILDKITE_SOURCE=webhook` and, as Buildkite sets them (<https://buildkite.com/docs/pipelines/configure/environment-variables>), `BUILDKITE_PULL_REQUEST`, which is the pull request's number or `false`, `BUILDKITE_PULL_REQUEST_BASE_BRANCH` and `BUILDKITE_PULL_REQUEST_REPO`, the head repository's clone URL, both empty for a push.
 
+## Superseded builds
+
+A pipeline can have a newer build of a branch cancel the earlier ones, as Buildkite's **Skip Intermediate Builds** (<https://buildkite.com/docs/pipelines/configure/skipping>) and **Cancel Intermediate Builds** (<https://buildkite.com/docs/pipelines/configure/canceling-builds>) do. Set them on the pipeline, in the operator configuration or through `UpdatePipeline`, under the names Buildkite's REST API gives them:
+
+| Setting | Cancels the branch's earlier builds that are |
+|---|---|
+| `skip_queued_branch_builds` | queued: being created or scheduled |
+| `cancel_running_branch_builds` | running: running, failing, or blocked at a block step whose `blocked_state` is `running` |
+
+Each has a filter, `skip_queued_branch_builds_filter` and `cancel_running_branch_builds_filter`: space-separated branch patterns, as a step's `branches` takes them, such as `!main` or `main stable-* !unstable`. An empty filter applies to every branch.
+
+The check runs once for each new build, however it was created: by a webhook, the API, a schedule or a trigger step. It cancels the pipeline's earlier builds of the same branch, by build number, and records the reason `build #<number> of branch <branch> superseded it` on each. It skips builds that have ended or are already canceling, so a redelivered webhook, which creates no second build, or a redelivered stream record cancels nothing twice. It reads the pipeline's 500 builds before the new one, through an eventually consistent index, so it can miss a build created a moment before. Then, as in Buildkite, the next build of the branch cancels it.
+
+For a pull request, set `cancel_running_branch_builds` and `skip_queued_branch_builds` with the filter `!main` (or the pipeline's default branch). A push to the pull request then replaces the builds still running for its earlier commits, as GitHub Actions' `concurrency: cancel-in-progress` does. A push to a branch with an open pull request creates two builds of the same commit, and the second cancels the first.
+
 ## Responses
 
 - `202` names, in `builds`, each pipeline's build: its `build_id` and `number`, or the `error` with which the pipeline refused the build, such as steps it doesn't accept. A delivery that builds nothing answers `202` with no builds.

@@ -339,6 +339,8 @@ func (h *Handlers) UpdatePipeline(ctx context.Context, req *threshv1.UpdatePipel
 			[]string{
 				"name", "repository", "default_branch", "steps", "priority",
 				"default_timeout_minutes", "maximum_timeout_minutes", "oidc_audiences",
+				"skip_queued_branch_builds", "skip_queued_branch_builds_filter",
+				"cancel_running_branch_builds", "cancel_running_branch_builds_filter",
 			}, []string{"cluster_id"}); err != nil {
 			return err
 		}

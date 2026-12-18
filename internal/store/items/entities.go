@@ -91,6 +91,12 @@ type Pipeline struct {
 	// OIDCAudiences are the audiences its jobs' OIDC tokens may name
 	// besides the default.
 	OIDCAudiences []string `dynamodbav:"oidc_audiences,omitempty"`
+	// The intermediate-build settings and their branch filters
+	// (cancel.Intermediate).
+	SkipQueuedBranchBuilds          bool   `dynamodbav:"skip_queued_branch_builds,omitempty"`
+	SkipQueuedBranchBuildsFilter    string `dynamodbav:"skip_queued_branch_builds_filter,omitempty"`
+	CancelRunningBranchBuilds       bool   `dynamodbav:"cancel_running_branch_builds,omitempty"`
+	CancelRunningBranchBuildsFilter string `dynamodbav:"cancel_running_branch_builds_filter,omitempty"`
 }
 
 // PipelineKey is the key of the pipeline id.

@@ -287,6 +287,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.Upload(reg, &build.Uploads{Store: items.Uploads{Table: t, Blobs: bucket}}, evaluator)
 	canceler := &cancel.Service{Store: items.Builds{Table: t, Blobs: bucket}}
 	handlers.Cancel(reg, canceler, evaluator)
+	handlers.Intermediate(reg, &cancel.Intermediate{Cancel: canceler, Branches: items.Builds{Table: t, Blobs: bucket}, Pipelines: items.Config{Table: t}})
 	submissions := items.Submissions{Table: t, Blobs: bucket}
 	handlers.Trigger(reg, &build.Triggerer{
 		Store:     items.Triggers{Submissions: submissions},

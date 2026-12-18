@@ -83,6 +83,10 @@ type View struct {
 	Source string
 	// Commit is the commit it builds.
 	Commit string
+	// Branch is the branch it builds, and Number its number in its
+	// pipeline.
+	Branch string
+	Number uint64
 }
 
 // Snapshot is a build as the evaluation reads it, strongly consistent.

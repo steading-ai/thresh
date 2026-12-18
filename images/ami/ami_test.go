@@ -95,7 +95,10 @@ func commands() map[string][]string {
 			if s.Action == "ExecuteBash" {
 				var in struct{ Commands []string }
 				Expect(s.Inputs.Decode(&in)).To(Succeed())
-				out[s.Name] = in.Commands
+				for _, c := range in.Commands {
+					// A block scalar keeps its final newline.
+					out[s.Name] = append(out[s.Name], strings.TrimSuffix(c, "\n"))
+				}
 			}
 		}
 	}
@@ -175,9 +178,19 @@ var _ = Describe("the environment image's rootless podman", Label(testsupport.Un
 		for _, c := range podman {
 			Expect(c).To(MatchRegexp(`(^|\| )as_buildkite podman `), "every podman command runs as buildkite")
 		}
-		Expect(validate).To(ContainElement(ContainSubstring("grep -Fx 'true overlay'")))
+		Expect(validate).To(ContainElements(
+			`grep -q '"rootless": true' /tmp/podman-info.json`,
+			`grep -q '"graphDriverName": "overlay"' /tmp/podman-info.json`,
+		))
 		Expect(validate).To(ContainElement("as_buildkite podman run --rm localhost/thresh-validate /usr/bin/true"))
 		Expect(validate[len(validate)-1]).To(Equal("as_buildkite podman system reset --force"))
+	})
+
+	It("holds no {{, which Image Builder would read as a parameter of its own", func() {
+		// https://docs.aws.amazon.com/imagebuilder/latest/userguide/toe-user-defined-variables.html
+		b, err := os.ReadFile("component.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).NotTo(ContainSubstring("{{"))
 	})
 
 	It("lets the job become root on its own instance, as a hosted runner's job may", func() {

@@ -228,6 +228,30 @@ func (s Builds) jobs(ctx context.Context, nodes []GraphNode) (map[string]build.J
 	return out, nil
 }
 
+// recordTimes keeps a build's started_at and finished_at, as Buildkite's
+// build has them. started_at is when it first moves to running or
+// failing, which a job starting brings about, or reaches a terminal
+// state, so one that goes straight from scheduled to an outcome has both;
+// it is never moved once set. finished_at is when it reaches a terminal
+// state, and a retry that reopens it removes it.
+func recordTimes(u expression.UpdateBuilder, from, to state.BuildState, now time.Time) expression.UpdateBuilder {
+	if from == to {
+		return u
+	}
+	end, was := state.Build.Terminal(to), state.Build.Terminal(from)
+	if end || to == state.BuildRunning || to == state.BuildFailing {
+		started := expression.Name("started_at")
+		u = u.Set(started, expression.IfNotExists(started, expression.Value(Time(now))))
+	}
+	switch {
+	case end && !was:
+		u = u.Set(expression.Name("finished_at"), expression.Value(Time(now)))
+	case was && !end:
+		u = u.Remove(expression.Name("finished_at"))
+	}
+	return u
+}
+
 // Write implements build.Store. Each job transition is conditioned on the
 // version the plan read, the build's update on its version, which every
 // write moves on, so two evaluations of one build never both land, and
@@ -238,26 +262,6 @@ func (s Builds) jobs(ctx context.Context, nodes []GraphNode) (map[string]build.J
 // an evaluation interrupted between them is finished by the next one.
 // The plan's receipt goes in the last; a plan that changes nothing else
 // commits its receipt alone, while the build is at the plan's version.
-// recordTimes sets a build's started_at when it leaves scheduled, and its
-// finished_at when it reaches a terminal state, so one that goes straight
-// from scheduled to an outcome records both; a retry that reopens a
-// finished build removes its finished_at.
-func recordTimes(u expression.UpdateBuilder, from, to state.BuildState, now time.Time) expression.UpdateBuilder {
-	if from == to {
-		return u
-	}
-	if from == state.BuildScheduled {
-		u = u.Set(expression.Name("started_at"), expression.Value(Time(now)))
-	}
-	switch end, was := state.Build.Terminal(to), state.Build.Terminal(from); {
-	case end && !was:
-		u = u.Set(expression.Name("finished_at"), expression.Value(Time(now)))
-	case was && !end:
-		u = u.Remove(expression.Name("finished_at"))
-	}
-	return u
-}
-
 func (s Builds) Write(ctx context.Context, p build.Plan) error {
 	now := s.now()
 	version := p.Build.Version

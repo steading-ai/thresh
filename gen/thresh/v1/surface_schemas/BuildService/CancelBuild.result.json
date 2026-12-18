@@ -84,12 +84,12 @@
           "format": "date-time"
         },
         "started_at": {
-          "description": "started_at is when the build's first job started; unset before then.",
+          "description": "started_at is when the build's first job started, or when it ended if it ended before any did; unset before then.",
           "type": "string",
           "format": "date-time"
         },
         "finished_at": {
-          "description": "finished_at is when the build reached a terminal state; unset before then.",
+          "description": "finished_at is when the build last reached a terminal state; unset before then and while a retry has reopened it.",
           "type": "string",
           "format": "date-time"
         }

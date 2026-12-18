@@ -22,9 +22,8 @@ type Build struct {
 	Branch       string `dynamodbav:"branch,omitempty"`
 	Message      string `dynamodbav:"message,omitempty"`
 	CreatedAt    string `dynamodbav:"created_at,omitempty"`
-	// StartedAt is when it left scheduled, and FinishedAt when it last
-	// reached a terminal state; a retry that reopens it removes
-	// FinishedAt.
+	// StartedAt and FinishedAt are when it started and when it last
+	// ended, as recordTimes keeps them.
 	StartedAt  string `dynamodbav:"started_at,omitempty"`
 	FinishedAt string `dynamodbav:"finished_at,omitempty"`
 	// Env is the environment it was submitted with, which its steps

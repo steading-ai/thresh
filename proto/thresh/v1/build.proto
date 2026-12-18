@@ -25,9 +25,11 @@ message Build {
   map<string, string> env = 8 [(google.api.field_behavior) = IMMUTABLE];
   // created_at is when the build was submitted.
   google.protobuf.Timestamp created_at = 9 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // started_at is when the build's first job started; unset before then.
+  // started_at is when the build's first job started, or when it ended if
+  // it ended before any did; unset before then.
   google.protobuf.Timestamp started_at = 10 [(google.api.field_behavior) = OUTPUT_ONLY];
-  // finished_at is when the build reached a terminal state; unset before then.
+  // finished_at is when the build last reached a terminal state; unset
+  // before then and while a retry has reopened it.
   google.protobuf.Timestamp finished_at = 11 [(google.api.field_behavior) = OUTPUT_ONLY];
 }
 

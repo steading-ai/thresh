@@ -256,6 +256,34 @@ var _ = Describe("Watching events", Label(testsupport.Unit, testsupport.Req(33))
 	})
 })
 
+var _ = Describe("Watching a build's times", Label(testsupport.Unit, testsupport.Req(33)), func() {
+	It("shows a build started and finished only as of each event, finished at the event that ended it", func(ctx SpecContext) {
+		w := newWorld()
+		started, ended := t0.Add(time.Minute), t0.Add(5*time.Minute)
+		w.store.Builds["B3"] = observe.Build{ID: "B3", PipelineID: "P1", Number: 2, State: state.BuildPassed, StartedAt: started, FinishedAt: ended.Add(time.Second)}
+		for _, e := range []event.Event{
+			{State: string(state.BuildScheduled), Version: 1, OccurredAt: t0},
+			{State: string(state.BuildRunning), Version: 2, OccurredAt: started},
+			{State: string(state.BuildPassed), Version: 3, OccurredAt: ended},
+		} {
+			e.PipelineID, e.BuildID, e.Kind, e.SubjectID = "P1", "B3", event.KindBuild, "B3"
+			Expect(w.events.Record(ctx, e)).To(Succeed())
+		}
+		s, err := w.svc.Watch(ctx, all, observe.EventFilter{BuildID: "B3"})
+		Expect(err).NotTo(HaveOccurred())
+		p, err := w.svc.ReadEvents(ctx, s, "", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Changes).To(HaveLen(3))
+		scheduled, running, passed := p.Changes[0].Build, p.Changes[1].Build, p.Changes[2].Build
+		Expect(scheduled.StartedAt).To(BeZero())
+		Expect(scheduled.FinishedAt).To(BeZero())
+		Expect(running.StartedAt).To(Equal(started))
+		Expect(running.FinishedAt).To(BeZero())
+		Expect(passed.StartedAt).To(Equal(started))
+		Expect(passed.FinishedAt).To(Equal(ended), "the event's time, as each event shows its subject")
+	})
+})
+
 var _ = Describe("A build's artifacts", Label(testsupport.Unit, testsupport.Req(32)), func() {
 	var w *world
 	BeforeEach(func() {

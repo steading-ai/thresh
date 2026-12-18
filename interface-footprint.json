@@ -13,7 +13,7 @@
       "name_bytes": 14,
       "description_bytes": 92,
       "input_schema_bytes": 350,
-      "output_schema_bytes": 2001,
+      "output_schema_bytes": 2085,
       "model_visible_bytes": 456
     },
     {
@@ -117,7 +117,7 @@
       "name_bytes": 11,
       "description_bytes": 29,
       "input_schema_bytes": 313,
-      "output_schema_bytes": 1801,
+      "output_schema_bytes": 1885,
       "model_visible_bytes": 353
     },
     {
@@ -237,7 +237,7 @@
       "name_bytes": 13,
       "description_bytes": 62,
       "input_schema_bytes": 1014,
-      "output_schema_bytes": 1881,
+      "output_schema_bytes": 1965,
       "model_visible_bytes": 1089
     },
     {
@@ -357,7 +357,7 @@
       "name_bytes": 14,
       "description_bytes": 43,
       "input_schema_bytes": 1283,
-      "output_schema_bytes": 1951,
+      "output_schema_bytes": 2035,
       "model_visible_bytes": 1340
     },
     {
@@ -421,7 +421,7 @@
       "name_bytes": 14,
       "description_bytes": 79,
       "input_schema_bytes": 681,
-      "output_schema_bytes": 5424,
+      "output_schema_bytes": 5508,
       "model_visible_bytes": 774
     },
     {

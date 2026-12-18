@@ -391,6 +391,9 @@ steps:
 			finish(ctx, f.table, "a", "1")
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildFailed))
 			Expect(job(ctx, f.table, "c")).To(HaveField("State", state.JobSkipped))
+			failed := buildOf(ctx, f.table)
+			Expect(failed.StartedAt).NotTo(BeEmpty())
+			Expect(failed.FinishedAt).NotTo(BeEmpty())
 			lifetime := state.BuildLifetimeTimer
 			ended, err := f.table.Get(ctx, items.BuildKey("b"), true)
 			Expect(err).NotTo(HaveOccurred())
@@ -406,7 +409,8 @@ steps:
 			reopened, err := f.table.Get(ctx, items.BuildKey("b"), true)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(reopened).To(HaveKeyWithValue(lifetime.DueAttribute(), &types.AttributeValueMemberS{Value: store.Due(created.Add(time.Hour))}))
-			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning), "the retry reopens the build")
+			Expect(buildOf(ctx, f.table)).To(And(HaveField("State", state.BuildRunning), HaveField("StartedAt", failed.StartedAt), HaveField("FinishedAt", "")),
+				"the retry reopens the build, keeping when it started and removing when it finished")
 			Expect(job(ctx, f.table, "c")).To(And(HaveField("State", state.JobPending), HaveField("EndedAt", "")), "the retry reopens the job the failure skipped")
 			Eventually(stateOf(ctx, f.table, id)).WithTimeout(30*time.Second).Should(Equal(state.JobRunnable), "the retry's insert releases it")
 			Expect(buildOf(ctx, f.table).State).To(Equal(state.BuildRunning))
@@ -418,6 +422,9 @@ steps:
 			start(ctx, f.table, "c")
 			finish(ctx, f.table, "c", "0")
 			Eventually(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
+			passed := buildOf(ctx, f.table)
+			Expect(passed.StartedAt).To(Equal(failed.StartedAt))
+			Expect(passed.FinishedAt > failed.FinishedAt).To(BeTrue(), "finished again at %s, after %s; items.Time is fixed-width", passed.FinishedAt, failed.FinishedAt)
 
 			By("refusing a retry once the build's lifetime has passed")
 			r.Lifetime = 5 * time.Minute

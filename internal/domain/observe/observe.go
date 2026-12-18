@@ -65,8 +65,9 @@ type Build struct {
 	Branch     string
 	Message    string
 	CreatedAt  time.Time
-	// StartedAt is when it left scheduled, and FinishedAt when it reached
-	// a terminal state; each is zero before then.
+	// StartedAt is when it first moved to running or failing, or ended
+	// without doing so, and FinishedAt when it last reached a terminal
+	// state; each is zero before then.
 	StartedAt  time.Time
 	FinishedAt time.Time
 	Env        map[string]string
@@ -424,6 +425,7 @@ func (s *Service) ReadEvents(ctx context.Context, w Stream, cursor string, limit
 			}
 			b := *builds[e.SubjectID]
 			b.State = state.BuildState(e.State)
+			buildAsOf(&b, e.OccurredAt)
 			c.Build = &b
 		case event.KindJob:
 			if _, ok := jobs[e.SubjectID]; !ok {
@@ -444,6 +446,19 @@ func (s *Service) ReadEvents(ctx context.Context, w Stream, cursor string, limit
 		out.Changes = append(out.Changes, c)
 	}
 	return out, nil
+}
+
+// buildAsOf makes a build as read now what an event at occurred showed:
+// started only if it had started by then, and finished at the event if
+// the event ended it.
+func buildAsOf(b *Build, occurred time.Time) {
+	if b.StartedAt.After(occurred) {
+		b.StartedAt = time.Time{}
+	}
+	b.FinishedAt = time.Time{}
+	if state.Build.Terminal(b.State) {
+		b.FinishedAt = occurred
+	}
 }
 
 // asOf clears what a job as read now holds that its state hadn't reached.

@@ -27,7 +27,6 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/domain/event"
 	"github.com/steading-ai/thresh/internal/domain/observe"
-	"github.com/steading-ai/thresh/internal/domain/state"
 )
 
 // MaxLogBytes is the most bytes GetLog returns, and the most one WatchLog
@@ -384,9 +383,6 @@ func eventOf(c observe.Change, slug string) *threshv1.Event {
 		// A build's env may hold what its submitter considers secret, so
 		// events, which every reader of the pipeline follows, leave it out.
 		pb.Env = nil
-		if c.Event.Kind == event.KindBuild && state.Build.Terminal(c.Build.State) {
-			pb.FinishedAt = ts(c.Event.OccurredAt)
-		}
 		e.Subject = &threshv1.Event_Build{Build: pb}
 	case c.Job != nil:
 		e.Subject = &threshv1.Event_Job{Job: resource.Job(*c.Job)}

@@ -14,9 +14,8 @@ locals {
     split("=", l)[0] => trim(join("=", slice(split("=", l), 1, length(split("=", l)))), "\"")
   if length(regexall("^[A-Z0-9_]+=", l)) > 0 }
 
-  # The architectures built, as AL2023 names them: AL2023_ARCHES, or the
-  # one AL2023_ARCH where the pins name no list.
-  arches = toset(split(" ", lookup(local.pins, "AL2023_ARCHES", local.pins.AL2023_ARCH)))
+  # The architectures built, as AL2023 names them.
+  arches = toset(split(" ", local.pins.AL2023_ARCHES))
 
   component = templatefile("${var.image_dir}/component.yaml", {
     boot_script  = file("${var.image_dir}/boot.sh")

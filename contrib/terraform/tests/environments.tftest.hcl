@@ -86,7 +86,7 @@ run "the_pinned_image" {
   }
 
   assert {
-    condition     = contains(keys(output.image.pipelines), "arm64") && alltrue([for arch in keys(output.image.pipelines) : contains(split(" ", try(regex("AL2023_ARCHES=\"([^\"]*)\"", file("../../images/ami/VERSIONS"))[0], "arm64")), arch)])
+    condition     = contains(keys(output.image.pipelines), "arm64") && alltrue([for arch in keys(output.image.pipelines) : contains(split(" ", regex("AL2023_ARCHES=\"([^\"]*)\"", file("../../images/ami/VERSIONS"))[0]), arch)])
     error_message = "The pipelines aren't one per architecture the pins name, arm64 among them."
   }
 

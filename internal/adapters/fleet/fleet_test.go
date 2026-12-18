@@ -100,7 +100,7 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 
 		id, errs, err := client.Launch(ctx, ec2.Launch{
 			EnvID: env, JobID: "job-1", Queue: "default", Credential: credential, Endpoint: "https://ci.example.com",
-			Arch: "arm64", Types: []string{"c7g.large", "m7g.large"}, DiskGiB: 50,
+			Arch: "arm64", Image: "latest", Types: []string{"c7g.large", "m7g.large"}, DiskGiB: 50,
 		})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(errs).To(BeEmpty())
@@ -148,7 +148,7 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 		for range 2 {
 			_, _, err := client.Launch(ctx, ec2.Launch{
 				EnvID: "env-" + suffix(), Credential: "/thresh/env/x/acquisition-token", Endpoint: "https://other.example.com",
-				Arch: "arm64", Types: []string{"c7g.large"}, DiskGiB: 8,
+				Arch: "arm64", Image: images[2], Types: []string{"c7g.large"}, DiskGiB: 8,
 			})
 			Expect(err).NotTo(HaveOccurred())
 		}

@@ -234,7 +234,7 @@ func (c *Client) template(ctx context.Context, endpoint string) (string, error) 
 // token is the environment's ID.
 func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.LaunchError, error) {
 	image := l.Image
-	if image == "" {
+	if !strings.HasPrefix(image, "ami-") {
 		var err error
 		if image, err = c.Image(ctx, l.Arch); err != nil {
 			return "", nil, err

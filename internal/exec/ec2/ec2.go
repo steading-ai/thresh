@@ -46,8 +46,8 @@ type Launch struct {
 	Endpoint string
 	// Arch is the queue's architecture, arm64 or amd64.
 	Arch string
-	// Image is an AMI ID, or empty for the newest environment image built
-	// for Arch.
+	// Image is the queue's image: an AMI ID, or any other name, such as
+	// latest, for the newest environment image built for Arch.
 	Image string
 	// Types are the instance types the fleet may choose from.
 	Types []string

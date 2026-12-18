@@ -38,12 +38,27 @@ func versions(path string) map[string]string {
 }
 
 var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsupport.Req(3)), func() {
-	It("records the AL2023 release, kernel and architecture it builds on, and the date checked", func() {
+	It("records the Ubuntu release and serial it builds on, the architectures, and the date checked", func() {
 		v := versions("VERSIONS")
-		Expect(v["AL2023_RELEASE"]).To(MatchRegexp(`^2023\.\d+\.\d{8}$`))
-		Expect(v["AL2023_KERNEL"]).To(MatchRegexp(`^\d+\.\d+$`))
-		Expect(strings.Fields(v["AL2023_ARCHES"])).To(ConsistOf("arm64", "x86_64"))
+		Expect(v["UBUNTU_RELEASE"]).To(Equal("24.04"))
+		Expect(v["UBUNTU_CODENAME"]).To(Equal("noble"))
+		Expect(v["UBUNTU_SERIAL"]).To(MatchRegexp(`^\d{8}(\.\d+)?$`))
+		Expect(strings.Fields(v["ARCHES"])).To(ConsistOf("arm64", "x86_64"))
 		Expect(v["CHECKED"]).To(MatchRegexp(`^\d{4}-\d{2}-\d{2}$`))
+	})
+
+	It("installs, checks and validates the pinned AWS CLI in the component", func() {
+		v := versions("VERSIONS")
+		b, err := os.ReadFile("component.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		c := string(b)
+		version := v["AWSCLI_VERSION"]
+		for arch, machine := range map[string]string{"ARM64": "aarch64", "AMD64": "x86_64"} {
+			Expect(v["AWSCLI_SHA256_"+arch]).To(MatchRegexp(`^[0-9a-f]{64}$`))
+			Expect(c).To(ContainSubstring(machine + ") zip=awscli-exe-linux-" + machine + "-" + version + ".zip sum=" + v["AWSCLI_SHA256_"+arch] + " ;;"))
+		}
+		Expect(c).To(ContainSubstring(`grep -F "aws-cli/` + version + ` "`))
+		Expect(strings.Count(c, version)).To(Equal(3), "each zip and the validate step name the version once")
 	})
 
 	It("pins the agent as images/agent/VERSIONS does", func() {
@@ -146,7 +161,7 @@ func installAgent(machine string) (status int, url, checked string) {
 var _ = Describe("the environment image's rootless podman", Label(testsupport.Unit, testsupport.Req(3)), func() {
 	It("installs podman and gives buildkite subordinate IDs clear of every system ID", func() {
 		steps := commands()
-		Expect(steps["InstallPackages"]).To(ContainElement("dnf install -y git podman"))
+		Expect(steps["InstallPackages"]).To(ContainElement("apt-get install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip"))
 		Expect(steps["CreateUser"]).To(ContainElements(
 			"useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite",
 			"usermod --add-subuids 100000-165535 --add-subgids 100000-165535 buildkite",
@@ -214,8 +229,8 @@ var _ = Describe("the environment image's component, on each architecture", Labe
 			Expect(url + checked).NotTo(ContainSubstring(other))
 			Expect(checked).NotTo(ContainSubstring(v["AGENT_SHA256_"+strings.ToUpper(other)]))
 		},
-		Entry("arm64, as AL2023's arm64 image names it", "aarch64", "arm64", "amd64"),
-		Entry("amd64, on AL2023's x86_64 image", "x86_64", "amd64", "arm64"),
+		Entry("arm64, as Ubuntu's arm64 kernel names it", "aarch64", "arm64", "amd64"),
+		Entry("amd64, on Ubuntu's amd64 image", "x86_64", "amd64", "arm64"),
 	)
 
 	It("fails on an architecture no agent is pinned for, and downloads nothing", func() {

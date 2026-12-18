@@ -1,12 +1,12 @@
-# The EC2 Image Builder component that makes an Amazon Linux 2023 image a
+# The EC2 Image Builder component that makes an Ubuntu 24.04 LTS image a
 # Thresh environment image (docs/adr/0009-packaging-and-deployment.md "The
-# EC2 environment image"): the pinned buildkite-agent, checked against its
-# SHA-256 sum, the job user it runs as, and the boot script with
-# its systemd unit. The environments module renders it with templatefile,
+# EC2 environment image"): git and rootless podman from Ubuntu, the pinned
+# AWS CLI and buildkite-agent, each checked against its SHA-256 sum, the job
+# user it runs as, and the boot script with its systemd unit. The environments module renders it with templatefile,
 # filling boot_script and service_unit from boot.sh and thresh-agent.service;
 # the agent's pins are images/ami/VERSIONS', which a unit spec keeps equal.
 # One component serves every architecture the image is built for: it picks
-# the agent's tarball and sum by the architecture it runs on.
+# each download and its sum by the architecture it runs on.
 # The document's syntax:
 # https://docs.aws.amazon.com/imagebuilder/latest/userguide/toe-use-documents.html
 name: thresh-environment
@@ -20,7 +20,30 @@ phases:
         action: ExecuteBash
         inputs:
           commands:
-            - dnf install -y git podman
+            - set -euo pipefail
+            - export DEBIAN_FRONTEND=noninteractive
+            - apt-get update
+            - apt-get install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip
+            # An environment lives for one job: no package runs start on
+            # their own while it does.
+            - systemctl disable apt-daily.timer apt-daily-upgrade.timer
+            - apt-get purge -y unattended-upgrades
+      - name: InstallAWSCLI
+        action: ExecuteBash
+        inputs:
+          commands:
+            - set -euo pipefail
+            - |
+              case "$(uname -m)" in
+                aarch64) zip=awscli-exe-linux-aarch64-2.44.3.zip sum=a29a0ffb6e22ca5cc9c9e7cdd8ae101fb8414f1ad616fd14ea9f5c9dfe02443c ;;
+                x86_64) zip=awscli-exe-linux-x86_64-2.44.3.zip sum=e01caa764c28810d6384793e39c25a93fa98a6bb7c4acde01d835776b297aa55 ;;
+                *) echo "no AWS CLI pinned for $(uname -m)" >&2; exit 1 ;;
+              esac
+            - cd "$(mktemp -d)"
+            - curl -fsSL --retry 3 -o awscli.zip "https://awscli.amazonaws.com/$zip"
+            - echo "$sum  awscli.zip" | sha256sum -c -
+            - unzip -q awscli.zip
+            - ./aws/install --bin-dir /usr/local/bin --install-dir /usr/local/aws-cli
       - name: InstallAgent
         action: ExecuteBash
         inputs:
@@ -75,6 +98,11 @@ phases:
         inputs:
           commands:
             - /usr/local/bin/buildkite-agent --version | grep -F "buildkite-agent version 4.15.0"
+      - name: AWSCLIVersion
+        action: ExecuteBash
+        inputs:
+          commands:
+            - /usr/local/bin/aws --version | grep -F "aws-cli/2.44.3 "
       - name: RootlessPodman
         action: ExecuteBash
         inputs:

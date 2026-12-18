@@ -358,6 +358,9 @@ pipelines:
 		got, err := items.Uploads{Table: table}.Upload(ctx, uploader, "big")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.Staged).To(BeZero(), "the upload records no staged job")
+		after, err := items.Builds{Table: table}.Snapshot(ctx, out.BuildID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(after.GraphVersion).To(Equal(snap.GraphVersion), "the graph is unchanged")
 	})
 
 	It("tags for expiry the graph object an upload replaced and one a lost write put, never the one the item names", Label(testsupport.Req(30)), func(ctx SpecContext) {

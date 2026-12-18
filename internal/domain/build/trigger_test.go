@@ -2,6 +2,7 @@ package build_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -30,10 +31,12 @@ type triggers struct {
 	pipelines map[string]config.Pipeline
 	// stale is how many writes fail with build.ErrStale, each moving the
 	// job to movedTo, as another write that got there first would.
-	stale    int
-	movedTo  state.JobState
-	outcomes []triggered
-	resolved map[string]bool
+	stale   int
+	movedTo state.JobState
+	// createErr is what CreateChild returns, writing nothing, when set.
+	createErr error
+	outcomes  []triggered
+	resolved  map[string]bool
 }
 
 func (t *triggers) PipelineSlugged(_ context.Context, slug string) (config.Pipeline, error) {
@@ -72,6 +75,9 @@ func (t *triggers) moved() bool {
 func (t *triggers) CreateChild(_ context.Context, child build.NewBuild, j build.TriggerJob, ev state.JobEvent) error {
 	if t.moved() {
 		return build.ErrStale
+	}
+	if t.createErr != nil {
+		return t.createErr
 	}
 	to, _, err := state.Job.Next(j.State, ev)
 	if err != nil {
@@ -198,7 +204,17 @@ var _ = Describe("running a trigger step", Label(testsupport.Unit, testsupport.R
 		}, "build.env is a []interface {}, not a map"),
 		Entry("past the default depth limit, naming it", func(s *triggers, _ *build.Triggerer) { s.job.Build.Depth = build.DefaultTriggerDepth }, "the trigger depth limit of 10 builds"),
 		Entry("past the deployment's depth limit, naming it", func(s *triggers, t *build.Triggerer) { s.job.Build.Depth, t.MaxDepth = 3, 3 }, "the trigger depth limit of 3 builds"),
+		Entry("for a child the store refuses, naming the limit", func(s *triggers, _ *build.Triggerer) {
+			s.createErr = fmt.Errorf("%w: %w", errors.New("the build's graph is too large to store"), &build.Unsupported{Path: "steps", Reason: "the graph takes more than 100 records"})
+		}, `pipeline "deploy" won't build: the build's graph is too large to store: steps: the graph takes more than 100 records`),
 	)
+
+	It("returns an error writing the child that isn't a refusal, for the event to be redelivered", func(ctx SpecContext) {
+		unavailable := errors.New("table unavailable")
+		store.createErr = unavailable
+		Expect(t.Trigger(ctx, "j1")).To(MatchError(unavailable))
+		Expect(store.outcomes).To(BeEmpty(), "the job is left triggering")
+	})
 
 	It("creates a child at the depth limit itself", func(ctx SpecContext) {
 		store.job.Build.Depth, t.MaxDepth = 2, 3

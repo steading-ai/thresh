@@ -22,7 +22,7 @@ A trigger step creates a build of the pipeline its `trigger` names, as Buildkite
 - The child's environment carries `BUILDKITE_TRIGGERED_FROM_BUILD_ID`, `BUILDKITE_TRIGGERED_FROM_BUILD_NUMBER` and `BUILDKITE_TRIGGERED_FROM_BUILD_PIPELINE_SLUG`, and its source is `trigger_job`.
 - A synchronous step's job waits in `triggered` and finishes with exit status 0 when the child passes and 1 when it ends any other way, so its dependents follow the usual dependency rules. An asynchronous step's job finishes with exit status 0 as soon as the child exists, and the child's outcome never changes it.
 - Canceling a synchronous step's job, or its build, cancels the child build. An asynchronous step's child is left running.
-- The target is resolved when the step runs, not at upload: a pipeline that doesn't exist, or whose steps submission doesn't take, finishes the step's job with exit status 1 and the reason recorded on the job as `trigger_error`.
+- The target is resolved when the step runs, not at upload: a pipeline that doesn't exist, whose steps submission doesn't take, or whose build the store refuses, such as one whose step graph is too large to store, finishes the step's job with exit status 1 and the reason recorded on the job as `trigger_error`.
 
 These differ from Buildkite:
 

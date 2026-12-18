@@ -106,7 +106,8 @@ const staleAttempts = 3
 // Trigger creates the child build of trigger job id, which is triggering:
 // a synchronous step's job waits for it, triggered, and an asynchronous
 // one finishes, passed. A target that doesn't exist or won't build, or a
-// chain at the depth limit, finishes the job failed instead, which fails
+// chain at the depth limit, finishes the job failed instead, as does a
+// child the store refuses, such as one whose graph is too large to store, which fails
 // the step when it runs rather than at upload. A job that isn't
 // triggering is left as it is, so a redelivered event creates no second
 // child. A write another write got to first is decided again from a
@@ -155,7 +156,12 @@ func (t *Triggerer) trigger(ctx context.Context, id string) error {
 	if j.Trigger.Async {
 		ev = state.JobChildCreatedAsync
 	}
-	return t.Store.CreateChild(ctx, child, j, ev)
+	if err := t.Store.CreateChild(ctx, child, j, ev); refused(err) {
+		return t.fail(ctx, j, fmt.Sprintf("pipeline %q won't build: %v", j.Trigger.Pipeline, err))
+	} else if err != nil {
+		return err
+	}
+	return nil
 }
 
 // Resolve finishes the synchronous trigger step's job parentJobID with

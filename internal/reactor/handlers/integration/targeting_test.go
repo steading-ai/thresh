@@ -3,6 +3,7 @@ package integration_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -20,6 +21,7 @@ import (
 	adapters "github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/build"
+	"github.com/steading-ai/thresh/internal/domain/concurrency"
 	"github.com/steading-ai/thresh/internal/domain/config"
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -94,6 +96,7 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			handlers.DAG(reg, eval)
 			listings = &listingCount{Store: items.Targeting{Table: table}}
 			handlers.Targeting(reg, &targeting.Service{Store: listings})
+			handlers.Concurrency(reg, &concurrency.Service{Store: items.Concurrency{Table: table}})
 			inv := &invoker{r: &reactor.Reactor{Codec: codec{}, Registry: reg, Log: log}}
 			cfg := streams.FromMapping(defs.ReactorStream)
 			cfg.OnFailureQueueURL = ""
@@ -133,7 +136,11 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			Expect(err).NotTo(HaveOccurred())
 			raw, err := json.Marshal(g)
 			Expect(err).NotTo(HaveOccurred())
-			gi := items.BuildGraph{BuildID: "b", Version: state.First, Graph: string(raw), Nodes: []items.GraphNode{{Jobs: []items.GraphJob{{ID: "a"}}}}}
+			node := items.GraphNode{Jobs: []items.GraphJob{{ID: "a"}}}
+			if items.Grouped(p.Steps[0]) {
+				node.ConcurrencyGroup = p.Steps[0].Concurrency.Group
+			}
+			gi := items.BuildGraph{BuildID: "b", Version: state.First, Graph: string(raw), Nodes: []items.GraphNode{node}}
 			pipelineAgents, err := p.Agents()
 			Expect(err).NotTo(HaveOccurred())
 			placement := targeting.Place(cluster, p.Steps[0].Agents, pipelineAgents)
@@ -141,6 +148,7 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 				ID: "a", BuildID: "b", StepID: "a", Attempt: 1, PipelineID: "p",
 				State: state.JobPending, Version: state.First, ScheduledAt: items.Time(time.Unix(0, 0)),
 			}
+			j.SetGroup(p.Steps[0])
 			writes := append(items.PlacedJob(j, main.ID, placement), gi, items.Build{ID: "b", PipelineID: "p", Number: 1, State: state.BuildRunning, Version: state.First})
 			for _, v := range writes {
 				it, err := items.Encode(v)
@@ -293,6 +301,43 @@ var _ = Describe("a job no queue matches, placed from the table's stream", Order
 			Entry("waiting until a queue matches it", false),
 			Entry("placed at once on a queue that already matches it", true),
 		)
+
+		It("gives back the concurrency slot of a job unplaced as its queue is gone, and admits it again once it is placed", Label(testsupport.Req(11), testsupport.Req(15)), func(ctx SpecContext) {
+			holders := func() []string {
+				GinkgoHelper()
+				it, err := table.Get(ctx, items.ConcurrencyGroupKey("g"), true)
+				if errors.Is(err, store.ErrNotFound) {
+					return nil
+				}
+				Expect(err).NotTo(HaveOccurred())
+				g, err := items.Decode[items.ConcurrencyGroup](it)
+				Expect(err).NotTo(HaveOccurred())
+				return g.Holders
+			}
+			cluster, err := items.Targeting{Table: table}.Cluster(ctx, main.ID)
+			Expect(err).NotTo(HaveOccurred())
+			writeAs(ctx, `steps: [{key: a, command: "true", concurrency: 1, concurrency_group: g}]`, cluster)
+			Expect(svc.DeleteQueue(ctx, defaultQ.ID, nil)).To(Succeed())
+			Expect(eval.Evaluate(ctx, "b")).To(Succeed())
+			Eventually(func() state.JobState { return jobA(ctx).State }).WithTimeout(30*time.Second).Should(Equal(state.JobRunnable), "it took the group's one slot")
+			Expect(holders()).To(Equal([]string{"a"}))
+
+			p := &provision.Provisioner{Store: items.Provisioning{Table: table}, NewID: func() string { return "env-gone" }}
+			Expect(p.ReserveRound(ctx, items.ProvisionJob(jobA(ctx)), 1)).To(MatchError(provision.ErrQueueGone))
+			j := jobA(ctx)
+			Expect(j.State).To(Equal(state.JobWaiting))
+			Expect(j.LimitedPK).To(Equal(items.LimitedPartition("g")), "it is queued in its group again")
+			Expect(holders()).To(BeEmpty(), "it gave its slot back")
+
+			spare, err := svc.CreateQueue(ctx, queueOf(main.ID, "spare", true, nil), nil)
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func(g Gomega) {
+				j := jobA(ctx)
+				g.Expect(j.State).To(Equal(state.JobRunnable))
+				g.Expect(j.QueueID).To(Equal(spare.ID))
+			}).WithTimeout(30 * time.Second).Should(Succeed())
+			Expect(holders()).To(Equal([]string{"a"}))
+		})
 
 		It("leaves a job waiting when a queue that doesn't match it changes", func(ctx SpecContext) {
 			upload(ctx, `steps: [{key: a, command: "true", agents: {os: windows}}]`)

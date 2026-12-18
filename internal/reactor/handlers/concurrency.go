@@ -16,7 +16,9 @@ import (
 //   - one entering limited offers them again, so a slot freed while it
 //     was moving there is not left unoffered;
 //   - one reaching a terminal state releases its slot, or its place in the
-//     queue, and offers what that frees.
+//     queue, and offers what that frees;
+//   - one made unplaced, as its queue was found gone, gave its slot back,
+//     which is offered.
 //
 // A job the offer admits becomes runnable, which enqueues its queue's
 // scheduling pass (Scheduling). Offers and releases are idempotent, so a
@@ -26,6 +28,12 @@ func Concurrency(reg *reactor.Registry, s *concurrency.Service) {
 		old, hadOld, cur, ok := jobs(c)
 		queued := cur.State == state.JobLimiting || cur.State == state.JobLimited
 		return ok && cur.Group != "" && queued && (!hadOld || old.State != cur.State)
+	}, func(ctx context.Context, c reactor.Change) error {
+		return s.Offer(ctx, c.New.(provision.Job).Group)
+	})
+	reg.Register(reactor.EntityJob, func(c reactor.Change) bool {
+		old, hadOld, cur, ok := jobs(c)
+		return ok && hadOld && cur.Group != "" && cur.Unplaced && !old.Unplaced && old.State == state.JobRunnable
 	}, func(ctx context.Context, c reactor.Change) error {
 		return s.Offer(ctx, c.New.(provision.Job).Group)
 	})

@@ -491,7 +491,9 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 // waiting with reason, leaving its queue and the runnable indexes and
 // disarming its expiry, conditioned on its state and version, takes it
 // from its pipeline's runnable count in the queue, and marks it unplaced
-// in its cluster.
+// in its cluster. A job of a concurrency group gives back the slot it took
+// to become runnable and takes its place in the group's queue again, as
+// it was before Acquire, so it asks for a slot again once placed.
 func (s Provisioning) Unplace(ctx context.Context, pj provision.Job, reason string) error {
 	j, err := provisionGet[Job](ctx, s.Table, JobKey(pj.ID))
 	if err != nil {
@@ -500,19 +502,32 @@ func (s Provisioning) Unplace(ctx context.Context, pj provision.Job, reason stri
 	if j.State != state.JobRunnable || j.Version != pj.Version {
 		return fmt.Errorf("job %s: %w", j.ID, provision.ErrStale)
 	}
+	if j.ClusterID == "" {
+		return fmt.Errorf("job %s has no cluster to wait for a queue in", j.ID)
+	}
 	marker, err := Encode(UnplacedJob{ClusterID: j.ClusterID, JobID: j.ID})
 	if err != nil {
 		return err
 	}
+	upd := runnableRemove(expression.
+		Set(expression.Name("state"), expression.Value(state.JobWaiting)).
+		Set(expression.Name("version"), expression.Value(j.Version.Next())).
+		Set(expression.Name("wait_reason"), expression.Value(reason)).
+		Remove(expression.Name("queue_id")))
+	if j.ConcurrencyGroup != "" {
+		j.SetQueued()
+		upd = upd.Set(expression.Name("limited_pk"), expression.Value(j.LimitedPK)).
+			Set(expression.Name("limited_sk"), expression.Value(j.LimitedSK))
+	}
 	tx := new(store.Tx).
-		Update(JobKey(j.ID), s.Table.Deadlines(runnableRemove(expression.
-			Set(expression.Name("state"), expression.Value(state.JobWaiting)).
-			Set(expression.Name("version"), expression.Value(j.Version.Next())).
-			Set(expression.Name("wait_reason"), expression.Value(reason)).
-			Remove(expression.Name("queue_id"))),
-			state.EntityJob, state.Job.Timers(state.JobRunnable, state.JobWaiting)),
+		Update(JobKey(j.ID), s.Table.Deadlines(upd, state.EntityJob, state.Job.Timers(state.JobRunnable, state.JobWaiting)),
 			expression.Name("state").Equal(expression.Value(state.JobRunnable)).And(expression.Name("version").Equal(expression.Value(j.Version)))).
 		Put(marker, expression.ConditionBuilder{})
+	if j.ConcurrencyGroup != "" {
+		tx.Update(ConcurrencyGroupKey(j.ConcurrencyGroup),
+			expression.Delete(expression.Name("holders"), expression.Value(&types.AttributeValueMemberSS{Value: []string{j.ID}})),
+			expression.ConditionBuilder{})
+	}
 	if j.PipelineID != "" {
 		tx.Update(ShareKey(j.QueueID, j.PipelineID), shareRunnable(-1), expression.ConditionBuilder{})
 	}

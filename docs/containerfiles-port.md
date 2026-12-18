@@ -20,7 +20,7 @@ Thresh's wall time runs from the build's creation to its last job's end. Actions
 
 ### Pull request
 
-Both systems built all nine images and passed, with publishing skipped as it should be for a pull request. Each time below is one image's build job. Thresh's runs from the agent starting the job, after its instance has booted, which takes about 75 seconds, to the job's end. Actions' is the job's duration, which includes its runner's set-up steps. Thresh's `amd64` and `amd64-large` instances mostly had 4 vCPUs, against Actions' 2-core runner, which likely accounts for most of the difference. Why steam was slower on Thresh hasn't been looked into.
+Both systems built all nine images and passed, with publishing skipped as it should be for a pull request. Each time below is one image's build job. Thresh's runs from the agent starting the job, after its instance has booted, which takes about 75 seconds, to the job's end. Actions' is the job's duration, which includes its runner's set-up steps. In build 30, whose instances are listed under Cost, Thresh's `amd64` and `amd64-large` instances mostly had 4 vCPUs, against Actions' 2-core runner, which likely accounts for most of the difference. Why steam was slower on Thresh hasn't been looked into.
 
 | Image | Thresh (build 29) | Actions |
 |---|---|---|
@@ -70,7 +70,7 @@ Actions bills each job by the minute, rounded up, at $0.006 a minute for a Linux
 
 Cost Explorer held no figures yet for a day-old account, so Thresh's costs are computed from the instances. Each instance carries its job's ID in the tag `thresh:job-id`. Its lifetime, from launch to termination, is priced at the Spot price its type and Availability Zone had at launch (`describe-spot-price-history`), with gp3 volumes at $0.08 per GB-month (20 GB on the `amd64` and `default` queues, 60 GB on `amd64-large`) and a public IPv4 address at $0.005 an hour.
 
-- **Build 30, measured.** EC2 still listed 19 of its 22 instances; it drops a terminated instance after about an hour, and the upload, lint and plan jobs' instances were gone. Those 19 ran 0.95 instance-hours: Spot $0.0670, volumes $0.0038, IPv4 $0.0047, $0.0755 in all. The three missing jobs each ran under a minute after boot, so at the rates below they add under $0.01, for about $0.08 in all. They were c7i.xlarge at $0.0661 to $0.0778 an hour, with two c7i.large at $0.0310 and one m7i.xlarge at $0.0846, since 4-vCPU types were the price-capacity-optimized choice at almost the same price as 2-vCPU ones.
+- **Build 30, measured.** EC2 still listed 19 of its 22 instances; it drops a terminated instance after about an hour, and the upload, lint and plan jobs' instances were gone. Those 19 ran 0.95 instance-hours: Spot $0.0670, volumes $0.0038, IPv4 $0.0047, $0.0755 in all. The 19 were c7i.xlarge at $0.0661 to $0.0778 an hour, with two c7i.large at $0.0310 and one m7i.xlarge at $0.0846, since 4-vCPU types were the price-capacity-optimized choice at almost the same price as 2-vCPU ones. The three missing jobs each ran under a minute after boot, so at those rates they add under $0.01, for about $0.08 in all.
 - **Build 29, estimated.** Its 12 jobs' durations, each with 75 seconds of boot, at $0.07 an hour on `amd64` and $0.03 on `default`, come to 1.03 instance-hours and about $0.081. The same estimate gives build 30's 22 jobs $0.10, against about $0.08 from its instances, so it likely errs high by about a quarter.
 - **Control plane.** All of 2026-12-18, test and smoke builds included, cost about $0.04: 20,137 Lambda invocations on arm64 using about 260 GB-seconds ($0.0075), and DynamoDB on-demand at 67,671 read and 39,014 write request units ($0.032). The five KMS keys cost about $5 a month whatever runs.
 
@@ -84,7 +84,7 @@ None in builds 29 and 30. Every instance EC2 still listed for them ended with th
 
 Established by these runs:
 
-- Thresh builds every image of a pull request and a push to main, and passes or fails them as Actions does.
+- Thresh builds every image of a pull request and a push to main, and passes them as Actions does.
 - What Thresh publishes is signed with the KMS key, and core's promoter accepts it.
 - A build costs Thresh several times less than Actions' list price.
 

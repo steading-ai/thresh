@@ -66,10 +66,16 @@ Actions bills each job by the minute, rounded up, at $0.006 a minute for a Linux
 
 | Run | Actions jobs | Billable minutes | Actions cost | Thresh cost |
 |---|---|---|---|---|
-| Pull request, 19f2324 | 11 | 70 | $0.42 | to be measured |
-| Push to main, 9ab243b | 20 | 101 | $0.61 | to be measured |
+| Pull request, 19f2324 | 11 | 70 | $0.42 | about $0.08, estimated |
+| Push to main, 9ab243b | 20 | 101 | $0.61 | $0.076, measured |
 
-Thresh's cost is its EC2 Spot instances, their volumes, and the control plane's serverless requests, read from AWS Cost Explorer once a day of usage has settled there.
+Cost Explorer held no figures yet for a day-old account, so Thresh's costs are computed from the instances. Each instance carries its job's ID in the tag `thresh:job-id`. Its lifetime, from launch to termination, is priced at the Spot price its type and Availability Zone had at launch (`describe-spot-price-history`), with gp3 volumes at $0.08 per GB-month (20 GB on the `amd64` and `default` queues, 60 GB on `amd64-large`) and a public IPv4 address at $0.005 an hour.
+
+- **Build 30, measured.** EC2 still listed 19 of its 22 instances; it drops a terminated instance after about an hour, and the upload, lint and plan jobs' instances were gone. Those 19 ran 0.95 instance-hours: Spot $0.0670, volumes $0.0038, IPv4 $0.0047, $0.0755 in all. They were c7i.xlarge at $0.0661 to $0.0778 an hour, with two c7i.large at $0.0310 and one m7i.xlarge at $0.0846, since 4-vCPU types were the price-capacity-optimized choice at almost the same price as 2-vCPU ones.
+- **Build 29, estimated.** Its 12 jobs' durations, each with 75 seconds of boot, at $0.07 an hour on `amd64` and $0.03 on `default`, come to 1.03 instance-hours and about $0.081. The same estimate gives build 30 $0.10 against the $0.0755 measured, so it errs high.
+- **Control plane.** All of 2026-12-18, test and smoke builds included, cost about $0.04: 20,137 Lambda invocations on arm64 using about 260 GB-seconds ($0.0075), and DynamoDB on-demand at 67,671 read and 39,014 write request units ($0.032). The five KMS keys cost about $5 a month whatever runs.
+
+So a containerfiles build costs Thresh 5 to 7 times less than it costs Actions, before the fixed monthly cost of the keys.
 
 ## Spot interruptions
 

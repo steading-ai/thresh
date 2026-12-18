@@ -3,3 +3,5 @@ images/agent/TAG
 .terraform/
 *.tfstate
 *.tfstate.*
+# Test binaries go test -c and a ginkgo run leave beside their package.
+*.test

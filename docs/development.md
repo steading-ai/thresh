@@ -40,14 +40,14 @@ The image's integration specs reach a stub edge on the host through `host.docker
 
 The EC2 backend's environments boot an AMI that EC2 Image Builder builds (`docs/adr/0009-packaging-and-deployment.md`, "The EC2 environment image"). `images/ami/` holds everything the build uses: `VERSIONS`, the pinned Amazon Linux 2023 release, the architectures the image is built for, and the agent's version and SHA-256 sums for arm64 and amd64, which a unit spec keeps equal to `images/agent/VERSIONS`; `component.yaml`, the Image Builder component that installs the agent for the architecture it runs on, checked against that architecture's sum, and the boot script; `boot.sh`, which reads the job from the instance's user data and the acquisition token from its SSM parameter, starts the agent with ADR 0002's flags and the token on fd 3, and powers the instance off when the agent exits; and `thresh-agent.service`, the systemd unit that runs it at boot. Unit specs run `boot.sh` with fakes for the commands it calls and check that the token reaches the agent only on fd 3, in no command line or environment. The fakes stand in for `runuser` too, so that fd 3 survives the real `runuser` is **unverified** until the EC2 backend boots the image (thresh#113). The unit powers the instance off when the service ends however it ends, and the script exits with the agent's status.
 
-The image is built once per architecture in `AL2023_ARCHES`, from the same component, so a queue whose template says `arm64` or `amd64` boots its own. Each architecture's recipe differs only in its base image and the instance type it builds on:
+The component serves either architecture: it installs the agent's tarball for the machine it runs on, checked against that architecture's sum, and fails on any other. Its specs run its install step on each architecture with fakes. The environments module builds the architecture `AL2023_ARCH` names; `AL2023_ARCHES` lists those the image is meant for, and the x86_64 recipe is thresh-infra's Terraform (thresh#161). A recipe for each takes these inputs:
 
-| Architecture | Queue `arch` | Base image name, owner `amazon` | Component | Build instance type |
-|---|---|---|---|---|
-| `arm64` | `arm64` | `al2023-ami-<AL2023_RELEASE>.*-kernel-<AL2023_KERNEL>-arm64` | `component.yaml`, rendered as today | `c7g.large` |
-| `x86_64` | `amd64` | `al2023-ami-<AL2023_RELEASE>.*-kernel-<AL2023_KERNEL>-x86_64` | the same rendering | `c7i.large` |
+| Architecture | Queue `arch` | Base image name, owner `amazon` | Base image `architecture` filter | Component | Build instance type |
+|---|---|---|---|---|---|
+| arm64 | `arm64` | `al2023-ami-<AL2023_RELEASE>.*-kernel-<AL2023_KERNEL>-arm64` | `arm64` | `component.yaml`, unchanged for both | `c7g.large` |
+| x86_64 | `amd64` | `al2023-ami-<AL2023_RELEASE>.*-kernel-<AL2023_KERNEL>-x86_64` | `x86_64` | `component.yaml`, unchanged for both | `c7i.large` |
 
-The component's own specs run its install step on each architecture with fakes, and check it downloads that architecture's tarball and checks it against that architecture's sum alone. An image's AMI should carry its architecture, which EC2 records itself, so the backend chooses by the queue's `arch` among images of the same agent version.
+The x86_64 row is **unverified**: that the pinned release has an x86_64 image of that kernel by that name, and that a `c7i.large` builds it, are shown by its first build.
 
 `mise run image:ami` checks offline all of it: `shellcheck`, the image's unit specs, and `mise run tf:check`, whose `tests/environments.tftest.hcl` renders the component with the boot script and checks the pipeline. The build itself runs in AWS. The root module declares the pipeline when `environment_image` is true; it has no schedule, so it builds only when started, and no test phase, since an instance booted without a job's user data powers itself off. The component's and recipe's versions are the agent's major and minor with a patch derived from their content, so a change to any file in `images/ami/` or to the base image makes new versions beside the old, and the pipeline moves to them; earlier component versions are kept. That Image Builder then deletes the earlier recipe while images built from it remain is **unverified** until the first rebuild in the sandbox. The pipeline builds on a `c7g.large` in the Region's default VPC unless `image_build_instance_types` says otherwise:
 
@@ -55,7 +55,7 @@ The component's own specs run its install step on each architecture with fakes, 
 aws imagebuilder start-image-pipeline-execution   --image-pipeline-arn "$(tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .environment_image.pipelines.arm64.pipeline_arn)"
 ```
 
-To move to a newer AL2023 release, read the newest from the SSM parameter `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64`, check its release notes, and update `AL2023_RELEASE`, `AL2023_KERNEL` and `CHECKED` in `images/ami/VERSIONS`.
+To move to a newer AL2023 release, read the newest from the SSM parameter `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64`, check that `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64` names the same release and kernel, check its release notes, and update `AL2023_RELEASE`, `AL2023_KERNEL` and `CHECKED` in `images/ami/VERSIONS`.
 
 ## The local stack
 

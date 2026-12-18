@@ -74,8 +74,8 @@ var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsup
 	})
 })
 
-// installAgent runs the component's InstallAgent step, rendered as
-// templatefile renders it, on a machine whose uname -m is machine, with
+// installAgent runs the component's InstallAgent step, which holds no
+// templatefile interpolation, so it runs as written, on a machine whose uname -m is machine, with
 // fakes for the commands that reach outside it. It returns the step's exit
 // status and what the fakes recorded: curl's URL and the line sha256sum
 // checked.
@@ -105,6 +105,7 @@ func installAgent(machine string) (status int, url, checked string) {
 	}
 	Expect(commands).NotTo(BeEmpty())
 	script := strings.Join(commands, "\n")
+	Expect(script).NotTo(ContainSubstring("${"), "the step would need rendering")
 
 	dir := GinkgoT().TempDir()
 	bin, log := filepath.Join(dir, "bin"), filepath.Join(dir, "log")
@@ -112,7 +113,7 @@ func installAgent(machine string) (status int, url, checked string) {
 	fakes := map[string]string{
 		"uname":     `echo "` + machine + `"`,
 		"curl":      `printf '%s' "${@: -1}" >"` + log + `.url"; : >agent.tar.gz`,
-		"sha256sum": `cat >"` + log + `.sum"`,
+		"sha256sum": `[[ $1 == -c && $2 == - ]] || exit 1; cat >"` + log + `.sum"`,
 		"tar":       `: >buildkite-agent`,
 		"install":   `:`,
 	}

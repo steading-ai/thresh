@@ -38,8 +38,8 @@ const submitActions = 5
 const MaxEnvBytes = 16 << 10
 
 // MaxStepBytes bounds a submitted or uploaded step's definition as its
-// step item holds it, JSON with its environment inherited: the item holds little
-// else, so it stays under DynamoDB's 400 KB item size limit
+// step item holds it, JSON with its environment inherited: the item holds
+// little else, so it stays under DynamoDB's 400 KB item size limit
 // (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html#limits-items).
 const MaxStepBytes = 256 << 10
 

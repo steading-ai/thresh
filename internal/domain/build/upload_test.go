@@ -234,8 +234,8 @@ var _ = Describe("Pipeline uploads", Label(testsupport.Unit, testsupport.Req(8),
 			Expect(store.Target("b1").GraphVersion).To(Equal(state.Version(1)))
 		},
 		Entry("by its command", nil, cmd("small"), map[string]any{"command": strings.Repeat("x", build.MaxStepBytes)}),
-		Entry("by the build's environment it inherits, measured after inheritance", map[string]string{"BIG": strings.Repeat("x", build.MaxStepBytes/2)},
-			cmd("small"), map[string]any{"command": "y", "env": map[string]any{"OWN": strings.Repeat("y", build.MaxStepBytes/2)}}),
+		Entry("by the build's environment it inherits, measured after inheritance", map[string]string{"BIG": strings.Repeat("x", build.MaxEnvBytes-3)},
+			cmd("small"), map[string]any{"command": "y", "env": map[string]any{"OWN": strings.Repeat("y", build.MaxStepBytes-build.MaxEnvBytes/2)}}),
 	)
 
 	It("names the same jobs when it applies again after another write moved the build", func() {

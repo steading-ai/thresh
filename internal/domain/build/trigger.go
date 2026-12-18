@@ -105,10 +105,10 @@ const staleAttempts = 3
 
 // Trigger creates the child build of trigger job id, which is triggering:
 // a synchronous step's job waits for it, triggered, and an asynchronous
-// one finishes, passed. A target that doesn't exist or won't build, or a
-// chain at the depth limit, finishes the job failed instead, as does a
-// child the store refuses, such as one whose graph is too large to store, which fails
-// the step when it runs rather than at upload. A job that isn't
+// one finishes, passed. A target that doesn't exist or won't build, a
+// child the store refuses, such as one whose graph is too large to store,
+// or a chain at the depth limit, finishes the job failed instead, which
+// fails the step when it runs rather than at upload. A job that isn't
 // triggering is left as it is, so a redelivered event creates no second
 // child. A write another write got to first is decided again from a
 // fresh read.
@@ -146,7 +146,7 @@ func (t *Triggerer) trigger(ctx context.Context, id string) error {
 	case errors.Is(err, config.ErrNotFound):
 		return t.fail(ctx, j, fmt.Sprintf("pipeline %q doesn't exist", j.Trigger.Pipeline))
 	case refused(err):
-		return t.fail(ctx, j, fmt.Sprintf("pipeline %q won't build: %v", j.Trigger.Pipeline, err))
+		return t.wontBuild(ctx, j, err)
 	case err != nil:
 		return err
 	}
@@ -156,12 +156,11 @@ func (t *Triggerer) trigger(ctx context.Context, id string) error {
 	if j.Trigger.Async {
 		ev = state.JobChildCreatedAsync
 	}
-	if err := t.Store.CreateChild(ctx, child, j, ev); refused(err) {
-		return t.fail(ctx, j, fmt.Sprintf("pipeline %q won't build: %v", j.Trigger.Pipeline, err))
-	} else if err != nil {
-		return err
+	err = t.Store.CreateChild(ctx, child, j, ev)
+	if refused(err) {
+		return t.wontBuild(ctx, j, err)
 	}
-	return nil
+	return err
 }
 
 // Resolve finishes the synchronous trigger step's job parentJobID with
@@ -186,6 +185,11 @@ func (t *Triggerer) Child(ctx context.Context, id string) (string, error) {
 // fail finishes j failed with reason.
 func (t *Triggerer) fail(ctx context.Context, j TriggerJob, reason string) error {
 	return t.Store.FailTrigger(ctx, j, reason)
+}
+
+// wontBuild finishes j failed with the refusal err of its child.
+func (t *Triggerer) wontBuild(ctx context.Context, j TriggerJob, err error) error {
+	return t.fail(ctx, j, fmt.Sprintf("pipeline %q won't build: %v", j.Trigger.Pipeline, err))
 }
 
 // refused reports an error that the target pipeline's steps cause, which

@@ -36,6 +36,18 @@ Alpine's repositories keep only a package's latest release: when a patched relea
 
 The image's integration specs reach a stub edge on the host through `host.docker.internal` (mapped with `--add-host host.docker.internal:host-gateway`), which needs Docker 20.10 or later and no firewall rule blocking containers from the host.
 
+## The EC2 environment image
+
+The EC2 backend's environments boot an AMI that EC2 Image Builder builds (`docs/adr/0009-packaging-and-deployment.md`, "The EC2 environment image"). `images/ami/` holds everything the build uses: `VERSIONS`, the pinned Amazon Linux 2023 release and the agent's version and arm64 SHA-256 sum, which a unit spec keeps equal to `images/agent/VERSIONS`; `component.yaml`, the Image Builder component that installs that agent and the boot script; `boot.sh`, which reads the job from the instance's user data and the acquisition token from its SSM parameter, starts the agent with ADR 0002's flags and the token on fd 3, and powers the instance off when the agent exits; and `thresh-agent.service`, the systemd unit that runs it at boot. Unit specs run `boot.sh` with fakes for the commands it calls and check that the token reaches the agent only on fd 3, in no command line or environment.
+
+`mise run image:ami` checks offline all of it: `shellcheck`, the image's unit specs, and `mise run tf:check`, whose `tests/environments.tftest.hcl` renders the component with the boot script and checks the pipeline. The build itself runs in AWS. The root module declares the pipeline when `environment_image` is true; it has no schedule, so it builds only when started, on a `c7g.large` in the Region's default VPC unless `image_build_instance_types` says otherwise:
+
+```bash
+aws imagebuilder start-image-pipeline-execution   --image-pipeline-arn "$(tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .environment_image.pipeline_arn)"
+```
+
+To move to a newer AL2023 release, read the newest from the SSM parameter `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64`, check its release notes, and update `AL2023_RELEASE`, `AL2023_KERNEL` and `CHECKED` in `images/ami/VERSIONS`.
+
 ## The local stack
 
 `compose.yaml` runs a stand-in for each AWS service Thresh uses, plus a git server with a fixture repository. `docs/adr/0007-local-emulation.md` records which stand-in and why. Every image is pinned by digest, and `hk check` fails on one that isn't.

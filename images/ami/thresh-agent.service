@@ -1,0 +1,15 @@
+# Runs the environment's one agent at boot (images/ami/boot.sh), which
+# powers the instance off when the agent exits.
+[Unit]
+Description=Thresh environment agent
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+ExecStart=/opt/thresh/boot.sh
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target

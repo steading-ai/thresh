@@ -1,0 +1,64 @@
+# The EC2 Image Builder component that makes an Amazon Linux 2023 image a
+# Thresh environment image (docs/adr/0009-packaging-and-deployment.md "The
+# EC2 environment image"): the pinned buildkite-agent, checked against its
+# SHA-256 sum, the unprivileged user it runs as, and the boot script with
+# its systemd unit. The environments module renders it with templatefile,
+# filling boot_script and service_unit from boot.sh and thresh-agent.service;
+# the agent's pins are images/ami/VERSIONS', which a unit spec keeps equal.
+# The document's syntax:
+# https://docs.aws.amazon.com/imagebuilder/latest/userguide/toe-use-documents.html
+name: thresh-environment
+description: The pinned buildkite-agent and Thresh's boot script.
+schemaVersion: 1.0
+
+phases:
+  - name: build
+    steps:
+      - name: InstallPackages
+        action: ExecuteBash
+        inputs:
+          commands:
+            - dnf install -y git
+      - name: InstallAgent
+        action: ExecuteBash
+        inputs:
+          commands:
+            - set -euo pipefail
+            - cd "$(mktemp -d)"
+            - curl -fsSL --retry 3 -o agent.tar.gz https://github.com/buildkite/agent/releases/download/v4.15.0/buildkite-agent-linux-arm64-4.15.0.tar.gz
+            - echo "9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03  agent.tar.gz" | sha256sum -c -
+            - tar -xzf agent.tar.gz ./buildkite-agent
+            - install -m 0755 buildkite-agent /usr/local/bin/buildkite-agent
+      - name: CreateUser
+        action: ExecuteBash
+        inputs:
+          commands:
+            - useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite
+      - name: InstallBootScript
+        action: CreateFile
+        inputs:
+          - path: /opt/thresh/boot.sh
+            permissions: 0755
+            owner: root
+            group: root
+            content: |
+              ${indent(14, boot_script)}
+          - path: /etc/systemd/system/thresh-agent.service
+            permissions: 0644
+            owner: root
+            group: root
+            content: |
+              ${indent(14, service_unit)}
+      - name: EnableBootScript
+        action: ExecuteBash
+        inputs:
+          commands:
+            - systemctl enable thresh-agent.service
+
+  - name: validate
+    steps:
+      - name: AgentVersion
+        action: ExecuteBash
+        inputs:
+          commands:
+            - /usr/local/bin/buildkite-agent --version | grep -F "buildkite-agent version 4.15.0"

@@ -1,0 +1,221 @@
+package ami_test
+
+import (
+	"bufio"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// versions reads a VERSIONS file as key=value lines, with quotes removed.
+func versions(path string) map[string]string {
+	GinkgoHelper()
+	f, err := os.Open(path)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = f.Close() }()
+	out := map[string]string{}
+	s := bufio.NewScanner(f)
+	for s.Scan() {
+		line := strings.TrimSpace(s.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		k, v, ok := strings.Cut(line, "=")
+		Expect(ok).To(BeTrue(), line)
+		out[k] = strings.Trim(v, `"`)
+	}
+	Expect(s.Err()).NotTo(HaveOccurred())
+	return out
+}
+
+var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsupport.Req(3)), func() {
+	It("records the AL2023 release, kernel and architecture it builds on, and the date checked", func() {
+		v := versions("VERSIONS")
+		Expect(v["AL2023_RELEASE"]).To(MatchRegexp(`^2023\.\d+\.\d{8}$`))
+		Expect(v["AL2023_KERNEL"]).To(MatchRegexp(`^\d+\.\d+$`))
+		Expect(v).To(HaveKeyWithValue("AL2023_ARCH", "arm64"))
+		Expect(v["CHECKED"]).To(MatchRegexp(`^\d{4}-\d{2}-\d{2}$`))
+	})
+
+	It("pins the agent as images/agent/VERSIONS does", func() {
+		ami, agent := versions("VERSIONS"), versions("../agent/VERSIONS")
+		Expect(ami["AGENT_VERSION"]).To(Equal(agent["AGENT_VERSION"]))
+		Expect(ami["AGENT_SHA256_ARM64"]).To(Equal(agent["AGENT_SHA256_ARM64"]))
+	})
+
+	It("installs, checks and validates that agent in the component", func() {
+		v := versions("VERSIONS")
+		b, err := os.ReadFile("component.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		c := string(b)
+		version, sum := v["AGENT_VERSION"], v["AGENT_SHA256_ARM64"]
+		Expect(c).To(ContainSubstring("https://github.com/buildkite/agent/releases/download/v" + version + "/buildkite-agent-linux-" + v["AL2023_ARCH"] + "-" + version + ".tar.gz"))
+		Expect(c).To(ContainSubstring(`echo "` + sum + `  agent.tar.gz" | sha256sum -c -`))
+		Expect(c).To(ContainSubstring(`grep -F "buildkite-agent version ` + version + `"`))
+		// The URL names the version twice and the validate step once, so a
+		// fourth names some other agent.
+		Expect(strings.Count(c, version)).To(Equal(3))
+		Expect(strings.Count(c, "releases/download/")).To(Equal(1))
+	})
+})
+
+// token is the acquisition token the fake SSM parameter holds.
+const token = "bkjat_fake.acquisition.token"
+
+// boot runs boot.sh with fakes for the commands it calls, each of which
+// records its arguments and environment in dir/log, and with userData as
+// the instance's user data, or none when it is "". It returns the exit
+// status and the script's standard error.
+func boot(dir, userData string, agentStatus int) (int, string) {
+	GinkgoHelper()
+	bin, log := filepath.Join(dir, "bin"), filepath.Join(dir, "log")
+	Expect(os.MkdirAll(bin, 0o755)).To(Succeed())
+	Expect(os.MkdirAll(log, 0o755)).To(Succeed())
+	if userData != "" {
+		Expect(os.WriteFile(filepath.Join(dir, "user-data"), []byte(userData), 0o600)).To(Succeed())
+	}
+	// Every fake writes its arguments and environment, NUL-separated, so
+	// the spec can look for the token in each.
+	record := `printf '%s\0' "$@" >>"` + log + `/$(basename "$0").argv"; /usr/bin/env -0 >>"` + log + `/$(basename "$0").env" 2>/dev/null || /usr/bin/env >>"` + log + `/$(basename "$0").env"` + "\n"
+	fakes := map[string]string{
+		"curl": record + `url=${@: -1}
+case $url in
+  */latest/api/token) echo session ;;
+  */latest/user-data) cat "` + dir + `/user-data" 2>/dev/null || exit 22 ;;
+  */latest/meta-data/placement/region) echo us-east-1 ;;
+  *) exit 22 ;;
+esac
+`,
+		"aws":       record + "echo '" + token + "'\n",
+		"systemctl": record,
+		// runuser runs what follows --, as the real one does as the user.
+		"runuser": record + `while [[ $1 != -- ]]; do shift; done; shift; exec "$@"` + "\n",
+		// env -i runs the command from the fakes, with only the variables
+		// it was given.
+		"env": record + `args=("$@"); i=0; [[ ${args[0]} == -i ]] && i=1
+vars=(); while [[ ${args[$i]} == *=* ]]; do vars+=("${args[$i]}"); i=$((i+1)); done
+exec /usr/bin/env -i "${vars[@]}" "` + bin + `/${args[$i]}" "${args[@]:$((i+1))}"
+`,
+		"buildkite-agent": record + `cat <&3 >"` + log + `/fd3"; exit ` + strconv.Itoa(agentStatus) + "\n",
+	}
+	for name, body := range fakes {
+		Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/bash\n"+body), 0o755)).To(Succeed())
+	}
+	cmd := exec.Command("bash", "boot.sh")
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin"}
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	err := cmd.Run()
+	if err != nil {
+		var exit *exec.ExitError
+		Expect(err).To(BeAssignableToTypeOf(exit))
+		return err.(*exec.ExitError).ExitCode(), stderr.String()
+	}
+	return 0, stderr.String()
+}
+
+// recorded reads what the fake name recorded, as a list of NUL-separated
+// fields, or nil when it never ran.
+func recorded(dir, name, kind string) []string {
+	GinkgoHelper()
+	b, err := os.ReadFile(filepath.Join(dir, "log", name+"."+kind))
+	if os.IsNotExist(err) {
+		return nil
+	}
+	Expect(err).NotTo(HaveOccurred())
+	return strings.FieldsFunc(string(b), func(r rune) bool { return r == 0 || r == '\n' })
+}
+
+const userData = `THRESH_JOB_ID=job-1
+THRESH_ENDPOINT=https://ci.example.com
+THRESH_ENV_ID=env-1
+THRESH_QUEUE=default
+THRESH_BOOTSTRAP_CREDENTIAL=/thresh/acquisition/env-1
+`
+
+var _ = Describe("the environment image's boot script", Label(testsupport.Unit, testsupport.Req(3), testsupport.Op("agent.register")), func() {
+	var dir string
+
+	BeforeEach(func() {
+		testsupport.ForbidNetwork()
+		dir = GinkgoT().TempDir()
+	})
+
+	It("starts the agent with ADR 0002's flags and the token on fd 3, then powers off", func() {
+		status, stderr := boot(dir, userData, 0)
+		Expect(status).To(Equal(0), stderr)
+		Expect(recorded(dir, "buildkite-agent", "argv")).To(Equal([]string{
+			"start",
+			"--acquire-job", "job-1",
+			"--ping-mode", "poll-only",
+			"--endpoint", "https://ci.example.com/v3",
+			"--token", "fd://3",
+			"--name", "thresh-env-1",
+			"--spawn", "1",
+			"--queue", "default",
+		}))
+		fd3, err := os.ReadFile(filepath.Join(dir, "log", "fd3"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(fd3)).To(Equal(token + "\n"))
+		Expect(recorded(dir, "runuser", "argv")).To(HaveExactElements("-u", "buildkite", "--", "env", "-i",
+			"HOME=/home/buildkite", "PATH=/usr/local/bin:/usr/bin:/bin", "BUILDKITE_BUILD_PATH=/home/buildkite/builds",
+			"buildkite-agent", "start", "--acquire-job", "job-1", "--ping-mode", "poll-only", "--endpoint", "https://ci.example.com/v3",
+			"--token", "fd://3", "--name", "thresh-env-1", "--spawn", "1", "--queue", "default"))
+		Expect(recorded(dir, "aws", "argv")).To(Equal([]string{
+			"ssm", "get-parameter", "--region", "us-east-1",
+			"--name", "/thresh/acquisition/env-1", "--with-decryption", "--query", "Parameter.Value", "--output", "text",
+		}))
+		Expect(recorded(dir, "systemctl", "argv")).To(Equal([]string{"poweroff"}))
+	})
+
+	It("leaves the token in no command line and no environment", func() {
+		status, stderr := boot(dir, userData, 0)
+		Expect(status).To(Equal(0), stderr)
+		for _, fake := range []string{"curl", "aws", "runuser", "env", "buildkite-agent", "systemctl"} {
+			for _, kind := range []string{"argv", "env"} {
+				for _, field := range recorded(dir, fake, kind) {
+					Expect(field).NotTo(ContainSubstring(token), "%s's %s", fake, kind)
+				}
+			}
+		}
+		Expect(stderr).NotTo(ContainSubstring(token))
+		// bash, which the fake agent runs in, adds PWD, SHLVL and _ itself.
+		var agentEnv []string
+		for _, kv := range recorded(dir, "buildkite-agent", "env") {
+			if k, _, _ := strings.Cut(kv, "="); k != "PWD" && k != "SHLVL" && k != "_" {
+				agentEnv = append(agentEnv, kv)
+			}
+		}
+		Expect(agentEnv).To(ConsistOf(
+			"HOME=/home/buildkite", "PATH=/usr/local/bin:/usr/bin:/bin", "BUILDKITE_BUILD_PATH=/home/buildkite/builds",
+		), "the agent's environment holds only what the script gives it")
+	})
+
+	It("powers off when the agent fails", func() {
+		status, stderr := boot(dir, userData, 3)
+		Expect(status).To(Equal(0), stderr)
+		Expect(stderr).To(ContainSubstring("the agent exited 3"))
+		Expect(recorded(dir, "systemctl", "argv")).To(Equal([]string{"poweroff"}))
+	})
+
+	DescribeTable("refuses user data it can't run, starts no agent, and powers off",
+		func(data, message string) {
+			status, stderr := boot(dir, data, 0)
+			Expect(status).To(Equal(64))
+			Expect(stderr).To(ContainSubstring(message))
+			Expect(recorded(dir, "buildkite-agent", "argv")).To(BeNil())
+			Expect(recorded(dir, "aws", "argv")).To(BeNil())
+			Expect(recorded(dir, "systemctl", "argv")).To(Equal([]string{"poweroff"}))
+		},
+		Entry("none", "", "the instance has no user data"),
+		Entry("an unknown key", userData+"BUILDKITE_AGENT_TOKEN=x\n", "unknown key: BUILDKITE_AGENT_TOKEN"),
+		Entry("a missing key", strings.Replace(userData, "THRESH_QUEUE=default\n", "", 1), "doesn't set THRESH_QUEUE"),
+	)
+})

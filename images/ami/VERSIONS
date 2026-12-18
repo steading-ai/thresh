@@ -1,0 +1,23 @@
+# The pinned inputs of the EC2 environment image (docs/adr/0009-packaging-and-deployment.md
+# "The EC2 environment image"), read by the environments module and the
+# image's specs. The agent's pins are images/agent/VERSIONS', repeated here
+# so the image's component can be checked against them; a unit spec keeps
+# them equal.
+#
+# Checked 2026-12-17 against
+# https://docs.aws.amazon.com/linux/al2023/release-notes/relnotes.html:
+# 2023.12.20261217 is the newest AL2023 release, and its release notes list
+# a default AMI with kernel 6.18, the kernel default AMIs boot. The recipe
+# finds the release's arm64 image by name, owned by amazon, in the
+# deployment's Region, in the format
+# https://docs.aws.amazon.com/linux/al2023/ug/ec2.html gives; that the name
+# resolves in every Region is shown by the EC2 backend's build (thresh#113).
+# The newest release's image is named by the public SSM parameter
+# /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64,
+# which is what a pin update reads.
+AL2023_RELEASE=2023.12.20261217
+AL2023_KERNEL=6.18
+AL2023_ARCH=arm64
+AGENT_VERSION=4.15.0
+AGENT_SHA256_ARM64=9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03
+CHECKED=2026-12-17

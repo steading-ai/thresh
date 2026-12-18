@@ -25,6 +25,7 @@ import (
 	ssmtypes "github.com/aws/aws-sdk-go-v2/service/ssm/types"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 	"github.com/aws/smithy-go"
+	smithyhttp "github.com/aws/smithy-go/transport/http"
 
 	"github.com/steading-ai/thresh/internal/exec/ec2"
 )
@@ -133,6 +134,25 @@ func throttled(err error) error {
 		return &ec2.ThrottledError{Err: err}
 	}
 	return err
+}
+
+// refused returns the launch error of a request EC2 refused as the
+// client's fault, 4xx but for throttling: one that asking again won't
+// change, such as an authorization a policy denies, which the backend
+// then reports on the environment rather than retrying unseen.
+func refused(err error) ([]ec2.LaunchError, bool) {
+	var api smithy.APIError
+	var res *smithyhttp.ResponseError
+	if !errors.As(err, &api) || !errors.As(err, &res) {
+		return nil, false
+	}
+	if code := res.HTTPStatusCode(); code < 400 || code > 499 || code == 429 {
+		return nil, false
+	}
+	if _, ok := throttled(err).(*ec2.ThrottledError); ok {
+		return nil, false
+	}
+	return []ec2.LaunchError{{Code: api.ErrorCode(), Message: api.ErrorMessage()}}, true
 }
 
 // imageArch is the thresh:arch tag of an environment image built for a
@@ -279,10 +299,16 @@ func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.Launch
 		}
 		return "", []ec2.LaunchError{{Code: code, Message: none.Message}}, nil
 	}
+	if errs, ok := refused(err); ok {
+		return "", errs, nil
+	}
 	if err != nil {
 		return "", nil, err
 	}
 	template, err := c.template(ctx, l.Endpoint)
+	if errs, ok := refused(err); ok {
+		return "", errs, nil
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -331,6 +357,9 @@ func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.Launch
 		},
 		TagSpecifications: []types.TagSpecification{{ResourceType: types.ResourceTypeInstance, Tags: tags}},
 	})
+	if errs, ok := refused(err); ok {
+		return "", errs, nil
+	}
 	if err != nil {
 		return "", nil, throttled(fmt.Errorf("fleet: %s: %w", l.EnvID, err))
 	}

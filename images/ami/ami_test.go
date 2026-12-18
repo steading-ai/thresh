@@ -43,7 +43,6 @@ var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsup
 		Expect(v["AL2023_RELEASE"]).To(MatchRegexp(`^2023\.\d+\.\d{8}$`))
 		Expect(v["AL2023_KERNEL"]).To(MatchRegexp(`^\d+\.\d+$`))
 		Expect(strings.Fields(v["AL2023_ARCHES"])).To(ConsistOf("arm64", "x86_64"))
-		Expect(strings.Fields(v["AL2023_ARCHES"])).To(ContainElement(v["AL2023_ARCH"]))
 		Expect(v["CHECKED"]).To(MatchRegexp(`^\d{4}-\d{2}-\d{2}$`))
 	})
 

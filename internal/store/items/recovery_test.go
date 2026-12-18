@@ -87,7 +87,8 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 	// ending seeds an environment in from, holding job jobID in js and a
 	// slot of the global limit, counted as activity, and ends it
 	// terminated through the release transaction.
-	ending := func(ctx SpecContext, from state.EnvState, ref string, js state.JobState, unacquired int) (envID, jobID string, err error) {
+	// endingAs is ending, ending the environment in to.
+	endingAs := func(ctx SpecContext, from state.EnvState, ref string, js state.JobState, unacquired int, to state.EnvState) (envID, jobID string, err error) {
 		envID, jobID = testkit.RunName("env"), testkit.RunName("job")
 		_, err = table.Update(ctx, items.GlobalCapacityKey, expression.Add(expression.Name("in_use"), expression.Value(1)), expression.ConditionBuilder{})
 		Expect(err).NotTo(HaveOccurred())
@@ -97,7 +98,10 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		prov := items.Provisioning{Table: table}
 		env, err := prov.Env(ctx, envID)
 		Expect(err).NotTo(HaveOccurred())
-		return envID, jobID, prov.End(ctx, env, state.EnvTerminated)
+		return envID, jobID, prov.End(ctx, env, to)
+	}
+	ending := func(ctx SpecContext, from state.EnvState, ref string, js state.JobState, unacquired int) (envID, jobID string, err error) {
+		return endingAs(ctx, from, ref, js, unacquired, state.EnvTerminated)
 	}
 
 	DescribeTable("loses the job an ending environment holds acquired or running, with exit status -1 and no signal reason",
@@ -140,6 +144,20 @@ var _ = Describe("Recovery's writes in the table", Ordered, Label(testsupport.In
 		j = jobOf(ctx, jobID)
 		Expect(j.State).To(Equal(state.JobRunnable))
 		Expect(j.UnacquiredEnvs).To(Equal(2), "an environment the backend never named doesn't count")
+	})
+
+	It("counts an environment the backend failed after accepting it, unnamed, and not one failed for want of capacity", Label(testsupport.Req(15)), func(ctx SpecContext) {
+		_, jobID, err := endingAs(ctx, state.EnvProvisioning, "", state.JobProvisioning, provision.GiveUpAfter-1, state.EnvFailed)
+		Expect(err).NotTo(HaveOccurred())
+		j := jobOf(ctx, jobID)
+		Expect(j.State).To(Equal(state.JobLost), "a backend refusing every launch gives the job up rather than looping")
+		Expect(j.UnacquiredEnvs).To(Equal(provision.GiveUpAfter))
+
+		_, jobID, err = endingAs(ctx, state.EnvRequested, "", state.JobProvisioning, provision.GiveUpAfter-1, state.EnvFailed)
+		Expect(err).NotTo(HaveOccurred())
+		j = jobOf(ctx, jobID)
+		Expect(j.State).To(Equal(state.JobRunnable))
+		Expect(j.UnacquiredEnvs).To(Equal(provision.GiveUpAfter - 1))
 	})
 
 	It("gives a provisioning job up as lost, with stack_error, at the environment that makes GiveUpAfter", func(ctx SpecContext) {

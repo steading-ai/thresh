@@ -395,6 +395,14 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 	return err
 }
 
+// reachedProvisioning reports whether env, ending in to, counts toward
+// its job's provision.GiveUpAfter: the backend named it, or failed it
+// after accepting it, as one refusing every launch does. An environment
+// failed while still requested, for want of capacity, never counts.
+func reachedProvisioning(env provision.Env, to state.EnvState) bool {
+	return env.Ref != "" || (to == state.EnvFailed && env.State != state.EnvRequested)
+}
+
 // End implements provision.Store with the release transaction's
 // environment, the capacity counters it holds, its spending, its
 // pipeline's share item, and its job's item (docs/data-model.md,
@@ -449,7 +457,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	case errors.Is(err, provision.ErrNotFound):
 	case err != nil:
 		return err
-	case j.State == state.JobProvisioning && j.EnvID == env.ID && env.Ref != "" && j.UnacquiredEnvs+1 >= provision.GiveUpAfter:
+	case j.State == state.JobProvisioning && j.EnvID == env.ID && reachedProvisioning(env, to) && j.UnacquiredEnvs+1 >= provision.GiveUpAfter:
 		jobAt = tx.Len()
 		tx.Update(JobKey(j.ID), s.lostJob(j, state.JobProvisioning, job.Finish{ExitStatus: job.LostExitStatus, SignalReason: provision.GiveUpSignalReason}).
 			Add(expression.Name("unacquired_envs"), expression.Value(1)),
@@ -479,7 +487,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 			Set(expression.Name("version"), expression.Value(j.Version.Next())), j).
 			Remove(expression.Name("env_id")),
 			state.EntityJob, state.Job.Timers(state.JobProvisioning, state.JobRunnable), created)
-		if env.Ref != "" {
+		if reachedProvisioning(env, to) {
 			requeue = requeue.Add(expression.Name("unacquired_envs"), expression.Value(1))
 		}
 		jobAt = tx.Len()

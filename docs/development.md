@@ -135,7 +135,7 @@ The profile blocks IP connections and DNS lookups; `MISE_OFFLINE=1` stops mise c
 
 ## Tests
 
-Specs are Ginkgo and Gomega. Each carries one label from `AGENTS.md`, and a task runs each label:
+Specs are Ginkgo and Gomega. Each carries one label from `AGENTS.md`, and a task runs each label but `aws`:
 
 | Task | Label | Needs |
 |---|---|---|
@@ -143,6 +143,7 @@ Specs are Ginkgo and Gomega. Each carries one label from `AGENTS.md`, and a task
 | `mise run test:integration` | `integration` | the Compose stack (`mise run dev:up`); the agent image specs and the container backend's token spec need `mise run image:agent` |
 | `mise run test:e2e` | `e2e` | the agent image (`mise run image:agent`); it starts its own stack |
 | `mise run test:load` | `load` | nothing more; `test/load` starts its own stack |
+| none | `aws` | a deployment in AWS and the profile `THRESH_AWS_PROFILE` names; [below](#aws) |
 
 ### End to end
 
@@ -186,6 +187,21 @@ Last, it checks that no container of a Thresh stack or environment is left. A ru
 P='(version 1)(allow default)(deny network-outbound (remote ip))(deny network-outbound (remote unix-socket (path-regex #"^/private/var/run/mDNSResponder")))(allow network-outbound (remote ip "localhost:*"))'
 sandbox-exec -p "$P" env MISE_OFFLINE=1 mise run acceptance
 ```
+
+### AWS
+
+The `aws` specs live under `test/aws` and reach a deployment in AWS, such as the sandbox (`docs/deployment.md`). No task runs them, and every task's and `hk`'s label filter leaves them out. They need:
+
+- `THRESH_AWS_PROFILE`, a local AWS profile in the deployment's account and Region; without it the suite skips. The suite sets `AWS_PROFILE` to it and unsets static keys and `AWS_ENDPOINT_URL*`, so neither it nor the `threshctl` it runs can reach anything else.
+- `THRESH_AWS_ENDPOINT`, the native API's URL, the deployment's `endpoints.api` output (`tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .endpoints.api`). The edge is its `/v3`.
+- `THRESH_AWS_TABLE`, the deployment's table, which is its `name`: `thresh-sandbox` when unset.
+
+```bash
+THRESH_AWS_PROFILE=thresh-deployer THRESH_AWS_ENDPOINT=https://<domain> \
+  go tool ginkgo -label-filter='aws && smoke' ./test/aws/...
+```
+
+The smoke specs, labelled `smoke` as well, run in order and stop at the first that fails. They bootstrap an operator token with `threshctl -aws token`, as `docs/deployment.md` does, and call `ListTokens` with it and without it. They create a cluster, its default queue on the deployment's default backend, and a pipeline, each named by `testkit.RunName`, and submit a build of two synthetic steps (`internal/exec/synthetic`), then wait until the reactor has provisioned an environment for each job, which only it moves to booting. The backend must be `fake`, as the sandbox's is: the specs run each job's synthetic agent themselves, in the suite's process, with the acquisition token the reactor published, read from Parameter Store as an environment reads it. That read needs `ssm:GetParameter` on the deployment's `/thresh/env/` parameters, which `contrib/terraform/deployer-policy.json` doesn't grant. One agent registers against `/v3`, runs its job and pings; the other stops once it has acquired its job, which the accepted-not-started deadline then loses with exit status -1, two minutes later when the deployment's deadlines are the defaults. The run takes about four minutes. Afterwards they cancel the build if it hasn't ended, delete the pipeline, queue and cluster, and revoke the token; the build, its jobs and environments, and the revoked token's item stay in the table, as any ended build's do.
 
 ## Workshop and the file proxy
 

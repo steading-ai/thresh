@@ -122,6 +122,7 @@ type native struct {
 	ops    threshv1connect.OperatorServiceClient
 	builds threshv1connect.BuildServiceClient
 	jobs   threshv1connect.JobServiceClient
+	logs   threshv1connect.LogServiceClient
 	bearer string
 }
 
@@ -131,6 +132,7 @@ func newNative() *native {
 		ops:    threshv1connect.NewOperatorServiceClient(c),
 		builds: threshv1connect.NewBuildServiceClient(c),
 		jobs:   threshv1connect.NewJobServiceClient(c),
+		logs:   threshv1connect.NewLogServiceClient(c),
 	}
 }
 

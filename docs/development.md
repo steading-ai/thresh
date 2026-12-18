@@ -210,6 +210,13 @@ THRESH_AWS_PROFILE=<admin profile> THRESH_AWS_ENDPOINT=https://<domain> \
   go tool ginkgo -label-filter='aws && ec2scope' ./test/aws/...
 ```
 
+The `ec2` spec, labelled `ec2` as well, runs one job on a real EC2 environment. It needs a deployment whose `backend` is `ec2` and an environment image built for the queue's arch, `THRESH_AWS_EC2_ARCH`, `arm64` when unset; `THRESH_AWS_TABLE` names the deployment's table. It bootstraps an operator token, creates a cluster, a queue whose template names the image `latest` with 1 vCPU, 2 GiB and 8 GiB of disk, and a pipeline of the public Workshop repository, each named by `testkit.RunName`, and submits a build of one step that echoes a marker and `uname -m`. It waits up to 15 minutes for the job to finish with exit status 0, reads the marker and the arch from the job's log, waits for the environment to terminate, and prints when each step was first seen after the environment's creation: launched, registered, started, finished, and terminated after the job finished. Afterwards it removes what it created, revokes the token, and fails if any instance tagged with the environment is still running five minutes on, terminating it. It costs a Spot instance for a few minutes:
+
+```bash
+THRESH_AWS_PROFILE=<admin profile> THRESH_AWS_ENDPOINT=https://<domain> THRESH_AWS_TABLE=<name> \
+  go tool ginkgo -label-filter='aws && ec2' ./test/aws/...
+```
+
 ## Workshop and the file proxy
 
 Thresh uses Workshop (`github.com/steading-ai/workshop`, a local-only repository at `~/src/github.com/steading-ai/workshop`) only at tagged versions, through a file-system Go module proxy. `mise.toml` sets:

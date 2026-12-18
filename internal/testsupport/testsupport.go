@@ -36,6 +36,12 @@ const Smoke = "smoke"
 // token. It launches instances, so it costs a little and takes minutes.
 const EC2Scope = "ec2scope"
 
+// EC2 marks an aws spec, besides its label, as one that runs a job on an
+// EC2 environment the deployment's ec2 backend launches. It needs a
+// deployment whose backend is ec2 and an environment image built for the
+// arch; it costs a Spot instance for minutes.
+const EC2 = "ec2"
+
 // Req is the label naming requirement Rn of docs/requirements.md.
 func Req(n int) string { return "req:R" + strconv.Itoa(n) }
 

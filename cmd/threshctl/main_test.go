@@ -13,6 +13,7 @@ import (
 	"github.com/steading-ai/workshop/testkit"
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -32,7 +33,7 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 		func(args ...string) {
 			var stderr bytes.Buffer
 			Expect(run(context.Background(), args, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(2))
-			Expect(stderr.String()).To(ContainSubstring("usage: threshctl seed"))
+			Expect(stderr.String()).To(ContainSubstring("usage: threshctl [-aws] seed"))
 		},
 		Entry("no command"),
 		Entry("an unknown command", "frobnicate"),
@@ -46,12 +47,72 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 		Entry("dump with an argument", "dump", "extra"),
 		Entry("capacity with an argument", "capacity", "extra"),
 		Entry("capacity both watching and auditing", "capacity", "-watch", "1s", "-audit"),
+		Entry("token with an argument", "token", "extra"),
+		Entry("-aws alone", "-aws"),
 	)
+
+	It("refuses a token scope it doesn't know", func() {
+		var stderr bytes.Buffer
+		Expect(run(context.Background(), []string{"token", "-scopes", "admin"}, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(2))
+		Expect(stderr.String()).To(ContainSubstring("threshctl token:"))
+	})
+
+	// The SDK is pointed at a closed loopback port, so neither run leaves
+	// the machine.
+	It("uses the local stack with no endpoint set, and the SDK's own configuration with -aws", func() {
+		GinkgoT().Setenv("AWS_ENDPOINT_URL_DYNAMODB", "")
+		GinkgoT().Setenv("AWS_ENDPOINT_URL", "http://127.0.0.1:1")
+		GinkgoT().Setenv("AWS_REGION", "us-east-1")
+		GinkgoT().Setenv("AWS_ACCESS_KEY_ID", "test")
+		GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", "test")
+		GinkgoT().Setenv("THRESH_PROJECT", "thresh-none-such")
+
+		var stderr bytes.Buffer
+		Expect(run(context.Background(), []string{"token", "-table", "none"}, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(1))
+		Expect(stderr.String()).To(ContainSubstring("thresh-none-such"))
+
+		stderr.Reset()
+		Expect(run(context.Background(), []string{"-aws", "token", "-table", "none"}, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(1))
+		Expect(stderr.String()).To(ContainSubstring("127.0.0.1:1"))
+		Expect(stderr.String()).NotTo(ContainSubstring("thresh-none-such"))
+	})
 
 	It("fails a file it can't read before reaching any table", func() {
 		var stderr bytes.Buffer
 		Expect(run(context.Background(), []string{"seed", "-table", "none", "testdata/missing.yaml"}, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(1))
 		Expect(stderr.String()).To(ContainSubstring("missing.yaml"))
+	})
+})
+
+var _ = Describe("threshctl token against the stack", Label(testsupport.Integration, testsupport.Req(12)), func() {
+	It("issues a token into the table whose bearer verifies, with the scope and pipelines it was given", func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		for _, kv := range e.Env() {
+			k, v, _ := strings.Cut(kv, "=")
+			GinkgoT().Setenv(k, v)
+		}
+		db := provision.NewClients(e.Provision(), devstack.Credentials()).DynamoDB
+		def := defs.Thresh
+		def.Name = testkit.RunName("thresh-token")
+		_, err := provision.EnsureTable(ctx, db, def)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) {
+			Expect(provision.DropTable(ctx, db, def.Name)).To(Succeed())
+		})
+
+		var stdout, stderr bytes.Buffer
+		Expect(run(ctx, []string{"token", "-table", def.Name, "-scopes", "read", "-pipeline", "web", "-description", "spec"}, strings.NewReader(""), &stdout, &stderr)).To(Equal(0), stderr.String())
+		bearer := strings.TrimSpace(stdout.String())
+		Expect(bearer).NotTo(BeEmpty())
+
+		svc := &apitoken.Service{Store: items.APITokens{Table: store.New(db, def.Name)}}
+		t, err := svc.Verify(ctx, bearer)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(t.Scope).To(Equal(apitoken.Read))
+		Expect(t.Pipelines).To(Equal([]string{"web"}))
+		full, err := svc.Store.Get(ctx, t.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(full.Description).To(Equal("spec"))
 	})
 })
 

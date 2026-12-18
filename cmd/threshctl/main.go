@@ -1,9 +1,11 @@
 // Command threshctl is the operator and development command line.
 //
-//	threshctl seed [-image ref] [-table name] file
-//	threshctl secret put (-cluster name | -pipeline slug) [-table name] key < value
-//	threshctl secret delete (-cluster name | -pipeline slug) [-table name] key
-//	threshctl capacity [-audit | -watch interval] [-table name]
+//	threshctl [-aws] seed [-image ref] [-table name] file
+//	threshctl [-aws] dump [-table name]
+//	threshctl [-aws] secret put (-cluster name | -pipeline slug) [-table name] key < value
+//	threshctl [-aws] secret delete (-cluster name | -pipeline slug) [-table name] key
+//	threshctl [-aws] capacity [-audit | -watch interval] [-table name]
+//	threshctl [-aws] token [-scopes s] [-description d] [-pipeline slug ...] [-table name]
 //
 // seed brings the operator configuration in the table into line with a
 // YAML file (internal/domain/config, File), creating and updating but
@@ -21,9 +23,15 @@
 // prints every counter with its limit, one JSON line each interval, until
 // interrupted.
 //
+// dump writes every item of the table, one JSON object a line.
+//
+// token issues a native API token into the table and prints its bearer
+// once: a deployment's first operator token (docs/deployment.md).
+//
 // Each reaches the table and Parameter Store the AWS SDK's environment
-// names; with no AWS_ENDPOINT_URL_DYNAMODB set, it uses the checkout's
-// current local stack.
+// names. With no AWS_ENDPOINT_URL_DYNAMODB set, it uses the checkout's
+// current local stack, unless -aws says to reach AWS with the SDK's
+// credentials and Region.
 package main
 
 import (
@@ -52,13 +60,26 @@ func interruptible() int {
 }
 
 // errUsage is a command line threshctl can't act on.
-var errUsage = errors.New("usage: threshctl seed [-image ref] [-table name] file\n" +
-	"       threshctl dump [-table name]\n" +
-	"       threshctl secret put (-cluster name | -pipeline slug) [-table name] key < value\n" +
-	"       threshctl secret delete (-cluster name | -pipeline slug) [-table name] key\n" +
-	"       threshctl capacity [-audit | -watch interval] [-table name]")
+var errUsage = errors.New("usage: threshctl [-aws] seed [-image ref] [-table name] file\n" +
+	"       threshctl [-aws] dump [-table name]\n" +
+	"       threshctl [-aws] secret put (-cluster name | -pipeline slug) [-table name] key < value\n" +
+	"       threshctl [-aws] secret delete (-cluster name | -pipeline slug) [-table name] key\n" +
+	"       threshctl [-aws] capacity [-audit | -watch interval] [-table name]\n" +
+	"       threshctl [-aws] token [-scopes read|submit|operate] [-description d] [-pipeline slug ...] [-table name]")
+
+// reachAWS is whether the command line began with -aws: each command then
+// opens the table through the AWS SDK's own configuration, never a local
+// stack.
+var reachAWS bool
 
 func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	reachAWS = len(args) > 0 && args[0] == "-aws"
+	if reachAWS {
+		args = args[1:]
+	}
+	if len(args) > 0 && args[0] == "token" {
+		return runToken(ctx, args[1:], stdout, stderr)
+	}
 	if len(args) > 0 && args[0] == "secret" {
 		return runSecret(ctx, args[1:], stdin, stdout, stderr)
 	}
@@ -121,9 +142,9 @@ func seed(ctx context.Context, o seedOptions) error {
 }
 
 // openTable opens table, through the checkout's current local stack when
-// the environment names no DynamoDB endpoint.
+// the environment names no DynamoDB endpoint and the command line no -aws.
 func openTable(ctx context.Context, table string) (*store.Table, error) {
-	if os.Getenv("AWS_ENDPOINT_URL_DYNAMODB") == "" {
+	if !reachAWS && os.Getenv("AWS_ENDPOINT_URL_DYNAMODB") == "" {
 		if err := useLocalStack(); err != nil {
 			return nil, err
 		}

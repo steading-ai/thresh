@@ -18,7 +18,12 @@ import (
 // unscoped names each action AWS doesn't scope to a resource, which alone
 // may have Resource "*", with the page that says so.
 var unscoped = map[string]string{
-	"dynamodb:ListStreams": "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazondynamodb.html",
+	"dynamodb:ListStreams":               "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazondynamodb.html",
+	"ec2:DescribeInstances":              "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html",
+	"ec2:DescribeImages":                 "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html",
+	"ec2:DescribeLaunchTemplates":        "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html",
+	"ec2:DescribeLaunchTemplateVersions": "https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonec2.html",
+	"sts:GetCallerIdentity":              "https://docs.aws.amazon.com/service-authorization/latest/reference/list_awssecuritytokenservice.html",
 }
 
 // strings decodes a policy element that is a string or a list of them.
@@ -70,7 +75,7 @@ func documented() map[string][]string {
 	if end := strings.Index(section[1:], "\n#"); end >= 0 {
 		section = section[:end+1]
 	}
-	row := regexp.MustCompile("(?m)^\\| `([a-z.]+)` \\| ([^|]+) \\|")
+	row := regexp.MustCompile("(?m)^\\| `([a-z0-9.]+)` \\| ([^|]+) \\|")
 	action := regexp.MustCompile("`([a-z0-9-]+:[A-Za-z]+)`")
 	out := map[string][]string{}
 	for _, m := range row.FindAllStringSubmatch(section, -1) {

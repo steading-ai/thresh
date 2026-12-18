@@ -79,8 +79,8 @@ variable "backend" {
 
   validation {
     # The backends cmd/reactor and cmd/scheduler accept.
-    condition     = contains(["local", "fake"], var.backend)
-    error_message = "backend must be one the reactor and the scheduler accept: local or fake."
+    condition     = contains(["local", "fake", "ec2"], var.backend)
+    error_message = "backend must be one the reactor and the scheduler accept: local, fake or ec2."
   }
 }
 

@@ -78,6 +78,18 @@
       ]
     },
     {
+      "Sid": "ReceiveEC2Events",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": [
+        "${queue_thresh_ec2_events}"
+      ]
+    },
+    {
       "Sid": "Schedules",
       "Effect": "Allow",
       "Action": [

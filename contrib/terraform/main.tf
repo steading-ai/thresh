@@ -23,16 +23,20 @@ locals {
 
   # What each policy template in policies/ is filled with.
   policy_vars = {
-    table           = module.data.table.arn
-    stream          = module.data.table.stream_arn
-    store           = module.data.buckets["thresh"].arn
-    signing_key     = module.data.signing_key.arn
-    request_hash    = module.data.keys["thresh-request-hash"].arn
-    previous_hash   = coalesce(var.previous_request_hash_key, "unused")
-    parameters      = "arn:aws:ssm:${local.region}:${local.account}:parameter"
-    schedules       = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
-    timers_role     = module.data.scheduler.role_arn
-    job_runner_role = try(var.workload_identity.role_arn, "")
+    table            = module.data.table.arn
+    stream           = module.data.table.stream_arn
+    store            = module.data.buckets["thresh"].arn
+    signing_key      = module.data.signing_key.arn
+    request_hash     = module.data.keys["thresh-request-hash"].arn
+    previous_hash    = coalesce(var.previous_request_hash_key, "unused")
+    parameters       = "arn:aws:ssm:${local.region}:${local.account}:parameter"
+    schedules        = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
+    timers_role      = module.data.scheduler.role_arn
+    job_runner_role  = try(var.workload_identity.role_arn, "")
+    ec2              = "arn:aws:ec2:${local.region}:${local.account}"
+    ec2_region       = "arn:aws:ec2:${local.region}"
+    deployment       = var.name
+    environment_role = try(module.network[0].network.role_arn, "")
   }
 
   # Each queue's ARN as queue_<its name in defs, with - and . as _>.
@@ -49,6 +53,7 @@ locals {
         f.name == "edge" && var.workload_identity != null ? ["edge.workload"] : [],
         f.name == "api" && var.previous_request_hash_key != null ? ["api.rotation"] : [],
         f.name == "reactor" && var.github_app_id != null ? ["reactor.github"] : [],
+        f.name == "reactor" && var.backend == "ec2" ? ["reactor.ec2"] : [],
         ) : jsondecode(templatefile("${path.module}/policies/${p}.json", merge(local.policy_vars, local.queue_vars, {
           log_group = "arn:aws:logs:${local.region}:${local.account}:log-group:/aws/lambda/${var.name}-${f.name}"
       }))).Statement
@@ -93,7 +98,15 @@ locals {
       THRESH_COMPACTION_QUEUE_URL = module.data.queues["thresh-log-compaction"].url
       THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
       THRESH_GLOBAL_ENV_LIMIT     = tostring(var.global_env_limit)
-    }, var.github_app_id == null ? {} : { THRESH_GITHUB_APP_ID = var.github_app_id })
+      },
+      var.github_app_id == null ? {} : { THRESH_GITHUB_APP_ID = var.github_app_id },
+      var.backend != "ec2" ? {} : {
+        THRESH_RUN_ID                   = var.name
+        THRESH_EC2_SUBNET_IDS           = join(",", module.network[0].network.subnet_ids)
+        THRESH_EC2_SECURITY_GROUP_ID    = module.network[0].network.security_group_id
+        THRESH_EC2_INSTANCE_PROFILE_ARN = module.network[0].network.instance_profile_arn
+      },
+    )
     scheduler = merge(local.timers_environment, {
       THRESH_BACKEND              = var.backend
       THRESH_DEAD_LETTER_QUEUE    = module.data.queues["thresh-scheduling-dlq.fifo"].name

@@ -362,6 +362,22 @@
         "ec2:UpdateSecurityGroupRuleDescriptionsEgress"
       ],
       "Resource": "*"
+    },
+    {
+      "Sid": "EC2Events",
+      "Effect": "Allow",
+      "Action": [
+        "events:PutRule",
+        "events:DescribeRule",
+        "events:DeleteRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:ListTargetsByRule",
+        "events:TagResource",
+        "events:UntagResource",
+        "events:ListTagsForResource"
+      ],
+      "Resource": "*"
     }
   ]
 }

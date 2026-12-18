@@ -106,9 +106,9 @@ variable "environment_image" {
 }
 
 variable "image_build_instance_types" {
-  description = "The arm64 instance types Image Builder may build the environment image on."
-  type        = list(string)
-  default     = ["c7g.large"]
+  description = "Per architecture the environment image is built for, as AL2023 names it, the instance types Image Builder may build it on."
+  type        = map(list(string))
+  default     = { arm64 = ["c7g.large"], x86_64 = ["c7i.large"] }
 }
 
 variable "environment_network" {

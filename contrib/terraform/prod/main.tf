@@ -62,6 +62,7 @@ module "thresh" {
   edge_endpoint       = "https://${var.domain_name}/v3"
   domain_name         = var.domain_name
   zone_id             = var.zone_id
+  environment_image   = true
   environment_network = true
   github_app_id       = "6282608" # thresh-stead, installed on ivy/containerfiles
   tags                = { "thresh:environment" = "prod" }

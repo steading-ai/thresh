@@ -1,6 +1,6 @@
-# The EC2 environment image's pipeline builds images/ami's component, with
-# the boot script and unit it holds, on the pinned AL2023 release, and only
-# when started. Run by mise run tf:check with a mocked provider, so it needs
+# The EC2 environment image's pipelines build images/ami's component, with
+# the boot script and unit it holds, on the pinned AL2023 release, one
+# pipeline per architecture the pins name, and only when started. Run by mise run tf:check with a mocked provider, so it needs
 # neither AWS nor credentials.
 
 mock_provider "aws" {
@@ -45,7 +45,7 @@ variables {
   name                 = "deploy"
   tags                 = {}
   image_dir            = "../../images/ami"
-  build_instance_types = ["c7g.large"]
+  build_instance_types = { arm64 = ["c7g.large"], x86_64 = ["c7i.large"] }
 }
 
 run "the_pinned_image" {
@@ -76,33 +76,48 @@ run "the_pinned_image" {
   }
 
   assert {
-    condition     = aws_imagebuilder_image_recipe.environment.parent_image == data.aws_ami.base.id && strcontains(file("../../images/ami/VERSIONS"), "AL2023_RELEASE=${output.image.al2023_release}\n")
+    condition     = alltrue([for arch, r in aws_imagebuilder_image_recipe.environment : r.parent_image == data.aws_ami.base[arch].id]) && strcontains(file("../../images/ami/VERSIONS"), "AL2023_RELEASE=${output.image.al2023_release}\n")
     error_message = "The recipe doesn't build on the pinned release's image."
   }
 
   assert {
-    condition     = anytrue([for f in data.aws_ami.base.filter : f.name == "name" && contains(f.values, "al2023-ami-${output.image.al2023_release}.*-kernel-6.18-arm64")]) && data.aws_ami.base.owners == tolist(["amazon"])
-    error_message = "The base image isn't looked up by the pinned release's name, owned by Amazon."
+    condition     = alltrue([for arch, ami in data.aws_ami.base : anytrue([for f in ami.filter : f.name == "name" && contains(f.values, "al2023-ami-${output.image.al2023_release}.*-kernel-6.18-${arch}")]) && ami.owners == tolist(["amazon"])])
+    error_message = "A base image isn't looked up by the pinned release's name for its architecture, owned by Amazon."
   }
 
   assert {
-    condition     = length(aws_imagebuilder_image_pipeline.environment.schedule) == 0
-    error_message = "The pipeline builds on a schedule; it builds only when started."
+    condition     = contains(keys(output.image.pipelines), "arm64") && alltrue([for arch in keys(output.image.pipelines) : contains(split(" ", try(regex("AL2023_ARCHES=\"([^\"]*)\"", file("../../images/ami/VERSIONS"))[0], "arm64")), arch)])
+    error_message = "The pipelines aren't one per architecture the pins name, arm64 among them."
   }
 
   assert {
-    condition     = aws_imagebuilder_infrastructure_configuration.environment.terminate_instance_on_failure && aws_imagebuilder_infrastructure_configuration.environment.instance_metadata_options[0].http_tokens == "required"
+    condition     = alltrue([for arch, c in aws_imagebuilder_infrastructure_configuration.environment : c.instance_types == toset(var.build_instance_types[arch])]) && alltrue([for arch, d in aws_imagebuilder_distribution_configuration.environment : one(d.distribution[*].ami_distribution_configuration[0].ami_tags["thresh:arch"]) == arch])
+    error_message = "An architecture builds on another's instance types, or its images aren't tagged with their architecture."
+  }
+
+  assert {
+    condition     = !contains(keys(output.image.pipelines), "x86_64") || strcontains(aws_imagebuilder_component.environment.data, "buildkite-agent-linux-amd64-${output.image.agent_version}.tar.gz")
+    error_message = "An x86_64 image is built from a component that doesn't install the amd64 agent."
+  }
+
+  assert {
+    condition     = alltrue([for p in aws_imagebuilder_image_pipeline.environment : length(p.schedule) == 0])
+    error_message = "A pipeline builds on a schedule; it builds only when started."
+  }
+
+  assert {
+    condition     = alltrue([for c in aws_imagebuilder_infrastructure_configuration.environment : c.terminate_instance_on_failure && c.instance_metadata_options[0].http_tokens == "required"])
     error_message = "A failed build would leave its instance, or the build instance allows IMDSv1."
   }
 
   assert {
-    condition     = can(regex("^4\\.15\\.[0-9]+$", aws_imagebuilder_component.environment.version)) && can(regex("^4\\.15\\.[0-9]+$", aws_imagebuilder_image_recipe.environment.version)) && aws_imagebuilder_component.environment.version != aws_imagebuilder_image_recipe.environment.version
+    condition     = can(regex("^4\\.15\\.[0-9]+$", aws_imagebuilder_component.environment.version)) && alltrue([for r in aws_imagebuilder_image_recipe.environment : can(regex("^4\\.15\\.[0-9]+$", r.version)) && r.version != aws_imagebuilder_component.environment.version])
     error_message = "The component's and recipe's versions aren't the agent's major and minor with patches derived from their content."
   }
 
   assert {
-    condition     = aws_imagebuilder_component.environment.skip_destroy && !aws_imagebuilder_image_pipeline.environment.image_tests_configuration[0].image_tests_enabled
-    error_message = "The component's earlier versions would be deleted, or the pipeline would test the image by booting it without a job."
+    condition     = aws_imagebuilder_component.environment.skip_destroy && alltrue([for p in aws_imagebuilder_image_pipeline.environment : !p.image_tests_configuration[0].image_tests_enabled])
+    error_message = "The component's earlier versions would be deleted, or a pipeline would test the image by booting it without a job."
   }
 }
 

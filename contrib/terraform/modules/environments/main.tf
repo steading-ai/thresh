@@ -1,7 +1,10 @@
 # The EC2 environment image's build (docs/adr/0009-packaging-and-deployment.md
-# "The EC2 environment image"): an EC2 Image Builder pipeline whose recipe
-# applies images/ami/component.yaml to the pinned Amazon Linux 2023 release.
-# The pipeline has no schedule, so it builds only when started.
+# "The EC2 environment image"): an EC2 Image Builder pipeline per
+# architecture the pins name, whose recipe applies images/ami/component.yaml
+# to the pinned Amazon Linux 2023 release for that architecture. Every
+# pipeline shares the one component, which installs the agent for the
+# architecture it runs on. A pipeline has no schedule, so it builds only
+# when started.
 
 data "aws_region" "current" {}
 
@@ -10,6 +13,10 @@ locals {
   pins = { for l in split("\n", file("${var.image_dir}/VERSIONS")) :
     split("=", l)[0] => trim(join("=", slice(split("=", l), 1, length(split("=", l)))), "\"")
   if length(regexall("^[A-Z0-9_]+=", l)) > 0 }
+
+  # The architectures built, as AL2023 names them: AL2023_ARCHES, or the
+  # one AL2023_ARCH where the pins name no list.
+  arches = toset(split(" ", lookup(local.pins, "AL2023_ARCHES", local.pins.AL2023_ARCH)))
 
   component = templatefile("${var.image_dir}/component.yaml", {
     boot_script  = file("${var.image_dir}/boot.sh")
@@ -23,24 +30,28 @@ locals {
   # pipeline moves to it (https://docs.aws.amazon.com/imagebuilder/latest/userguide/ibhow-semantic-versioning.html).
   agent_minor       = join(".", slice(split(".", local.pins.AGENT_VERSION), 0, 2))
   component_version = "${local.agent_minor}.${parseint(substr(sha256(local.component), 0, 7), 16)}"
-  recipe_version    = "${local.agent_minor}.${parseint(substr(sha256("${local.component_version} ${data.aws_ami.base.id}"), 0, 7), 16)}"
+  recipe_version = { for arch in local.arches :
+    arch => "${local.agent_minor}.${parseint(substr(sha256("${local.component_version} ${data.aws_ami.base[arch].id}"), 0, 7), 16)}"
+  }
 }
 
 # The release's image, by the name format
 # https://docs.aws.amazon.com/linux/al2023/ug/ec2.html gives, owned by
 # Amazon; the newest build of the release if it has several.
 data "aws_ami" "base" {
+  for_each = local.arches
+
   owners      = ["amazon"]
   most_recent = true
 
   filter {
     name   = "name"
-    values = ["al2023-ami-${local.pins.AL2023_RELEASE}.*-kernel-${local.pins.AL2023_KERNEL}-${local.pins.AL2023_ARCH}"]
+    values = ["al2023-ami-${local.pins.AL2023_RELEASE}.*-kernel-${local.pins.AL2023_KERNEL}-${each.key}"]
   }
 
   filter {
     name   = "architecture"
-    values = [local.pins.AL2023_ARCH]
+    values = [each.key]
   }
 }
 
@@ -60,9 +71,11 @@ resource "aws_imagebuilder_component" "environment" {
 }
 
 resource "aws_imagebuilder_image_recipe" "environment" {
-  name         = "${var.name}-environment"
-  version      = local.recipe_version
-  parent_image = data.aws_ami.base.id
+  for_each = local.arches
+
+  name         = "${var.name}-environment-${each.key}"
+  version      = local.recipe_version[each.key]
+  parent_image = data.aws_ami.base[each.key].id
 
   component {
     component_arn = aws_imagebuilder_component.environment.arn
@@ -108,9 +121,11 @@ resource "aws_iam_instance_profile" "build" {
 }
 
 resource "aws_imagebuilder_infrastructure_configuration" "environment" {
-  name                          = "${var.name}-environment"
+  for_each = local.arches
+
+  name                          = "${var.name}-environment-${each.key}"
   instance_profile_name         = aws_iam_instance_profile.build.name
-  instance_types                = var.build_instance_types
+  instance_types                = var.build_instance_types[each.key]
   terminate_instance_on_failure = true
   tags                          = var.tags
 
@@ -122,16 +137,19 @@ resource "aws_imagebuilder_infrastructure_configuration" "environment" {
 }
 
 resource "aws_imagebuilder_distribution_configuration" "environment" {
-  name = "${var.name}-environment"
+  for_each = local.arches
+
+  name = "${var.name}-environment-${each.key}"
 
   distribution {
     region = data.aws_region.current.region
 
     ami_distribution_configuration {
-      name = "${var.name}-environment-${local.pins.AGENT_VERSION}-{{ imagebuilder:buildDate }}"
+      name = "${var.name}-environment-${each.key}-${local.pins.AGENT_VERSION}-{{ imagebuilder:buildDate }}"
       ami_tags = merge(var.tags, {
         "thresh:agent-version" = local.pins.AGENT_VERSION
         "thresh:al2023"        = local.pins.AL2023_RELEASE
+        "thresh:arch"          = each.key
       })
     }
   }
@@ -140,10 +158,12 @@ resource "aws_imagebuilder_distribution_configuration" "environment" {
 }
 
 resource "aws_imagebuilder_image_pipeline" "environment" {
-  name                             = "${var.name}-environment"
-  image_recipe_arn                 = aws_imagebuilder_image_recipe.environment.arn
-  infrastructure_configuration_arn = aws_imagebuilder_infrastructure_configuration.environment.arn
-  distribution_configuration_arn   = aws_imagebuilder_distribution_configuration.environment.arn
+  for_each = local.arches
+
+  name                             = "${var.name}-environment-${each.key}"
+  image_recipe_arn                 = aws_imagebuilder_image_recipe.environment[each.key].arn
+  infrastructure_configuration_arn = aws_imagebuilder_infrastructure_configuration.environment[each.key].arn
+  distribution_configuration_arn   = aws_imagebuilder_distribution_configuration.environment[each.key].arn
   tags                             = var.tags
 
   # The image boots boot.sh, which powers off an instance launched without

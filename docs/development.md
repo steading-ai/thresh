@@ -43,7 +43,7 @@ The EC2 backend's environments boot an AMI that EC2 Image Builder builds (`docs/
 `mise run image:ami` checks offline all of it: `shellcheck`, the image's unit specs, and `mise run tf:check`, whose `tests/environments.tftest.hcl` renders the component with the boot script and checks the pipeline. The build itself runs in AWS. The root module declares the pipeline when `environment_image` is true; it has no schedule, so it builds only when started, and no test phase, since an instance booted without a job's user data powers itself off. The component's and recipe's versions are the agent's major and minor with a patch derived from their content, so a change to any file in `images/ami/` or to the base image makes new versions beside the old, and the pipeline moves to them; earlier component versions are kept. That Image Builder then deletes the earlier recipe while images built from it remain is **unverified** until the first rebuild in the sandbox. The pipeline builds on a `c7g.large` in the Region's default VPC unless `image_build_instance_types` says otherwise:
 
 ```bash
-aws imagebuilder start-image-pipeline-execution   --image-pipeline-arn "$(tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .environment_image.pipeline_arn)"
+aws imagebuilder start-image-pipeline-execution   --image-pipeline-arn "$(tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .environment_image.pipelines.arm64.pipeline_arn)"
 ```
 
 To move to a newer AL2023 release, read the newest from the SSM parameter `/aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64`, check its release notes, and update `AL2023_RELEASE`, `AL2023_KERNEL` and `CHECKED` in `images/ami/VERSIONS`.

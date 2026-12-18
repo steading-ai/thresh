@@ -68,7 +68,8 @@ THRESH_BOOTSTRAP_CREDENTIAL=$(tag thresh:bootstrap-credential)
 # it to a pipe, and it reaches the agent through a pipe on fd 3, which the
 # agent reads once as --token fd://3.
 # The control plane tags the parameter for this instance once the fleet
-# names it, so the first reads may be refused: it tries for 90 seconds.
+# names it, so the first reads may be refused: it tries 18 times, 5
+# seconds apart.
 token=''
 for ((attempt = 1; attempt <= 18; attempt++)); do
   if token=$(aws ssm get-parameter --region "$region" --name "$THRESH_BOOTSTRAP_CREDENTIAL" \

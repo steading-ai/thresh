@@ -1,9 +1,12 @@
 package main
 
 import (
+	"strings"
+
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/adapters/fleet"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -63,6 +66,18 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Entry(nil, "THRESH_EC2_SECURITY_GROUP_ID"),
 		Entry(nil, "THRESH_EC2_INSTANCE_PROFILE_ARN"),
 	)
+
+	It("refuses the ec2 backend a deployment name too long for its launch template's client token", func() {
+		vars := required()
+		vars["THRESH_BACKEND"], vars["THRESH_RUN_ID"] = "ec2", strings.Repeat("x", fleet.MaxDeployment)
+		vars["THRESH_EC2_SUBNET_IDS"], vars["THRESH_EC2_SECURITY_GROUP_ID"] = "subnet-1", "sg-1"
+		vars["THRESH_EC2_INSTANCE_PROFILE_ARN"] = "arn:aws:iam::000000000000:instance-profile/p"
+		_, _, err := load(nil, env(vars))
+		Expect(err).NotTo(HaveOccurred())
+		vars["THRESH_RUN_ID"] += "x"
+		_, _, err = load(nil, env(vars))
+		Expect(err).To(MatchError(ContainSubstring("at most 47 characters")))
+	})
 
 	DescribeTable("refuses to start misconfigured",
 		func(key, value, message string) {

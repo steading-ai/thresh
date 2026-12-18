@@ -49,11 +49,18 @@ var (
 		Name: "thresh-log-compaction", VisibilityTimeout: 6 * CompactorTimeout,
 		DeadLetter: LogCompactionDLQ.Name, MaxReceives: 5,
 	}
+	// EC2EventsDLQ holds EC2's events the reactor failed to report five
+	// times.
+	EC2EventsDLQ = Queue{Name: "thresh-ec2-events-dlq"}
 	// EC2Events carries EC2's instance state changes and Spot interruption
 	// warnings, which an EventBridge rule sends it, to the reactor, which
-	// reports them on the EC2 backend's environments. A lost one is
-	// covered by the provisioner asking the backend what it knows.
-	EC2Events = Queue{Name: "thresh-ec2-events"}
+	// reports them on the EC2 backend's environments; one it fails to
+	// report is delivered again. Its visibility timeout is six times the
+	// reactor's timeout, as Lambda recommends for an SQS source.
+	EC2Events = Queue{
+		Name: "thresh-ec2-events", VisibilityTimeout: 6 * DefaultFunctionTimeout,
+		DeadLetter: EC2EventsDLQ.Name, MaxReceives: 5,
+	}
 )
 
 // DefaultVisibilityTimeout is SQS's visibility timeout, in seconds, for a
@@ -63,7 +70,7 @@ const DefaultVisibilityTimeout = 30
 
 // Queues lists every queue, each dead-letter queue before the queues that
 // use it, so they can be created in order.
-var Queues = []Queue{SchedulingDLQ, Scheduling, Timers, StreamRecovery, LogCompactionDLQ, LogCompaction, EC2Events}
+var Queues = []Queue{SchedulingDLQ, Scheduling, Timers, StreamRecovery, LogCompactionDLQ, LogCompaction, EC2EventsDLQ, EC2Events}
 
 // SchedulerTimeout is the scheduler function's timeout, in seconds.
 const SchedulerTimeout = 60

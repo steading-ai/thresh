@@ -57,6 +57,15 @@ var _ = Describe("the EC2 backend", Label(testsupport.Unit, testsupport.Req(4), 
 		Expect(rec.For("env-1")).To(BeEmpty())
 	})
 
+	It("refuses for now, retryably, a fleet some of whose pools lacked capacity, whatever the others said", func() {
+		_, err := b.Provision(ctx, spec("env-1", imagePartial))
+		var capErr *exec.CapacityError
+		Expect(errors.As(err, &capErr)).To(BeTrue(), "%v", err)
+		Expect(capErr.Retryable).To(BeTrue())
+		Expect(capErr.Reason).To(ContainSubstring("Unsupported"))
+		Expect(rec.For("env-1")).To(BeEmpty())
+	})
+
 	It("refuses for now, retryably, a request EC2 throttled", func() {
 		f.launchErr = &ec2.ThrottledError{Err: errors.New("RequestLimitExceeded")}
 		_, err := b.Provision(ctx, spec("env-1", imageBoots))
@@ -75,12 +84,28 @@ var _ = Describe("the EC2 backend", Label(testsupport.Unit, testsupport.Req(4), 
 		Expect(f.launches).To(BeEmpty())
 	})
 
-	It("ends an instance that can't be let read its token, and reports nothing", func() {
+	It("leaves an instance it couldn't yet let read its token for a repeated Provision to bind", func() {
+		s := spec("env-1", imageBoots)
 		f.bindErr = errors.New("AccessDenied")
-		_, err := b.Provision(ctx, spec("env-1", imageBoots))
+		_, err := b.Provision(ctx, s)
 		Expect(err).To(MatchError(ContainSubstring("AccessDenied")))
-		Eventually(func() []exec.EventKind { return rec.Kinds("env-1") }).Should(ContainElement(exec.Terminated))
-		Expect(rec.Kinds("env-1")).NotTo(ContainElement(exec.Launched))
+		Expect(f.bound).To(BeEmpty())
+		f.mu.Lock()
+		f.bindErr = nil
+		f.mu.Unlock()
+		h, err := b.Provision(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.launches).To(HaveLen(1), "the instance the first launched")
+		Expect(f.bound).To(Equal(map[string]string{s.BootstrapCredential: h.Ref}))
+		Consistently(func() []exec.EventKind { return rec.Kinds("env-1") }, "100ms").ShouldNot(ContainElement(exec.Terminated))
+	})
+
+	It("refuses for now, retryably, a binding EC2 throttled", func() {
+		f.bindErr = &ec2.ThrottledError{Err: errors.New("ThrottlingException")}
+		_, err := b.Provision(ctx, spec("env-1", imageBoots))
+		var capErr *exec.CapacityError
+		Expect(errors.As(err, &capErr)).To(BeTrue(), "%v", err)
+		Expect(capErr.Retryable).To(BeTrue())
 	})
 
 	It("reports a Spot interruption warning with the time EC2 will reclaim the instance", func() {
@@ -104,8 +129,29 @@ var _ = Describe("the EC2 backend", Label(testsupport.Unit, testsupport.Req(4), 
 	})
 
 	It("drops a notice about an instance Thresh didn't launch", func() {
-		Expect(b.Observe(ctx, ec2.Notice{InstanceID: "i-unknown", State: "running", At: time.Now()})).To(Succeed())
+		f.instances["i-foreign"] = ec2.Instance{ID: "i-foreign", State: "running"}
+		Expect(b.Observe(ctx, ec2.Notice{InstanceID: "i-foreign", State: "running", At: time.Now()})).To(Succeed())
 		Expect(rec.All()).To(BeEmpty())
+	})
+
+	It("fails a notice about an instance EC2 doesn't describe yet, so it is delivered again", func() {
+		Expect(b.Observe(ctx, ec2.Notice{InstanceID: "i-unknown", State: "running", At: time.Now()})).To(MatchError(ContainSubstring("isn't described yet")))
+		Expect(rec.All()).To(BeEmpty())
+	})
+
+	It("fails a notice whose event it couldn't record, so it is delivered again", func() {
+		h, err := b.Provision(ctx, spec("env-1", imageBoots))
+		Expect(err).NotTo(HaveOccurred())
+		var reported []exec.EventKind
+		r := ec2.New(ec2.Config{API: f, Limits: exec.Limits{Rate: 1, Burst: 1}, Report: func(_ context.Context, ev exec.Event) error {
+			reported = append(reported, ev.Kind)
+			if ev.Kind == exec.Terminated {
+				return errors.New("throttled")
+			}
+			return nil
+		}}, rec)
+		Expect(r.Observe(ctx, ec2.Notice{InstanceID: h.Ref, State: "terminated", At: time.Now()})).To(MatchError(ContainSubstring("throttled")))
+		Expect(reported).To(Equal([]exec.EventKind{exec.Exited, exec.Terminated}))
 	})
 })
 

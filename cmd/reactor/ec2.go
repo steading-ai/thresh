@@ -41,7 +41,8 @@ func (f *function) Invoke(ctx context.Context, raw json.RawMessage) (any, error)
 }
 
 // HandleEC2 reports EC2's events on the EC2 backend's environments. A
-// message that fails is delivered again; one it can't read, or that names
+// message whose event it couldn't record, or whose instance EC2 doesn't
+// describe yet, is delivered again; one it can't read, or that names
 // nothing the backend reports, is dropped.
 func (f *function) HandleEC2(ctx context.Context, ev events.SQSEvent) events.SQSEventResponse {
 	var resp events.SQSEventResponse

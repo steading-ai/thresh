@@ -15,6 +15,7 @@ const (
 	imageStaysBooting = "ami-stays-booting"
 	imageMissing      = "ami-missing"
 	imageNoCapacity   = "ami-no-capacity"
+	imagePartial      = "ami-partial"
 )
 
 // fakeEC2 stands in for EC2 and EventBridge: it launches instances,
@@ -77,6 +78,8 @@ func (f *fakeEC2) Launch(_ context.Context, l ec2.Launch) (string, []ec2.LaunchE
 		return "", []ec2.LaunchError{{Code: "InvalidAMIID.NotFound", Message: "The image id '[" + l.Image + "]' does not exist"}}, nil
 	case imageNoCapacity:
 		return "", []ec2.LaunchError{{Code: "InsufficientInstanceCapacity", Message: "no c7g.large"}, {Code: "InsufficientInstanceCapacity", Message: "no m7g.large"}}, nil
+	case imagePartial:
+		return "", []ec2.LaunchError{{Code: "Unsupported", Message: "m7g.large isn't offered in this zone"}, {Code: "InsufficientInstanceCapacity", Message: "no c7g.large"}}, nil
 	}
 	f.next++
 	id := fmt.Sprintf("i-%017d", f.next)

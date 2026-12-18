@@ -190,8 +190,16 @@
     {
       "fifo": false,
       "high_throughput": false,
-      "name": "thresh-ec2-events",
+      "name": "thresh-ec2-events-dlq",
       "visibility_timeout_seconds": 30
+    },
+    {
+      "dead_letter": "thresh-ec2-events-dlq",
+      "fifo": false,
+      "high_throughput": false,
+      "max_receives": 5,
+      "name": "thresh-ec2-events",
+      "visibility_timeout_seconds": 180
     }
   ],
   "stream_mappings": [

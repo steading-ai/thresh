@@ -96,6 +96,10 @@ type Config struct {
 	// capacity; CapacityRetry when zero.
 	RetryAfter time.Duration
 	Now        func() time.Time
+	// Report, when set, records the events Observe reports in place of
+	// the sink, and its error fails Observe, so EC2's event is delivered
+	// again rather than lost.
+	Report func(context.Context, exec.Event) error
 }
 
 // DefaultLimits is the backend's rate-limit hint: EC2's RunInstances
@@ -153,7 +157,7 @@ func (b *Backend) Provision(ctx context.Context, spec exec.EnvSpec) (exec.Handle
 		i := existing[0]
 		if !i.Gone() {
 			if err := b.c.API.Bind(ctx, spec.BootstrapCredential, i.ID); err != nil {
-				return exec.Handle{}, err
+				return exec.Handle{}, b.apiErr(err)
 			}
 		}
 		return exec.Handle{EnvID: spec.ID, Ref: i.ID}, nil
@@ -179,9 +183,9 @@ func (b *Backend) Provision(ctx context.Context, spec exec.EnvSpec) (exec.Handle
 		return exec.Handle{EnvID: spec.ID}, nil
 	}
 	if err := b.c.API.Bind(ctx, spec.BootstrapCredential, id); err != nil {
-		// The instance can't read its token: end it, and let the
-		// provisioner's retry find it gone and launch another.
-		return exec.Handle{}, errors.Join(err, b.c.API.Terminate(ctx, []string{id}))
+		// The provisioner's retry finds the instance by its tags and binds
+		// it then; one never bound powers itself off.
+		return exec.Handle{}, b.apiErr(err)
 	}
 	b.sink.Emit(exec.Event{EnvID: spec.ID, Kind: exec.Launched, At: b.c.Now(), Ref: id})
 	return exec.Handle{EnvID: spec.ID, Ref: id}, nil
@@ -202,20 +206,20 @@ var capacityCodes = []string{
 	"InsufficientInstanceCapacity", "InsufficientCapacity", "InsufficientHostCapacity",
 	"MaxSpotInstanceCountExceeded", "VcpuLimitExceeded", "InstanceLimitExceeded",
 	"SpotMaxPriceTooLow", "UnfulfillableCapacity", "RequestLimitExceeded",
+	"InsufficientFreeAddressesInSubnet",
 }
 
-// capacity reports whether every error is one waiting may cure, and says
-// which.
+// capacity reports whether any error is one waiting may cure, and says
+// which. A fleet reports an error for each pool it tried, so one pool
+// short of capacity is reason to try again whatever the others said.
 func capacity(errs []LaunchError) (string, bool) {
 	if len(errs) == 0 {
 		return "ec2: the fleet launched nothing and gave no reason", true
 	}
-	for _, e := range errs {
-		if !slices.Contains(capacityCodes, e.Code) {
-			return "", false
-		}
+	if slices.ContainsFunc(errs, func(e LaunchError) bool { return slices.Contains(capacityCodes, e.Code) }) {
+		return "ec2: no capacity: " + describe(errs), true
 	}
-	return "ec2: no capacity: " + describe(errs), true
+	return "", false
 }
 
 func describe(errs []LaunchError) string {
@@ -286,25 +290,44 @@ func (b *Backend) Observe(ctx context.Context, n Notice) error {
 	if err != nil {
 		return fmt.Errorf("ec2: instance %s: %w", n.InstanceID, err)
 	}
-	if !ok || i.EnvID == "" {
+	if !ok {
+		// EC2 describes an instance for some time after it ends, so one
+		// it doesn't know yet was only just launched.
+		return fmt.Errorf("ec2: instance %s isn't described yet", n.InstanceID)
+	}
+	if i.EnvID == "" {
 		return nil
 	}
-	ev := exec.Event{EnvID: i.EnvID, At: n.At, Ref: i.ID}
+	at := n.At
+	if at.IsZero() {
+		at = b.c.Now()
+	}
+	ev := exec.Event{EnvID: i.EnvID, At: at, Ref: i.ID}
+	var evs []exec.Event
 	switch {
 	case n.Interruption:
-		ev.Kind, ev.NoticeAt = exec.Interrupted, n.At.Add(SpotNotice)
-		b.sink.Emit(ev)
+		ev.Kind, ev.NoticeAt = exec.Interrupted, at.Add(SpotNotice)
+		evs = append(evs, ev)
 	case n.State == "running":
 		ev.Kind = exec.Running
-		b.sink.Emit(ev)
+		evs = append(evs, ev)
 	case n.State == "terminated":
 		// Only the end reports it, since an environment exits once. The
 		// provisioner drops Exited once Terminate has drained the
 		// environment; without Terminate, the instance ended itself.
 		ev.Kind, ev.Reason = exec.Exited, "the instance terminated"
-		b.sink.Emit(ev)
+		evs = append(evs, ev)
 		ev.Kind, ev.Reason = exec.Terminated, ""
-		b.sink.Emit(ev)
+		evs = append(evs, ev)
+	}
+	for _, ev := range evs {
+		if b.c.Report == nil {
+			b.sink.Emit(ev)
+			continue
+		}
+		if err := b.c.Report(ctx, ev); err != nil {
+			return fmt.Errorf("ec2: reporting %s on %s: %w", ev.Kind, ev.EnvID, err)
+		}
 	}
 	return nil
 }

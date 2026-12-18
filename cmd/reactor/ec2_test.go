@@ -2,13 +2,18 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"os"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/aws/aws-lambda-go/events"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/ec2"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -39,7 +44,27 @@ var _ = Describe("EC2's events, as the reactor receives them", Label(testsupport
 		Expect(err).NotTo(HaveOccurred(), "an SQS batch with no EC2 backend drops its messages")
 	})
 
-	It("pins the agent images/agent/VERSIONS pins", func() {
+	It("asks for again only the messages whose event it couldn't report", func(ctx SpecContext) {
+		var reported []exec.Event
+		b := ec2.New(ec2.Config{API: instances{"i-ours": "env-1", "i-theirs": ""}, Limits: ec2.DefaultLimits, Report: func(_ context.Context, ev exec.Event) error {
+			reported = append(reported, ev)
+			return nil
+		}}, exec.SinkFunc(func(exec.Event) {}))
+		f := &function{ec2: b}
+		body := func(id string) string {
+			return strconv.Quote(`{"source":"aws.ec2","detail-type":"EC2 Instance State-change Notification","time":"2026-12-18T12:00:00Z","detail":{"instance-id":"` + id + `","state":"running"}}`)
+		}
+		out, err := f.Invoke(ctx, []byte(`{"Records":[`+
+			`{"eventSource":"aws:sqs","messageId":"m1","body":`+body("i-ours")+`},`+
+			`{"eventSource":"aws:sqs","messageId":"m2","body":`+body("i-theirs")+`},`+
+			`{"eventSource":"aws:sqs","messageId":"m3","body":`+body("i-unknown")+`},`+
+			`{"eventSource":"aws:sqs","messageId":"m4","body":"not json"}]}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(Equal(events.SQSEventResponse{BatchItemFailures: []events.SQSBatchItemFailure{{ItemIdentifier: "m3"}}}))
+		Expect(reported).To(ConsistOf(And(HaveField("EnvID", "env-1"), HaveField("Kind", exec.Running), HaveField("Ref", "i-ours"))))
+	})
+
+	It("launches images of the agent images/agent/VERSIONS pins", func() {
 		f, err := os.Open("../../images/agent/VERSIONS")
 		Expect(err).NotTo(HaveOccurred())
 		defer func() { _ = f.Close() }()
@@ -53,3 +78,22 @@ var _ = Describe("EC2's events, as the reactor receives them", Label(testsupport
 		Expect(version).To(Equal(AgentVersion))
 	})
 })
+
+// instances is an EC2 that describes the instances it maps to their
+// environments, and knows no other.
+type instances map[string]string
+
+func (m instances) Launch(context.Context, ec2.Launch) (string, []ec2.LaunchError, error) {
+	return "", nil, nil
+}
+
+func (m instances) Instances(context.Context, string) ([]ec2.Instance, error) { return nil, nil }
+
+func (m instances) Instance(_ context.Context, id string) (ec2.Instance, bool, error) {
+	env, ok := m[id]
+	return ec2.Instance{ID: id, EnvID: env, State: "running"}, ok, nil
+}
+
+func (m instances) Terminate(context.Context, []string) error { return nil }
+
+func (m instances) Bind(context.Context, string, string) error { return nil }

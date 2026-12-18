@@ -144,6 +144,12 @@ func imageArch(arch string) string {
 	return arch
 }
 
+// NoImageError is a queue's image that doesn't exist: an AMI ID EC2
+// doesn't know, or a name no image built for the arch answers.
+type NoImageError struct{ Message string }
+
+func (e *NoImageError) Error() string { return "fleet: " + e.Message }
+
 // Image is an environment image: its ID, and the device its root volume
 // is attached as, which a fleet's override sizes.
 type Image struct {
@@ -174,11 +180,15 @@ func (c *Client) Image(ctx context.Context, name, arch string) (Image, error) {
 		return cached.image, nil
 	}
 	out, err := c.EC2.DescribeImages(ctx, in)
+	var api smithy.APIError
+	if errors.As(err, &api) && strings.HasPrefix(api.ErrorCode(), "InvalidAMIID.") {
+		return Image{}, &NoImageError{Message: api.ErrorMessage()}
+	}
 	if err != nil {
 		return Image{}, throttled(fmt.Errorf("fleet: image %s for %s: %w", name, arch, err))
 	}
 	if len(out.Images) == 0 {
-		return Image{}, fmt.Errorf("fleet: no environment image %s for %s with agent %s", name, arch, c.Config.AgentVersion)
+		return Image{}, &NoImageError{Message: fmt.Sprintf("no environment image %s for %s with agent %s", name, arch, c.Config.AgentVersion)}
 	}
 	newest := slices.MaxFunc(out.Images, func(a, b types.Image) int {
 		return strings.Compare(aws.ToString(a.CreationDate), aws.ToString(b.CreationDate))
@@ -193,13 +203,23 @@ func (c *Client) Image(ctx context.Context, name, arch string) (Image, error) {
 	return img, nil
 }
 
+// MaxDeployment is the longest deployment name a launch template's name
+// has room for, since the name is also its creation's client token, of
+// at most 64 characters
+// (https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_CreateLaunchTemplate.html).
+const MaxDeployment = 64 - len("-env-") - 12
+
+// templateVersion names what the launch template fixes in code; change it
+// with any of the template's fixed settings, so they reach a new template.
+const templateVersion = "1"
+
 // template returns the name of the deployment's launch template for
 // endpoint, creating it once. Its name carries a digest of what it holds,
 // so a changed setting makes a new template and leaves the old to
 // instances already running.
 func (c *Client) template(ctx context.Context, endpoint string) (string, error) {
 	userData := "THRESH_ENDPOINT=" + endpoint + "\n"
-	sum := sha256.Sum256([]byte(strings.Join([]string{userData, c.Config.SecurityGroupID, c.Config.InstanceProfileARN, c.Config.Deployment}, "\x00")))
+	sum := sha256.Sum256([]byte(strings.Join([]string{templateVersion, userData, c.Config.SecurityGroupID, c.Config.InstanceProfileARN, c.Config.Deployment}, "\x00")))
 	name := c.Config.Deployment + "-env-" + hex.EncodeToString(sum[:])[:12]
 	c.mu.Lock()
 	done := c.templates[name]
@@ -247,6 +267,11 @@ func (c *Client) template(ctx context.Context, endpoint string) (string, error) 
 // token is the environment's ID.
 func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.LaunchError, error) {
 	image, err := c.Image(ctx, l.Image, l.Arch)
+	var none *NoImageError
+	if errors.As(err, &none) {
+		// The fleet would refuse it the same way: waiting won't cure it.
+		return "", []ec2.LaunchError{{Code: "InvalidAMIID.NotFound", Message: none.Message}}, nil
+	}
 	if err != nil {
 		return "", nil, err
 	}
@@ -402,7 +427,7 @@ func (c *Client) Bind(ctx context.Context, credential, instanceID string) error 
 		Tags:         []ssmtypes.Tag{{Key: aws.String(TagInstanceARN), Value: aws.String(c.InstanceARN(instanceID))}},
 	})
 	if err != nil {
-		return fmt.Errorf("fleet: let %s read %s: %w", instanceID, credential, err)
+		return throttled(fmt.Errorf("fleet: let %s read %s: %w", instanceID, credential, err))
 	}
 	return nil
 }

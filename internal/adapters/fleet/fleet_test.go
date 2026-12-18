@@ -108,6 +108,18 @@ var _ = Describe("EC2 fleets and instances, in Moto", Ordered, Label(testsupport
 		Expect(err).To(MatchError(ContainSubstring("no environment image latest for amd64")))
 	})
 
+	It("answers a queue whose image doesn't exist as a fleet that launched nothing", func(ctx SpecContext) {
+		for _, l := range []struct{ image, arch string }{{"latest", "amd64"}, {"ami-0123456789abcdef0", "arm64"}} {
+			id, errs, err := client.Launch(ctx, ec2.Launch{
+				EnvID: "01MISSING" + l.arch, JobID: "j", Queue: "q", Credential: "/thresh/env/x",
+				Endpoint: "https://edge.example", Arch: l.arch, Image: l.image, Types: []string{"c7g.large"}, DiskGiB: 8,
+			})
+			Expect(err).NotTo(HaveOccurred(), l.image)
+			Expect(id).To(BeEmpty(), l.image)
+			Expect(errs).To(ConsistOf(HaveField("Code", "InvalidAMIID.NotFound")), l.image)
+		}
+	})
+
 	It("launches a tagged instance, finds it by its environment, lets it read its token, and terminates it", func(ctx SpecContext) {
 		env := "env-" + suffix()
 		credential := "/thresh/env/" + env + "/acquisition-token"

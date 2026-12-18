@@ -152,6 +152,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, fmt.Errorf("reactor: THRESH_BACKEND must be ec2, local or fake, not %q", s.Backend)
 	case (s.Backend == "local" || s.Backend == ec2.Name) && s.RunID == "":
 		return settings{}, 0, fmt.Errorf("reactor: the %s backend requires THRESH_RUN_ID", s.Backend)
+	case s.Backend == ec2.Name && len(s.RunID) > fleet.MaxDeployment:
+		return settings{}, 0, fmt.Errorf("reactor: the ec2 backend's THRESH_RUN_ID is at most %d characters, since it names the launch template's client token, not %d", fleet.MaxDeployment, len(s.RunID))
 	case s.Backend == ec2.Name && (len(s.EC2Subnets) == 0 || s.EC2Group == "" || s.EC2Profile == ""):
 		return settings{}, 0, errors.New("reactor: the ec2 backend requires THRESH_EC2_SUBNET_IDS, THRESH_EC2_SECURITY_GROUP_ID and THRESH_EC2_INSTANCE_PROFILE_ARN")
 	case s.EdgeEndpoint == "":
@@ -241,7 +243,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		if err != nil {
 			return nil, err
 		}
-		b := ec2.New(ec2.Config{API: client, Limits: ec2.DefaultLimits}, sink)
+		b := ec2.New(ec2.Config{API: client, Limits: ec2.DefaultLimits, Report: p.Observe}, sink)
 		p.Backend, fn.ec2 = b, b
 	case "fake":
 		f := fake.New(sink, fake.Options{})

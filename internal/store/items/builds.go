@@ -103,23 +103,26 @@ func (s Builds) Job(ctx context.Context, id string) (build.Job, error) {
 	if err != nil {
 		return build.Job{}, err
 	}
-	return j.build(), nil
+	return j.build()
 }
 
-// build is what an evaluation reads of j.
-func (j Job) build() build.Job {
+// build is what an evaluation reads of j, or an error naming j when its
+// created_at is malformed.
+func (j Job) build() (build.Job, error) {
 	bj := build.Job{
 		ID: j.ID, BuildID: j.BuildID, StepID: j.StepID, Attempt: j.Attempt, State: j.State, Version: j.Version,
 		Unplaced: j.WaitReason != "", AutoRetries: j.AutoRetries, UploadOrder: j.UploadOrder,
 		Priority: int(j.Priority), QueueID: j.QueueID, PipelineID: j.PipelineID, ScheduledAt: j.ScheduledAt,
 	}
-	if t, err := parseTime(j.CreatedAt); err == nil {
-		bj.CreatedAt = t
+	t, err := parseTime(j.CreatedAt)
+	if err != nil {
+		return build.Job{}, fmt.Errorf("job %s: created_at: %w", j.ID, err)
 	}
+	bj.CreatedAt = t
 	if f := j.Finish; f != nil {
 		bj.ExitStatus, bj.Signal, bj.SignalReason = f.ExitStatus, f.Signal, f.SignalReason
 	}
-	return bj
+	return bj, nil
 }
 
 // Snapshot implements build.Store, reading the build, its graph and every
@@ -201,7 +204,9 @@ func (s Builds) jobs(ctx context.Context, nodes []GraphNode) (map[string]build.J
 		if err != nil {
 			return nil, err
 		}
-		out[j.ID] = j.build()
+		if out[j.ID], err = j.build(); err != nil {
+			return nil, err
+		}
 	}
 	for _, n := range nodes {
 		for _, gj := range n.Jobs {

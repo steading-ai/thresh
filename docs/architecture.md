@@ -12,7 +12,7 @@ A runnable job causes exactly one execution environment to be provisioned for it
 
 ### 2. Backend-neutral execution contract
 
-`internal/exec` defines `Backend` — `Provision`, idempotent by environment ID, and `Terminate`, idempotent — and the environment lifecycle events. The backends are `local` (containers through the Docker or Podman API) and `synthetic` (load-test agents that speak the real HTTP protocol). An EC2 Fleet backend (instant fleets, Spot with an On-Demand fallback request) is designed in [ADR 0002](adr/0002-execution-model.md), and is not implemented. No domain package imports a backend (R4, R5).
+`internal/exec` defines `Backend` — `Provision`, idempotent by environment ID, and `Terminate`, idempotent — and the environment lifecycle events. The backends are `local` (containers through the Docker or Podman API), `synthetic` (load-test agents that speak the real HTTP protocol) and `ec2`, which launches one Spot instance per environment through an instant EC2 fleet, with no On-Demand fallback ([ADR 0002](adr/0002-execution-model.md), "EC2 Fleet backend"). No domain package imports a backend (R4, R5).
 
 ### 3. Persistence
 

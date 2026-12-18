@@ -217,10 +217,17 @@ Teardown is the control plane's, whatever the agent does after `finish`:
   | c7i.xlarge | 0.0656 to 0.0778 | 0.1785 | 63% |
   | c7i.2xlarge | 0.1560 to 0.1879 | 0.3570 | 56% |
   | m7i.xlarge | 0.0797 to 0.0958 | 0.2016 | 60% |
-- **Rate limits.** The backend's hint is a burst of 20 environments refilling at 2 a second. RunInstances draws on a resource token bucket of 1,000 instances refilling at 2 per second (<https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-throttling.html>). Whether `CreateFleet` draws on the same bucket is **unverified**: the page doesn't mention CreateFleet. The limiter assumes it does. A launch over the hint, or one EC2 throttles, is a retryable `CapacityError`, the throttled one after a second.
+- **Rate limits.** The backend's hint is a burst of 20 environments refilling at 2 a second. EC2's throttling page lists `CreateFleet` among neither the resource-intensive nor the uncategorized actions, so its requests draw on the mutating actions' bucket, a burst of 50 refilling at 5 a second (<https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-throttling.html>, "Request token bucket sizes and refill rates"). The page gives resource buckets only for `RunInstances`, `StartInstances`, `StopInstances` and `TerminateInstances`; `RunInstances`' is 1,000 instances refilling at 2 a second. Whether `CreateFleet` draws on that bucket is **unverified**, and the hint assumes it does, so it stays inside both. A launch over the hint, or one EC2 throttles, is a retryable `CapacityError`, the throttled one after a second.
 - **Termination.** `TerminateInstances` is idempotent: terminating an instance more than once succeeds each time (<https://docs.aws.amazon.com/AWSEC2/latest/APIReference/API_TerminateInstances.html>), which matches `Terminate`'s contract. An instance already gone is not an error.
-- **Tests.** The contract suite runs against a fake of the backend's interface. The adapter's integration specs run against Moto, which models neither capacity errors, Spot interruption nor a booting agent, so those rest on the fake. That a fleet's client token makes a repeated launch return its instance, that the override resizes the image's root device, and that an instance boots, binds and registers are **unverified** until a deployment runs the backend.
-- **Launch latency** from `CreateFleet` to a running agent is **unverified**: AWS documents none, and nothing has measured it yet.
+- **Tests.** The contract suite runs against a fake of the backend's interface. The adapter's integration specs run against Moto, which models neither capacity errors, Spot interruption nor a booting agent, so those rest on the fake. That an instance boots, binds, registers, runs a job and terminates is verified by the `aws && ec2` spec (`test/aws/ec2_test.go`), which passed on arm64 (`c7g.large`) and amd64 (`c7i.large`) in the production deployment on 2026-12-18. That a fleet's client token makes a repeated launch return its instance, and that the override resizes the image's root device beyond its snapshot, are **unverified**: the spec launches once, at the image's own size.
+- **Launch latency** is measured, since AWS documents none. The `aws && ec2` spec, run with `-v` in the production deployment on 2026-12-18 at b481c46, one job each:
+
+  | Arch, type | Submission to launched | Environment created to job started | Submission to registered | Job finished to environment ended |
+  |---|---|---|---|---|
+  | arm64, `c7g.large` | 5 s | 45 s | 47 s | 29 s |
+  | amd64, `c7i.large` | 5 s | 51 s | 51 s | 18 s |
+
+  The first two columns come from different clocks: the spec's polls every two seconds, and the deployment's timestamps. A launch is therefore about 45 to 55 seconds from `CreateFleet` to a running agent on these images, and an environment costs about a minute and a half of instance time beyond its job. One run per arch is a sample, not a distribution.
 
 ## Rejected alternatives
 

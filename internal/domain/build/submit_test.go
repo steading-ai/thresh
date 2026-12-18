@@ -166,7 +166,7 @@ steps:
 		Expect(store.created).To(BeEmpty())
 	})
 
-	It("refuses a step whose stored definition passes its bound, naming it, and a message past its bound", func(ctx SpecContext) {
+	It("refuses a step whose stored definition passes its bound, naming it, and a message, commit or branch past its bound", func(ctx SpecContext) {
 		yaml := "steps:\n  - command: a\n  - wait\n  - command: " + strings.Repeat("x", 310<<10) + "\n"
 		Expect(len(yaml)).To(BeNumerically(">", 300<<10))
 		_, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", YAML: yaml})
@@ -179,6 +179,11 @@ steps:
 		_, err = u.Submit(ctx, build.Submission{PipelineSlug: "hello", Message: strings.Repeat("m", build.MaxMessageBytes+1), YAML: "steps:\n  - command: a\n"})
 		Expect(err).To(MatchError(build.ErrUnsupported))
 		Expect(err.Error()).To(HavePrefix(fmt.Sprintf("message: %d bytes; submission takes at most %d", build.MaxMessageBytes+1, build.MaxMessageBytes)))
+		long := strings.Repeat("r", build.MaxRefBytes+1)
+		_, err = u.Submit(ctx, build.Submission{PipelineSlug: "hello", Commit: long, YAML: "steps:\n  - command: a\n"})
+		Expect(err).To(MatchError(HavePrefix("commit: ")))
+		_, err = u.Submit(ctx, build.Submission{PipelineSlug: "hello", Branch: long, YAML: "steps:\n  - command: a\n"})
+		Expect(err).To(MatchError(HavePrefix("branch: ")))
 		Expect(store.created).To(BeEmpty())
 	})
 

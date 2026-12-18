@@ -44,7 +44,7 @@ DynamoDB, in on-demand mode, is Thresh's system of record. `docs/data-model.md` 
 - There are no ad-hoc queries and no joins. Every access pattern is designed up front in `docs/data-model.md`, and a new one means a new key shape or a new GSI.
 - Listing goes through GSIs, which are eventually consistent. A read that must see its own write uses the base table.
 - A single item takes at most 1,000 write units per second. Items every reservation writes (the global capacity counter and the spending ledger) cap the reservation rate. `docs/data-model.md` names those hot keys and the write-sharding fallback, which is documented and not built.
-- An item is at most 400 KB, so large payloads (pipeline definitions, log bytes, artifacts) live in S3 and items hold their keys.
+- An item is at most 400 KB, so large payloads (log bytes, artifacts, a build graph past its item's share) live in S3 and items hold their keys, and a pipeline definition is spread over one item per step, each bounded at submission.
 - DynamoDB Local never raises `TransactionConflictException`. ExtendDB, the local stand-in (ADR 0007), raises it only while another transaction holds the item. Conflict paths are therefore under-exercised locally, and `docs/local-limitations.md` records that.
 - A failed or terminated environment releases its capacity, spending reservation and activity count in one transaction (`docs/data-model.md`, "Release transaction").
 - Idle cost is storage plus nothing else: no instances, no VPC, no endpoints.

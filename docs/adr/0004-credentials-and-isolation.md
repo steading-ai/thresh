@@ -39,7 +39,7 @@ What the agent leaves open, the server decides: the job token's lifetime and rea
 - `metadata.set_batch` retries `403` for about 233 s before it fails (`docs/specs/011-build-metadata-annotations-steps.md`), so a denied cross-build batch is slow to fail.
 - A job's AWS credentials outlive the revocation of its job token by at most an hour, because STS sessions can't be revoked one by one. The session policy keeps that window inside the job's own resources.
 - Presigned S3 URLs signed by a Lambda expire with the Lambda's session, so artifact URLs are issued short-lived and re-issued on demand.
-- On EC2 the environment reads its acquisition token with its instance profile. Whether `ec2:SourceInstanceARN` can scope the parameter per instance is unverified, and must be checked before the EC2 backend is built.
+- On EC2 every environment boots with one instance profile, the bootstrap identity, which reads only its own instance's acquisition token: its policy allows `ssm:GetParameter` on `/thresh/env/*` only where the parameter's `thresh:instance-arn` tag equals `${ec2:SourceInstanceARN}`, and the reactor tags each token with its instance's ARN once the fleet names the instance. The aws suite's `ec2scope` spec launches two instances with a deployment's profile and shows each reads its own token and is denied the other's (thresh#111). Until the tag is written no instance can read the token, so an environment retries a denied read for a while.
 - Locally, Moto authorizes every STS and SSM call, so session policies and parameter policies are never evaluated (`docs/local-limitations.md`).
 - Every agent-edge and native-API node carries a negative-authorization acceptance criterion, and `thresh#74` runs the negatives across every job-scoped operation.
 

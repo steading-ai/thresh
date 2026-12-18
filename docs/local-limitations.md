@@ -108,7 +108,7 @@ The Runtime Interface Emulator dies on a second concurrent invocation (`docs/adr
 
 ## Environments reading their acquisition token
 
-An environment reads its acquisition token from the SSM parameter its `EnvSpec.BootstrapCredential` names (`docs/security.md` "Acquisition token"). On AWS it signs that request with its bootstrap identity, which may read only its own parameter. Locally an environment holds no credentials: the image's entrypoint sends the request with a SigV4 credential scope and no signature, which Moto accepts because it routes by the scope and authorizes everything. So the local stack shows neither that a bootstrap identity can read its own parameter nor that it can't read another's. The EC2 backend, built in the deployment epic, proves both before relying on them.
+An environment reads its acquisition token from the SSM parameter its `EnvSpec.BootstrapCredential` names (`docs/security.md` "Acquisition token"). On AWS it signs that request with its bootstrap identity, which may read only its own parameter. Locally an environment holds no credentials: the image's entrypoint sends the request with a SigV4 credential scope and no signature, which Moto accepts because it routes by the scope and authorizes everything. So the local stack shows neither that a bootstrap identity can read its own parameter nor that it can't read another's. The aws suite's `ec2scope` spec, from the deployment epic, proves both on AWS with a deployment's own bootstrap profile (`docs/development.md`, "AWS").
 
 ## Container resource limits
 

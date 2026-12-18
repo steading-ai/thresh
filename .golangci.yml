@@ -59,6 +59,8 @@ linters:
             - "!**/internal/reactor/integration/*_test.go"
             - "!**/internal/reactor/handlers/integration/*_test.go"
             - "!**/internal/timers/integration/*_test.go"
+            # The aws specs reach a deployment in AWS themselves.
+            - "!**/test/aws/*_test.go"
           deny:
             - pkg: github.com/aws/aws-sdk-go-v2
               desc: only internal/store and internal/adapters may import the AWS SDK (docs/architecture.md)

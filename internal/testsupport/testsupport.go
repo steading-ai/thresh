@@ -31,6 +31,11 @@ const Docs = "docs"
 // that a deployment's basic paths work.
 const Smoke = "smoke"
 
+// EC2Scope marks an aws spec, besides its label, as the one that shows an
+// EC2 environment's bootstrap identity reads only its own acquisition
+// token. It launches instances, so it costs a little and takes minutes.
+const EC2Scope = "ec2scope"
+
 // Req is the label naming requirement Rn of docs/requirements.md.
 func Req(n int) string { return "req:R" + strconv.Itoa(n) }
 

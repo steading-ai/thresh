@@ -221,6 +221,23 @@ var _ = Describe("Pipeline uploads", Label(testsupport.Unit, testsupport.Req(8),
 		Expect(store.Applied).To(BeZero())
 	})
 
+	DescribeTable("rejects a step whose stored definition passes the bound, naming the step and the limit, and stages nothing",
+		func(env map[string]string, steps ...map[string]any) {
+			t := store.Target("b1")
+			t.Env = env
+			store.AddBuild(t)
+			got := upload(1, false, steps...)
+			Expect(got.State).To(Equal(build.UploadRejected))
+			Expect(got.Message).To(And(HavePrefix("steps[1]: "), HaveSuffix(fmt.Sprintf("Thresh stores at most %d for a step", build.MaxStepBytes))))
+			Expect(store.Applied).To(BeZero())
+			Expect(store.Staging).To(BeEmpty())
+			Expect(store.Target("b1").GraphVersion).To(Equal(state.Version(1)))
+		},
+		Entry("by its command", nil, cmd("small"), map[string]any{"command": strings.Repeat("x", build.MaxStepBytes)}),
+		Entry("by the build's environment it inherits, measured after inheritance", map[string]string{"BIG": strings.Repeat("x", build.MaxStepBytes/2)},
+			cmd("small"), map[string]any{"command": "y", "env": map[string]any{"OWN": strings.Repeat("y", build.MaxStepBytes/2)}}),
+	)
+
 	It("names the same jobs when it applies again after another write moved the build", func() {
 		var first []string
 		store.BeforeCommit = func(t *build.UploadTarget) {

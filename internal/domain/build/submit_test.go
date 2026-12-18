@@ -174,7 +174,7 @@ steps:
 		var un *build.Unsupported
 		Expect(errors.As(err, &un)).To(BeTrue())
 		Expect(un.Path).To(Equal("steps[2]"))
-		Expect(un.Reason).To(HaveSuffix(fmt.Sprintf("submission takes at most %d for a step", build.MaxStepBytes)))
+		Expect(un.Reason).To(HaveSuffix(fmt.Sprintf("Thresh stores at most %d for a step", build.MaxStepBytes)))
 
 		_, err = u.Submit(ctx, build.Submission{PipelineSlug: "hello", Message: strings.Repeat("m", build.MaxMessageBytes+1), YAML: "steps:\n  - command: a\n"})
 		Expect(err).To(MatchError(build.ErrUnsupported))

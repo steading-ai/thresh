@@ -422,6 +422,9 @@ func plan(up Upload, j UploadingJob, t UploadTarget) (AppliedUpload, error) {
 			return AppliedUpload{}, fmt.Errorf("%s: %w", g.Nodes[n.ID].Path, err)
 		}
 		for _, spec := range expanded {
+			if err := stepSize(g.Nodes[n.ID].Path, spec.Step); err != nil {
+				return AppliedUpload{}, err
+			}
 			specs = append(specs, spec.Step)
 			at = append(at, n.ID)
 		}

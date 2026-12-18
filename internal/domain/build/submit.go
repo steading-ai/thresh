@@ -37,8 +37,8 @@ const submitActions = 5
 // size limit.
 const MaxEnvBytes = 16 << 10
 
-// MaxStepBytes bounds a submitted step's definition as its step item
-// holds it, JSON with its environment inherited: the item holds little
+// MaxStepBytes bounds a submitted or uploaded step's definition as its
+// step item holds it, JSON with its environment inherited: the item holds little
 // else, so it stays under DynamoDB's 400 KB item size limit
 // (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/ServiceQuotas.html#limits-items).
 const MaxStepBytes = 256 << 10
@@ -328,13 +328,22 @@ func stepSizes(p *pipeline.Pipeline) error {
 		if st.Kind == pipeline.KindWait {
 			continue
 		}
-		def, err := json.Marshal(st)
-		if err != nil {
+		if err := stepSize(fmt.Sprintf("steps[%d]", i), st); err != nil {
 			return err
 		}
-		if len(def) > MaxStepBytes {
-			return &Unsupported{Path: fmt.Sprintf("steps[%d]", i), Reason: fmt.Sprintf("%d bytes stored; submission takes at most %d for a step", len(def), MaxStepBytes)}
-		}
+	}
+	return nil
+}
+
+// stepSize refuses st, at path, when its definition, as its step item
+// holds it, passes MaxStepBytes.
+func stepSize(path string, st *pipeline.Step) error {
+	def, err := json.Marshal(st)
+	if err != nil {
+		return err
+	}
+	if len(def) > MaxStepBytes {
+		return &Unsupported{Path: path, Reason: fmt.Sprintf("%d bytes stored; Thresh stores at most %d for a step", len(def), MaxStepBytes)}
 	}
 	return nil
 }

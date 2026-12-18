@@ -161,7 +161,11 @@ func installAgent(machine string) (status int, url, checked string) {
 var _ = Describe("the environment image's rootless podman", Label(testsupport.Unit, testsupport.Req(3)), func() {
 	It("installs podman and gives buildkite subordinate IDs clear of every system ID", func() {
 		steps := commands()
-		Expect(steps["InstallPackages"]).To(ContainElement("apt-get install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip"))
+		Expect(steps["InstallPackages"]).To(ContainElements(
+			"apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip",
+			"echo 'kernel.apparmor_restrict_unprivileged_userns = 0' >/etc/sysctl.d/20-apparmor.conf",
+			"sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
+		), "podman, and the user namespaces Ubuntu's AppArmor would otherwise deny it, now and at every boot")
 		Expect(steps["CreateUser"]).To(ContainElements(
 			"useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite",
 			"usermod --add-subuids 100000-165535 --add-subgids 100000-165535 buildkite",

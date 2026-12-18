@@ -2,15 +2,15 @@
 # Thresh environment image (docs/adr/0009-packaging-and-deployment.md "The
 # EC2 environment image"): git and rootless podman from Ubuntu, the pinned
 # AWS CLI and buildkite-agent, each checked against its SHA-256 sum, the job
-# user it runs as, and the boot script with its systemd unit. The environments module renders it with templatefile,
-# filling boot_script and service_unit from boot.sh and thresh-agent.service;
+# user it runs as, and the boot script with its systemd unit. The
+# environments module renders it with templatefile, filling boot_script and service_unit from boot.sh and thresh-agent.service;
 # the agent's pins are images/ami/VERSIONS', which a unit spec keeps equal.
 # One component serves every architecture the image is built for: it picks
 # each download and its sum by the architecture it runs on.
 # The document's syntax:
 # https://docs.aws.amazon.com/imagebuilder/latest/userguide/toe-use-documents.html
 name: thresh-environment
-description: The pinned buildkite-agent and Thresh's boot script.
+description: Rootless podman, the pinned AWS CLI and buildkite-agent, and Thresh's boot script.
 schemaVersion: 1.0
 
 phases:
@@ -22,12 +22,21 @@ phases:
           commands:
             - set -euo pipefail
             - export DEBIAN_FRONTEND=noninteractive
-            - apt-get update
-            - apt-get install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip
             # An environment lives for one job: no package runs start on
-            # their own while it does.
-            - systemctl disable apt-daily.timer apt-daily-upgrade.timer
-            - apt-get purge -y unattended-upgrades
+            # their own while it does, nor while this build holds apt.
+            - cloud-init status --wait >/dev/null || true
+            - systemctl disable --now apt-daily.timer apt-daily-upgrade.timer
+            - systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
+            - apt-get -o DPkg::Lock::Timeout=300 update
+            - apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip
+            - apt-get -o DPkg::Lock::Timeout=300 purge -y unattended-upgrades
+            # Ubuntu's AppArmor denies an unconfined process's new user
+            # namespace every capability, which rootless podman needs; the
+            # shipped setting's own comment names this file to lift it
+            # (/usr/lib/sysctl.d/10-apparmor.conf). The instance is the
+            # boundary, as on a hosted runner.
+            - echo 'kernel.apparmor_restrict_unprivileged_userns = 0' >/etc/sysctl.d/20-apparmor.conf
+            - sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: InstallAWSCLI
         action: ExecuteBash
         inputs:

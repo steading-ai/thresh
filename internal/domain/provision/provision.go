@@ -81,6 +81,9 @@ type Store interface {
 	// Job and Env return an error wrapping ErrNotFound when there is none.
 	Job(ctx context.Context, id string) (Job, error)
 	Env(ctx context.Context, id string) (Env, error)
+	// BuildState returns build id's state, or an error wrapping
+	// ErrNotFound when there is none.
+	BuildState(ctx context.Context, id string) (state.BuildState, error)
 	// Queue returns queue id, whose template an environment on it is
 	// provisioned from, or an error wrapping ErrNotFound when there is
 	// none.
@@ -296,7 +299,14 @@ func (p *Provisioner) price(ctx context.Context, q *config.Queue) (spending.Rese
 // (docs/adr/0005-capacity-and-scheduling.md, "Fairness", check 4). It and
 // any other error fail the call, so the record is retried: Provision is
 // idempotent by environment ID (R19). An environment drained
-// before the backend was asked is left to Teardown, which ends it. When
+// before the backend was asked is left to Teardown, which ends it. Nor is
+// the backend asked for a job that has ended, or whose build is canceling
+// or has ended: the job's cancellation reaches its environment through
+// separate records, JobEnded's or the build's CancelJobs effect's, which
+// may come after this one, and an instance launched meanwhile would be
+// terminated within seconds. Such an environment stays requested, for
+// JobEnded to drain once the job ends, or its acquire window if it never
+// does. When
 // the environment was drained or ended while the backend was creating it,
 // Launch records the backend's ref on a draining one, so Teardown knows
 // the backend has it, and terminates what the backend created. An
@@ -353,6 +363,9 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if env.State != state.EnvRequested {
 		// Drained before the backend was asked: Teardown ends it.
 		return nil
+	}
+	if ending, err := p.ending(ctx, env.JobID); err != nil || ending {
+		return err
 	}
 	spec := targeting.EnvSpecFor(q, targeting.Job{ID: env.JobID, EnvID: env.ID, Deadline: p.now().Add(p.Lifetime)})
 	spec.Endpoint, spec.BootstrapCredential = p.Endpoint, ref
@@ -648,6 +661,32 @@ func (p *Provisioner) end(ctx context.Context, env Env, e state.EnvEvent) error 
 		return err
 	}
 	return p.Store.End(ctx, env, to)
+}
+
+// ending reports whether job id has ended or is about to, its build
+// canceling or ended, so it needs no environment.
+func (p *Provisioner) ending(ctx context.Context, id string) (bool, error) {
+	j, err := p.Store.Job(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if state.Job.Terminal(j.State) {
+		return true, nil
+	}
+	if j.BuildID == "" {
+		return false, nil
+	}
+	b, err := p.Store.BuildState(ctx, j.BuildID)
+	if errors.Is(err, ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return b == state.BuildCanceling || state.Build.Terminal(b), nil
 }
 
 // ignoreStale treats a write another delivery got to first as done.

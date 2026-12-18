@@ -199,6 +199,12 @@ func (s Provisioning) Queue(ctx context.Context, id string) (config.Queue, error
 	return q, err
 }
 
+// BuildState implements provision.Store.
+func (s Provisioning) BuildState(ctx context.Context, id string) (state.BuildState, error) {
+	b, err := provisionGet[Build](ctx, s.Table, BuildKey(id))
+	return b.State, err
+}
+
 // Env implements provision.Store.
 func (s Provisioning) Env(ctx context.Context, id string) (provision.Env, error) {
 	e, err := provisionGet[Environment](ctx, s.Table, EnvironmentKey(id))

@@ -279,6 +279,52 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.used()).To(BeZero())
 		})
 
+		It("provisions nothing for a job that ended before its job's end drained the environment, which JobEnded then ends", Label(testsupport.Req(11)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			s.endJob(state.JobCanceled)
+			Expect(p.Launch(ctx, envID)).To(Succeed(), "the environment's record, delivered before the job's")
+			Expect(b.count(b.provisions, envID)).To(BeZero())
+			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			Expect(p.Teardown(ctx, envID)).To(Succeed())
+			Expect(b.count(b.terminates, envID)).To(BeZero(), "the backend has nothing to terminate")
+			Expect(s.env(envID).State).To(Equal(state.EnvTerminated))
+			Expect(s.used()).To(BeZero())
+		})
+
+		DescribeTable("provisions nothing for a job whose build is", Label(testsupport.Req(11)), func(b0 state.BuildState) {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			j := s.jobs["j1"]
+			j.BuildID = "b1"
+			s.jobs["j1"] = j
+			s.builds["b1"] = b0
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.provisions, envID)).To(BeZero())
+			Expect(s.env(envID).State).To(Equal(state.EnvRequested), "for the job's cancellation to drain")
+		},
+			Entry(nil, state.BuildCanceling),
+			Entry(nil, state.BuildCanceled),
+			Entry(nil, state.BuildSkipped),
+			Entry(nil, state.BuildFailed),
+		)
+
+		It("provisions a job whose build is running", func() {
+			setup(1)
+			s.addRunnable("j1")
+			j := s.jobs["j1"]
+			j.BuildID = "b1"
+			s.jobs["j1"] = j
+			s.builds["b1"] = state.BuildRunning
+			env := launched("j1")
+			Expect(b.count(b.provisions, env.ID)).To(Equal(1))
+		})
+
 		It("fails teardown when the backend can't say whether it has a drained environment, so the record is retried", Label(testsupport.Req(11)), func() {
 			setup(1)
 			s.addRunnable("j1")

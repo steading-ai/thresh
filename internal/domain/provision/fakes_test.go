@@ -47,6 +47,19 @@ type store struct {
 	backoffWrites int
 	// unplaced holds the reason of each job Unplace moved.
 	unplaced map[string]string
+	// builds holds the state of each build jobs name; a build not in it
+	// is missing.
+	builds map[string]state.BuildState
+}
+
+func (s *store) BuildState(_ context.Context, id string) (state.BuildState, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.builds[id]
+	if !ok {
+		return "", fmt.Errorf("build %s: %w", id, provision.ErrNotFound)
+	}
+	return b, nil
 }
 
 // Backoff records until for queue unless a backoff still holds at now, as
@@ -78,7 +91,7 @@ func (s *store) Queue(_ context.Context, id string) (config.Queue, error) {
 }
 
 func newStore(limit int) *store {
-	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}, queues: map[string]config.Queue{}, backoff: map[string]time.Time{}, unplaced: map[string]string{}}
+	return &store{jobs: map[string]provision.Job{}, envs: map[string]provision.Env{}, limit: limit, waiting: map[string]bool{}, full: map[capacity.Key]bool{}, queues: map[string]config.Queue{}, backoff: map[string]time.Time{}, unplaced: map[string]string{}, builds: map[string]state.BuildState{}}
 }
 
 func (s *store) addRunnable(id string) { s.addRunnableIn(id, "q") }

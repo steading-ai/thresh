@@ -437,6 +437,29 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			return out
 		}
 
+		It("launches nothing for a job of a canceling build, and ends its environment once the job is canceled", Label(testsupport.Req(11)), func(ctx SpecContext) {
+			f := newFixture(ctx, 2, true)
+			it, err := items.Encode(items.Build{ID: "b", PipelineID: "p", Number: 1, State: state.BuildCanceling, Version: state.First})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(f.table.Create(ctx, it)).To(Succeed())
+			submit(ctx, f, 1)
+			Eventually(func() []string { return reserved(ctx, f, 1) }).WithTimeout(30*time.Second).Should(Equal([]string{"j01"}), "a pass reserves it before the build's CancelJobs effect reaches it")
+			envID := job(ctx, f, "j01").EnvID
+			Consistently(func() map[string]int { p, _ := f.backend.counts(); return p }).WithTimeout(3*time.Second).Should(BeEmpty(), "no instance is launched for it")
+			Expect(env(ctx, f, envID).State).To(Equal(state.EnvRequested))
+
+			j := job(ctx, f, "j01")
+			_, err = f.table.Transition(ctx, items.JobKey("j01"), j.Version, func(m *store.Mutation) {
+				m.Update = expression.Set(expression.Name("state"), expression.Value(state.JobCanceled))
+			})
+			Expect(err).NotTo(HaveOccurred())
+			Eventually(func() state.EnvState { return env(ctx, f, envID).State }).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
+			Eventually(func() int { return inUse(ctx, f) }).WithTimeout(30 * time.Second).Should(BeZero())
+			provisions, terminates := f.backend.counts()
+			Expect(provisions).To(BeEmpty())
+			Expect(terminates).To(BeEmpty(), "the backend never had it")
+		})
+
 		It("never lets the counter pass the global limit, and fills a slot only once its environment terminates", func(ctx SpecContext) {
 			f := newFixture(ctx, 5, false)
 			submit(ctx, f, 20)
@@ -461,6 +484,9 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			f := newFixture(ctx, 3, true)
 			submit(ctx, f, 5)
 			Eventually(func() int { return len(reserved(ctx, f, 5)) }).WithTimeout(30 * time.Second).Should(Equal(3))
+			// A job finishes in its environment, so only once that is
+			// launched: Launch provisions nothing for a job already ended.
+			Eventually(func() map[string]int { p, _ := f.backend.counts(); return p }).WithTimeout(30 * time.Second).Should(HaveLen(3))
 
 			finish(ctx, f, reserved(ctx, f, 5)[0])
 			Eventually(func() int { return len(reserved(ctx, f, 5)) }).WithTimeout(30 * time.Second).Should(Equal(4))

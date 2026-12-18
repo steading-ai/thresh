@@ -2,10 +2,15 @@ package items_test
 
 import (
 	"context"
+	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/feature/dynamodb/expression"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb"
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -29,6 +34,7 @@ import (
 
 var _ = Describe("a job's steps against the table", Label(testsupport.Integration, testsupport.Req(25)), func() {
 	var (
+		db        store.API
 		table     *store.Table
 		submitter *build.Submitter
 		evaluator *build.Evaluator
@@ -37,13 +43,14 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 
 	BeforeEach(func(ctx SpecContext) {
 		e := stack.Use(ctx)
-		db := provision.NewClients(e.Provision(), devstack.Credentials()).DynamoDB
+		client := provision.NewClients(e.Provision(), devstack.Credentials()).DynamoDB
+		db = client
 		def := defs.Thresh
 		def.Name = testkit.RunName("thresh-steps")
-		_, err := provision.EnsureTable(ctx, db, def)
+		_, err := provision.EnsureTable(ctx, client, def)
 		Expect(err).NotTo(HaveOccurred())
-		DeferCleanup(func(ctx SpecContext) { Expect(provision.DropTable(ctx, db, def.Name)).To(Succeed()) })
-		table = store.New(db, def.Name)
+		DeferCleanup(func(ctx SpecContext) { Expect(provision.DropTable(ctx, client, def.Name)).To(Succeed()) })
+		table = store.New(client, def.Name)
 
 		svc := &config.Service{Store: items.Config{Table: table}}
 		c, err := svc.CreateCluster(ctx, config.Cluster{Name: "default"}, nil)
@@ -88,6 +95,45 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 		Expect(steps.Export(ctx, me, ref, "label", "")).To(Equal("new!"))
 		Expect(steps.Update(ctx, me, ref, step.Update{Attribute: "label", Value: "?", UUID: "u1"})).To(MatchError(step.ErrReused))
 		Expect(steps.Export(ctx, me, step.Ref{IDOrKey: jobOf(ctx, b.JobIDs[0]).StepID}, "state", "")).To(Equal("waiting"))
+	})
+
+	Describe("reading a step's jobs", Label(testsupport.Op("step.export")), func() {
+		const width = 30
+		// wide starts a build of width steps, one job each, the last keyed
+		// target, and returns the target's step ID.
+		wide := func(ctx context.Context) (build.Submitted, string) {
+			GinkgoHelper()
+			yaml := "steps:\n"
+			for i := range width - 1 {
+				yaml += fmt.Sprintf("  - command: echo %d\n", i)
+			}
+			yaml += "  - key: target\n    command: make\n"
+			b := start(ctx, yaml)
+			return b, jobOf(ctx, b.JobIDs[width-1]).StepID
+		}
+
+		It("reads the graph item and the step's own jobs, not the build's", func(ctx SpecContext) {
+			b, id := wide(ctx)
+			reads := &jobKeys{API: db}
+			counted := &step.Service{Store: items.Steps{Table: store.New(reads, table.Name())}, Receipts: store.Receipts{Table: table}}
+			me := step.Caller{JobID: b.JobIDs[0]}
+			Expect(counted.Export(ctx, me, step.Ref{IDOrKey: "target"}, "state", "")).To(Equal("waiting"))
+			Expect(reads.keys.Load()).To(Equal(int32(1)), "the step's one job of the build's %d", width)
+			reads.keys.Store(0)
+			Expect(counted.Export(ctx, me, step.Ref{IDOrKey: id}, "state", "")).To(Equal("waiting"))
+			Expect(reads.keys.Load()).To(Equal(int32(1)), "by its ID too")
+		})
+
+		It("reads the build's snapshot for a step written without its node, with the same answer", func(ctx SpecContext) {
+			b, id := wide(ctx)
+			var tx store.Tx
+			tx.Update(items.StepKey(b.BuildID, id), expression.Remove(expression.Name("node")), expression.AttributeExists(expression.Name("node")))
+			Expect(table.Write(ctx, &tx)).To(Succeed())
+			reads := &jobKeys{API: db}
+			counted := &step.Service{Store: items.Steps{Table: store.New(reads, table.Name())}, Receipts: store.Receipts{Table: table}}
+			Expect(counted.Export(ctx, step.Caller{JobID: b.JobIDs[0]}, step.Ref{IDOrKey: "target"}, "state", "")).To(Equal("waiting"))
+			Expect(reads.keys.Load()).To(Equal(int32(width)), "every job of the build")
+		})
 	})
 
 	It("moves a runnable job's place in the runnable index with its step's priority", Label(testsupport.Op("step.update")), func(ctx SpecContext) {
@@ -192,3 +238,20 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 		Expect(got.Canceled.CanceledBy).To(Equal("job " + me.JobID))
 	})
 })
+
+// jobKeys is a DynamoDB client that counts the job items batches request.
+type jobKeys struct {
+	store.API
+	keys atomic.Int32
+}
+
+func (r *jobKeys) BatchGetItem(ctx context.Context, in *dynamodb.BatchGetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error) {
+	for _, ka := range in.RequestItems {
+		for _, k := range ka.Keys {
+			if pk, ok := k["pk"].(*types.AttributeValueMemberS); ok && strings.HasPrefix(pk.Value, "JOB#") {
+				r.keys.Add(1)
+			}
+		}
+	}
+	return r.API.BatchGetItem(ctx, in, opts...)
+}

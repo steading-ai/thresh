@@ -13,6 +13,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/domain/step"
 	"github.com/steading-ai/thresh/internal/pipeline"
+	"github.com/steading-ai/thresh/internal/pipeline/dag"
 	"github.com/steading-ai/thresh/internal/store"
 )
 
@@ -93,7 +94,7 @@ func (s Steps) Steps(ctx context.Context, buildID, idOrKey string) ([]step.Step,
 	if len(found) == 0 {
 		return nil, nil
 	}
-	snap, err := Builds{Table: s.Table, Blobs: s.Blobs}.Snapshot(ctx, buildID)
+	nodes, err := s.stepNodes(ctx, buildID, found)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +105,7 @@ func (s Steps) Steps(ctx context.Context, buildID, idOrKey string) ([]step.Step,
 			return nil, fmt.Errorf("items: step %s: %w", st.ID, err)
 		}
 		var jobs []build.Job
-		for _, js := range snap.Jobs {
+		for _, js := range nodes {
 			for _, j := range js {
 				if j.StepID == st.ID {
 					jobs = append(jobs, j)
@@ -112,6 +113,42 @@ func (s Steps) Steps(ctx context.Context, buildID, idOrKey string) ([]step.Step,
 			}
 		}
 		out = append(out, step.Step{ID: st.ID, BuildID: buildID, Def: def, Definition: st.Definition, Jobs: jobs})
+	}
+	return out, nil
+}
+
+// stepNodes reads the latest attempts of the jobs of the graph nodes
+// steps name, by node: the graph item and those nodes' jobs alone, or,
+// when a step names no node, every job of the build's snapshot.
+func (s Steps) stepNodes(ctx context.Context, buildID string, steps []Step) (map[dag.ID][]build.Job, error) {
+	if slices.ContainsFunc(steps, func(st Step) bool { return st.Node == nil }) {
+		snap, err := Builds{Table: s.Table, Blobs: s.Blobs}.Snapshot(ctx, buildID)
+		return snap.Jobs, err
+	}
+	gi, err := buildGet[BuildGraph](ctx, s.Table, BuildGraphKey(buildID))
+	if err != nil {
+		return nil, err
+	}
+	var named []GraphNode
+	var ids []dag.ID
+	for _, st := range steps {
+		if *st.Node < 0 || *st.Node >= len(gi.Nodes) {
+			return nil, fmt.Errorf("items: step %s names node %d of a graph of %d", st.ID, *st.Node, len(gi.Nodes))
+		}
+		if !slices.Contains(ids, dag.ID(*st.Node)) {
+			ids = append(ids, dag.ID(*st.Node))
+			named = append(named, gi.Nodes[*st.Node])
+		}
+	}
+	jobs, err := Builds{Table: s.Table}.jobs(ctx, named)
+	if err != nil {
+		return nil, fmt.Errorf("build %s: %w", buildID, err)
+	}
+	out := make(map[dag.ID][]build.Job, len(ids))
+	for i, id := range ids {
+		if out[id], err = nodeJobs(named[i], jobs); err != nil {
+			return nil, fmt.Errorf("build %s: %w", buildID, err)
+		}
 	}
 	return out, nil
 }

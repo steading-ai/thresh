@@ -172,18 +172,28 @@ func (s Builds) Snapshot(ctx context.Context, buildID string) (build.Snapshot, e
 			}
 			snap.Retry[id] = r
 		}
-		for _, gj := range n.Jobs {
-			bj := jobs[gj.ID]
-			if gj.SoftFail != "" {
-				bj.SoftFail = &pipeline.SoftFail{}
-				if err := json.Unmarshal([]byte(gj.SoftFail), bj.SoftFail); err != nil {
-					return build.Snapshot{}, fmt.Errorf("build %s: job %s: soft_fail: %w", buildID, gj.ID, err)
-				}
-			}
-			snap.Jobs[id] = append(snap.Jobs[id], bj)
+		if snap.Jobs[id], err = nodeJobs(n, jobs); err != nil {
+			return build.Snapshot{}, fmt.Errorf("build %s: %w", buildID, err)
 		}
 	}
 	return snap, nil
+}
+
+// nodeJobs is n's jobs, read in jobs, each with the soft_fail n records
+// of it.
+func nodeJobs(n GraphNode, jobs map[string]build.Job) ([]build.Job, error) {
+	var out []build.Job
+	for _, gj := range n.Jobs {
+		bj := jobs[gj.ID]
+		if gj.SoftFail != "" {
+			bj.SoftFail = &pipeline.SoftFail{}
+			if err := json.Unmarshal([]byte(gj.SoftFail), bj.SoftFail); err != nil {
+				return nil, fmt.Errorf("job %s: soft_fail: %w", gj.ID, err)
+			}
+		}
+		out = append(out, bj)
+	}
+	return out, nil
 }
 
 // jobs reads every job nodes name, strongly consistent, by ID.

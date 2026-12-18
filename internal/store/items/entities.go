@@ -103,6 +103,9 @@ type Step struct {
 	BuildID string `dynamodbav:"build_id"`
 	// Definition is the step as internal/pipeline's Step encodes to JSON.
 	Definition string `dynamodbav:"definition"`
+	// Node is the ID of the graph node whose jobs include the step's, nil
+	// for a step written before steps recorded it.
+	Node *int `dynamodbav:"node,omitempty"`
 }
 
 // StepKey is the key of buildID's step stepID.

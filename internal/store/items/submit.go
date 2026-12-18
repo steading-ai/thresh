@@ -169,12 +169,20 @@ func newBuildItems(ctx context.Context, blobs Blobs, b build.NewBuild) (func(n u
 // its nodes by ID.
 func jobItems(buildID, pipelineID string, scheduledAt, created time.Time, steps []build.NewStep, jobs []build.NewJob, nodes []GraphNode) ([]store.Item, error) {
 	var fixed []store.Item
+	node := map[string]int{}
+	for _, j := range jobs {
+		node[j.StepID] = int(j.Node)
+	}
 	for _, st := range steps {
 		def, err := json.Marshal(st.Step)
 		if err != nil {
 			return nil, err
 		}
-		it, err := Encode(Step{ID: st.ID, BuildID: buildID, Definition: string(def)})
+		item := Step{ID: st.ID, BuildID: buildID, Definition: string(def)}
+		if n, ok := node[st.ID]; ok {
+			item.Node = &n
+		}
+		it, err := Encode(item)
 		if err != nil {
 			return nil, err
 		}

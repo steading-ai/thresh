@@ -24,7 +24,13 @@ type Placement struct {
 // Place resolves a new job's rules against c. A job no queue matches is
 // still created, waiting with the reason, and never refused (R14).
 func Place(c Cluster, stepAgents, pipelineAgents map[string]string) Placement {
-	rules := Merge(stepAgents, pipelineAgents)
+	return PlaceRules(c, Merge(stepAgents, pipelineAgents))
+}
+
+// PlaceRules is Place for rules already merged, such as those a job
+// records, which its retry resolves again against the queues as they are
+// then.
+func PlaceRules(c Cluster, rules Rules) Placement {
 	q, err := ResolveRules(c, rules)
 	if err != nil {
 		return Placement{Rules: rules, Reason: err.Error()}

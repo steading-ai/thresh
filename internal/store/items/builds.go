@@ -432,6 +432,7 @@ func recordCancel(u expression.UpdateBuilder, c *build.Cancel) expression.Update
 func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expression.UpdateBuilder, error) {
 	gupd := expression.Set(expression.Name("version"), expression.Value(p.GraphVersion.Next()))
 	initial, _ := state.Job.Create()
+	clusters := map[string]targeting.Cluster{}
 	for _, r := range p.Retries {
 		old, err := buildGet[Job](ctx, s.Table, JobKey(r.Of.ID))
 		if err != nil {
@@ -454,9 +455,25 @@ func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expres
 			ConcurrencyGroup: old.ConcurrencyGroup, ConcurrencyLimit: old.ConcurrencyLimit, ConcurrencyMethod: old.ConcurrencyMethod,
 		}
 		job.SetQueued()
-		// A retry is placed where its job was, or waits for a queue as it
-		// did; a trigger step's runs on none.
-		placed := PlacedJob(job, old.ClusterID, targeting.Placement{QueueID: old.QueueID, Rules: old.Agents, Reason: old.WaitReason})
+		// A retry is placed as a new job with its job's rules would be,
+		// against its cluster's queues as they are now, so a queue removed
+		// or changed since leaves it waiting rather than runnable on a
+		// queue that won't run it (R14); a trigger step's runs on none.
+		var placed []Keyed
+		switch {
+		case old.Trigger:
+		case old.ClusterID == "":
+			placed = PlacedJob(job, old.ClusterID, targeting.Placement{QueueID: old.QueueID, Rules: old.Agents, Reason: old.WaitReason})
+		default:
+			c, ok := clusters[old.ClusterID]
+			if !ok {
+				if c, err = (Targeting{Table: s.Table}).Cluster(ctx, old.ClusterID); err != nil {
+					return gupd, err
+				}
+				clusters[old.ClusterID] = c
+			}
+			placed = PlacedJob(job, old.ClusterID, targeting.PlaceRules(c, old.Agents))
+		}
 		if old.Trigger {
 			job.ClusterID, job.Trigger = old.ClusterID, true
 			placed = []Keyed{job}

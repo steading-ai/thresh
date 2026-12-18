@@ -116,6 +116,16 @@ var _ = Describe("placing waiting jobs when a queue changes", Label(testsupport.
 		Expect(p.QueueID).To(BeEmpty())
 		Expect(p.Reason).To(Equal("no queue matches the agents rules {os=windows}"))
 	})
+
+	It("places a job's recorded rules again against the queues as they are now, as a retry is", func() {
+		rules := targeting.Rules{"queue": "gpu", "os": "linux"}
+		Expect(targeting.PlaceRules(main, rules)).To(Equal(targeting.Placement{QueueID: gpu.ID, Rules: rules}))
+		gone := targeting.Cluster{ID: main.ID, Queues: []config.Queue{defaultQ}}
+		p := targeting.PlaceRules(gone, rules)
+		Expect(p.QueueID).To(BeEmpty())
+		Expect(p.Rules).To(Equal(rules))
+		Expect(p.Reason).To(ContainSubstring(`has no queue "gpu"`))
+	})
 })
 
 var _ = Describe("placing waiting jobs, when the store fails or the record is old", Label(testsupport.Unit, testsupport.Req(14)), func() {

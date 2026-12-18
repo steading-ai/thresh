@@ -157,6 +157,88 @@ pipelines:
 		Expect(r.LimitedSK).To(Equal(j.ScheduledAt + "#" + items.N10(j.UploadOrder) + "#" + retry))
 	})
 
+	Describe("a retry, placed against the queues as they are now", Label(testsupport.Req(14), testsupport.Req(21)), func() {
+		var (
+			svc     *config.Service
+			cluster config.Cluster
+		)
+
+		BeforeEach(func(ctx SpecContext) {
+			svc = &config.Service{Store: items.Config{Table: table}}
+			cs, err := svc.Clusters(ctx)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cs).To(HaveLen(1))
+			cluster = cs[0]
+		})
+
+		// retry submits yaml, then retries its one job as a manual retry
+		// does, and returns that job and the retry.
+		retry := func(ctx SpecContext, yaml string, between func(items.Job)) (items.Job, items.Job) {
+			GinkgoHelper()
+			out, err := u.Submit(ctx, build.Submission{PipelineSlug: "hello", Commit: "HEAD", Branch: "main", YAML: yaml})
+			Expect(err).NotTo(HaveOccurred())
+			j, err := items.Decode[items.Job](get(ctx, items.JobKey(out.JobIDs[0])))
+			Expect(err).NotTo(HaveOccurred())
+			between(j)
+			builds := items.Builds{Table: table}
+			snap, err := builds.Snapshot(ctx, out.BuildID)
+			Expect(err).NotTo(HaveOccurred())
+			id := ids.ULID(time.Now())
+			Expect(builds.Write(ctx, build.Plan{
+				BuildID: out.BuildID, Build: state.Versioned[state.BuildState]{State: snap.State, Version: snap.Version},
+				GraphVersion: snap.GraphVersion, State: snap.State,
+				Retries: []build.Retry{{Node: 0, Of: snap.Jobs[0][0], ID: id, Rule: -1}},
+			})).To(Succeed())
+			r, err := items.Decode[items.Job](get(ctx, items.JobKey(id)))
+			Expect(err).NotTo(HaveOccurred())
+			return j, r
+		}
+
+		marked := func(ctx SpecContext, jobID string) bool {
+			GinkgoHelper()
+			_, err := table.Get(ctx, items.UnplacedJobKey(cluster.ID, jobID), true)
+			if errors.Is(err, store.ErrNotFound) {
+				return false
+			}
+			Expect(err).NotTo(HaveOccurred())
+			return true
+		}
+
+		It("waits, with its reason and an unplaced marker, when its job's queue was removed", func(ctx SpecContext) {
+			q, err := svc.CreateQueue(ctx, config.Queue{ClusterID: cluster.ID, Key: "retired", Template: config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, DiskMiB: 1024, Arch: "arm64"}}}, nil)
+			Expect(err).NotTo(HaveOccurred())
+			j, r := retry(ctx, "steps: [{command: deploy, agents: {queue: retired}}]", func(items.Job) {
+				Expect(svc.DeleteQueue(ctx, q.ID, nil)).To(Succeed())
+			})
+			Expect(j.QueueID).To(Equal(q.ID))
+			Expect(r.QueueID).To(BeEmpty())
+			Expect(r.WaitReason).To(ContainSubstring(`has no queue "retired"`))
+			Expect(r.Agents).To(Equal(j.Agents))
+			Expect(marked(ctx, r.ID)).To(BeTrue())
+		})
+
+		It("is placed on a queue its job's rules now match, though its job waited", func(ctx SpecContext) {
+			j, r := retry(ctx, "steps: [{command: deploy, agents: {queue: later}}]", func(j items.Job) {
+				Expect(j.WaitReason).NotTo(BeEmpty())
+				_, err := svc.CreateQueue(ctx, config.Queue{ClusterID: cluster.ID, Key: "later", Template: config.Template{Image: "agent", Resources: config.Resources{MilliCPU: 1000, MemoryMiB: 1024, DiskMiB: 1024, Arch: "arm64"}}}, nil)
+				Expect(err).NotTo(HaveOccurred())
+			})
+			later, err := items.Config{Table: table}.QueueKeyed(ctx, cluster.ID, "later")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(j.QueueID).To(BeEmpty())
+			Expect(r.QueueID).To(Equal(later.ID))
+			Expect(r.WaitReason).To(BeEmpty())
+			Expect(marked(ctx, r.ID)).To(BeFalse())
+		})
+
+		It("stays on its job's queue while it still matches", func(ctx SpecContext) {
+			j, r := retry(ctx, "steps: [{command: deploy}]", func(items.Job) {})
+			Expect(j.QueueID).NotTo(BeEmpty())
+			Expect(r.QueueID).To(Equal(j.QueueID))
+			Expect(marked(ctx, r.ID)).To(BeFalse())
+		})
+	})
+
 	It("writes nothing when any item of the build can't be written, as one transaction", func(ctx SpecContext) {
 		// IDs are drawn as: the build, then each step's step and job.
 		prefix, n := testkit.RunName("id"), 0

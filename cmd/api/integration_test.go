@@ -1,7 +1,12 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,7 +25,9 @@ import (
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
+	adaptsecrets "github.com/steading-ai/thresh/internal/adapters/secrets"
 	"github.com/steading-ai/thresh/internal/api"
+	"github.com/steading-ai/thresh/internal/api/webhook"
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/domain/ids"
@@ -35,6 +42,7 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 	var (
 		operate   string
 		operateID string
+		gateway   string
 		table     *store.Table
 		operator  threshv1connect.OperatorServiceClient
 		builds    threshv1connect.BuildServiceClient
@@ -53,6 +61,7 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 		bootstrap, bearer, err := tokens.Issue(ctx, apitoken.Token{Description: "the bootstrap token", Scope: apitoken.Operate}, nil)
 		Expect(err).NotTo(HaveOccurred())
 		operate, operateID = bearer, bootstrap.ID
+		gateway = e.Gateway
 		client := connect.NewClient(connecthttp.NewTransport(http.DefaultClient, e.Gateway))
 		operator = threshv1connect.NewOperatorServiceClient(client)
 		builds = threshv1connect.NewBuildServiceClient(client)
@@ -87,6 +96,71 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r.Hash).To(Equal(idempotency.KeyedHash(keys[0], procedure, req)))
 		Expect(r.Hash).NotTo(Equal(idempotency.Hash(procedure, req)))
+	})
+
+	It("builds a signed push of a pipeline's repository once per delivery, and refuses an unsigned one", Label(testsupport.Req(30)), func(ctx SpecContext) {
+		secrets, err := adaptsecrets.Open(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		const webhookSecret = "integration_test.go's webhook secret"
+		Expect(secrets.Put(ctx, webhook.SecretParameter, webhookSecret)).To(Succeed())
+
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+		cl, err := operator.CreateCluster(as(ctx, operate), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: "hook-" + suffix}})
+		Expect(err).NotTo(HaveOccurred())
+		_, err = operator.CreateQueue(as(ctx, operate), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{
+			ClusterId: cl.GetCluster().GetClusterId(), Key: "default", ClusterDefault: true,
+			Template: &threshv1.EnvironmentTemplate{Backend: "synthetic", Image: "synthetic", VcpuMillis: 100, MemoryMib: 64, Arch: "arm64", ExpectedMinutes: 10},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		repo := "thresh-test/hook-" + suffix
+		_, err = operator.CreatePipeline(as(ctx, operate), &threshv1.CreatePipelineRequest{Pipeline: &threshv1.Pipeline{
+			Slug: "hook-" + suffix, ClusterId: cl.GetCluster().GetClusterId(), Repository: "git@github.com:" + repo + ".git", DefaultBranch: "main",
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		body := fmt.Appendf(nil, `{"ref":"refs/heads/main","after":"0123456789abcdef0123456789abcdef01234567","deleted":false,
+			"head_commit":{"message":"from a webhook"},"repository":{"full_name":%q,"clone_url":"https://github.com/%s.git"}}`, repo, repo)
+		deliver := func(delivery, signature string) (int, webhook.Response) {
+			req, err := http.NewRequestWithContext(ctx, http.MethodPost, gateway+webhook.Path, bytes.NewReader(body))
+			Expect(err).NotTo(HaveOccurred())
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("X-GitHub-Event", "push")
+			req.Header.Set("X-GitHub-Delivery", delivery)
+			if signature != "" {
+				req.Header.Set("X-Hub-Signature-256", signature)
+			}
+			res, err := http.DefaultClient.Do(req)
+			Expect(err).NotTo(HaveOccurred())
+			defer func() { _ = res.Body.Close() }()
+			var out webhook.Response
+			if res.StatusCode == http.StatusAccepted {
+				Expect(json.NewDecoder(res.Body).Decode(&out)).To(Succeed())
+			}
+			return res.StatusCode, out
+		}
+		m := hmac.New(sha256.New, []byte(webhookSecret))
+		m.Write(body)
+		signed := "sha256=" + hex.EncodeToString(m.Sum(nil))
+
+		code, first := deliver("delivery-"+suffix, signed)
+		Expect(code).To(Equal(http.StatusAccepted))
+		Expect(first.Builds).To(HaveLen(1))
+		Expect(first.Builds[0].PipelineSlug).To(Equal("hook-" + suffix))
+		got, err := builds.GetBuild(as(ctx, operate), &threshv1.GetBuildRequest{BuildId: first.Builds[0].BuildID})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got.GetBuild().GetCommit()).To(Equal("0123456789abcdef0123456789abcdef01234567"))
+		Expect(got.GetBuild().GetBranch()).To(Equal("main"))
+		Expect(got.GetBuild().GetMessage()).To(Equal("from a webhook"))
+
+		code, again := deliver("delivery-"+suffix, signed)
+		Expect(code).To(Equal(http.StatusAccepted))
+		Expect(again).To(Equal(first), "a redelivery answers the first delivery's build")
+		listed, err := builds.ListBuilds(as(ctx, operate), &threshv1.ListBuildsRequest{PipelineSlug: "hook-" + suffix})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(listed.GetBuilds()).To(HaveLen(1), "and builds nothing again")
+
+		code, _ = deliver("unsigned-"+suffix, "")
+		Expect(code).To(Equal(http.StatusUnauthorized))
 	})
 
 	It("issues a read token that reads, can't submit, and stops working once revoked", func(ctx SpecContext) {

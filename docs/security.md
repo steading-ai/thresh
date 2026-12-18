@@ -49,6 +49,7 @@ The table below is every statement of every policy, and a unit spec (`contrib/te
 | `api` | `s3:GetObject` | `<store>/logs/*`, `<store>/graphs/*`, `<store>/artifacts/*` | Serves logs, reads build graphs, and presigns artifact downloads (`internal/domain/observe`). |
 | `api` | `s3:PutObject`, `s3:PutObjectTagging` | `<store>/graphs/*` | Writes a submitted build's graph when it is too large for its item, and tags one a failed submission left for the retired-graph expiry (`items.Submissions`). |
 | `api` | `ssm:PutParameter`, `ssm:DeleteParameter`, `ssm:GetParametersByPath` | `<parameters>/thresh/secrets/*` | `OperatorService` writes and deletes secrets, and lists a cluster's or a pipeline's secret names, without a value, before deleting it. |
+| `api` | `ssm:GetParameter` | `<parameters>/thresh/webhooks/github` | Reads the GitHub webhook's secret, which verifies each delivery (`docs/webhooks.md`). |
 | `api` | `kms:GenerateMac` | `<request_hash>` | Derives the idempotency request-hash key from the `thresh-request-hash` HMAC key once per cold start ("Secrets"). |
 | `api` | `logs:CreateLogStream`, `logs:PutLogEvents` | `<log_group>:*` | Its log group. |
 | `api.rotation` | `kms:GenerateMac` | `<previous_hash>` | Derives the key of the request-hash key a rotation replaced, only with `previous_request_hash_key` set ("Secrets"). |
@@ -291,4 +292,6 @@ The HTTP API and the REST API (STREAM) hand every request to the same applicatio
 3. hashes it and reads its credential item with a consistent read, and rejects with `401` one that is missing, expired or revoked;
 4. passes the resolved subject and scope to the handler, which authorizes the operation's identifiers under [Isolation](#isolation).
 
-The OIDC discovery document and key set under `/.well-known/` are the exception: relying parties read them with no credential, and they hold only the issuer's metadata and public keys. The router serves them without reading a credential or a body (`Router.RegisterPublic`), and serves nothing else that way.
+The GitHub webhook receiver, `POST /webhooks/github`, is an exception: GitHub sends no credential, so it accepts a delivery only when `X-Hub-Signature-256` is the body's HMAC-SHA-256 under the webhook's secret, the SSM parameter `/thresh/webhooks/github`, compared in constant time before the body is parsed or any state is read (<https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries>). A delivery unsigned, wrongly signed, or received while the parameter doesn't exist answers `401`. A delivery may only submit builds of the pipelines its repository names, and never of a pull request from a fork, whose code its author controls (`docs/webhooks.md`).
+
+The OIDC discovery document and key set under `/.well-known/` are the other exception: relying parties read them with no credential, and they hold only the issuer's metadata and public keys. The router serves them without reading a credential or a body (`Router.RegisterPublic`), and serves nothing else that way.

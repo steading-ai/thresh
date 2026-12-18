@@ -14,6 +14,8 @@ Every call presents a native API token as `Authorization: Bearer <token>`, and e
 
 A token restricted to pipelines can't tell a build, job or pipeline outside them from one that doesn't exist: each procedure answers `not_found` for it.
 
+A build also starts from a GitHub webhook delivery of a push or a pull request, which `/webhooks/github` receives outside the native API, verified by the webhook's secret rather than a token (`docs/webhooks.md`).
+
 **JobService** reads job attempts, one at a time or as one build's pages filtered by queue and state. A job that hasn't started carries a `wait_reason`: no queue matches its agent rules, its dependencies, its concurrency group, a person to unblock it, or capacity.
 
 **LogService** reads a job's log. `GetLog` is a byte-range read, not a paged list: it takes an `offset` and a `max_bytes` clamped to 1 MiB, and returns the bytes, the `next_offset`, any gaps no chunk covers, and a `cursor` that `WatchLog` accepts as `after`, so a client can read the log so far and then follow it.

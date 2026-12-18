@@ -27,6 +27,7 @@ import (
 	"github.com/steading-ai/thresh/internal/api/builds"
 	apiobserve "github.com/steading-ai/thresh/internal/api/observe"
 	"github.com/steading-ai/thresh/internal/api/operator"
+	"github.com/steading-ai/thresh/internal/api/webhook"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/domain/agent"
@@ -119,8 +120,9 @@ func check(s Settings) error {
 	return nil
 }
 
-// Wire builds the function's handler: the native API, the development
-// route when enabled, and 404 for every other request.
+// Wire builds the function's handler: the native API, the GitHub webhook
+// receiver, the development route when enabled, and 404 for every other
+// request.
 func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	after, err := config.Deadlines(nil)
 	if err != nil {
@@ -166,6 +168,10 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	unblocker := &build.Unblocker{Store: items.Builds{Table: t, Blobs: bucket}}
 	mux := http.NewServeMux()
 	mux.Handle("/", http.NotFoundHandler())
+	mux.Handle(webhook.Path, &webhook.Handler{
+		Secrets: secretKeys, Pipelines: items.Config{Table: t}, Submitter: submitter,
+		Receipts: store.Receipts{Table: t}, Log: log.New("api"),
+	})
 	connecthttp.Mount(mux, api.NewServer(api.Options{
 		Tokens:   &apitoken.Service{Store: items.APITokens{Table: t}, NewID: newID},
 		Receipts: store.Receipts{Table: t},

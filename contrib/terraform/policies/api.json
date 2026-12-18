@@ -58,6 +58,12 @@
       "Resource": "${parameters}/thresh/secrets/*"
     },
     {
+      "Sid": "WebhookSecret",
+      "Effect": "Allow",
+      "Action": "ssm:GetParameter",
+      "Resource": "${parameters}/thresh/webhooks/github"
+    },
+    {
       "Sid": "RequestHash",
       "Effect": "Allow",
       "Action": "kms:GenerateMac",

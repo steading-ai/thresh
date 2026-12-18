@@ -34,7 +34,7 @@ One Regional custom domain with the TLS 1.2 security policy carries every route.
 | none (the domain root) | HTTP API | `ANY /v3/{proxy+}` | edge, which serves the agent protocol under `/v3` (`docs/specs/001-transport-and-conventions.md`) |
 | | | `GET /.well-known/{proxy+}` | edge: OpenID discovery and JWKS (`docs/security.md` "Keys") |
 | | | `GET /env/credentials` | edge: a job's AWS credentials for the SDKs' container credential provider (`docs/security.md` "Workload identity") |
-| | | `$default` | API: every unary Connect procedure, and `/dev/*` when enabled |
+| | | `$default` | API: every unary Connect procedure, the GitHub webhook receiver at `/webhooks/github` (`docs/webhooks.md`), and `/dev/*` when enabled |
 | `stream` | REST API, Regional endpoint, STREAM transfer mode | `ANY /{proxy+}` | API, streaming entry |
 
 A client calls unary procedures at `https://<domain>/` and server-streaming procedures at `https://<domain>/stream`, where the stripped mapping leaves the Lambda the same `/<package>.<Service>/<Method>` path. The adapter takes the request path from the REST event's `path`, which has the mapping stripped, not from `requestContext.path`, which may keep it (**unverified**). The generated clients choose the base URL from the procedure's streaming kind, so no service is split by hand. Only `WatchLog` and `WatchEvents` stream today; every other procedure, `GetLog` included, pays the HTTP API's price.

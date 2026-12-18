@@ -238,6 +238,26 @@ func (s Builds) jobs(ctx context.Context, nodes []GraphNode) (map[string]build.J
 // an evaluation interrupted between them is finished by the next one.
 // The plan's receipt goes in the last; a plan that changes nothing else
 // commits its receipt alone, while the build is at the plan's version.
+// recordTimes sets a build's started_at when it leaves scheduled, and its
+// finished_at when it reaches a terminal state, so one that goes straight
+// from scheduled to an outcome records both; a retry that reopens a
+// finished build removes its finished_at.
+func recordTimes(u expression.UpdateBuilder, from, to state.BuildState, now time.Time) expression.UpdateBuilder {
+	if from == to {
+		return u
+	}
+	if from == state.BuildScheduled {
+		u = u.Set(expression.Name("started_at"), expression.Value(Time(now)))
+	}
+	switch end, was := state.Build.Terminal(to), state.Build.Terminal(from); {
+	case end && !was:
+		u = u.Set(expression.Name("finished_at"), expression.Value(Time(now)))
+	case was && !end:
+		u = u.Remove(expression.Name("finished_at"))
+	}
+	return u
+}
+
 func (s Builds) Write(ctx context.Context, p build.Plan) error {
 	now := s.now()
 	version := p.Build.Version
@@ -342,6 +362,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			if buildCanceling(p.State) && p.State != p.Build.State {
 				bupd = recordCancel(bupd, p.Cancel)
 			}
+			bupd = recordTimes(bupd, p.Build.State, p.State, now)
 			for _, k := range slices.Sorted(maps.Keys(p.MetaData)) {
 				it, err := Encode(MetaData{BuildID: p.BuildID, Name: k, Value: p.MetaData[k]})
 				if err != nil {

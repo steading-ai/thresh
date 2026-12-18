@@ -117,9 +117,18 @@ func observeBuild(b Build) (observe.Build, error) {
 	if err != nil {
 		return observe.Build{}, err
 	}
+	started, err := parseTime(b.StartedAt)
+	if err != nil {
+		return observe.Build{}, err
+	}
+	finished, err := parseTime(b.FinishedAt)
+	if err != nil {
+		return observe.Build{}, err
+	}
 	return observe.Build{
 		ID: b.ID, PipelineID: b.PipelineID, Number: b.Number, State: b.State,
 		Commit: b.Commit, Branch: b.Branch, Message: b.Message, CreatedAt: created, Env: b.Env,
+		StartedAt: started, FinishedAt: finished,
 	}, nil
 }
 

@@ -65,6 +65,10 @@ type Build struct {
 	Branch     string
 	Message    string
 	CreatedAt  time.Time
+	// StartedAt is when it left scheduled, and FinishedAt when it reached
+	// a terminal state; each is zero before then.
+	StartedAt  time.Time
+	FinishedAt time.Time
 	Env        map[string]string
 }
 

@@ -315,8 +315,19 @@ steps:
 			Consistently(buildState).WithTimeout(2 * time.Second).Should(Equal(state.BuildScheduled))
 			start(ctx, f.table, "a")
 			Eventually(buildState).WithTimeout(30 * time.Second).Should(Equal(state.BuildRunning))
+			running := buildOf(ctx, f.table)
+			Expect(running.StartedAt).NotTo(BeEmpty(), "started_at is recorded as the build starts")
+			Expect(running.FinishedAt).To(BeEmpty())
 			finish(ctx, f.table, "a", "0")
 			Eventually(buildState).WithTimeout(30 * time.Second).Should(Equal(state.BuildPassed))
+			passed := buildOf(ctx, f.table)
+			Expect(passed.StartedAt).To(Equal(running.StartedAt))
+			Expect(passed.FinishedAt >= passed.StartedAt).To(BeTrue(), "finished_at %s follows started_at %s", passed.FinishedAt, passed.StartedAt)
+
+			o, err := (items.Observe{Table: f.table}).Build(ctx, "b")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(items.Time(o.StartedAt)).To(Equal(passed.StartedAt))
+			Expect(items.Time(o.FinishedAt)).To(Equal(passed.FinishedAt))
 		})
 
 		It("retries a job its step's rule retries as one new attempt, with every record delivered twice, and the build goes on with it", Label(testsupport.Req(21), testsupport.Req(1)), func(ctx SpecContext) {

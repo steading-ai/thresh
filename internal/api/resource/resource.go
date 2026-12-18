@@ -26,6 +26,7 @@ func Build(b observe.Build, slug string) *threshv1.Build {
 	return &threshv1.Build{
 		BuildId: b.ID, PipelineSlug: slug, Number: int64(b.Number), State: BuildState(b.State),
 		Commit: b.Commit, Branch: b.Branch, Message: b.Message, Env: b.Env, CreatedAt: Time(b.CreatedAt),
+		StartedAt: Time(b.StartedAt), FinishedAt: Time(b.FinishedAt),
 	}
 }
 

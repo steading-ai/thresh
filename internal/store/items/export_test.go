@@ -9,6 +9,9 @@ import (
 	"github.com/steading-ai/thresh/internal/store"
 )
 
+// RecordTimes is recordTimes.
+var RecordTimes = recordTimes
+
 // The keys of the guards that keep configuration names unique.
 var (
 	ClusterNameKey  = clusterNameKey

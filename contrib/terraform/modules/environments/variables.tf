@@ -14,6 +14,6 @@ variable "image_dir" {
 }
 
 variable "build_instance_types" {
-  description = "Per architecture built, as AL2023 names it (arm64, x86_64), the instance types Image Builder may build that architecture's image on, which must be of that architecture."
+  description = "Per architecture built, as EC2 names it (arm64, x86_64), the instance types Image Builder may build that architecture's image on, which must be of that architecture."
   type        = map(list(string))
 }

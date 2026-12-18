@@ -1,7 +1,7 @@
 # The EC2 environment image's build (docs/adr/0009-packaging-and-deployment.md
 # "The EC2 environment image"): an EC2 Image Builder pipeline per
 # architecture the pins name, whose recipe applies images/ami/component.yaml
-# to the pinned Amazon Linux 2023 release for that architecture. Every
+# to the pinned Ubuntu release for that architecture. Every
 # pipeline shares the one component, which installs the agent for the
 # architecture it runs on. A pipeline has no schedule, so it builds only
 # when started.
@@ -14,8 +14,11 @@ locals {
     split("=", l)[0] => trim(join("=", slice(split("=", l), 1, length(split("=", l)))), "\"")
   if length(regexall("^[A-Z0-9_]+=", l)) > 0 }
 
-  # The architectures built, as AL2023 names them.
-  arches = toset(split(" ", local.pins.AL2023_ARCHES))
+  # The architectures built, as EC2 names them, and as Canonical's image
+  # names do.
+  arches    = toset(split(" ", local.pins.ARCHES))
+  canonical = { arm64 = "arm64", x86_64 = "amd64" }
+  ubuntu    = "${local.pins.UBUNTU_RELEASE}-${local.pins.UBUNTU_SERIAL}"
 
   component = templatefile("${var.image_dir}/component.yaml", {
     boot_script  = file("${var.image_dir}/boot.sh")
@@ -34,18 +37,18 @@ locals {
   }
 }
 
-# The release's image, by the name format
-# https://docs.aws.amazon.com/linux/al2023/ug/ec2.html gives, owned by
-# Amazon; the newest build of the release if it has several.
+# The pinned Ubuntu release and serial's server image, by the name
+# Canonical publishes it under, owned by Canonical's account
+# (https://documentation.ubuntu.com/aws/aws-how-to/instances/find-ubuntu-images/).
 data "aws_ami" "base" {
   for_each = local.arches
 
-  owners      = ["amazon"]
+  owners      = ["099720109477"]
   most_recent = true
 
   filter {
     name   = "name"
-    values = ["al2023-ami-${local.pins.AL2023_RELEASE}.*-kernel-${local.pins.AL2023_KERNEL}-${each.key}"]
+    values = ["ubuntu/images/hvm-ssd-gp3/ubuntu-${local.pins.UBUNTU_CODENAME}-${local.pins.UBUNTU_RELEASE}-${local.canonical[each.key]}-server-${local.pins.UBUNTU_SERIAL}"]
   }
 
   filter {
@@ -147,7 +150,7 @@ resource "aws_imagebuilder_distribution_configuration" "environment" {
       name = "${var.name}-environment-${each.key}-${local.pins.AGENT_VERSION}-{{ imagebuilder:buildDate }}"
       ami_tags = merge(var.tags, {
         "thresh:agent-version" = local.pins.AGENT_VERSION
-        "thresh:al2023"        = local.pins.AL2023_RELEASE
+        "thresh:ubuntu"        = local.ubuntu
         "thresh:arch"          = each.key
       })
     }

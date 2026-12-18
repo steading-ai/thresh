@@ -106,7 +106,7 @@ variable "environment_image" {
 }
 
 variable "image_build_instance_types" {
-  description = "Per architecture the environment image is built for, as AL2023 names it, the instance types Image Builder may build it on."
+  description = "Per architecture the environment image is built for, as EC2 names it, the instance types Image Builder may build it on."
   type        = map(list(string))
   default     = { arm64 = ["c7g.large"], x86_64 = ["c7i.large"] }
 }

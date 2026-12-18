@@ -1,5 +1,5 @@
 # The EC2 environment image's pipelines build images/ami's component, with
-# the boot script and unit it holds, on the pinned AL2023 release, one
+# the boot script and unit it holds, on the pinned Ubuntu release, one
 # pipeline per architecture the pins name, and only when started. Run by mise run tf:check with a mocked provider, so it needs
 # neither AWS nor credentials.
 
@@ -76,17 +76,17 @@ run "the_pinned_image" {
   }
 
   assert {
-    condition     = alltrue([for arch, r in aws_imagebuilder_image_recipe.environment : r.parent_image == data.aws_ami.base[arch].id]) && strcontains(file("../../images/ami/VERSIONS"), "AL2023_RELEASE=${output.image.al2023_release}\n")
+    condition     = alltrue([for arch, r in aws_imagebuilder_image_recipe.environment : r.parent_image == data.aws_ami.base[arch].id]) && strcontains(file("../../images/ami/VERSIONS"), "UBUNTU_RELEASE=${split("-", output.image.ubuntu)[0]}\n") && strcontains(file("../../images/ami/VERSIONS"), "UBUNTU_SERIAL=${split("-", output.image.ubuntu)[1]}\n")
     error_message = "The recipe doesn't build on the pinned release's image."
   }
 
   assert {
-    condition     = alltrue([for arch, ami in data.aws_ami.base : anytrue([for f in ami.filter : f.name == "name" && contains(f.values, "al2023-ami-${output.image.al2023_release}.*-kernel-6.18-${arch}")]) && ami.owners == tolist(["amazon"])])
-    error_message = "A base image isn't looked up by the pinned release's name for its architecture, owned by Amazon."
+    condition     = alltrue([for arch, ami in data.aws_ami.base : anytrue([for f in ami.filter : f.name == "name" && contains(f.values, "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-${arch == "x86_64" ? "amd64" : arch}-server-${split("-", output.image.ubuntu)[1]}")]) && ami.owners == tolist(["099720109477"])])
+    error_message = "A base image isn't looked up by the pinned Ubuntu release's name for its architecture, owned by Canonical."
   }
 
   assert {
-    condition     = contains(keys(output.image.pipelines), "arm64") && alltrue([for arch in keys(output.image.pipelines) : contains(split(" ", regex("AL2023_ARCHES=\"([^\"]*)\"", file("../../images/ami/VERSIONS"))[0]), arch)])
+    condition     = contains(keys(output.image.pipelines), "arm64") && alltrue([for arch in keys(output.image.pipelines) : contains(split(" ", regex("ARCHES=\"([^\"]*)\"", file("../../images/ami/VERSIONS"))[0]), arch)])
     error_message = "The pipelines aren't one per architecture the pins name, arm64 among them."
   }
 

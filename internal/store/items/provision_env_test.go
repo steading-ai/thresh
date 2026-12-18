@@ -1,0 +1,56 @@
+package items_test
+
+import (
+	"context"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"github.com/steading-ai/thresh/internal/domain/provision"
+	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/store"
+	"github.com/steading-ai/thresh/internal/store/items"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+var _ = Describe("reading an environment's spending reservation", Label(testsupport.Unit, testsupport.Req(18)), func() {
+	at := time.Date(2026, 12, 18, 8, 0, 0, 0, time.UTC)
+	env := func(reservedAt string) items.Environment {
+		return items.Environment{ID: "e1", State: state.EnvProvisioning, Version: state.First, ReservedAt: reservedAt}
+	}
+	// reads are the reads of an environment's view, each returning its
+	// reservation's time.
+	reads := map[string]func(context.Context, items.Environment) (time.Time, error){
+		"ProvisionEnv": func(_ context.Context, e items.Environment) (time.Time, error) {
+			v, err := items.ProvisionEnv(e)
+			return v.Spend.At, err
+		},
+		"View": func(_ context.Context, e items.Environment) (time.Time, error) {
+			v, err := items.View(e)
+			if err != nil {
+				return time.Time{}, err
+			}
+			return v.(provision.Env).Spend.At, nil
+		},
+		"Provisioning.Env": func(ctx context.Context, e items.Environment) (time.Time, error) {
+			GinkgoHelper()
+			it, err := items.Encode(e)
+			Expect(err).NotTo(HaveOccurred())
+			v, err := items.Provisioning{Table: store.New(holding{items: map[string]store.Item{e.Key().SK: it}}, "t")}.Env(ctx, "e1")
+			return v.Spend.At, err
+		},
+	}
+
+	for name, read := range reads {
+		It("reports a malformed reserved_at from "+name+", naming the environment, rather than reading none", func(ctx SpecContext) {
+			_, err := read(ctx, env("yesterday"))
+			Expect(err).To(MatchError(And(ContainSubstring("environment e1: reserved_at"), ContainSubstring(`"yesterday"`))))
+		})
+
+		It("reads an environment's reserved_at from "+name+", or the zero time for none", func(ctx SpecContext) {
+			Expect(read(ctx, env(items.Time(at)))).To(Equal(at))
+			Expect(read(ctx, env(""))).To(BeZero())
+		})
+	}
+})

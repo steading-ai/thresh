@@ -171,13 +171,17 @@ func ProvisionJob(j Job) provision.Job {
 	}
 }
 
-// ProvisionEnv is the provisioner's view of e.
-func ProvisionEnv(e Environment) provision.Env {
-	at, _ := parseTime(e.ReservedAt)
+// ProvisionEnv is the provisioner's view of e, or an error naming e when
+// its reserved_at is malformed.
+func ProvisionEnv(e Environment) (provision.Env, error) {
+	at, err := parseTime(e.ReservedAt)
+	if err != nil {
+		return provision.Env{}, fmt.Errorf("environment %s: reserved_at: %w", e.ID, err)
+	}
 	return provision.Env{
 		ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, PipelineID: e.PipelineID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds),
 		Spend: spending.Reservation{Month: e.SpendMonth, EstimateMicros: e.SpendEstimate, HourlyMicros: e.HourlyPrice, At: at},
-	}
+	}, nil
 }
 
 // Job implements provision.Store.
@@ -198,7 +202,10 @@ func (s Provisioning) Queue(ctx context.Context, id string) (config.Queue, error
 // Env implements provision.Store.
 func (s Provisioning) Env(ctx context.Context, id string) (provision.Env, error) {
 	e, err := provisionGet[Environment](ctx, s.Table, EnvironmentKey(id))
-	return ProvisionEnv(e), err
+	if err != nil {
+		return provision.Env{}, err
+	}
+	return ProvisionEnv(e)
 }
 
 // Reserve implements provision.Store with the reservation transaction's

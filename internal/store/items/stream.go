@@ -162,18 +162,19 @@ func fromStream(v events.DynamoDBAttributeValue) (types.AttributeValue, error) {
 // View converts a value DecodeStream returned into the view the reactor's
 // handlers take: a Job or an Environment becomes the provisioner's view,
 // a Queue the configuration's, a Build the build's, and anything else is
-// returned as it is.
-func View(v any) any {
+// returned as it is. An Environment whose view can't be read
+// (ProvisionEnv) is an error.
+func View(v any) (any, error) {
 	switch v := v.(type) {
 	case Job:
-		return ProvisionJob(v)
+		return ProvisionJob(v), nil
 	case Environment:
 		return ProvisionEnv(v)
 	case Queue:
-		return v.domain()
+		return v.domain(), nil
 	case Build:
-		return build.View{ID: v.ID, PipelineID: v.PipelineID, State: v.State, Version: v.Version, Cancel: build.Cancel{Reason: v.CancelReason, Actor: v.CanceledBy}, ParentJob: v.TriggeredFromJob}
+		return build.View{ID: v.ID, PipelineID: v.PipelineID, State: v.State, Version: v.Version, Cancel: build.Cancel{Reason: v.CancelReason, Actor: v.CanceledBy}, ParentJob: v.TriggeredFromJob}, nil
 	default:
-		return v
+		return v, nil
 	}
 }

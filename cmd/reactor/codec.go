@@ -13,5 +13,9 @@ type codec struct{}
 
 func (codec) Decode(key reactor.Key, image map[string]events.DynamoDBAttributeValue) (reactor.Entity, any, error) {
 	entity, v, err := items.DecodeStream(key.PK, key.SK, image)
-	return reactor.Entity(entity), items.View(v), err
+	if err != nil {
+		return reactor.Entity(entity), nil, err
+	}
+	view, err := items.View(v)
+	return reactor.Entity(entity), view, err
 }

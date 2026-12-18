@@ -35,6 +35,9 @@ clusters:
       # (docs/security.md, "Workload identity"), so that containerfiles'
       # publish steps can sign with the image-signing key (signing.tf),
       # which only that pipeline's sessions may use.
+      # Spot mostly places amd64's 2-vCPU jobs on 4-vCPU c7i types at nearly
+      # the same price: containerfiles' build 30 measured $0.080 an
+      # instance-hour with gp3 and public IPv4 (docs/containerfiles-port.md).
       - key: amd64
         image: latest
         milli_cpu: 2000
@@ -42,7 +45,7 @@ clusters:
         disk_mib: 20480
         arch: amd64
         limit: 6
-        hourly_price_micros: 50000
+        hourly_price_micros: 80000
         expected_minutes: 15
         workload_identity: true
       # For images too large to build in 20 GB, such as containerfiles'

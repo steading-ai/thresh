@@ -187,7 +187,7 @@ func (c Config) DeleteQueue(ctx context.Context, u config.QueueUse, receipt idem
 	}
 	tx := new(store.Tx).
 		Delete(QueueKey(q.ID), versioned.Equal(expression.Value(q.Version))).
-		Delete(queueKeyKey(q.ClusterID, q.Key), expression.Name("id").Equal(expression.Value(q.ID))).
+		Delete(QueueKeyKey(q.ClusterID, q.Key), expression.Name("id").Equal(expression.Value(q.ID))).
 		Delete(QueueCapacityKey(q.ID), idle).
 		Delete(ExecutingKey(capacity.Key{Scope: capacity.ScopeQueue, ID: q.ID}), idle).
 		Update(ClusterKey(q.ClusterID), cluster, clusterCond)

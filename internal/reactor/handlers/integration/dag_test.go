@@ -166,6 +166,9 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 			raw, err := json.Marshal(g)
 			Expect(err).NotTo(HaveOccurred())
 			gi := items.BuildGraph{BuildID: "b", Version: state.First, Graph: string(raw), Nodes: make([]items.GraphNode, len(g.Nodes))}
+			// Each job is placed on queue q, the default of its cluster,
+			// against which a retry of it is placed too.
+			createQueue(ctx, t, "q")
 			for i, n := range g.Nodes {
 				if !n.Kind.HasJobs() {
 					continue
@@ -182,7 +185,7 @@ var _ = Describe("the step graph re-evaluated from the table's stream", Ordered,
 					s = state.JobWaiting
 				}
 				j := items.Job{
-					ID: n.Key, BuildID: "b", StepID: n.Key, Attempt: 1, PipelineID: "p",
+					ID: n.Key, BuildID: "b", StepID: n.Key, Attempt: 1, PipelineID: "p", ClusterID: "q", QueueID: "q",
 					State: s, Version: state.First, ScheduledAt: items.Time(time.Unix(0, 0)),
 				}
 				if s == state.JobRunnable {
@@ -410,7 +413,7 @@ steps:
 `, map[string]state.JobState{"a": state.JobRunning})
 			finish(ctx, f.table, "a", "0")
 			Eventually(stateOf(ctx, f.table, "b")).WithTimeout(30 * time.Second).Should(Equal(state.JobRunnable))
-			Expect(job(ctx, f.table, "b").RunnablePK).To(Equal(items.RunnablePartition("")))
+			Expect(job(ctx, f.table, "b").RunnablePK).To(Equal(items.RunnablePartition("q")), "in its queue's runnable partition")
 			Consistently(func() state.BuildState { return buildOf(ctx, f.table).State }).WithTimeout(2 * time.Second).Should(Equal(state.BuildRunning))
 		})
 

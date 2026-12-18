@@ -9,7 +9,6 @@ import (
 // The keys of the guards that keep configuration names unique.
 var (
 	ClusterNameKey  = clusterNameKey
-	QueueKeyKey     = queueKeyKey
 	PipelineSlugKey = pipelineSlugKey
 )
 

@@ -326,7 +326,7 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 			}
 			gi := items.BuildGraph{BuildID: "b", Version: state.First, Graph: string(raw), Nodes: []items.GraphNode{node}}
 			j := items.Job{
-				ID: "a", BuildID: "b", StepID: "a", Attempt: 1, PipelineID: "p", QueueID: "q",
+				ID: "a", BuildID: "b", StepID: "a", Attempt: 1, PipelineID: "p", ClusterID: "q", QueueID: "q",
 				State: state.JobRunnable, Version: state.First, ScheduledAt: items.Time(time.Unix(0, 0)),
 			}
 			j.SetRunnable(time.Now())

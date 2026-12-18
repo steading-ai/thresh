@@ -118,7 +118,9 @@ func clusterNameKey(name string) store.Key {
 // queueKeyPrefix starts the sort key of every queue key guard.
 const queueKeyPrefix = "QUEUEKEY#"
 
-func queueKeyKey(clusterID, key string) store.Key {
+// QueueKeyKey is the key of the guard that keeps a queue key unique in
+// its cluster, and through which the cluster lists its queues.
+func QueueKeyKey(clusterID, key string) store.Key {
 	return store.Key{PK: "CLUSTER#" + clusterID, SK: queueKeyPrefix + key}
 }
 
@@ -370,7 +372,7 @@ func (c Config) CreateQueue(ctx context.Context, q config.Queue, receipt idempot
 	}
 	tx := new(store.Tx).
 		Put(it, missing).
-		Put(guard(queueKeyKey(q.ClusterID, q.Key), q.ID), missing).
+		Put(guard(QueueKeyKey(q.ClusterID, q.Key), q.ID), missing).
 		Put(counter(QueueCapacityKey(q.ID), q.Limit), missing)
 	child := expression.Add(childCount, expression.Value(1))
 	if q.Default {
@@ -458,7 +460,7 @@ func (c Config) Queue(ctx context.Context, id string) (config.Queue, error) {
 
 // QueueKeyed implements config.Store.
 func (c Config) QueueKeyed(ctx context.Context, clusterID, key string) (config.Queue, error) {
-	q, err := named[Queue](ctx, c.Table, queueKeyKey(clusterID, key), QueueKey)
+	q, err := named[Queue](ctx, c.Table, QueueKeyKey(clusterID, key), QueueKey)
 	return q.domain(), err
 }
 

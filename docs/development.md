@@ -217,6 +217,14 @@ THRESH_AWS_PROFILE=<admin profile> THRESH_AWS_ENDPOINT=https://<domain> THRESH_A
   go tool ginkgo -v -label-filter='aws && ec2' ./test/aws/...
 ```
 
+The `signing` spec, labelled `signing` as well, signs and attests an image from a job on an EC2 environment with the KMS key `THRESH_AWS_SIGNING_KEY` names, as `docs/signing.md` describes; it skips when the variable is unset. It needs what the `ec2` spec needs, with an amd64 image, and a deployment with workload identity whose job-runner role may sign with the key for the pipeline slug `THRESH_AWS_SIGNING_PIPELINE`, `thresh-signing-spec` when unset, which no pipeline may already have. It creates a cluster with two amd64 queues, one with `workload_identity` and one without, and that pipeline, and submits a build of two steps that run the same script, `test/aws/testdata/sign.sh`: it installs cosign from the URL and SHA-256 `mise.lock` records for `linux-x64`, runs a registry of its own in rootless podman, pushes an image built from scratch, signs and attests it with no transparency log, and verifies both with the key's public key. The job on the first queue must pass and log the verification; the one on the second must fail without a credential endpoint. It cleans up as the `ec2` spec does, and costs two Spot instances for a few minutes:
+
+```bash
+THRESH_AWS_PROFILE=<admin profile> THRESH_AWS_ENDPOINT=https://<domain> THRESH_AWS_TABLE=<name> \
+  THRESH_AWS_SIGNING_KEY=awskms:///<key or alias ARN> \
+  go tool ginkgo -v -label-filter='aws && signing' ./test/aws/...
+```
+
 ## Workshop and the file proxy
 
 Thresh uses Workshop (`github.com/steading-ai/workshop`, a local-only repository at `~/src/github.com/steading-ai/workshop`) only at tagged versions, through a file-system Go module proxy. `mise.toml` sets:

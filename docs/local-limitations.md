@@ -48,7 +48,7 @@ Moto's STS issues credentials for any role, and ExtendDB's dev build skips SigV4
 
 ## KMS signing
 
-The Compose stack signs with a file-backed P-256 key instead of KMS (`docs/security.md` "Keys"). KMS's request quota, its latency, key policies and rotation are not exercised locally. The KMS adapter (`internal/adapters/kms`) is specified against a fake client that signs digests with a local P-256 key and returns DER signatures and a DER public key, as the KMS `Sign` and `GetPublicKey` references describe; no spec calls real KMS. The deployment epic signs and verifies a token with the KMS key, and rotates it once with both keys published.
+The Compose stack signs with a file-backed P-256 key instead of KMS (`docs/security.md` "Keys"). KMS's request quota, its latency, key policies and rotation are not exercised locally. The KMS adapter (`internal/adapters/kms`) is specified against a fake client that signs digests with a local P-256 key and returns DER signatures and a DER public key, as the KMS `Sign` and `GetPublicKey` references describe; no spec calls real KMS. The deployment epic signs and verifies a token with the KMS key, and rotates it once with both keys published. Moto's KMS can't stand in for a key that signs images: cosign sends KMS a SHA-256 digest with `MessageType` `DIGEST` (sigstore's `pkg/signature/kms/aws/client.go`, `sign`), and Moto 5.2.6 ignores the message type and hashes the digest again, so its signature verifies against the digest's own hash and never against the signed payload, as a direct `Sign` and verification with `cryptography` showed. The signing spec runs only against a deployment (`docs/signing.md`).
 
 ## KMS request-hash key
 

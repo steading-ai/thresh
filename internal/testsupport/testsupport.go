@@ -42,6 +42,13 @@ const EC2Scope = "ec2scope"
 // arch; it costs a Spot instance for minutes.
 const EC2 = "ec2"
 
+// Signing marks an aws spec, besides its label, as the one that signs and
+// attests an image with a KMS key from a job on an EC2 environment, through
+// workload identity (docs/signing.md). It needs what EC2 needs, an amd64
+// image, and a key whose policy admits the spec's pipeline; it costs two
+// Spot instances for minutes.
+const Signing = "signing"
+
 // Req is the label naming requirement Rn of docs/requirements.md.
 func Req(n int) string { return "req:R" + strconv.Itoa(n) }
 

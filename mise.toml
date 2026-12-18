@@ -33,6 +33,10 @@ tflint = "0.66.0"
 # mise.lock entries pin the archives by SHA-256, which match the digests
 # GitHub reports for the release's assets (checked 2026-12-17).
 shellcheck = "0.12.0"
+# cosign signs and attests images with a KMS key (docs/signing.md); mise
+# verifies the release's own cosign signature. The signing spec installs
+# the linux binary in its job from mise.lock's URL and checksum.
+cosign = "3.1.6"
 
 [env]
 # Workshop is consumed only through this file proxy, which Workshop's

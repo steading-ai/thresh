@@ -80,6 +80,15 @@ message FieldSurface {
   // from 0. The generator makes the field a positional argument instead of
   // a flag. Unset leaves it a flag.
   optional uint32 positional = 2;
+
+  // On a singular message field of a request, offer the message's input
+  // fields as CLI flags of their own, named as top-level fields would be,
+  // such as --key for secret.key, instead of one JSON flag for the whole
+  // message. An OUTPUT_ONLY or deprecated subfield gets no flag, nor does
+  // an IDENTIFIER one on a Create method. A subfield's flag is required
+  // when both the field and the subfield are REQUIRED. --file and the MCP
+  // tool still take the nested message.
+  bool flatten = 3;
 }
 
 // ServiceSurface describes a service's MCP server.

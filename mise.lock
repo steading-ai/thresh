@@ -97,9 +97,9 @@ url = "https://github.com/docker/compose/releases/download/v5.8.1/docker-compose
 url_api = "https://api.github.com/repos/docker/compose/releases/assets/800558413"
 
 [[tools."go:github.com/steading-ai/workshop/foundation/cmd/gk"]]
-version = "0.10.1"
+version = "0.11.3"
 backend = "go:github.com/steading-ai/workshop/foundation/cmd/gk"
-specifiers = ["v0.10.1"]
+specifiers = ["v0.11.3"]
 
 [[tools.opentofu]]
 version = "1.13.12"

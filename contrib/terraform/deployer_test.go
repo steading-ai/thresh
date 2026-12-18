@@ -111,6 +111,33 @@ var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupp
 		}
 	})
 
+	// threshctl -aws token and seed reach the table through internal/store,
+	// so the deployer may make every item operation it calls, on the
+	// deployment's tables alone.
+	It("allows every item operation internal/store calls, on tables named thresh*", func() {
+		call := regexp.MustCompile(`\.(GetItem|BatchGetItem|PutItem|UpdateItem|DeleteItem|BatchWriteItem|Query|Scan|TransactWriteItems|TransactGetItems|ExecuteStatement)\(`)
+		files, err := filepath.Glob("../../internal/store/*.go")
+		Expect(err).NotTo(HaveOccurred())
+		ops := map[string]bool{}
+		for _, f := range files {
+			if strings.HasSuffix(f, "_test.go") {
+				continue
+			}
+			b, err := os.ReadFile(f)
+			Expect(err).NotTo(HaveOccurred())
+			for _, m := range call.FindAllStringSubmatch(string(b), -1) {
+				ops[m[1]] = true
+			}
+		}
+		Expect(ops).To(HaveKey("TransactWriteItems"))
+		i := slices.IndexFunc(policy, func(s statement) bool { return s.Sid == "Bootstrap" })
+		Expect(i).To(BeNumerically(">=", 0))
+		Expect(policy[i].Resource).To(ConsistOf("arn:aws:dynamodb:*:*:table/thresh*", "arn:aws:dynamodb:*:*:table/thresh*/index/*"))
+		for op := range ops {
+			Expect(policy[i].Action).To(ContainElement("dynamodb:"+op), "internal/store calls %s", op)
+		}
+	})
+
 	It("allows nothing account-wide that can grant or pass a role", func() {
 		for _, s := range policy {
 			for _, a := range s.Action {

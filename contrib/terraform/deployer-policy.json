@@ -18,6 +18,24 @@
       "Resource": "*"
     },
     {
+      "Sid": "Bootstrap",
+      "Effect": "Allow",
+      "Action": [
+        "dynamodb:GetItem",
+        "dynamodb:BatchGetItem",
+        "dynamodb:PutItem",
+        "dynamodb:UpdateItem",
+        "dynamodb:Query",
+        "dynamodb:Scan",
+        "dynamodb:TransactWriteItems",
+        "dynamodb:ConditionCheckItem"
+      ],
+      "Resource": [
+        "arn:aws:dynamodb:*:*:table/thresh*",
+        "arn:aws:dynamodb:*:*:table/thresh*/index/*"
+      ]
+    },
+    {
       "Sid": "Buckets",
       "Effect": "Allow",
       "Action": [

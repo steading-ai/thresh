@@ -1,0 +1,145 @@
+# Deploying Thresh to AWS
+
+How to deploy Thresh into an AWS account from `contrib/terraform/`, bootstrap its first operator token, and tear it down again, with what each step needs and what it costs. [ADR 0009](adr/0009-packaging-and-deployment.md) records the decisions behind the module; [ADR 0006](adr/0006-ingress-and-native-api.md) its ingress.
+
+The module is built and checked offline (`mise run tf:check`), but it hasn't been applied yet. The sandbox deployment (thresh#107) is its first apply. Until then, read each step as the intended procedure: the first apply may change it, and the AWS behaviours `docs/local-limitations.md` lists remain unverified until this epic's later nodes prove them.
+
+## What you need
+
+- **An AWS account and a Region.** Use an account that runs nothing else, since the deployer policy below may create, change and delete resources across several services. Every price on this page is for `us-east-1`.
+- **A domain with a Route 53 public hosted zone.** The module adds the certificate's DNS validation records and the domain's alias record to the zone, so the zone must be in the same account. A delegated subdomain, such as `ci.example.com` with its own hosted zone and NS records in the parent domain, works as well as an apex domain. You supply the domain as `domain_name` and the zone's ID as `zone_id`.
+- **A state backend.** The module declares none (ADR 0009, "State"). The sandbox's configuration, `contrib/terraform/sandbox/`, uses the `s3` backend with S3's lock file, in a bucket with versioning on, which you create before the first `init`. Whether OpenTofu's `s3` backend locks with the lock file alone is unverified (ADR 0009); the sandbox deployment verifies it.
+- **A profile with the deployer policy.** A local AWS profile whose identity holds `contrib/terraform/deployer-policy.json`, below, and access to the state bucket.
+- **A budget.** An AWS Budgets cost budget with an alert costs nothing ([Expected cost](#expected-cost)). Set one at the amount you approve.
+- **The repository's tools.** `mise install` and `mise run fetch`, once, as `docs/development.md` describes.
+
+## The deployer's permissions
+
+`contrib/terraform/deployer-policy.json` is the policy whoever runs `plan`, `apply` and `destroy` needs for the module's resources: the create, read, update, tag and delete actions of DynamoDB, S3, SQS, KMS, EventBridge Scheduler, Lambda, CloudWatch Logs, API Gateway, ACM and Route 53, and `sts:GetCallerIdentity`; and the item reads and writes `threshctl` makes on the table for the first operator token and the operator configuration. Its IAM actions, `iam:PassRole` among them, are limited to roles whose names start with `thresh`, as the deployment's roles do when `name` is `thresh` or starts with it, as the sandbox's `thresh-sandbox` does. Change that pattern if you choose another `name`.
+
+A unit spec, `contrib/terraform/deployer_test.go`, names the actions each resource and data source type in the module calls and fails when the module declares a type it doesn't weigh, or when the policy omits an action one needs. The spec proves the policy covers every type; the first apply proves the actions suffice.
+
+The policy doesn't cover the state backend. Grant the profile, on the state bucket, `s3:ListBucket`, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the state key and its lock file, `<key>.tflock` ([OpenTofu's S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)).
+
+## Deploying
+
+The steps run from the repository's root with the profile in `AWS_PROFILE`, here for the sandbox's configuration. A consumer's own root configuration calls `contrib/terraform/` with its own values in the same way.
+
+1. Build the function packages. `mise run package` writes each function's package to `.thresh/dist/<function>.zip` and prints its SHA-256 hash; the same commit always builds the same bytes (`docs/development.md`).
+
+   ```bash
+   mise run package
+   ```
+
+2. Initialise the configuration against the state bucket.
+
+   ```bash
+   tofu -chdir=contrib/terraform/sandbox init \
+     -backend-config="bucket=<state bucket>" \
+     -backend-config="key=thresh-sandbox.tfstate" \
+     -backend-config="region=<region>"
+   ```
+
+3. Plan, with the Region, the domain, its zone, and the edge's URL as an environment reaches it, which is the domain's `/v3`.
+
+   ```bash
+   tofu -chdir=contrib/terraform/sandbox plan -out=thresh.plan \
+     -var="region=<region>" \
+     -var="domain_name=<domain>" \
+     -var="zone_id=<hosted zone ID>" \
+     -var="edge_endpoint=https://<domain>/v3"
+   ```
+
+4. Read the plan, then apply it. The certificate's validation waits for its DNS records to resolve, which can take several minutes.
+
+   ```bash
+   tofu -chdir=contrib/terraform/sandbox apply thresh.plan
+   ```
+
+   The `endpoints` output names the agent's endpoint, `https://<domain>/v3`, the native API's base URL, and the stream mapping's.
+
+5. Issue the first operator token. No token can issue the first one, so `threshctl` writes it straight into the table with your AWS credentials, which IAM on the table trusts, and prints it once (`docs/security.md`, "Native API token"). `-aws` makes `threshctl` use the AWS SDK's credentials and Region rather than a local stack; the table is named by the deployment's `name`.
+
+   ```bash
+   AWS_REGION=<region> go run ./cmd/threshctl -aws token -scopes operate -table thresh-sandbox
+   ```
+
+   Keep the token in a secret store: it isn't shown again. Every later token is issued through `OperatorService.CreateToken` with it, for example with the native CLI's `create_token` (`docs/cli.md`).
+
+6. Load the operator configuration: clusters, queues, pipelines and limits, from a file like `config/dev.yaml`, with `threshctl -aws seed -table thresh-sandbox <file>`, or create them through the native API with the operator token.
+
+## Expected cost
+
+Prices are for `us-east-1`, from AWS's pricing pages or the AWS Price List API, read on the dates their footnotes give. [`docs/capacity.md`](capacity.md) prices running work in detail; this section covers what a deployment costs when idle and what this epic's verification spends.
+
+### Idle
+
+With no work, a deployment runs no compute: no function is invoked on a schedule, and the reconciler's rate schedule exists only while builds or environments are active ([R17](requirements.md), [`docs/capacity.md`](capacity.md), "Idle cost"). What it still pays each month:
+
+| Item | Price | Idle a month |
+|---|---|---:|
+| The KMS signing key | $1 a key a month[^kms-price] | `1 × $1 = $1.00` |
+| The Route 53 hosted zone, if created for the deployment | $0.50 a zone a month for the first 25 zones[^r53-price] | `1 × $0.50 = $0.50` |
+| Route 53 queries for the domain's alias record | queries to an alias record that points to API Gateway are free[^r53-alias] | `$0` |
+| The ACM certificate | public certificates are free[^acm-price] | `$0` |
+| DynamoDB storage | $0.25 a GB-month, the first 25 GB free[^ddb-price] | `$0` up to 25 GB |
+| S3 storage of logs and artifacts | $0.023 a GB-month[^s3-price] | by what is kept |
+| CloudWatch Logs storage | $0.03 a GB-month[^cwl-price] | by what is kept |
+| The Lambda event-source mappings' polling of the SQS queues | SQS requests, the first million a month free[^sqs-price] | measured by thresh#115 |
+
+An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage, plus any SQS polling past the free tier. Thresh#115 measures it and records the result here.
+
+### Verifying the deployment
+
+The epic's AWS work is small in volume. Each row estimates its node's spend at the prices above and below, with the assumption it rests on. Thresh#113 chooses the EC2 instance types; the estimates assume `t4g.small` environments and `c7g.large` image builds.
+
+| Node | What runs | Estimate |
+|---|---|---:|
+| thresh#107 deploy and smoke | a few hundred requests and invocations | under `$0.01` |
+| thresh#108 streaming, thresh#109 ingress, thresh#110 data plane | thousands of requests, a handful of KMS signatures, a few minutes of streams | under `$0.10` |
+| thresh#111 bootstrap scoping | two `t4g.small` instances for under an hour | `2 × 1 × $0.0168 = $0.03`[^ec2-price] |
+| thresh#112 and thresh#113 image and backend | up to 5 image builds of an hour on `c7g.large`, 8 GB of snapshot for a month, 20 hours of `t4g.small` environments | `5 × $0.0725 + 8 × $0.05 + 20 × $0.0168 = $1.10`[^ec2-price][^ebs-snapshot][^imagebuilder-price] |
+| thresh#114 load | the four load scenarios once: 200 environments for about 30 minutes, `200 × 0.5 = 100` environment-hours of control plane | `100 × $12.29 / 1000 = $1.23` ([`docs/capacity.md`](capacity.md), "Running cost") |
+| thresh#115 acceptance | Milestone 2's pipelines on `t4g.small` environments for about an hour, 30 idle minutes, a CloudWatch metrics read | under `$0.10`[^ec2-price][^cw-gmd] |
+| The month's fixed cost | the key and the hosted zone | `$1.50` |
+
+The sum is about `$4.10`. Data transfer, the functions' requests past their free tiers, and reruns add to it, so **a budget of $25 for the epic's month** leaves room for several reruns of every node. An AWS Budgets budget costs nothing unless it carries actions, and the first two action-enabled budgets are free.[^budgets-price]
+
+## Tearing down
+
+1. Empty the deployment's buckets. The module doesn't force their deletion, so `destroy` fails on a bucket that still holds objects, logs or artifacts among them.
+2. Destroy, with the same variables as the plan.
+
+   ```bash
+   tofu -chdir=contrib/terraform/sandbox destroy \
+     -var="region=<region>" -var="domain_name=<domain>" \
+     -var="zone_id=<hosted zone ID>" -var="edge_endpoint=https://<domain>/v3"
+   ```
+
+   The sandbox turns the table's deletion protection off; a deployment that left it on must turn it off and apply before destroying. The KMS key is scheduled for deletion after its 30-day waiting period, not deleted at once, and costs nothing while it waits.[^kms-pending]
+
+3. Look for leftovers. Every resource that takes tags carries `thresh:deployment = <name>`, so the Resource Groups Tagging API, which costs nothing,[^tagging-price] lists whatever survived:
+
+   ```bash
+   aws resourcegroupstaggingapi get-resources \
+     --tag-filters Key=thresh:deployment,Values=thresh-sandbox \
+     --region <region>
+   ```
+
+   A KMS key pending deletion still appears until its waiting period ends. Untagged leftovers, such as a record you added to the hosted zone by hand, aren't listed. Remove the state bucket last, when no deployment's state remains in it.
+
+[^kms-price]: KMS pricing, <https://aws.amazon.com/kms/pricing/>, read 2026-12-08: $1 a key a month.
+[^kms-pending]: KMS pricing, <https://aws.amazon.com/kms/pricing/>, read 2026-12-17: there is no charge for customer managed keys scheduled for deletion, unless the deletion is cancelled.
+[^r53-price]: Route 53 pricing in the AWS Price List API's AmazonRoute53 offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/20261210175529/aws-other/index.json>, read 2026-12-17: $0.50 a hosted zone a month for the first 25; standard queries $0.40 a million for the first billion a month.
+[^r53-alias]: Route 53 pricing, <https://aws.amazon.com/route53/pricing/>, read 2026-12-17: alias A and AAAA records mapped to Amazon API Gateway incur no charge.
+[^acm-price]: ACM pricing, <https://aws.amazon.com/certificate-manager/pricing/>, read 2026-12-17: public certificates are available at no additional charge.
+[^ddb-price]: DynamoDB on-demand pricing, <https://aws.amazon.com/dynamodb/pricing/on-demand/>, read 2026-12-08, with the `us-east-1` figures from the AWS Price List API's AmazonDynamoDB offer: $0.25 a GB-month with 25 GB free.
+[^s3-price]: S3 pricing in the AWS Price List API's AmazonS3 offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/20261214230727/us-east-1/index.json>, read 2026-12-17: $0.023 a GB-month of Standard storage for the first 50 TB; $0.005 for 1,000 PUT requests and $0.0004 for 1,000 GET requests.
+[^cwl-price]: CloudWatch pricing, <https://aws.amazon.com/cloudwatch/pricing/>, read 2026-12-08, with the AWS Price List API's AmazonCloudWatch offer: $0.03 a GB-month stored.
+[^sqs-price]: SQS pricing, <https://aws.amazon.com/sqs/pricing/>, read 2026-12-08: the first million requests a month free.
+[^ec2-price]: EC2 on-demand pricing, <https://aws.amazon.com/ec2/pricing/on-demand/>, read 2026-12-17 from the page's own `us-east-1` Linux price feed, <https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/ec2/USD/current/ec2-ondemand-without-sec-sel/US%20East%20(N.%20Virginia)/Linux/index.json>: `t4g.small` $0.0168 an hour, `c7g.large` $0.0725 an hour.
+[^ebs-snapshot]: EBS pricing, <https://aws.amazon.com/ebs/pricing/>, read 2026-12-17 from the page's price feed, <https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/ec2/USD/current/ebs.json>, for US East (N. Virginia): snapshot storage $0.05 a GB-month; gp3 volumes $0.08 a GB-month.
+[^imagebuilder-price]: EC2 Image Builder FAQs, <https://aws.amazon.com/image-builder/faqs/>, read 2026-12-17: Image Builder costs nothing beyond the resources it uses to build, store and share images.
+[^cw-gmd]: CloudWatch pricing in the AWS Price List API's AmazonCloudWatch offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/20261217171758/us-east-1/index.json>, read 2026-12-17: GetMetricData $0.01 for 1,000 metrics requested, outside the free tier.
+[^budgets-price]: AWS Budgets pricing, <https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/>, read 2026-12-17: budgets without actions cost nothing; the first two action-enabled budgets are free each month, then $0.10 a day each.
+[^tagging-price]: Resource Groups Tagging API, <https://aws.amazon.com/about-aws/whats-new/2021/01/resource-groups-tagging-api-launches-resourcearnlist-parameter-getresources-operation/>, read 2026-12-17: tag data is retrieved at no additional charge in all AWS Regions.

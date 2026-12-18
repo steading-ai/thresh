@@ -227,7 +227,7 @@ Teardown is the control plane's, whatever the agent does after `finish`:
   | arm64, `c7g.large` | 5 s | 45 s | 47 s | 29 s |
   | amd64, `c7i.large` | 5 s | 51 s | 51 s | 18 s |
 
-  Columns 1 and 3 are the spec's polls every two seconds, each late by up to one poll, and "launched" is the first poll that saw the environment booting; columns 2 and 4 are the deployment's timestamps. Every interval starts before `CreateFleet` is called, so a launch takes at most 47 seconds (arm64) and 51 seconds (amd64) from submission to a registered agent on these images. From the environment's creation to its end took 75 seconds (arm64) and 70 seconds (amd64) around a 1-second job, an upper bound on the instance time an environment adds to its job, since the instance exists only after `CreateFleet`. One run per arch is a sample, not a distribution.
+  Columns 1 and 3 are the spec's polls every two seconds, each late by up to one poll, and "launched" is the first poll that saw the environment booting; columns 2 and 4 are the deployment's timestamps. The first three intervals start before `CreateFleet` is called, so a launch takes at most 47 seconds (arm64) and 51 seconds (amd64) from submission to a registered agent on these images. From the environment's creation to its end took 75 seconds (arm64) and 70 seconds (amd64) around a 1-second job, an upper bound on the instance time an environment adds to its job, since the instance exists only after `CreateFleet`. One run per arch is a sample, not a distribution.
 
 ## Rejected alternatives
 

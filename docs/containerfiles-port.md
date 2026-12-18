@@ -15,13 +15,12 @@
 |---|---|---|---|---|---|---|
 | Pull request #212 | 19f2324 | 29 | passed | 18m12s | passed | 18m26s |
 | Push to main | 9ab243b | 30 | passed after one retry | 30m17s | passed | 21m20s |
-| Scheduled | — | — | not yet run | — | — | — |
 
-Wall time runs from the build's creation to its last job's end. Actions' figures are the `Build images` workflow run's, from `gh run view`.
+Thresh's wall time runs from the build's creation to its last job's end. Actions' is the `Build images` workflow run's, from its creation to its completion as `gh run view` reports them. Both include time spent waiting for a machine.
 
 ### Pull request
 
-Both systems built all nine images and passed, with publishing skipped as it should be for a pull request. Per image:
+Both systems built all nine images and passed, with publishing skipped as it should be for a pull request. Each time below is one image's build job. Thresh's runs from the agent starting the job, after its instance has booted, which takes about 75 seconds, to the job's end. Actions' is the job's duration, which includes its runner's set-up steps. Thresh's `amd64` and `amd64-large` instances mostly had 4 vCPUs, against Actions' 2-core runner, which likely accounts for most of the difference. Why steam was slower on Thresh hasn't been looked into.
 
 | Image | Thresh (build 29) | Actions |
 |---|---|---|
@@ -39,7 +38,7 @@ Both systems built all nine images and passed, with publishing skipped as it sho
 
 Build 30 passed all 22 jobs. Its `build qbittorrent` job's first attempt exited 28, when downloading mise from GitHub's releases timed out. A retry of that job built the image and revived its publish step. containerfiles PR #213 retries that download.
 
-The build waited on capacity: about ten Renovate pull request builds shared the deployment's four concurrent environments, so the run's wall time is mostly queueing, not building.
+The build ran while Renovate's pull request builds were also running, under the deployment's limit of four concurrent environments at the time, which is now eight. How long its jobs waited for an environment wasn't measured, so how much of the nine minutes it lost to Actions was waiting is unknown.
 
 Publishing from Thresh signed with the KMS key. The publish jobs verified each signature against the public key, and core's promoter promoted the digests it was given, among them:
 
@@ -52,7 +51,7 @@ Checked with the promoter's own cosign on core, a Thresh-built samba digest is a
 
 ### Scheduled run
 
-To be recorded once the pipeline's schedule has fired.
+Not yet run. The pipeline's schedule, `17 9 * * *` in UTC like `build.yml`'s, first fires on 2026-12-19, and its run will be recorded here.
 
 ## What differs
 
@@ -62,21 +61,35 @@ To be recorded once the pipeline's schedule has fired.
 
 ## Cost
 
-Actions bills each job by the minute, rounded up, at $0.006 a minute for a Linux 2-core x64 runner ([Actions runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing)); containerfiles is a private repository, so its minutes are billed.
+Actions bills each job by the minute, rounded up, at $0.006 a minute for a Linux 2-core x64 runner ([Actions runner pricing](https://docs.github.com/en/billing/reference/actions-runner-pricing)); containerfiles is a private repository, so its minutes count against the account's monthly included minutes and are billed past them. The Actions costs below are the list price of the minutes, what they cost once the included minutes are spent.
 
 | Run | Actions jobs | Billable minutes | Actions cost | Thresh cost |
 |---|---|---|---|---|
 | Pull request, 19f2324 | 11 | 70 | $0.42 | about $0.08, estimated |
-| Push to main, 9ab243b | 20 | 101 | $0.61 | $0.076, measured |
+| Push to main, 9ab243b | 20 | 101 | $0.61 | about $0.08, measured for 19 of 22 jobs |
 
 Cost Explorer held no figures yet for a day-old account, so Thresh's costs are computed from the instances. Each instance carries its job's ID in the tag `thresh:job-id`. Its lifetime, from launch to termination, is priced at the Spot price its type and Availability Zone had at launch (`describe-spot-price-history`), with gp3 volumes at $0.08 per GB-month (20 GB on the `amd64` and `default` queues, 60 GB on `amd64-large`) and a public IPv4 address at $0.005 an hour.
 
-- **Build 30, measured.** EC2 still listed 19 of its 22 instances; it drops a terminated instance after about an hour, and the upload, lint and plan jobs' instances were gone. Those 19 ran 0.95 instance-hours: Spot $0.0670, volumes $0.0038, IPv4 $0.0047, $0.0755 in all. They were c7i.xlarge at $0.0661 to $0.0778 an hour, with two c7i.large at $0.0310 and one m7i.xlarge at $0.0846, since 4-vCPU types were the price-capacity-optimized choice at almost the same price as 2-vCPU ones.
-- **Build 29, estimated.** Its 12 jobs' durations, each with 75 seconds of boot, at $0.07 an hour on `amd64` and $0.03 on `default`, come to 1.03 instance-hours and about $0.081. The same estimate gives build 30 $0.10 against the $0.0755 measured, so it errs high.
+- **Build 30, measured.** EC2 still listed 19 of its 22 instances; it drops a terminated instance after about an hour, and the upload, lint and plan jobs' instances were gone. Those 19 ran 0.95 instance-hours: Spot $0.0670, volumes $0.0038, IPv4 $0.0047, $0.0755 in all. The three missing jobs each ran under a minute after boot, so at the rates below they add under $0.01, for about $0.08 in all. They were c7i.xlarge at $0.0661 to $0.0778 an hour, with two c7i.large at $0.0310 and one m7i.xlarge at $0.0846, since 4-vCPU types were the price-capacity-optimized choice at almost the same price as 2-vCPU ones.
+- **Build 29, estimated.** Its 12 jobs' durations, each with 75 seconds of boot, at $0.07 an hour on `amd64` and $0.03 on `default`, come to 1.03 instance-hours and about $0.081. The same estimate gives build 30's 22 jobs $0.10, against about $0.08 from its instances, so it likely errs high by about a quarter.
 - **Control plane.** All of 2026-12-18, test and smoke builds included, cost about $0.04: 20,137 Lambda invocations on arm64 using about 260 GB-seconds ($0.0075), and DynamoDB on-demand at 67,671 read and 39,014 write request units ($0.032). The five KMS keys cost about $5 a month whatever runs.
 
-So a containerfiles build costs Thresh 5 to 7 times less than it costs Actions, before the fixed monthly cost of the keys.
+On these two builds, Actions' list price is 5.2 times Thresh's instance cost for the pull request ($0.42 against $0.081) and 6.0 to 8.1 times for the push to main ($0.61 against $0.10 estimated or $0.0755 measured for 19 jobs). The ratios leave out the control plane, a few cents a day shared by every pipeline, and the keys' fixed $5 a month, and rest on one build of each kind.
 
 ## Spot interruptions
 
-None seen in builds 29 and 30.
+None in builds 29 and 30. Every instance EC2 still listed for them ended with the reason "User initiated", none with a Spot interruption's, and the reactor, which receives EC2's Spot interruption warning for every instance, logged none during either build.
+
+## For retiring the Actions workflow
+
+Established by these runs:
+
+- Thresh builds every image of a pull request and a push to main, and passes or fails them as Actions does.
+- What Thresh publishes is signed with the KMS key, and core's promoter accepts it.
+- A build costs Thresh several times less than Actions' list price.
+
+Still open:
+
+- **The scheduled run.** Not yet recorded.
+- **The one retry.** Build 30 needed a retry for a download timeout Actions didn't hit in the same run. containerfiles PR #213 now retries that download, and no run since has shown whether that was enough.
+- **Publishing from both systems.** While both publish, core follows whichever digest lands on `:latest` last, so the two must not both stay on for long.

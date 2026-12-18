@@ -36,7 +36,7 @@ var deployerNeeds = map[string][]string{
 	"aws_sqs_queue_redrive_policy":                       {"sqs:SetQueueAttributes", "sqs:GetQueueAttributes"},
 	"aws_kms_key":                                        {"kms:CreateKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:TagResource", "kms:ScheduleKeyDeletion"},
 	"aws_kms_alias":                                      {"kms:CreateAlias", "kms:ListAliases", "kms:UpdateAlias", "kms:DeleteAlias"},
-	"aws_scheduler_schedule_group":                       {"scheduler:CreateScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:ListTagsForResource"},
+	"aws_scheduler_schedule_group":                       {"scheduler:CreateScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:ListTagsForResource", "scheduler:DeleteSchedule"},
 	"aws_iam_role":                                       {"iam:CreateRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:TagRole", "iam:ListRoleTags", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:DeleteRole"},
 	"aws_iam_role_policy":                                {"iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy"},
 	"aws_lambda_function":                                {"lambda:CreateFunction", "lambda:GetFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:ListVersionsByFunction", "lambda:TagResource", "lambda:DeleteFunction", "iam:PassRole"},

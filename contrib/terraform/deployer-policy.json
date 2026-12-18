@@ -109,8 +109,10 @@
       "Effect": "Allow",
       "Action": [
         "scheduler:CreateScheduleGroup",
+        "scheduler:DeleteSchedule",
         "scheduler:DeleteScheduleGroup",
         "scheduler:GetScheduleGroup",
+        "scheduler:ListSchedules",
         "scheduler:ListTagsForResource",
         "scheduler:TagResource",
         "scheduler:UntagResource"

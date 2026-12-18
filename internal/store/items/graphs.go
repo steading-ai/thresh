@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -95,13 +96,15 @@ func (g BuildGraph) graph(ctx context.Context, blobs Blobs) ([]byte, error) {
 
 // retireGraph tags the graph object at key for defs.RetiredGraphs to
 // expire. A failure leaves the object, which costs its storage and
-// nothing else, so it is not returned: the write it follows has its own
-// outcome.
+// nothing else, so it is logged rather than returned: the write it
+// follows has its own outcome.
 func retireGraph(ctx context.Context, blobs Blobs, key string) {
 	if blobs == nil || key == "" {
 		return
 	}
-	_ = blobs.Tag(ctx, key, defs.RetiredGraphs.TagKey, defs.RetiredGraphs.TagValue)
+	if err := blobs.Tag(ctx, key, defs.RetiredGraphs.TagKey, defs.RetiredGraphs.TagValue); err != nil {
+		slog.WarnContext(ctx, "a retired build graph is kept: tagging it for expiry failed", "key", key, "error", err)
+	}
 }
 
 // retireLost retires key, the object a write of buildID's graph item at

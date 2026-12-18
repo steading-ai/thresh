@@ -68,6 +68,7 @@ var deployerNeeds = map[string][]string{
 	"aws_iam_role_policy_attachment":                     {"iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:ListAttachedRolePolicies"},
 	"aws_iam_instance_profile":                           {"iam:CreateInstanceProfile", "iam:GetInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:DeleteInstanceProfile", "iam:TagInstanceProfile"},
 	"aws_region":                                         {},
+	"aws_partition":                                      {},
 	"aws_iam_policy_document":                            {},
 	"aws_availability_zones":                             {"ec2:DescribeAvailabilityZones"},
 	"aws_vpc":                                            {"ec2:CreateVpc", "ec2:DescribeVpcs", "ec2:DescribeVpcAttribute", "ec2:ModifyVpcAttribute", "ec2:CreateTags", "ec2:DeleteVpc"},

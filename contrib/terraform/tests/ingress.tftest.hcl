@@ -27,6 +27,29 @@ mock_provider "aws" {
   }
 }
 
+# A mock gives every instance of a resource the same ID, so each instance a
+# route or an integration names gets its own, and the read-back follows the
+# real links.
+override_resource {
+  target = aws_apigatewayv2_integration.http["edge"]
+  values = { id = "integration-edge" }
+}
+
+override_resource {
+  target = aws_apigatewayv2_integration.http["api"]
+  values = { id = "integration-api" }
+}
+
+override_resource {
+  target = aws_api_gateway_rest_api.mapped["stream"]
+  values = { id = "rest-stream", execution_arn = "arn:aws:execute-api:us-east-1:123456789012:rest-stream", root_resource_id = "root-stream" }
+}
+
+override_resource {
+  target = aws_api_gateway_resource.proxy["stream"]
+  values = { id = "resource-stream" }
+}
+
 variables {
   defs = jsondecode(file("defs.json"))
   name = "deploy"

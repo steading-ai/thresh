@@ -24,6 +24,8 @@ var _ = Describe("the ingress module's routes", Label(testsupport.Unit, testsupp
 	// among those it reads, so no route is declared outside defs.json.
 	It("builds routes and integrations only from defs.json, in modules/ingress", func() {
 		resource := regexp.MustCompile(`(?m)^resource "([a-z0-9_]+)" "([a-z0-9_]+)"`)
+		// A REST API's OpenAPI body declares routes of its own.
+		body := regexp.MustCompile(`(?m)^\s*body\s*=`)
 		var found []string
 		Expect(filepath.WalkDir(".", func(path string, d os.DirEntry, err error) error {
 			if err != nil || d.IsDir() || filepath.Ext(path) != ".tf" {
@@ -33,6 +35,7 @@ var _ = Describe("the ingress module's routes", Label(testsupport.Unit, testsupp
 			if err != nil {
 				return err
 			}
+			Expect(body.Match(b)).To(BeFalse(), "%s sets an OpenAPI body", path)
 			for _, m := range resource.FindAllStringSubmatch(string(b), -1) {
 				for _, t := range routing {
 					if m[1] == t {

@@ -17,8 +17,7 @@ locals {
 
   # The functions some route invokes, by API.
   http_functions = toset([for r in local.http_routes : r.function])
-  rest_functions = { for pair in setproduct(local.mappings, keys(var.functions)) : "${pair[0]} ${pair[1]}" => { mapping = pair[0], function = pair[1] }
-  if anytrue([for r in local.rest_routes : r.mapping == pair[0] && r.function == pair[1]]) }
+  rest_functions = { for r in local.rest_routes : "${r.mapping} ${r.function}" => { mapping = r.mapping, function = r.function }... }
 
   region = data.aws_region.current.region
   # A REST integration invokes a buffered Lambda proxy through Invoke and a
@@ -132,10 +131,9 @@ resource "aws_api_gateway_integration" "proxy" {
   integration_http_method = "POST"
   uri                     = format(local.rest_uri[each.value.integration], var.functions[each.value.function].arn)
   response_transfer_mode  = each.value.integration == "rest-stream" ? "STREAM" : "BUFFERED"
-  # A stream may run up to its limit; a buffered response has REST's
-  # default 29 seconds
-  # (https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html).
-  timeout_milliseconds = each.value.integration == "rest-stream" ? local.ingress.stream_max_seconds * 1000 : 29000
+  # A stream may run for as long as defs.json's stream_max_seconds; a
+  # buffered integration keeps API Gateway's default.
+  timeout_milliseconds = each.value.integration == "rest-stream" ? local.ingress.stream_max_seconds * 1000 : null
 }
 
 resource "aws_api_gateway_deployment" "mapped" {
@@ -144,7 +142,13 @@ resource "aws_api_gateway_deployment" "mapped" {
   rest_api_id = aws_api_gateway_rest_api.mapped[each.key].id
 
   triggers = {
-    routes = sha1(jsonencode([for k, r in local.rest_routes : [r, aws_api_gateway_integration.proxy[k].uri] if r.mapping == each.key]))
+    # Every setting of the API's resources, methods and integrations, so a
+    # change to any of them deploys the stage again.
+    api = sha1(jsonencode([
+      aws_api_gateway_rest_api.mapped[each.key].binary_media_types,
+      aws_api_gateway_resource.proxy[each.key],
+      [for k, r in local.rest_routes : [aws_api_gateway_method.proxy[k], aws_api_gateway_integration.proxy[k]] if r.mapping == each.key],
+    ]))
   }
 
   lifecycle {
@@ -166,11 +170,11 @@ resource "aws_api_gateway_stage" "mapped" {
 resource "aws_lambda_permission" "mapped" {
   for_each = local.rest_functions
 
-  statement_id  = "${var.name}-${each.value.mapping}"
+  statement_id  = "${var.name}-${each.value[0].mapping}"
   action        = "lambda:InvokeFunction"
-  function_name = var.functions[each.value.function].name
+  function_name = var.functions[each.value[0].function].name
   principal     = "apigateway.amazonaws.com"
-  source_arn    = "${aws_api_gateway_rest_api.mapped[each.value.mapping].execution_arn}/*"
+  source_arn    = "${aws_api_gateway_rest_api.mapped[each.value[0].mapping].execution_arn}/*"
 }
 
 # The custom domain: Regional, TLS 1.2, with a DNS-validated certificate in

@@ -12,7 +12,7 @@ Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs
 
 ## Delivery of a stream's messages
 
-A `Watch` stream sends a heartbeat at least every 30 seconds so the Regional REST API's 5-minute idle timeout never ends it, and the gateway shim enforces that timeout and the 15-minute limit. What the shim can't show is whether API Gateway passes each write on as the handler flushes it or holds bytes back, as a proxy that buffers small writes would: the shim copies each write to the client as it is made. A client that sees messages late, or a heartbeat never arrive, would show it. The deployment epic watches a quiet stream through the REST API for longer than the idle timeout and checks each message's arrival time.
+A `Watch` stream sends a heartbeat at least every 30 seconds (`internal/api/observe`) so the Regional REST API's 5-minute idle timeout never ends it (<https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>), and the gateway shim (`cmd/shim-gateway`) enforces that timeout and the 15-minute limit. What the shim can't show is whether API Gateway passes each write on as the handler flushes it or holds bytes back, as a proxy that buffers small writes would: the shim copies each write to the client as it is made. A client that sees messages late, or a heartbeat never arrive, would show it. The deployment epic watches a quiet stream through the REST API for longer than the idle timeout and checks each message's arrival time.
 
 ## Binary bodies through the REST STREAM integration
 
@@ -94,6 +94,10 @@ The cache bucket (`defs.Cache`) holds the archives the agent's cache commands up
 
 ElasticMQ, the local SQS, accepts `DeduplicationScope=messageGroup` and `FifoThroughputLimit=perMessageGroupId` but ignores both (`internal/adapters/emulators`), so it deduplicates across the whole queue where AWS deduplicates per message group (<https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/high-throughput-fifo.html>), and enforces no throughput quota. Thresh's deduplication IDs are stream event IDs (`docs/adr/0003-events-and-deadlines.md`), unique across groups, so the scopes never differ for Thresh; local runs can't show the throughput limit. The deployment epic's `load` run against a real queue covers it.
 
+## The SQS event-source mapping
+
+The SQS shim (`cmd/shim-sqs` over `internal/shim/sqs`) stands in for Lambda's mapping from the log compaction queue to the compactor and from the scheduling FIFO queue to the scheduler (`docs/adr/0007-local-emulation.md`). It runs one poller per function replica, each with one invocation at a time, so locally a queue's consumers never scale. Lambda starts five concurrent invocations of a standard queue's batches, adds up to 300 a minute while messages remain, up to 1,250, and caps a FIFO queue's at its number of message groups or the mapping's maximum concurrency, whichever is lower (<https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html>). The shim's FIFO ordering is ElasticMQ's, and unlike Lambda it stops whenever its Compose profile is recreated, making what it received and didn't invoke the function with visible again at once. So the local stack shows neither how many scheduling passes run at once on AWS nor how a backlog of compactions drains. The deployment epic's `load` run against real queues measures both, as `docs/capacity.md` "Bottlenecks" asks.
+
 ## Concurrent invocations of one Lambda container
 
 The Runtime Interface Emulator dies on a second concurrent invocation (`docs/adr/0007-local-emulation.md`), where Lambda would run it in another execution environment or throttle it. Locally a shim queues invocations per replica, so a function's local concurrency is its replica count in `internal/infra/defs`, a cap chosen for local runs, and local runs can't show Lambda's scaling or throttling; "Lambda concurrency, scaling and cold starts" above covers what the deployment epic measures.
@@ -104,4 +108,4 @@ An environment reads its acquisition token from the SSM parameter its `EnvSpec.B
 
 ## Container resource limits
 
-The container backend applies a template's CPU and memory as container limits, but not its ephemeral disk: Docker can cap a container's writable layer only on some storage drivers (<https://docs.docker.com/reference/cli/docker/container/run/#storage-opt>). A job that fills its disk locally fills the host's. The EC2 backend sizes the instance's volume from the template.
+The container backend applies a template's CPU and memory as container limits, but not its ephemeral disk: Docker can cap a container's writable layer only on some storage drivers (<https://docs.docker.com/reference/cli/docker/container/run/#storage-opt>). A job that fills its disk locally fills the host's. The EC2 backend sizes the instance's volume from the template, and its own epic proves a job can't write past it.

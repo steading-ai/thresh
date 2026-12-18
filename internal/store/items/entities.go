@@ -25,7 +25,9 @@ type Build struct {
 	// Env is the environment it was submitted with, which its steps
 	// already carry.
 	Env map[string]string `dynamodbav:"env,omitempty"`
-	// Source is build.SourceTrigger for a trigger step's child build.
+	// Source is how the build was created: build.SourceTrigger for a
+	// trigger step's child build, build.SourceWebhook for a GitHub
+	// delivery's, empty for the native API's.
 	Source string `dynamodbav:"source,omitempty"`
 	// TriggeredFromBuild and TriggeredFromJob are the build and the trigger
 	// step's job that created it, and TriggerDepth how deep it is in its

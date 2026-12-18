@@ -38,6 +38,12 @@ const apiVersion = "2022-11-28"
 // renew is how long before its expiry an installation token is replaced.
 const renew = 5 * time.Minute
 
+// Timeout bounds each request to GitHub, response body included, unless
+// App.Timeout says otherwise. The reactor handles a batch's records one
+// after another, so a GitHub that hangs would otherwise hold up every
+// build on the shard.
+const Timeout = 5 * time.Second
+
 // App posts as a GitHub App.
 type App struct {
 	// ID is the app's ID, the JWT's issuer.
@@ -47,6 +53,8 @@ type App struct {
 	BaseURL string
 	HTTP    *http.Client
 	Now     func() time.Time
+	// Timeout bounds each request; Timeout when zero.
+	Timeout time.Duration
 
 	mu sync.Mutex
 	// installations holds each repository's installation ID, and tokens
@@ -99,13 +107,17 @@ func (a *App) CreateStatus(ctx context.Context, repo status.Repo, sha string, s 
 	if err != nil {
 		return err
 	}
-	if code == http.StatusUnauthorized {
+	switch code {
+	case http.StatusCreated:
+		return nil
+	case http.StatusUnauthorized:
 		a.forget(repo)
+	case http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
+		// No permission on the repository, a commit it doesn't have, or
+		// the commit's statuses at their limit.
+		return fmt.Errorf("github: status of %s/%s@%s: HTTP %d: %w", repo.Owner, repo.Name, sha, code, status.ErrRefused)
 	}
-	if code != http.StatusCreated {
-		return fmt.Errorf("github: status of %s/%s@%s: HTTP %d", repo.Owner, repo.Name, sha, code)
-	}
-	return nil
+	return fmt.Errorf("github: status of %s/%s@%s: HTTP %d", repo.Owner, repo.Name, sha, code)
 }
 
 // installationToken returns a token of repo's installation, minting one
@@ -128,8 +140,12 @@ func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, 
 		if err != nil {
 			return "", err
 		}
-		if code != http.StatusOK {
-			return "", fmt.Errorf("github: the app isn't installed on %s/%s: HTTP %d", repo.Owner, repo.Name, code)
+		switch code {
+		case http.StatusOK:
+		case http.StatusNotFound:
+			return "", fmt.Errorf("github: the app isn't installed on %s/%s: %w", repo.Owner, repo.Name, status.ErrRefused)
+		default:
+			return "", fmt.Errorf("github: the installation of %s/%s: HTTP %d", repo.Owner, repo.Name, code)
 		}
 		var inst struct {
 			ID int64 `json:"id"`
@@ -144,6 +160,7 @@ func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, 
 		return "", err
 	}
 	if code != http.StatusCreated {
+		a.forget(repo)
 		return "", fmt.Errorf("github: installation %d's token: HTTP %d", id, code)
 	}
 	var minted struct {
@@ -199,6 +216,12 @@ func (a *App) jwt() (string, error) {
 
 // do sends a request and returns its status and at most 1 MiB of its body.
 func (a *App) do(ctx context.Context, method, path, auth string, body []byte) (int, []byte, error) {
+	timeout := a.Timeout
+	if timeout <= 0 {
+		timeout = Timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
 	base := strings.TrimSuffix(a.BaseURL, "/")
 	if base == "" {
 		base = API

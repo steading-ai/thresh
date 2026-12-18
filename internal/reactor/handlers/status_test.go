@@ -2,6 +2,7 @@ package handlers_test
 
 import (
 	"context"
+	"errors"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -15,10 +16,18 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-// posted records each commit status, as GitHub would show them.
-type posted struct{ statuses []status.Status }
+// posted records each commit status, as GitHub would show them, failing
+// the next fail posts.
+type posted struct {
+	statuses []status.Status
+	fail     int
+}
 
 func (p *posted) CreateStatus(_ context.Context, _ status.Repo, _ string, s status.Status) error {
+	if p.fail > 0 {
+		p.fail--
+		return errors.New("github: HTTP 502")
+	}
 	p.statuses = append(p.statuses, s)
 	return nil
 }
@@ -63,7 +72,8 @@ var _ = Describe("reporting a webhook build's state to GitHub", Label(testsuppor
 		for _, c := range []reactor.Change{change(nil, scheduled), change(&scheduled, running), change(&running, passed)} {
 			Expect(reg.Dispatch(ctx, c)).To(Succeed())
 		}
-		Expect(states()).To(Equal([]string{status.Pending, status.Success}))
+		Expect(states()).To(Equal([]string{status.Pending, status.Pending, status.Success}))
+		Expect(gh.statuses[1].Description).To(Equal("Running"))
 		Expect(gh.statuses[0].Context).To(Equal("thresh/app"))
 	})
 
@@ -72,6 +82,14 @@ var _ = Describe("reporting a webhook build's state to GitHub", Label(testsuppor
 		Expect(reg.Dispatch(ctx, change(&running, failed))).To(Succeed())
 		Expect(reg.Dispatch(ctx, change(&running, failed))).To(Succeed())
 		Expect(states()).To(Equal([]string{status.Failure, status.Failure}))
+	})
+
+	It("fails a record whose status can't be posted, and posts it when the record is retried", func(ctx SpecContext) {
+		running, passed := view(build.SourceWebhook, state.BuildRunning), view(build.SourceWebhook, state.BuildPassed)
+		gh.fail = 1
+		Expect(reg.Dispatch(ctx, change(&running, passed))).To(MatchError(ContainSubstring("502")))
+		Expect(reg.Dispatch(ctx, change(&running, passed))).To(Succeed())
+		Expect(states()).To(Equal([]string{status.Success}))
 	})
 
 	It("posts pending again for a build a retry reopens", func(ctx SpecContext) {

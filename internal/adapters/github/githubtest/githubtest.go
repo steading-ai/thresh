@@ -43,6 +43,8 @@ type Server struct {
 	statuses []Posted
 	// Fail answers every status with this code when non-zero.
 	Fail int
+	// Hang holds every request until the client gives up, when set.
+	Hang bool
 }
 
 // New starts a stand-in for the app.
@@ -75,6 +77,13 @@ func (s *Server) Revoke() {
 }
 
 func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	hang := s.Hang
+	s.mu.Unlock()
+	if hang {
+		<-r.Context().Done()
+		return
+	}
 	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
 	switch {
 	case r.Method == http.MethodGet && len(parts) == 4 && parts[0] == "repos" && parts[3] == "installation":

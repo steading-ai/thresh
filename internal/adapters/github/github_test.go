@@ -1,6 +1,7 @@
 package github_test
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
@@ -67,13 +68,35 @@ var _ = Describe("posting commit statuses as a GitHub App", Label(testsupport.Un
 
 	It("fails, for the record to be redelivered, when GitHub is failing", func(ctx SpecContext) {
 		gh.Fail = http.StatusBadGateway
-		Expect(app.CreateStatus(ctx, repo, "c0ffee", pending)).To(MatchError(ContainSubstring("HTTP 502")))
+		err := app.CreateStatus(ctx, repo, "c0ffee", pending)
+		Expect(err).To(MatchError(ContainSubstring("HTTP 502")))
+		Expect(err).NotTo(MatchError(status.ErrRefused), "a retry may pass")
 	})
 
-	It("says so when the app isn't installed on the repository", func(ctx SpecContext) {
+	DescribeTable("marks a status GitHub will never accept as refused", func(code int) {
+		gh.Fail = code
+		Expect(app.CreateStatus(context.Background(), repo, "c0ffee", pending)).To(MatchError(status.ErrRefused))
+	},
+		Entry("without permission", http.StatusForbidden),
+		Entry("for a commit the repository hasn't", http.StatusNotFound),
+		Entry("past the commit's limit of statuses", http.StatusUnprocessableEntity),
+	)
+
+	It("marks a repository the app isn't installed on as refused", func(ctx SpecContext) {
 		err := app.CreateStatus(ctx, status.Repo{Owner: "ivy", Name: "other"}, "c0ffee", pending)
 		Expect(err).To(MatchError(ContainSubstring("isn't installed on ivy/other")))
+		Expect(err).To(MatchError(status.ErrRefused))
 		Expect(gh.Statuses()).To(BeEmpty())
+	})
+
+	It("gives up on a GitHub that doesn't answer, within its timeout", func(ctx SpecContext) {
+		gh.Hang = true
+		app.Timeout = 200 * time.Millisecond
+		start := time.Now()
+		err := app.CreateStatus(ctx, repo, "c0ffee", pending)
+		Expect(err).To(HaveOccurred())
+		Expect(err).NotTo(MatchError(status.ErrRefused))
+		Expect(time.Since(start)).To(BeNumerically("<", 2*time.Second))
 	})
 
 	It("is refused with another app's key", func(ctx SpecContext) {

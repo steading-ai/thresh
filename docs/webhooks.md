@@ -68,6 +68,8 @@ To turn it on:
 1. Create a GitHub App with the repository permission **Commit statuses: Read and write** and no others, and no webhook of its own (<https://docs.github.com/en/apps/creating-github-apps/registering-a-github-app/registering-a-github-app>).
 2. Install it on the repositories whose pipelines report.
 3. Generate its private key, and put the PEM in the SecureString parameter `/thresh/github/app-private-key`.
-4. Set the deployment's `github_app_id` to the app's ID and apply, so the reactor is told the ID and allowed the parameter.
+4. Set the deployment's `github_app_id` to the app's ID and apply, so the reactor is told the ID and allowed the parameter. A reactor that can't read or parse the key logs `reporting commit statuses is off` and reports nothing until its next start.
 
-The reactor reads the key when it starts, and mints an installation token per repository, which it keeps until five minutes before it expires. A status GitHub refuses or doesn't answer fails the stream record, which is redelivered: posting a state again repeats what GitHub shows. A repository the app isn't installed on fails the same way, and its records go to the stream's recovery queue once they run out of retries.
+The description says more than the state: `Scheduled`, `Running` or `Blocked` while pending, then `Passed`, `Failed`, `Canceled`, `Skipped` or `Not run`, and a status is posted when either changes.
+
+The reactor reads the key when it starts, and mints an installation token per repository, which it keeps until five minutes before it expires. Each request to GitHub gives up after five seconds, since the reactor handles a shard's records one at a time. A status GitHub doesn't answer, or answers with another error, fails the stream record, which is redelivered: posting a state again repeats what GitHub shows. A status GitHub will never accept is logged as `status: GitHub refused it` and dropped: one for a repository the app isn't installed on, without permission there, or for a commit it doesn't have. A record the stream's recovery replays after later ones may post an older state; the build's next change corrects it.

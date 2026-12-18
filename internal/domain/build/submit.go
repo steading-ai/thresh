@@ -127,7 +127,7 @@ type NewBuild struct {
 	// parsed already.
 	State state.Versioned[state.BuildState]
 	// Source is how it was created: SourceTrigger for a trigger step's
-	// child build, empty for a submission.
+	// child build, Submission.Source for a submission.
 	Source string
 	// Parent is the trigger step's job that created it, nil for none.
 	Parent *Parent

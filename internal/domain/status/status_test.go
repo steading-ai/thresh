@@ -2,6 +2,8 @@ package status_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -17,12 +19,22 @@ type recorder struct {
 	repo   status.Repo
 	sha    string
 	posted []status.Status
+	err    error
 }
 
 func (r *recorder) CreateStatus(_ context.Context, repo status.Repo, sha string, s status.Status) error {
+	if r.err != nil {
+		return r.err
+	}
 	r.repo, r.sha = repo, sha
 	r.posted = append(r.posted, s)
 	return nil
+}
+
+type missingPipeline struct{}
+
+func (missingPipeline) Pipeline(context.Context, string) (config.Pipeline, error) {
+	return config.Pipeline{}, config.ErrNotFound
 }
 
 type pipelineOf string
@@ -63,7 +75,10 @@ var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.
 		Entry("a webhook build is created", nil, webhook(state.BuildScheduled), true),
 		Entry("it ends", new(webhook(state.BuildRunning)), webhook(state.BuildPassed), true),
 		Entry("a retry reopens it", new(webhook(state.BuildFailed)), webhook(state.BuildRunning), true),
-		Entry("not when it starts running, still pending", new(webhook(state.BuildScheduled)), webhook(state.BuildRunning), false),
+		Entry("it starts running, to say so", new(webhook(state.BuildScheduled)), webhook(state.BuildRunning), true),
+		Entry("it waits at a block step, to say so", new(webhook(state.BuildRunning)), webhook(state.BuildBlocked), true),
+		Entry("a block step's unblocking reopens it", new(webhook(state.BuildBlocked)), webhook(state.BuildRunning), true),
+		Entry("not when it starts failing, still running", new(webhook(state.BuildRunning)), webhook(state.BuildFailing), false),
 		Entry("not for a build from the API", nil, build.View{State: state.BuildScheduled, Commit: "c0ffee"}, false),
 		Entry("not for a webhook build with no commit", nil, build.View{State: state.BuildScheduled, Source: build.SourceWebhook}, false),
 	)
@@ -75,6 +90,28 @@ var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.
 		Expect(r.repo).To(Equal(status.Repo{Owner: "ivy", Name: "app"}))
 		Expect(r.sha).To(Equal("c0ffee"))
 		Expect(r.posted).To(Equal([]status.Status{{State: status.Failure, Description: "Failed", Context: "thresh/app"}}))
+	})
+
+	It("drops a status GitHub refuses for good, so its record isn't retried", func(ctx SpecContext) {
+		r := &recorder{err: fmt.Errorf("not installed: %w", status.ErrRefused)}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git")}
+		Expect(s.Report(ctx, webhook(state.BuildPassed))).To(Succeed())
+	})
+
+	It("fails, for its record to be retried, on any other error", func(ctx SpecContext) {
+		r := &recorder{err: errors.New("connection reset")}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git")}
+		Expect(s.Report(ctx, webhook(state.BuildPassed))).To(MatchError(ContainSubstring("connection reset")))
+		Expect((&status.Service{GitHub: &recorder{}, Pipelines: missingPipeline{}}).Report(ctx, webhook(state.BuildPassed))).To(MatchError(config.ErrNotFound))
+	})
+
+	It("posts nothing for a commit that isn't a hex name", func(ctx SpecContext) {
+		r := &recorder{}
+		s := &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git")}
+		b := webhook(state.BuildPassed)
+		b.Commit = "../../x"
+		Expect(s.Report(ctx, b)).To(Succeed())
+		Expect(r.posted).To(BeEmpty())
 	})
 
 	It("posts nothing for a pipeline whose repository isn't on GitHub", func(ctx SpecContext) {
@@ -95,5 +132,8 @@ var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.
 		Entry("but not another host", "https://github.com.evil.example/ivy/app", status.Repo{}, false),
 		Entry("nor a path deeper than owner/name", "https://github.com/ivy/app/tree/main", status.Repo{}, false),
 		Entry("nor an empty repository", "", status.Repo{}, false),
+		Entry("nor a dot-dot path", "https://github.com/../..", status.Repo{}, false),
+		Entry("nor an escaped one", "https://github.com/%2e%2e/app", status.Repo{}, false),
+		Entry("nor a name of other characters", "https://github.com/ivy/a%20pp", status.Repo{}, false),
 	)
 })

@@ -1,6 +1,7 @@
 package items
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -12,8 +13,8 @@ import (
 	"github.com/steading-ai/thresh/internal/store"
 )
 
-// BuildSource is every build's build_source: builds reach Thresh through
-// its API.
+// BuildSource is the build_source of a build its record names no source
+// for: one submitted through the API.
 const BuildSource = "api"
 
 // OIDC implements oidc.Jobs on the table.
@@ -57,7 +58,7 @@ func (s OIDC) Job(ctx context.Context, id string) (oidc.Job, error) {
 	}
 	out := oidc.Job{
 		ID: j.ID, PipelineID: p.ID, PipelineSlug: p.Slug,
-		BuildID: b.ID, BuildNumber: b.Number, BuildBranch: b.Branch, BuildCommit: b.Commit, BuildSource: BuildSource,
+		BuildID: b.ID, BuildNumber: b.Number, BuildBranch: b.Branch, BuildCommit: b.Commit, BuildSource: cmp.Or(b.Source, BuildSource),
 		StepKey: def.Key, ClusterID: j.ClusterID, QueueID: j.QueueID, Audiences: p.OIDCAudiences,
 	}
 	if j.ClusterID != "" {

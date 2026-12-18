@@ -79,7 +79,6 @@ type settings struct {
 	S3PathStyle      bool     `config:"s3_path_style"`
 	GitHubAppID      string   `config:"github_app_id"`
 	GitHubAppKey     string   `config:"github_app_key_parameter"`
-	GitHubAPI        string   `config:"github_api_url"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -107,7 +106,6 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
 	{Name: "github_app_id", Usage: "the GitHub App that reports webhook builds' states as commit statuses; none reports nothing"},
 	{Name: "github_app_key_parameter", Default: "/thresh/github/app-private-key", Usage: "the SSM parameter holding the GitHub App's private key, in PEM"},
-	{Name: "github_api_url", Default: github.API, Usage: "GitHub's REST API"},
 	{Name: "synthetic_endpoint", Usage: "the load driver's control API (cmd/thresh-load), for queues whose template names the synthetic backend; none when empty"},
 }}
 
@@ -276,11 +274,13 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.Logs(reg, compactions)
 	handlers.Events(reg, &event.Log{Store: items.Events{Table: t}})
 	if s.GitHubAppID != "" {
-		app, err := githubApp(ctx, s)
-		if err != nil {
-			return nil, err
+		// Without its key the reactor reports nothing, and does the rest
+		// of its work.
+		if app, err := githubApp(ctx, s); err != nil {
+			logger.Error("reactor: reporting commit statuses is off", "error", err)
+		} else {
+			handlers.Status(reg, &status.Service{GitHub: app, Pipelines: items.Config{Table: t}, Log: logger})
 		}
-		handlers.Status(reg, &status.Service{GitHub: app, Pipelines: items.Config{Table: t}})
 	}
 	fn.reactor = &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}
 	return fn, nil
@@ -301,5 +301,5 @@ func githubApp(ctx context.Context, s settings) (*github.App, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reactor: %w", err)
 	}
-	return &github.App{ID: s.GitHubAppID, Key: key, BaseURL: s.GitHubAPI}, nil
+	return &github.App{ID: s.GitHubAppID, Key: key}, nil
 }

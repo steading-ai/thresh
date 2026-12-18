@@ -125,6 +125,15 @@ var _ = Describe("a webhook build's commit statuses, from the table's stream", O
 			Eventually(states).WithTimeout(60 * time.Second).Should(Equal([]string{status.Pending}))
 			Expect(cancels.CancelBuild(ctx, b.BuildID, build.Cancel{Reason: "spec"}, nil)).To(Succeed())
 			Eventually(states).WithTimeout(60 * time.Second).Should(Equal([]string{status.Pending, status.Error}))
+			// Each transition posts once, and once more when its record is
+			// redelivered.
+			transitions := 0
+			for i, p := range gh.Statuses() {
+				if i == 0 || p.State != gh.Statuses()[i-1].State || p.Description != gh.Statuses()[i-1].Description {
+					transitions++
+				}
+			}
+			Expect(len(gh.Statuses())).To(BeNumerically("<=", 2*transitions))
 			last := gh.Statuses()[len(gh.Statuses())-1]
 			Expect(last).To(Equal(githubtest.Posted{Repo: "ivy/app", SHA: "c0ffee", State: status.Error, Description: "Canceled", Context: "thresh/app"}))
 		})

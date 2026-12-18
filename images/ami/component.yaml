@@ -5,6 +5,8 @@
 # its systemd unit. The environments module renders it with templatefile,
 # filling boot_script and service_unit from boot.sh and thresh-agent.service;
 # the agent's pins are images/ami/VERSIONS', which a unit spec keeps equal.
+# One component serves every architecture the image is built for: it picks
+# the agent's tarball and sum by the architecture it runs on.
 # The document's syntax:
 # https://docs.aws.amazon.com/imagebuilder/latest/userguide/toe-use-documents.html
 name: thresh-environment
@@ -24,9 +26,15 @@ phases:
         inputs:
           commands:
             - set -euo pipefail
+            - |
+              case "$(uname -m)" in
+                aarch64) tarball=buildkite-agent-linux-arm64-4.15.0.tar.gz sum=9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03 ;;
+                x86_64) tarball=buildkite-agent-linux-amd64-4.15.0.tar.gz sum=ded4c8b12a73e9a16d8ad3374f592c440b98599a0ceccc5a54924f5d9c6215ab ;;
+                *) echo "no agent pinned for $(uname -m)" >&2; exit 1 ;;
+              esac
             - cd "$(mktemp -d)"
-            - curl -fsSL --retry 3 -o agent.tar.gz https://github.com/buildkite/agent/releases/download/v4.15.0/buildkite-agent-linux-arm64-4.15.0.tar.gz
-            - echo "9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03  agent.tar.gz" | sha256sum -c -
+            - curl -fsSL --retry 3 -o agent.tar.gz "https://github.com/buildkite/agent/releases/download/v4.15.0/$tarball"
+            - echo "$sum  agent.tar.gz" | sha256sum -c -
             - tar -xzf agent.tar.gz ./buildkite-agent
             - install -m 0755 buildkite-agent /usr/local/bin/buildkite-agent
       - name: CreateUser

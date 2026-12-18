@@ -2,6 +2,7 @@ package ami_test
 
 import (
 	"bufio"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -40,14 +42,18 @@ var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsup
 		v := versions("VERSIONS")
 		Expect(v["AL2023_RELEASE"]).To(MatchRegexp(`^2023\.\d+\.\d{8}$`))
 		Expect(v["AL2023_KERNEL"]).To(MatchRegexp(`^\d+\.\d+$`))
-		Expect(v).To(HaveKeyWithValue("AL2023_ARCH", "arm64"))
+		Expect(strings.Fields(v["AL2023_ARCHES"])).To(ConsistOf("arm64", "x86_64"))
+		Expect(strings.Fields(v["AL2023_ARCHES"])).To(ContainElement(v["AL2023_ARCH"]))
 		Expect(v["CHECKED"]).To(MatchRegexp(`^\d{4}-\d{2}-\d{2}$`))
 	})
 
 	It("pins the agent as images/agent/VERSIONS does", func() {
 		ami, agent := versions("VERSIONS"), versions("../agent/VERSIONS")
 		Expect(ami["AGENT_VERSION"]).To(Equal(agent["AGENT_VERSION"]))
-		Expect(ami["AGENT_SHA256_ARM64"]).To(Equal(agent["AGENT_SHA256_ARM64"]))
+		for _, arch := range []string{"AMD64", "ARM64"} {
+			Expect(ami["AGENT_SHA256_"+arch]).To(MatchRegexp(`^[0-9a-f]{64}$`))
+			Expect(ami["AGENT_SHA256_"+arch]).To(Equal(agent["AGENT_SHA256_"+arch]), arch)
+		}
 	})
 
 	It("installs, checks and validates that agent in the component", func() {
@@ -55,14 +61,96 @@ var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsup
 		b, err := os.ReadFile("component.yaml")
 		Expect(err).NotTo(HaveOccurred())
 		c := string(b)
-		version, sum := v["AGENT_VERSION"], v["AGENT_SHA256_ARM64"]
-		Expect(c).To(ContainSubstring("https://github.com/buildkite/agent/releases/download/v" + version + "/buildkite-agent-linux-" + v["AL2023_ARCH"] + "-" + version + ".tar.gz"))
-		Expect(c).To(ContainSubstring(`echo "` + sum + `  agent.tar.gz" | sha256sum -c -`))
+		version := v["AGENT_VERSION"]
+		Expect(c).To(ContainSubstring("https://github.com/buildkite/agent/releases/download/v" + version + "/$tarball"))
+		for _, arch := range []string{"arm64", "amd64"} {
+			Expect(c).To(ContainSubstring("tarball=buildkite-agent-linux-" + arch + "-" + version + ".tar.gz sum=" + v["AGENT_SHA256_"+strings.ToUpper(arch)] + " ;;"))
+		}
 		Expect(c).To(ContainSubstring(`grep -F "buildkite-agent version ` + version + `"`))
-		// The URL names the version twice and the validate step once, so a
-		// fourth names some other agent.
-		Expect(strings.Count(c, version)).To(Equal(3))
+		// Each tarball names the version once, the URL once and the validate
+		// step once, so a fifth names some other agent.
+		Expect(strings.Count(c, version)).To(Equal(4))
 		Expect(strings.Count(c, "releases/download/")).To(Equal(1))
+	})
+})
+
+// installAgent runs the component's InstallAgent step, rendered as
+// templatefile renders it, on a machine whose uname -m is machine, with
+// fakes for the commands that reach outside it. It returns the step's exit
+// status and what the fakes recorded: curl's URL and the line sha256sum
+// checked.
+func installAgent(machine string) (status int, url, checked string) {
+	GinkgoHelper()
+	b, err := os.ReadFile("component.yaml")
+	Expect(err).NotTo(HaveOccurred())
+	var doc struct {
+		Phases []struct {
+			Name  string
+			Steps []struct {
+				Name   string
+				Inputs yaml.Node
+			}
+		}
+	}
+	Expect(yaml.Unmarshal(b, &doc)).To(Succeed())
+	var commands []string
+	for _, p := range doc.Phases {
+		for _, s := range p.Steps {
+			if s.Name == "InstallAgent" {
+				var in struct{ Commands []string }
+				Expect(s.Inputs.Decode(&in)).To(Succeed())
+				commands = in.Commands
+			}
+		}
+	}
+	Expect(commands).NotTo(BeEmpty())
+	script := strings.Join(commands, "\n")
+
+	dir := GinkgoT().TempDir()
+	bin, log := filepath.Join(dir, "bin"), filepath.Join(dir, "log")
+	Expect(os.MkdirAll(bin, 0o755)).To(Succeed())
+	fakes := map[string]string{
+		"uname":     `echo "` + machine + `"`,
+		"curl":      `printf '%s' "${@: -1}" >"` + log + `.url"; : >agent.tar.gz`,
+		"sha256sum": `cat >"` + log + `.sum"`,
+		"tar":       `: >buildkite-agent`,
+		"install":   `:`,
+	}
+	for name, body := range fakes {
+		Expect(os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/bash\n"+body+"\n"), 0o755)).To(Succeed())
+	}
+	cmd := exec.Command("bash", "-c", script)
+	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "TMPDIR=" + dir}
+	cmd.Stderr = GinkgoWriter
+	if err := cmd.Run(); err != nil {
+		var exit *exec.ExitError
+		Expect(errors.As(err, &exit)).To(BeTrue(), err.Error())
+		status = exit.ExitCode()
+	}
+	u, _ := os.ReadFile(log + ".url")
+	sum, _ := os.ReadFile(log + ".sum")
+	return status, string(u), strings.TrimSpace(string(sum))
+}
+
+var _ = Describe("the environment image's component, on each architecture", Label(testsupport.Unit, testsupport.Req(3)), func() {
+	DescribeTable("installs that architecture's agent, checked against its sum, and no other",
+		func(machine, arch, other string) {
+			v := versions("VERSIONS")
+			status, url, checked := installAgent(machine)
+			Expect(status).To(Equal(0))
+			Expect(url).To(Equal("https://github.com/buildkite/agent/releases/download/v" + v["AGENT_VERSION"] + "/buildkite-agent-linux-" + arch + "-" + v["AGENT_VERSION"] + ".tar.gz"))
+			Expect(checked).To(Equal(v["AGENT_SHA256_"+strings.ToUpper(arch)] + "  agent.tar.gz"))
+			Expect(url + checked).NotTo(ContainSubstring(other))
+			Expect(checked).NotTo(ContainSubstring(v["AGENT_SHA256_"+strings.ToUpper(other)]))
+		},
+		Entry("arm64, as AL2023's arm64 image names it", "aarch64", "arm64", "amd64"),
+		Entry("amd64, on AL2023's x86_64 image", "x86_64", "amd64", "arm64"),
+	)
+
+	It("fails on an architecture no agent is pinned for, and downloads nothing", func() {
+		status, url, _ := installAgent("riscv64")
+		Expect(status).NotTo(Equal(0))
+		Expect(url).To(BeEmpty())
 	})
 })
 

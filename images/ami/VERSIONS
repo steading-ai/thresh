@@ -13,11 +13,17 @@
 # https://docs.aws.amazon.com/linux/al2023/ug/ec2.html gives; that the name
 # resolves in every Region is shown by the EC2 backend's build (thresh#113).
 # The newest release's image is named by the public SSM parameter
-# /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64,
-# which is what a pin update reads.
+# /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+# (-x86_64 for x86_64), which is what a pin update reads.
+#
+# The image is built for each of AL2023_ARCHES, as AL2023 names them, from
+# the same component, which installs the agent for the architecture it runs
+# on. AL2023_ARCH is the one the environments module builds today.
 AL2023_RELEASE=2023.12.20261217
 AL2023_KERNEL=6.18
+AL2023_ARCHES="arm64 x86_64"
 AL2023_ARCH=arm64
 AGENT_VERSION=4.15.0
+AGENT_SHA256_AMD64=ded4c8b12a73e9a16d8ad3374f592c440b98599a0ceccc5a54924f5d9c6215ab
 AGENT_SHA256_ARM64=9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03
 CHECKED=2026-12-17

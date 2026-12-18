@@ -49,6 +49,7 @@ module "thresh" {
   package_dir         = "${path.root}/../../../.thresh/dist"
   global_env_limit    = 2
   backend             = "fake"
+  environment_network = true
   edge_endpoint       = var.edge_endpoint
   domain_name         = var.domain_name
   zone_id             = var.zone_id

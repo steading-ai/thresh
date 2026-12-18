@@ -16,31 +16,31 @@ The scenario is [Saturation](load/report.md#saturation), `N = 600` jobs. Read an
 
 | Edge operation | Source of the rate | Requests a second | Read units a second | Write units a second | Concurrency |
 |---|---|---:|---:|---:|---:|
-| `logs.chunk.upload` | `chunks_interval_seconds = 1` ([`cmd/edge`](../cmd/edge/main.go)), a chunk a second while the job writes | `E × 1 = 1000` | `1000 × 4.00 = 4000` | `1000 × 1.00 = 1000` | `1000 × 0.115 = 115` |
-| `job.state` | `job_status_interval = 5` ([`cmd/edge`](../cmd/edge/main.go)) | `E / 5 = 200` | `200 × 2.00 = 400` | `200 × 0.00 = 0.00` | `200 × 0.007 = 1.40` |
-| `agent.heartbeat` | `heartbeat_interval = 60` ([`cmd/edge`](../cmd/edge/main.go)) | `E / 60 = 16.7` | `16.7 × 1.00 = 16.7` | `16.7 × 3.00 = 50.0` | `16.7 × 0.088 = 1.47` |
-| `agent.connect` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 2.00 = 3.33` | `1.67 × 1.00 = 1.67` | `1.67 × 0.155 = 0.26` |
-| `agent.register` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 4.33 = 7.22` | `1.67 × 10.00 = 16.7` | `1.67 × 0.385 = 0.64` |
-| `job.acquire` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 10.00 = 16.7` | `1.67 × 13.00 = 21.7` | `1.67 × 0.489 = 0.81` |
-| `job.finish` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 2.00 = 3.33` | `1.67 × 6.00 = 10.0` | `1.67 × 0.181 = 0.30` |
-| `job.start` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 2.00 = 3.33` | `1.67 × 2.00 = 3.33` | `1.67 × 0.161 = 0.27` |
-| `dispatch.ping` | `225 / N = 0.38` a job, [Saturation](load/report.md#saturation) | `n / N × J = 0.62` | `0.62 × 2.08 = 1.30` | `0.62 × 2.25 = 1.41` | `0.62 × 0.116 = 0.07` |
-| `agent.disconnect` | `147 / N = 0.24` a job, [Saturation](load/report.md#saturation) | `n / N × J = 0.41` | `0.41 × 2.00 = 0.82` | `0.41 × 1.00 = 0.41` | `0.41 × 0.123 = 0.05` |
-| **All** | | `R = 1226` | `= 4453` | `= 1105` | `= 120` |
+| `logs.chunk.upload` | `chunks_interval_seconds = 1` ([`cmd/edge`](../cmd/edge/main.go)), a chunk a second while the job writes | `E × 1 = 1000` | `1000 × 4.00 = 4000` | `1000 × 1.00 = 1000` | `1000 × 0.098 = 98.0` |
+| `job.state` | `job_status_interval = 5` ([`cmd/edge`](../cmd/edge/main.go)) | `E / 5 = 200` | `200 × 2.00 = 400` | `200 × 0.00 = 0.00` | `200 × 0.002 = 0.40` |
+| `agent.heartbeat` | `heartbeat_interval = 60` ([`cmd/edge`](../cmd/edge/main.go)) | `E / 60 = 16.7` | `16.7 × 1.00 = 16.7` | `16.7 × 4.00 = 66.7` | `16.7 × 0.074 = 1.23` |
+| `agent.connect` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 2.00 = 3.33` | `1.67 × 1.00 = 1.67` | `1.67 × 0.156 = 0.26` |
+| `agent.register` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 4.36 = 7.27` | `1.67 × 10.00 = 16.7` | `1.67 × 0.381 = 0.64` |
+| `job.acquire` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 10.00 = 16.7` | `1.67 × 13.00 = 21.7` | `1.67 × 0.491 = 0.82` |
+| `job.finish` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 2.00 = 3.33` | `1.67 × 6.00 = 10.0` | `1.67 × 0.187 = 0.31` |
+| `job.start` | `600 / N = 1.00` a job, [Saturation](load/report.md#saturation) | `n / N × J = 1.67` | `1.67 × 2.00 = 3.33` | `1.67 × 2.00 = 3.33` | `1.67 × 0.144 = 0.24` |
+| `dispatch.ping` | `300 / N = 0.50` a job, [Saturation](load/report.md#saturation) | `n / N × J = 0.83` | `0.83 × 2.04 = 1.70` | `0.83 × 3.63 = 3.02` | `0.83 × 0.143 = 0.12` |
+| `agent.disconnect` | `192 / N = 0.32` a job, [Saturation](load/report.md#saturation) | `n / N × J = 0.53` | `0.53 × 2.00 = 1.07` | `0.53 × 1.00 = 0.53` | `0.53 × 0.158 = 0.08` |
+| **All** | | `R = 1226` | `= 4453` | `= 1124` | `= 102` |
 
 | Function | Invocations a job | Invocations a second | Read units a second | Write units a second | Concurrency |
 |---|---|---:|---:|---:|---:|
-| `reactor` | `6573 / N + 9.0 = 19.95`: the scenario's, and at most one more for each of the job's heartbeats past the scenario's, as each adds a stream record and a heartbeat-loss message ([ADR 0003](adr/0003-events-and-deadlines.md)), [Saturation](load/report.md#saturation) | `= 33.3` | `33.3 × 5.86 = 195` | `33.3 × 4.65 = 155` | `33.3 × 0.180 = 5.99` |
-| `scheduler` | `1033 / N = 1.72`, [Saturation](load/report.md#saturation) | `= 2.87` | `2.87 × 10.27 = 29.5` | `2.87 × 10.71 = 30.7` | `2.87 × 0.282 = 0.81` |
-| `timers` | `1123 / N + 9.0 = 10.87`: the scenario's, and at most one more for each of the job's heartbeats past the scenario's, as each adds a stream record and a heartbeat-loss message ([ADR 0003](adr/0003-events-and-deadlines.md)), [Saturation](load/report.md#saturation) | `= 18.1` | `18.1 × 1.45 = 26.3` | `18.1 × 0.35 = 6.34` | `18.1 × 0.006 = 0.11` |
-| `compactor` | `1`, a compaction each job that ends, of `2` seconds for the model's 600 chunks ([ADR 0008](adr/0008-log-storage.md)); units from [Saturation](load/report.md#saturation), whose jobs wrote `36944 / N = 61.6` chunks and took 131 ms, the reads scaled to 600 chunks (`600 / 61.6 = 9.7`) | `= 1.67` | `1.67 × 32.35 = 53.9` | `1.67 × 4.00 = 6.67` | `1.67 × 2.000 = 3.33` |
-| **With the edge** | | `= 1282` | `reads = 4757` | `writes = 1304` | `concurrency = 131` |
+| `reactor` | `7127 / N + 9.0 = 20.88`: the scenario's, and at most one more for each of the job's heartbeats past the scenario's, as each adds a stream record and a heartbeat-loss message ([ADR 0003](adr/0003-events-and-deadlines.md)), [Saturation](load/report.md#saturation) | `= 34.8` | `34.8 × 5.25 = 183` | `34.8 × 4.47 = 156` | `34.8 × 0.153 = 5.32` |
+| `scheduler` | `2052 / N = 3.42`, [Saturation](load/report.md#saturation) | `= 5.70` | `5.70 × 14.77 = 84.2` | `5.70 × 5.93 = 33.8` | `5.70 × 0.145 = 0.83` |
+| `timers` | `862 / N + 9.0 = 10.44`: the scenario's, and at most one more for each of the job's heartbeats past the scenario's, as each adds a stream record and a heartbeat-loss message ([ADR 0003](adr/0003-events-and-deadlines.md)), [Saturation](load/report.md#saturation) | `= 17.4` | `17.4 × 1.47 = 25.6` | `17.4 × 0.45 = 7.83` | `17.4 × 0.003 = 0.05` |
+| `compactor` | `1`, a compaction each job that ends, of `2` seconds for the model's 600 chunks ([ADR 0008](adr/0008-log-storage.md)); units from [Saturation](load/report.md#saturation), whose jobs wrote `41340 / N = 68.9` chunks and took 130 ms, the reads scaled to 600 chunks (`600 / 68.9 = 8.7`) | `= 1.67` | `1.67 × 30.91 = 51.5` | `1.67 × 4.00 = 6.67` | `1.67 × 2.000 = 3.33` |
+| **With the edge** | | `= 1286` | `reads = 4797` | `writes = 1327` | `concurrency = 112` |
 
 | Other work | Source | A second |
 |---|---|---:|
-| Stream records the reactor takes | `12627 / N = 21.0` a job in [Saturation](load/report.md#saturation), and one a heartbeat past the scenario's; chunks never reach it ([`internal/infra/defs`](../internal/infra/defs/mapping.go)) | `(21.0 + 9.0) × J = 50.1` |
+| Stream records the reactor takes | `13795 / N = 23.0` a job in [Saturation](load/report.md#saturation), and one a heartbeat past the scenario's; chunks never reach it ([`internal/infra/defs`](../internal/infra/defs/mapping.go)) | `(23.0 + 9.0) × J = 53.3` |
 | SQS messages, timers queue | a heartbeat-loss message a heartbeat, and the acquire window, accepted-not-started and teardown grace once a job ([ADR 0003](adr/0003-events-and-deadlines.md)) | `E / 60 + 3 × J = 21.7` |
-| SQS messages, scheduling queue | at least one a scheduler invocation | `≥ 2.87` |
+| SQS messages, scheduling queue | at least one a scheduler invocation | `≥ 5.70` |
 | SQS messages, compaction queue | one a job ([ADR 0008](adr/0008-log-storage.md)) | `J = 1.67` |
 | Scheduler schedules created, and as many deleted | job expiry and environment lifetime each job, and job timeout and build lifetime when a step sets one and a build has one job ([ADR 0003](adr/0003-events-and-deadlines.md)) | `2 × J = 3.33` to `4 × J = 6.67` |
 | S3 PUT-class requests | the compacted log's multipart upload, created, one part and completed, and its offset table, each job ([ADR 0008](adr/0008-log-storage.md)); a chunk over 7 KiB adds one, and the scenario's chunks never are | `4 × J = 6.67` |
@@ -78,16 +78,16 @@ The ratio of the model to each limit, at the model's `E = 1000` environments of 
 
 | Limit | Model | Ratio | Reaches the limit at |
 |---|---|---:|---:|
-| One Thresh queue's scheduling passes, one at a time ([ADR 0003](adr/0003-events-and-deadlines.md)) | `seconds of passes a second = 0.81` | `0.81 / 1.00 = 81%` | `J = 1.67 / 0.80918 = 2.06` jobs a second |
+| One Thresh queue's scheduling passes, one at a time ([ADR 0003](adr/0003-events-and-deadlines.md)) | `seconds of passes a second = 0.83` | `0.83 / 1.00 = 83%` | `J = 1.67 / 0.82650 = 2.02` jobs a second |
 | Stream readers a shard[^ddb-quotas] | `the reactor's mapping = 1.00` | `1.00 / 2.00 = 50%` | doesn't grow |
-| A new table's start, reads[^ddb-ondemand] | `reads = 4757` | `4757 / 12000 = 40%` | `E = 1000 / 0.3964 = 2522` |
-| A new table's start, writes[^ddb-ondemand] | `writes = 1304` | `1304 / 4000 = 33%` | `E = 1000 / 0.3259 = 3069` |
-| Lambda concurrency, every function[^lambda-limits] | `concurrency = 131` | `131 / 1000 = 13%` | `E = 1000 / 0.1305 = 7662` |
-| API Gateway account rate[^apigw-limits] | `edge requests = 1226` | `1226 / 10000 = 12%` | `E = 1000 / 0.1226 = 8156` |
-| Lambda synchronous invocations[^lambda-limits] | `edge requests = 1226` | `1226 / 10000 = 12%` | `E = 1000 / 0.1226 = 8156` |
-| DynamoDB table, read units[^ddb-quotas] | `reads = 4757` | `4757 / 40000 = 12%` | `E = 1000 / 0.1189 = 8408` |
-| DynamoDB table, write units[^ddb-quotas] | `writes = 1304` | `1304 / 40000 = 3.3%` | `E = 1000 / 0.0326 = 30686` |
-| Scheduling queue sends, one queue's partition[^sqs-quotas] | `scheduler invocations = 2.87` | `2.87 / 300 = 0.96%` | `J = 1.67 / 0.00956 = 174` jobs a second |
+| A new table's start, reads[^ddb-ondemand] | `reads = 4797` | `4797 / 12000 = 40%` | `E = 1000 / 0.3998 = 2501` |
+| A new table's start, writes[^ddb-ondemand] | `writes = 1327` | `1327 / 4000 = 33%` | `E = 1000 / 0.3318 = 3013` |
+| API Gateway account rate[^apigw-limits] | `edge requests = 1226` | `1226 / 10000 = 12%` | `E = 1000 / 0.1226 = 8154` |
+| Lambda synchronous invocations[^lambda-limits] | `edge requests = 1226` | `1226 / 10000 = 12%` | `E = 1000 / 0.1226 = 8154` |
+| DynamoDB table, read units[^ddb-quotas] | `reads = 4797` | `4797 / 40000 = 12%` | `E = 1000 / 0.1199 = 8338` |
+| Lambda concurrency, every function[^lambda-limits] | `concurrency = 112` | `112 / 1000 = 11%` | `E = 1000 / 0.1116 = 8958` |
+| DynamoDB table, write units[^ddb-quotas] | `writes = 1327` | `1327 / 40000 = 3.3%` | `E = 1000 / 0.0332 = 30134` |
+| Scheduling queue sends, one queue's partition[^sqs-quotas] | `scheduler invocations = 5.70` | `5.70 / 300 = 1.9%` | `J = 1.67 / 0.01900 = 87.7` jobs a second |
 | Global counter's partition, write units[^ddb-partition] | `counter writes = 6.67` | `6.67 / 1000 = 0.67%` | `J = 1.67 / 0.00667 = 250` jobs a second |
 | `DeleteSchedule`[^scheduler-quotas] | `schedules deleted = 6.67` | `6.67 / 1000 = 0.67%` | `J = 1.67 / 0.00667 = 250` jobs a second |
 | STS, at most one `AssumeRole` a job[^sts-quota] | `credential fetches = 1.67` | `1.67 / 600 = 0.28%` | `J = 1.67 / 0.00278 = 600` jobs a second |
@@ -95,7 +95,7 @@ The ratio of the model to each limit, at the model's `E = 1000` environments of 
 | KMS ECC requests[^kms-rps] | `signs = 1.67` | `1.67 / 1000 = 0.17%` | `J = 1.67 / 0.00167 = 1000` jobs a second |
 | `CreateSchedule`[^scheduler-quotas] | `schedules created = 6.67` | `6.67 / 5000 = 0.13%` | `J = 1.67 / 0.00133 = 1250` jobs a second |
 
-**As environments grow, the first quota reached is "Lambda concurrency, every function",** at about `E = 7662` environments of these jobs; it is adjustable.[^lambda-limits] Its order among the next few rests on the local stack's latencies and units, so the measurement plan settles which comes first. **The first limit no quota request lifts is the global counter's partition,** at `J = 250` jobs a second whatever the number of environments: jobs of `D = E / J = 4.0` seconds at the model's environments.[^ddb-partition] The month's spending ledger meets the same bound, and transaction conflicts and retries bring the real ceiling lower ([`docs/data-model.md`](data-model.md)). The change that lifts it is sharding the counter and the ledger, the fallback [ADR 0005](adr/0005-capacity-and-scheduling.md) leaves open.
+**As environments grow, the first quota reached is "API Gateway account rate",** at about `E = 8154` environments of these jobs; it is adjustable.[^apigw-limits] Its order among the next few rests on the local stack's latencies and units, so the measurement plan settles which comes first. **The first limit no quota request lifts is the global counter's partition,** at `J = 250` jobs a second whatever the number of environments: jobs of `D = E / J = 4.0` seconds at the model's environments.[^ddb-partition] The month's spending ledger meets the same bound, and transaction conflicts and retries bring the real ceiling lower ([`docs/data-model.md`](data-model.md)). The change that lifts it is sharding the counter and the ledger, the fallback [ADR 0005](adr/0005-capacity-and-scheduling.md) leaves open.
 
 <!-- end of capmodel:headroom -->
 
@@ -136,18 +136,18 @@ The control plane's cost for 1,000 job-hours (`E × 1 = 1000` environment-hours)
 | Item | Quantity | Price | Cost |
 |---|---|---|---:|
 | API Gateway HTTP API requests | `1226 × 3600 = 4.41 million` | $1.00 a million, first 300 million[^apigw-price] | `$4.41` |
-| Lambda requests | `1282 × 3600 = 4.62 million` | $0.20 a million, Arm[^lambda-price] | `$0.92` |
-| Lambda duration, the edge at 256 MB ([ADR 0008](adr/0008-log-storage.md)) | `120.27 × 3600 × 0.250 = 108247` GB-s | $0.0000133334 a GB-second, Arm[^lambda-price] | `$1.44` |
+| Lambda requests | `1286 × 3600 = 4.63 million` | $0.20 a million, Arm[^lambda-price] | `$0.93` |
+| Lambda duration, the edge at 256 MB ([ADR 0008](adr/0008-log-storage.md)) | `102.10 × 3600 × 0.250 = 91892` GB-s | $0.0000133334 a GB-second, Arm[^lambda-price] | `$1.23` |
 | Lambda duration, the compactor at 512 MB ([ADR 0008](adr/0008-log-storage.md)) | `3.33 × 3600 × 0.500 = 6000` GB-s | $0.0000133334 a GB-second, Arm[^lambda-price] | `$0.08` |
-| Lambda duration, the reactor, scheduler and timers at 128 MB, Lambda's default[^lambda-memory] | `6.90 × 3600 × 0.125 = 3107` GB-s | $0.0000133334 a GB-second, Arm[^lambda-price] | `$0.04` |
-| DynamoDB write units | `1304 × 3600 = 4.69 million` | $0.625 a million[^ddb-price] | `$2.93` |
-| DynamoDB read units | `4757 × 3600 = 17.13 million` | $0.125 a million[^ddb-price] | `$2.14` |
+| Lambda duration, the reactor, scheduler and timers at 128 MB, Lambda's default[^lambda-memory] | `6.20 × 3600 × 0.125 = 2791` GB-s | $0.0000133334 a GB-second, Arm[^lambda-price] | `$0.04` |
+| DynamoDB write units | `1327 × 3600 = 4.78 million` | $0.625 a million[^ddb-price] | `$2.99` |
+| DynamoDB read units | `4797 × 3600 = 17.27 million` | $0.125 a million[^ddb-price] | `$2.16` |
 | SQS requests, the timers and compaction queues | `(21.7 + 1.67) × 3 × 3600 = 252000` | $0.40 a million, standard[^sqs-standard] | `$0.10` |
-| SQS requests, the scheduling queue | `2.87 × 3 × 3600 = 30990` | $0.50 a million, FIFO[^sqs-price] | `$0.02` |
+| SQS requests, the scheduling queue | `5.70 × 3 × 3600 = 61560` | $0.50 a million, FIFO[^sqs-price] | `$0.03` |
 | KMS `Sign` | `1.67 × 3600 = 6000` | $0.15 for 10,000 asymmetric requests[^kms-price] | `$0.09` |
 | S3 PUT-class requests, compaction | `4 × 1.67 × 3600 = 24000` | $0.005 for 1,000[^s3-price] | `$0.12` |
 
-**About `$12.30` for 1,000 job-hours** at the scenario's chunks (`4.41 + 0.92 + 1.44 + 0.08 + 0.04 + 2.93 + 2.14 + 0.10 + 0.02 + 0.09 + 0.12 = 12.30`).
+**About `$12.17` for 1,000 job-hours** at the scenario's chunks (`4.41 + 0.93 + 1.23 + 0.08 + 0.04 + 2.99 + 2.16 + 0.10 + 0.03 + 0.09 + 0.12 = 12.17`).
 
 <!-- end of capmodel:cost -->
 

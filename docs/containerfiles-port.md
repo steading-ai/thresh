@@ -76,6 +76,22 @@ Cost Explorer held no figures yet for a day-old account, so Thresh's costs are c
 
 On these two builds, Actions' list price is 5.2 times Thresh's instance cost for the pull request ($0.42 against $0.081) and 6.0 to 8.1 times for the push to main ($0.61 against $0.10 estimated or $0.0755 measured for 19 jobs). The ratios leave out the control plane, a few cents a day shared by every pipeline, and the keys' fixed $5 a month, and rest on one build of each kind.
 
+### A month of containerfiles
+
+Between 2026-11-18 and 2026-12-18, `build.yml` ran 1,000 times: 890 for pull requests, most of them Renovate's, 88 for pushes and 22 on its schedule. Those runs held 6,011 jobs that ran 295 job-hours, counted from each job's start to its end with the GitHub API, and 21,519 billable minutes, $129 at list price.
+
+On Thresh each job adds about 75 seconds of boot, so the same jobs come to at most `295 + 6,011 × 75 s ≈ 420` instance-hours. At build 30's measured `$0.0755 / 0.95 h ≈ $0.080` an instance-hour, Spot, volume and address together, that is about $34 a month. It's an upper bound: it prices every job at the `amd64` rate, though the upload runs on `default` at about half of it, and it keeps Actions' durations, though Thresh's 4-vCPU instances built most images faster.
+
+| Item | A month |
+|---|---:|
+| Instances for containerfiles' builds, at most | $34 |
+| KMS keys, five at $1 | $5 |
+| Route 53 hosted zone | $0.50 |
+| Lambda and DynamoDB requests, at 2026-12-18's rate of about $0.04 a day | about $1.20 |
+| **Total, before log and artifact storage** | **about $41** |
+
+CloudWatch Logs ingestion and S3 storage of logs and artifacts aren't in it; Cost Explorer will give them once a month of usage has settled there. The total leaves the deployment's $100 a month budget about $59 for them and for other pipelines.
+
 ## Spot interruptions
 
 None in builds 29 and 30. Every instance EC2 still listed for them ended with the reason "User initiated", none with a Spot interruption's, and the reactor, which receives EC2's Spot interruption warning for every instance, logged none during either build.

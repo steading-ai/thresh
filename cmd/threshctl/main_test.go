@@ -66,6 +66,9 @@ var _ = Describe("threshctl's command line", Label(testsupport.Unit, testsupport
 		GinkgoT().Setenv("AWS_ACCESS_KEY_ID", "test")
 		GinkgoT().Setenv("AWS_SECRET_ACCESS_KEY", "test")
 		GinkgoT().Setenv("THRESH_PROJECT", "thresh-none-such")
+		GinkgoT().Setenv("AWS_PROFILE", "")
+		GinkgoT().Setenv("AWS_CONFIG_FILE", "/dev/null")
+		GinkgoT().Setenv("AWS_SHARED_CREDENTIALS_FILE", "/dev/null")
 
 		var stderr bytes.Buffer
 		Expect(run(context.Background(), []string{"token", "-table", "none"}, strings.NewReader(""), &bytes.Buffer{}, &stderr)).To(Equal(1))

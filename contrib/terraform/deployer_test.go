@@ -3,7 +3,6 @@ package terraform_test
 import (
 	"encoding/json"
 	"os"
-	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,9 +15,11 @@ import (
 )
 
 // deployerNeeds names, for each resource and data source type the module
-// declares, the actions creating, reading and destroying it call. A type
-// the module adds fails the spec until it has an entry here, and so until
-// deployer-policy.json is weighed against it.
+// declares, the actions creating, reading and destroying it call, as
+// traced in the pinned provider. A type the module adds fails the spec
+// until it has an entry here, and so until deployer-policy.json is weighed
+// against it. The spec holds the policy to this list; the sandbox's apply
+// shows whether the list is all the provider calls.
 var deployerNeeds = map[string][]string{
 	"aws_dynamodb_table": {
 		"dynamodb:CreateTable", "dynamodb:DescribeTable", "dynamodb:UpdateTable", "dynamodb:DeleteTable",
@@ -36,7 +37,7 @@ var deployerNeeds = map[string][]string{
 	"aws_kms_key":                                        {"kms:CreateKey", "kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:TagResource", "kms:ScheduleKeyDeletion"},
 	"aws_kms_alias":                                      {"kms:CreateAlias", "kms:ListAliases", "kms:UpdateAlias", "kms:DeleteAlias"},
 	"aws_scheduler_schedule_group":                       {"scheduler:CreateScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:ListTagsForResource"},
-	"aws_iam_role":                                       {"iam:CreateRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:TagRole", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:DeleteRole"},
+	"aws_iam_role":                                       {"iam:CreateRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:TagRole", "iam:ListRoleTags", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:DeleteRole"},
 	"aws_iam_role_policy":                                {"iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy"},
 	"aws_lambda_function":                                {"lambda:CreateFunction", "lambda:GetFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:ListVersionsByFunction", "lambda:TagResource", "lambda:DeleteFunction", "iam:PassRole"},
 	"aws_lambda_permission":                              {"lambda:AddPermission", "lambda:GetPolicy", "lambda:RemovePermission"},
@@ -61,12 +62,12 @@ var deployerNeeds = map[string][]string{
 	"aws_region":                                         {},
 }
 
-// allows reports whether a policy statement's action pattern, with IAM's
-// * and ? wildcards and case-insensitive matching, covers action.
-func allows(pattern, action string) bool {
-	ok, err := path.Match(strings.ToLower(pattern), strings.ToLower(action))
-	Expect(err).NotTo(HaveOccurred())
-	return ok
+// allows reports whether a policy element's pattern covers value, with
+// IAM's wildcards, where * matches any characters, / included, and ? one,
+// and case-insensitive matching.
+func allows(pattern, value string) bool {
+	re := "(?i)^" + strings.NewReplacer(`\*`, ".*", `\?`, ".").Replace(regexp.QuoteMeta(pattern)) + "$"
+	return regexp.MustCompile(re).MatchString(value)
 }
 
 var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupport.Req(24)), func() {
@@ -135,6 +136,22 @@ var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupp
 		Expect(policy[i].Resource).To(ConsistOf("arn:aws:dynamodb:*:*:table/thresh*", "arn:aws:dynamodb:*:*:table/thresh*/index/*"))
 		for op := range ops {
 			Expect(policy[i].Action).To(ContainElement("dynamodb:"+op), "internal/store calls %s", op)
+		}
+	})
+
+	// docs/deployment.md "Tearing down" empties the buckets and lists what
+	// survived by tag with the deployer's profile.
+	It("allows the teardown docs/deployment.md runs", func() {
+		for _, need := range []struct{ action, resource string }{
+			{"s3:ListBucket", "arn:aws:s3:::thresh-sandbox"},
+			{"s3:DeleteObject", "arn:aws:s3:::thresh-sandbox-cache/logs/x"},
+			{"tag:GetResources", "*"},
+		} {
+			Expect(slices.ContainsFunc(policy, func(s statement) bool {
+				return s.Effect == "Allow" &&
+					slices.ContainsFunc(s.Action, func(p string) bool { return allows(p, need.action) }) &&
+					slices.ContainsFunc(s.Resource, func(r string) bool { return allows(r, need.resource) })
+			})).To(BeTrue(), "%s on %s", need.action, need.resource)
 		}
 	})
 

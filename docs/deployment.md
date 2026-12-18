@@ -15,11 +15,11 @@ The module is built and checked offline (`mise run tf:check`), but it hasn't bee
 
 ## The deployer's permissions
 
-`contrib/terraform/deployer-policy.json` is the policy whoever runs `plan`, `apply` and `destroy` needs for the module's resources: the create, read, update, tag and delete actions of DynamoDB, S3, SQS, KMS, EventBridge Scheduler, Lambda, CloudWatch Logs, API Gateway, ACM and Route 53, and `sts:GetCallerIdentity`; and the item reads and writes `threshctl` makes on the table for the first operator token and the operator configuration. Its IAM actions, `iam:PassRole` among them, are limited to roles whose names start with `thresh`, as the deployment's roles do when `name` is `thresh` or starts with it, as the sandbox's `thresh-sandbox` does. Change that pattern if you choose another `name`.
+`contrib/terraform/deployer-policy.json` is the policy whoever runs `plan`, `apply` and `destroy` needs for the module's resources: the create, read, update, tag and delete actions of DynamoDB, S3, SQS, KMS, EventBridge Scheduler, Lambda, CloudWatch Logs, API Gateway, ACM and Route 53, and `sts:GetCallerIdentity`; the item reads and writes `threshctl` makes on the table for the first operator token and the operator configuration; and, for teardown, deleting objects from buckets named `thresh*` and `tag:GetResources`. Its IAM actions, `iam:PassRole` among them, are limited to roles whose names start with `thresh`, as the deployment's roles do when `name` is `thresh` or starts with it, as the sandbox's `thresh-sandbox` does. Change that pattern if you choose another `name`. Since the deployer may create a `thresh` role with any policy and pass it to a function, the policy makes its holder an administrator of whatever such a role can be given: hence an account that runs nothing else. The table statement lets the deployer read every item, token hashes among them, which bootstrapping the first token needs.
 
 A unit spec, `contrib/terraform/deployer_test.go`, names the actions each resource and data source type in the module calls and fails when the module declares a type it doesn't weigh, or when the policy omits an action one needs. The spec proves the policy covers every type; the first apply proves the actions suffice.
 
-The policy doesn't cover the state backend. Grant the profile, on the state bucket, `s3:ListBucket`, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the state key and its lock file, `<key>.tflock` ([OpenTofu's S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)).
+The policy doesn't cover the state backend. Grant the profile, on the state bucket, `s3:ListBucket`, and `s3:GetObject`, `s3:PutObject` and `s3:DeleteObject` on the state key and its lock file, `<key>.tflock` ([OpenTofu's S3 backend](https://opentofu.org/docs/language/settings/backends/s3/)), and the KMS key's use if the bucket encrypts with one.
 
 ## Deploying
 
@@ -31,7 +31,7 @@ The steps run from the repository's root with the profile in `AWS_PROFILE`, here
    mise run package
    ```
 
-2. Initialise the configuration against the state bucket.
+2. Initialise the configuration against the state bucket. Unlike `mise run tf:check`, which installs the pinned provider from `mise run fetch`'s mirror, `init` here fetches it from the registry, so it needs the network.
 
    ```bash
    tofu -chdir=contrib/terraform/sandbox init \
@@ -56,7 +56,7 @@ The steps run from the repository's root with the profile in `AWS_PROFILE`, here
    tofu -chdir=contrib/terraform/sandbox apply thresh.plan
    ```
 
-   The `endpoints` output names the agent's endpoint, `https://<domain>/v3`, the native API's base URL, and the stream mapping's.
+   `tofu -chdir=contrib/terraform/sandbox output -json thresh` reports the module's outputs; its `endpoints` names the agent's endpoint, `https://<domain>/v3`, the native API's base URL, and the stream mapping's.
 
 5. Issue the first operator token. No token can issue the first one, so `threshctl` writes it straight into the table with your AWS credentials, which IAM on the table trusts, and prints it once (`docs/security.md`, "Native API token"). `-aws` makes `threshctl` use the AWS SDK's credentials and Region rather than a local stack; the table is named by the deployment's `name`.
 
@@ -64,9 +64,9 @@ The steps run from the repository's root with the profile in `AWS_PROFILE`, here
    AWS_REGION=<region> go run ./cmd/threshctl -aws token -scopes operate -table thresh-sandbox
    ```
 
-   Keep the token in a secret store: it isn't shown again. Every later token is issued through `OperatorService.CreateToken` with it, for example with the native CLI's `create_token` (`docs/cli.md`).
+   Keep the token in a secret store: it isn't shown again. Every later token is issued through `OperatorService.CreateToken` with it, for example with `thresh token create` (`docs/cli.md`).
 
-6. Load the operator configuration: clusters, queues, pipelines and limits, from a file like `config/dev.yaml`, with `threshctl -aws seed -table thresh-sandbox <file>`, or create them through the native API with the operator token.
+6. Load the operator configuration: clusters, queues, pipelines and limits, from a file in `config/dev.yaml`'s format, with `threshctl -aws seed -table thresh-sandbox <file>`, or create them through the native API with the operator token. `config/dev.yaml` itself names the local stack's backends and image; a deployment's file names the backend the deployment runs and its image, which thresh#112 and thresh#113 settle.
 
 ## Expected cost
 
@@ -83,11 +83,12 @@ With no work, a deployment runs no compute: no function is invoked on a schedule
 | Route 53 queries for the domain's alias record | queries to an alias record that points to API Gateway are free[^r53-alias] | `$0` |
 | The ACM certificate | public certificates are free[^acm-price] | `$0` |
 | DynamoDB storage | $0.25 a GB-month, the first 25 GB free[^ddb-price] | `$0` up to 25 GB |
+| DynamoDB point-in-time recovery, which the module turns on | $0.20 a GB-month of the table's size[^ddb-pitr] | by the table's size |
 | S3 storage of logs and artifacts | $0.023 a GB-month[^s3-price] | by what is kept |
 | CloudWatch Logs storage | $0.03 a GB-month[^cwl-price] | by what is kept |
 | The Lambda event-source mappings' polling of the SQS queues | SQS requests, the first million a month free[^sqs-price] | measured by thresh#115 |
 
-An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage, plus any SQS polling past the free tier. Thresh#115 measures it and records the result here.
+An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and backups, plus any SQS polling past the free tier. Thresh#115 measures it and records the result here.
 
 ### Verifying the deployment
 
@@ -95,19 +96,25 @@ The epic's AWS work is small in volume. Each row estimates its node's spend at t
 
 | Node | What runs | Estimate |
 |---|---|---:|
-| thresh#107 deploy and smoke | a few hundred requests and invocations | under `$0.01` |
-| thresh#108 streaming, thresh#109 ingress, thresh#110 data plane | thousands of requests, a handful of KMS signatures, a few minutes of streams | under `$0.10` |
+| thresh#107 deploy and smoke | at most 1,000 HTTP API requests and function invocations of a second at 256 MB, 10,000 write and 10,000 read units | `1000 × $1.00 / 10⁶ + 1000 × $0.20 / 10⁶ + 1000 × 1 × 0.25 × $0.0000133334 + 10⁴ × $0.625 / 10⁶ + 10⁴ × $0.125 / 10⁶ = $0.012`[^apigw-price][^lambda-price][^ddb-price] |
+| thresh#108 streaming, thresh#109 ingress, thresh#110 data plane | at most 100,000 HTTP API requests and invocations of a second at 512 MB, the largest function's memory; 50 streams of 15 minutes, 1,000 REST requests; a million write and a million read units; 10,000 KMS signatures | `10⁵ × $1.00 / 10⁶ + 10⁵ × $0.20 / 10⁶ + 10⁵ × 1 × 0.5 × $0.0000133334 + 50 × 900 × 0.25 × $0.0000133334 + 1000 × $3.50 / 10⁶ + $0.625 + $0.125 + 10⁴ × $0.15 / 10⁴ = $1.84`[^apigw-price][^lambda-price][^rest-price][^ddb-price][^kms-sign] |
 | thresh#111 bootstrap scoping | two `t4g.small` instances for under an hour | `2 × 1 × $0.0168 = $0.03`[^ec2-price] |
 | thresh#112 and thresh#113 image and backend | up to 5 image builds of an hour on `c7g.large`, 8 GB of snapshot for a month, 20 hours of `t4g.small` environments | `5 × $0.0725 + 8 × $0.05 + 20 × $0.0168 = $1.10`[^ec2-price][^ebs-snapshot][^imagebuilder-price] |
 | thresh#114 load | the four load scenarios once: 200 environments for about 30 minutes, `200 × 0.5 = 100` environment-hours of control plane | `100 × $12.29 / 1000 = $1.23` ([`docs/capacity.md`](capacity.md), "Running cost") |
-| thresh#115 acceptance | Milestone 2's pipelines on `t4g.small` environments for about an hour, 30 idle minutes, a CloudWatch metrics read | under `$0.10`[^ec2-price][^cw-gmd] |
+| thresh#115 acceptance | Milestone 2's pipelines on 5 `t4g.small` environments for an hour, 5 job-hours of control plane, 600 CloudWatch metrics read over the idle 30 minutes | `5 × $0.0168 + 5 × $12.29 / 1000 + 600 × $0.01 / 1000 = $0.15`[^ec2-price][^cw-gmd] |
 | The month's fixed cost | the key and the hosted zone | `$1.50` |
 
-The sum is about `$4.10`. Data transfer, the functions' requests past their free tiers, and reruns add to it, so **a budget of $25 for the epic's month** leaves room for several reruns of every node. An AWS Budgets budget costs nothing unless it carries actions, and the first two action-enabled budgets are free.[^budgets-price]
+The sum is `$0.012 + $1.84 + $0.03 + $1.10 + $1.23 + $0.15 + $1.50 = $5.86`. Data transfer, the functions' requests past their free tiers, and reruns add to it, so **a budget of $25 for the epic's month** leaves room for several reruns of every node. No charge for an API Gateway custom domain name appears on the API Gateway pricing page or in its Price List offer, and AWS states none either way.[^rest-price] Thresh#113 decides whether environments get public IPv4 addresses, which AWS bills by the hour. An AWS Budgets budget costs nothing unless it carries actions, and the first two action-enabled budgets are free.[^budgets-price]
 
 ## Tearing down
 
-1. Empty the deployment's buckets. The module doesn't force their deletion, so `destroy` fails on a bucket that still holds objects, logs or artifacts among them.
+1. Empty the deployment's buckets, `<name>` and `<name>-cache`. The module doesn't force their deletion, so `destroy` fails on a bucket that still holds objects, logs or artifacts among them. The buckets aren't versioned, so removing every object empties them, and their lifecycle rules abort unfinished uploads.
+
+   ```bash
+   aws s3 rm s3://thresh-sandbox --recursive
+   aws s3 rm s3://thresh-sandbox-cache --recursive
+   ```
+
 2. Destroy, with the same variables as the plan.
 
    ```bash
@@ -118,7 +125,7 @@ The sum is about `$4.10`. Data transfer, the functions' requests past their free
 
    The sandbox turns the table's deletion protection off; a deployment that left it on must turn it off and apply before destroying. The KMS key is scheduled for deletion after its 30-day waiting period, not deleted at once, and costs nothing while it waits.[^kms-pending]
 
-3. Look for leftovers. Every resource that takes tags carries `thresh:deployment = <name>`, so the Resource Groups Tagging API, which costs nothing,[^tagging-price] lists whatever survived:
+3. Look for leftovers. Every resource that takes tags carries `thresh:deployment = <name>`, so the Resource Groups Tagging API, which costs nothing,[^tagging-price] lists the tagged resources in a Region that survived:
 
    ```bash
    aws resourcegroupstaggingapi get-resources \
@@ -126,19 +133,24 @@ The sum is about `$4.10`. Data transfer, the functions' requests past their free
      --region <region>
    ```
 
-   A KMS key pending deletion still appears until its waiting period ends. Untagged leftovers, such as a record you added to the hosted zone by hand, aren't listed. Remove the state bucket last, when no deployment's state remains in it.
+   IAM roles are global, so run the same query with `--region us-east-1` as well; whether the tagging API lists them there is shown by thresh#115's tag search after its destroy. A KMS key pending deletion still appears until its waiting period ends. Untagged leftovers, such as a record you added to the hosted zone by hand, aren't listed. Remove the state bucket last, when no deployment's state remains in it.
 
 [^kms-price]: KMS pricing, <https://aws.amazon.com/kms/pricing/>, read 2026-12-08: $1 a key a month.
 [^kms-pending]: KMS pricing, <https://aws.amazon.com/kms/pricing/>, read 2026-12-17: there is no charge for customer managed keys scheduled for deletion, unless the deletion is cancelled.
 [^r53-price]: Route 53 pricing in the AWS Price List API's AmazonRoute53 offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonRoute53/20261210175529/aws-other/index.json>, read 2026-12-17: $0.50 a hosted zone a month for the first 25; standard queries $0.40 a million for the first billion a month.
 [^r53-alias]: Route 53 pricing, <https://aws.amazon.com/route53/pricing/>, read 2026-12-17: alias A and AAAA records mapped to Amazon API Gateway incur no charge.
 [^acm-price]: ACM pricing, <https://aws.amazon.com/certificate-manager/pricing/>, read 2026-12-17: public certificates are available at no additional charge.
-[^ddb-price]: DynamoDB on-demand pricing, <https://aws.amazon.com/dynamodb/pricing/on-demand/>, read 2026-12-08, with the `us-east-1` figures from the AWS Price List API's AmazonDynamoDB offer: $0.25 a GB-month with 25 GB free.
-[^s3-price]: S3 pricing in the AWS Price List API's AmazonS3 offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/20261214230727/us-east-1/index.json>, read 2026-12-17: $0.023 a GB-month of Standard storage for the first 50 TB; $0.005 for 1,000 PUT requests and $0.0004 for 1,000 GET requests.
+[^ddb-price]: DynamoDB on-demand pricing, <https://aws.amazon.com/dynamodb/pricing/on-demand/>, read 2026-12-08, with the `us-east-1` figures from the AWS Price List API's AmazonDynamoDB offer: $0.625 a million write request units, $0.125 a million read request units, $0.25 a GB-month with 25 GB free.
+[^ddb-pitr]: DynamoDB on-demand pricing, <https://aws.amazon.com/dynamodb/pricing/on-demand/>, read 2026-12-17: point-in-time recovery backups $0.20 a GB-month, charged on the table's size, in the table whose data storage is the `us-east-1` $0.25 a GB-month.
+[^lambda-price]: Lambda pricing, <https://aws.amazon.com/lambda/pricing/>, read 2026-12-08, with the AWS Price List API's AWSLambda offer: $0.20 a million requests, $0.0000133334 a GB-second on Arm.
+[^apigw-price]: API Gateway pricing, <https://aws.amazon.com/api-gateway/pricing/>, read 2026-12-08, with the AWS Price List API's AmazonApiGateway offer: HTTP APIs $1.00 a million requests for the first 300 million.
+[^rest-price]: API Gateway pricing in the AWS Price List API's AmazonApiGateway offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonApiGateway/20261210175445/us-east-1/index.json>, read 2026-12-17: REST APIs $3.50 a million requests for the first 333 million; the pricing page, <https://aws.amazon.com/api-gateway/pricing/>, read 2026-12-17, meters a streaming response as a request for each 10 MB begun and lists no charge for custom domain names.
+[^kms-sign]: KMS pricing, <https://aws.amazon.com/kms/pricing/>, read 2026-12-08: $0.15 for 10,000 requests to asymmetric keys other than RSA 2048.
+[^s3-price]: S3 pricing in the AWS Price List API's AmazonS3 offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonS3/20261214230727/us-east-1/index.json>, read 2026-12-17: $0.023 a GB-month of Standard storage for the first 50 TB.
 [^cwl-price]: CloudWatch pricing, <https://aws.amazon.com/cloudwatch/pricing/>, read 2026-12-08, with the AWS Price List API's AmazonCloudWatch offer: $0.03 a GB-month stored.
 [^sqs-price]: SQS pricing, <https://aws.amazon.com/sqs/pricing/>, read 2026-12-08: the first million requests a month free.
 [^ec2-price]: EC2 on-demand pricing, <https://aws.amazon.com/ec2/pricing/on-demand/>, read 2026-12-17 from the page's own `us-east-1` Linux price feed, <https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/ec2/USD/current/ec2-ondemand-without-sec-sel/US%20East%20(N.%20Virginia)/Linux/index.json>: `t4g.small` $0.0168 an hour, `c7g.large` $0.0725 an hour.
-[^ebs-snapshot]: EBS pricing, <https://aws.amazon.com/ebs/pricing/>, read 2026-12-17 from the page's price feed, <https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/ec2/USD/current/ebs.json>, for US East (N. Virginia): snapshot storage $0.05 a GB-month; gp3 volumes $0.08 a GB-month.
+[^ebs-snapshot]: EBS pricing, <https://aws.amazon.com/ebs/pricing/>, read 2026-12-17 from the page's price feed, <https://b0.p.awsstatic.com/pricing/2.0/meteredUnitMaps/ec2/USD/current/ebs.json>, for US East (N. Virginia): snapshot storage $0.05 a GB-month.
 [^imagebuilder-price]: EC2 Image Builder FAQs, <https://aws.amazon.com/image-builder/faqs/>, read 2026-12-17: Image Builder costs nothing beyond the resources it uses to build, store and share images.
 [^cw-gmd]: CloudWatch pricing in the AWS Price List API's AmazonCloudWatch offer, <https://pricing.us-east-1.amazonaws.com/offers/v1.0/aws/AmazonCloudWatch/20261217171758/us-east-1/index.json>, read 2026-12-17: GetMetricData $0.01 for 1,000 metrics requested, outside the free tier.
 [^budgets-price]: AWS Budgets pricing, <https://aws.amazon.com/aws-cost-management/aws-budgets/pricing/>, read 2026-12-17: budgets without actions cost nothing; the first two action-enabled budgets are free each month, then $0.10 a day each.

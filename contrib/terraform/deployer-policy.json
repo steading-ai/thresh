@@ -57,6 +57,18 @@
       "Resource": "*"
     },
     {
+      "Sid": "EmptyBuckets",
+      "Effect": "Allow",
+      "Action": [
+        "s3:ListBucket",
+        "s3:DeleteObject"
+      ],
+      "Resource": [
+        "arn:aws:s3:::thresh*",
+        "arn:aws:s3:::thresh*/*"
+      ]
+    },
+    {
       "Sid": "Queues",
       "Effect": "Allow",
       "Action": [
@@ -119,6 +131,7 @@
         "iam:DeleteRolePolicy",
         "iam:GetRole",
         "iam:GetRolePolicy",
+        "iam:ListRoleTags",
         "iam:ListRolePolicies",
         "iam:ListAttachedRolePolicies",
         "iam:ListInstanceProfilesForRole",
@@ -206,6 +219,14 @@
       "Effect": "Allow",
       "Action": [
         "sts:GetCallerIdentity"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "Leftovers",
+      "Effect": "Allow",
+      "Action": [
+        "tag:GetResources"
       ],
       "Resource": "*"
     }

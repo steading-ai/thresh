@@ -47,6 +47,11 @@ const (
 	StreamMax = 15 * time.Minute
 )
 
+// BinaryMediaTypes are the REST APIs' binary media types
+// (docs/adr/0006-ingress-and-native-api.md "Topology"): a request body of
+// one of them reaches the function base64-encoded.
+var BinaryMediaTypes = []string{"application/proto", "application/connect+proto"}
+
 // Route is one route of one API.
 type Route struct {
 	// Mapping is the custom domain's API mapping the route's API sits

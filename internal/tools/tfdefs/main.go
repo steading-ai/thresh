@@ -102,11 +102,12 @@ type route struct {
 }
 
 type ingress struct {
-	HTTPAPITimeout int     `json:"http_api_timeout_seconds"`
-	MaxPayload     int     `json:"max_payload_bytes"`
-	StreamIdle     int     `json:"stream_idle_seconds"`
-	StreamMax      int     `json:"stream_max_seconds"`
-	Routes         []route `json:"routes"`
+	HTTPAPITimeout int      `json:"http_api_timeout_seconds"`
+	MaxPayload     int      `json:"max_payload_bytes"`
+	StreamIdle     int      `json:"stream_idle_seconds"`
+	StreamMax      int      `json:"stream_max_seconds"`
+	BinaryMedia    []string `json:"binary_media_types"`
+	Routes         []route  `json:"routes"`
 }
 
 // Doc is the file's content.
@@ -136,6 +137,7 @@ func Build() Doc {
 			Routes:         []route{},
 			HTTPAPITimeout: int(routes.HTTPAPITimeout.Seconds()), MaxPayload: routes.MaxPayload,
 			StreamIdle: int(routes.StreamIdle.Seconds()), StreamMax: int(routes.StreamMax.Seconds()),
+			BinaryMedia: routes.BinaryMediaTypes,
 		},
 		JobRunnerRole: defs.JobRunner.Name,
 	}

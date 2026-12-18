@@ -58,6 +58,10 @@
     }
   ],
   "ingress": {
+    "binary_media_types": [
+      "application/proto",
+      "application/connect+proto"
+    ],
     "http_api_timeout_seconds": 30,
     "max_payload_bytes": 10485760,
     "routes": [

@@ -17,11 +17,6 @@ import (
 	"github.com/steading-ai/thresh/internal/infra/defs/routes"
 )
 
-// BinaryMediaTypes are the REST API's binary media types
-// (docs/adr/0006-ingress-and-native-api.md "Topology"): a request body of
-// one of them reaches the function base64-encoded.
-var BinaryMediaTypes = []string{"application/proto", "application/connect+proto"}
-
 // inbound is what an event is built from: the request, its route, the
 // path the function sees and the body as read.
 type inbound struct {
@@ -193,7 +188,7 @@ func binaryMedia(contentType string) bool {
 	if err != nil {
 		return false
 	}
-	for _, b := range BinaryMediaTypes {
+	for _, b := range routes.BinaryMediaTypes {
 		if strings.EqualFold(mt, b) {
 			return true
 		}

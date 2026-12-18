@@ -98,6 +98,7 @@ var _ = Describe("The Terraform inputs", Label(testsupport.Unit, testsupport.Req
 		Expect(d.Ingress.MaxPayload).To(Equal(routes.MaxPayload))
 		Expect(d.Ingress.StreamIdle).To(Equal(int(routes.StreamIdle.Seconds())))
 		Expect(d.Ingress.StreamMax).To(Equal(int(routes.StreamMax.Seconds())))
+		Expect(d.Ingress.BinaryMedia).To(Equal(routes.BinaryMediaTypes))
 		Expect(d.JobRunnerRole).To(Equal(defs.JobRunner.Name))
 	})
 

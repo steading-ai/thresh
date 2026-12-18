@@ -1,35 +1,23 @@
 #!/bin/bash
-# Thresh's environment hook, which every environment's agent sources before
-# checkout (docs/webhooks.md, "Private repositories"). For a pipeline whose
-# repository is on github.com, it lets git read it with GITHUB_TOKEN, which
-# the edge mints for that repository alone: a credential helper asks the
-# agent for the token each time git needs it, and SSH URLs of github.com
-# become HTTPS ones, which the token reads. It configures git through git's
-# environment (https://git-scm.com/docs/git-config#ENVIRONMENT), so it
-# writes nothing, and the job's own commands see the same configuration.
-# The agent sources hooks
-# (https://buildkite.com/docs/agent/v3/hooks#hook-scopes), so this one sets
-# no shell options, never exits, and leaves nothing behind but the exports.
+# Thresh's environment hook: for a repository on github.com, git reads it
+# with the job's GITHUB_TOKEN (docs/webhooks.md, "Private repositories").
+# The agent sources it, so it sets no shell option and never exits.
 
 thresh_github_credentials() {
   local repo own n
-  # No braced expansions here: templatefile renders this file into the image's
-  # component (images/ami/component.yaml).
+  # No braced expansions: templatefile renders this into the AMI component.
   repo=$(printf '%s' "$BUILDKITE_REPO" | tr '[:upper:]' '[:lower:]')
   case "$repo" in
     https://github.com/* | git@github.com:* | ssh://git@github.com/*) ;;
     *) return 0 ;;
   esac
-  # git's insteadOf matches case-sensitively, so the repository's own SSH
-  # prefix, as written, is rewritten too: git@GitHub.com: or
-  # ssh://git@GitHub.com/.
+  # insteadOf is case-sensitive: rewrite the repository's own SSH prefix too.
   own=$(printf '%s' "$BUILDKITE_REPO" | sed -E -n 's#^((ssh://)?[^/:@]+@[^/:]+[:/]).*#\1#p')
   [ -n "$own" ] || own=git@github.com:
   n=$GIT_CONFIG_COUNT
   [ -n "$n" ] || n=0
-  # An empty helper drops those configured before it, so git offers
-  # github.com this token alone. The helper prints the token to git's pipe
-  # and nowhere else; secret get adds it to the job log's redactor.
+  # The empty helper drops earlier ones. The token goes only to git's pipe;
+  # secret get adds it to the job log's redactor.
   # shellcheck disable=SC2016 # git's shell expands it, when git runs it.
   set -- \
     credential.https://github.com.helper '' \

@@ -486,6 +486,31 @@ var _ = Describe("the environment image's agent hooks", Label(testsupport.Unit, 
 	})
 })
 
+var _ = Describe("the environment image's component, as templatefile renders it", Label(testsupport.Unit, testsupport.Req(3)), func() {
+	// indent is Terraform's indent function
+	// (https://opentofu.org/docs/language/functions/indent/).
+	indent := func(n int, s string) string {
+		return strings.ReplaceAll(s, "\n", "\n"+strings.Repeat(" ", n))
+	}
+	read := func(name string) string {
+		GinkgoHelper()
+		b, err := os.ReadFile(name)
+		Expect(err).NotTo(HaveOccurred())
+		return string(b)
+	}
+
+	It("fits Image Builder's limit on a component's data, with room to spare", func() {
+		rendered := strings.NewReplacer(
+			"${indent(14, boot_script)}", indent(14, read("boot.sh")),
+			"${indent(14, service_unit)}", indent(14, read("thresh-agent.service")),
+			"${indent(14, environment_hook)}", indent(14, read("../hooks/environment")),
+		).Replace(read("component.yaml"))
+		Expect(rendered).NotTo(ContainSubstring("indent(14,"), "every template variable is filled")
+		// https://docs.aws.amazon.com/imagebuilder/latest/APIReference/API_CreateComponent.html
+		Expect(len(rendered)).To(BeNumerically("<=", 16000-500), "the component is %d characters, near the 16000 Image Builder takes", len(rendered))
+	})
+})
+
 var _ = Describe("the environment image's systemd unit", Label(testsupport.Unit, testsupport.Req(3)), func() {
 	It("powers the instance off however the service ends", func() {
 		b, err := os.ReadFile("thresh-agent.service")

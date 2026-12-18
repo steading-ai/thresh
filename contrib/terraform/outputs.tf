@@ -37,3 +37,8 @@ output "endpoints" {
   description = "The agent's endpoint, the native API's base URL, and each mapping's base URL by mapping."
   value       = module.ingress.endpoints
 }
+
+output "environment_image" {
+  description = "The EC2 environment image's pipeline ARN and pins, or null where environment_image is false."
+  value       = try(module.environments[0].image, null)
+}

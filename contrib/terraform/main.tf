@@ -127,3 +127,13 @@ module "ingress" {
   functions = module.functions.functions
   domain    = { name = var.domain_name, zone_id = var.zone_id }
 }
+
+module "environments" {
+  source = "./modules/environments"
+  count  = var.environment_image ? 1 : 0
+
+  name                 = var.name
+  tags                 = local.tags
+  image_dir            = "${path.module}/../../images/ami"
+  build_instance_types = var.image_build_instance_types
+}

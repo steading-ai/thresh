@@ -34,10 +34,11 @@ func (s *stringOrList) UnmarshalJSON(b []byte) error {
 }
 
 type statement struct {
-	Sid      string
-	Effect   string
-	Action   stringOrList
-	Resource stringOrList
+	Sid       string
+	Effect    string
+	Action    stringOrList
+	Resource  stringOrList
+	Condition map[string]any
 }
 
 // policies reads policies/<role>.json, by role.

@@ -59,6 +59,14 @@ var deployerNeeds = map[string][]string{
 	"aws_acm_certificate_validation":                     {"acm:DescribeCertificate"},
 	"aws_route53_record":                                 {"route53:ChangeResourceRecordSets", "route53:ListResourceRecordSets", "route53:GetHostedZone", "route53:GetChange"},
 	"aws_caller_identity":                                {"sts:GetCallerIdentity"},
+	"aws_ami":                                            {"ec2:DescribeImages"},
+	"aws_imagebuilder_component":                         {"imagebuilder:CreateComponent", "imagebuilder:GetComponent", "imagebuilder:DeleteComponent", "imagebuilder:TagResource", "imagebuilder:ListTagsForResource"},
+	"aws_imagebuilder_image_recipe":                      {"imagebuilder:CreateImageRecipe", "imagebuilder:GetImageRecipe", "imagebuilder:DeleteImageRecipe"},
+	"aws_imagebuilder_infrastructure_configuration":      {"imagebuilder:CreateInfrastructureConfiguration", "imagebuilder:GetInfrastructureConfiguration", "imagebuilder:UpdateInfrastructureConfiguration", "imagebuilder:DeleteInfrastructureConfiguration", "iam:PassRole", "iam:GetInstanceProfile", "iam:CreateServiceLinkedRole"},
+	"aws_imagebuilder_distribution_configuration":        {"imagebuilder:CreateDistributionConfiguration", "imagebuilder:GetDistributionConfiguration", "imagebuilder:UpdateDistributionConfiguration", "imagebuilder:DeleteDistributionConfiguration"},
+	"aws_imagebuilder_image_pipeline":                    {"imagebuilder:CreateImagePipeline", "imagebuilder:GetImagePipeline", "imagebuilder:UpdateImagePipeline", "imagebuilder:DeleteImagePipeline"},
+	"aws_iam_role_policy_attachment":                     {"iam:AttachRolePolicy", "iam:DetachRolePolicy", "iam:ListAttachedRolePolicies"},
+	"aws_iam_instance_profile":                           {"iam:CreateInstanceProfile", "iam:GetInstanceProfile", "iam:AddRoleToInstanceProfile", "iam:RemoveRoleFromInstanceProfile", "iam:DeleteInstanceProfile", "iam:TagInstanceProfile"},
 	"aws_region":                                         {},
 }
 
@@ -155,14 +163,29 @@ var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupp
 		}
 	})
 
+	// The deployer may make and pass the deployment's own roles and
+	// instance profiles, attach only the two policies the image's build
+	// role needs, and create only Image Builder's service-linked role.
 	It("allows nothing account-wide that can grant or pass a role", func() {
+		scoped := map[string][]string{
+			"Roles":                   {"arn:aws:iam::*:role/thresh*"},
+			"BuildInstanceProfile":    {"arn:aws:iam::*:instance-profile/thresh*"},
+			"BuildRolePolicies":       {"arn:aws:iam::*:role/thresh*"},
+			"ImageBuilderServiceRole": {"arn:aws:iam::*:role/aws-service-role/imagebuilder.amazonaws.com/*"},
+		}
 		for _, s := range policy {
 			for _, a := range s.Action {
 				Expect(a).NotTo(Equal("*"))
 				if strings.HasPrefix(a, "iam:") {
-					Expect(s.Resource).To(ConsistOf("arn:aws:iam::*:role/thresh*"), "%s in %s", a, s.Sid)
+					Expect(scoped).To(HaveKey(s.Sid), "%s in %s", a, s.Sid)
+					Expect(s.Resource).To(ConsistOf(scoped[s.Sid]), "%s in %s", a, s.Sid)
 				}
 			}
+		}
+		for _, sid := range []string{"BuildRolePolicies", "ImageBuilderServiceRole"} {
+			i := slices.IndexFunc(policy, func(s statement) bool { return s.Sid == sid })
+			Expect(i).To(BeNumerically(">=", 0))
+			Expect(policy[i].Condition).NotTo(BeEmpty(), "%s is conditioned", sid)
 		}
 	})
 })

@@ -140,6 +140,50 @@
       "Resource": "arn:aws:iam::*:role/thresh*"
     },
     {
+      "Sid": "BuildInstanceProfile",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateInstanceProfile",
+        "iam:DeleteInstanceProfile",
+        "iam:GetInstanceProfile",
+        "iam:AddRoleToInstanceProfile",
+        "iam:RemoveRoleFromInstanceProfile",
+        "iam:TagInstanceProfile",
+        "iam:UntagInstanceProfile"
+      ],
+      "Resource": "arn:aws:iam::*:instance-profile/thresh*"
+    },
+    {
+      "Sid": "BuildRolePolicies",
+      "Effect": "Allow",
+      "Action": [
+        "iam:AttachRolePolicy",
+        "iam:DetachRolePolicy"
+      ],
+      "Resource": "arn:aws:iam::*:role/thresh*",
+      "Condition": {
+        "ArnEquals": {
+          "iam:PolicyARN": [
+            "arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore",
+            "arn:aws:iam::aws:policy/EC2InstanceProfileForImageBuilder"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ImageBuilderServiceRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:CreateServiceLinkedRole"
+      ],
+      "Resource": "arn:aws:iam::*:role/aws-service-role/imagebuilder.amazonaws.com/*",
+      "Condition": {
+        "StringEquals": {
+          "iam:AWSServiceName": "imagebuilder.amazonaws.com"
+        }
+      }
+    },
+    {
       "Sid": "Functions",
       "Effect": "Allow",
       "Action": [
@@ -184,6 +228,35 @@
         "apigateway:PUT",
         "apigateway:PATCH",
         "apigateway:DELETE"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "EnvironmentImage",
+      "Effect": "Allow",
+      "Action": [
+        "imagebuilder:CreateComponent",
+        "imagebuilder:GetComponent",
+        "imagebuilder:DeleteComponent",
+        "imagebuilder:CreateImageRecipe",
+        "imagebuilder:GetImageRecipe",
+        "imagebuilder:DeleteImageRecipe",
+        "imagebuilder:CreateInfrastructureConfiguration",
+        "imagebuilder:GetInfrastructureConfiguration",
+        "imagebuilder:UpdateInfrastructureConfiguration",
+        "imagebuilder:DeleteInfrastructureConfiguration",
+        "imagebuilder:CreateDistributionConfiguration",
+        "imagebuilder:GetDistributionConfiguration",
+        "imagebuilder:UpdateDistributionConfiguration",
+        "imagebuilder:DeleteDistributionConfiguration",
+        "imagebuilder:CreateImagePipeline",
+        "imagebuilder:GetImagePipeline",
+        "imagebuilder:UpdateImagePipeline",
+        "imagebuilder:DeleteImagePipeline",
+        "imagebuilder:TagResource",
+        "imagebuilder:UntagResource",
+        "imagebuilder:ListTagsForResource",
+        "ec2:DescribeImages"
       ],
       "Resource": "*"
     },

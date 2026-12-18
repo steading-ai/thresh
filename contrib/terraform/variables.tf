@@ -86,3 +86,15 @@ variable "zone_id" {
   description = "The ID of the Route 53 public hosted zone holding domain_name, where the module adds the certificate's validation records and the domain's alias."
   type        = string
 }
+
+variable "environment_image" {
+  description = "Whether to declare the EC2 environment image's Image Builder pipeline (docs/adr/0009-packaging-and-deployment.md, \"The EC2 environment image\"), which builds only when started."
+  type        = bool
+  default     = false
+}
+
+variable "image_build_instance_types" {
+  description = "The arm64 instance types Image Builder may build the environment image on."
+  type        = list(string)
+  default     = ["c7g.large"]
+}

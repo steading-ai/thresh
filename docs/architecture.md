@@ -49,7 +49,7 @@ The deployment is the tenant. The organization slug and ID are fixed configurati
 
 ### 10. Local system
 
-Docker Compose runs the same handlers and AWS SDK clients against DynamoDB Local or ExtendDB, ElasticMQ, an S3-compatible store, Moto (STS) and a local git server. Thresh-owned shims model the Streams event-source mapping, EventBridge Scheduler and the API Gateway front. No AWS credentials or connectivity are used (R34). LocalStack is not used, because it requires an auth token. [ADR 0007](adr/0007-local-emulation.md) records the design, and `docs/local-limitations.md` what local emulation cannot validate (R35).
+Docker Compose runs the same handlers and AWS SDK clients against DynamoDB Local or ExtendDB, ElasticMQ, an S3-compatible store, Moto (STS) and a local git server. Thresh-owned shims model the Streams and SQS event-source mappings, EventBridge Scheduler and the API Gateway front. No AWS credentials or connectivity are used (R34). LocalStack is not used, because it requires an auth token. [ADR 0007](adr/0007-local-emulation.md) records the design, and `docs/local-limitations.md` what local emulation cannot validate (R35).
 
 ### 11. Workshop
 

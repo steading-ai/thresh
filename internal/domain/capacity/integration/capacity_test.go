@@ -358,6 +358,25 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(between.ran).To(BeTrue(), "the reservation ran between the audit's reads")
 		Expect(d).To(BeEmpty(), "every counter it moved moved during the audit")
 
+		// A reservation before the recount and its release after leave
+		// every counter it holds as it was, though the recount saw it.
+		env := envFor(k)
+		between = &interleaved{Capacity: audit, after: func() {
+			Expect(prov.Reserve(ctx, k, env, 0)).To(Succeed())
+		}, afterRecount: func() {
+			Expect(prov.End(ctx, env, state.EnvTerminated)).To(Succeed())
+		}}
+		before, err := audit.Stored(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		d, err = capacity.Audit(ctx, between)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(between.recounted).To(BeTrue())
+		now, err := audit.Stored(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(now.Environments).To(Equal(before.Environments), "the counters read as they were")
+		Expect(d).To(BeEmpty(), "the counters' writes moved, though their counts didn't")
+		l := runnable(ctx, "between-c", q, "")
+
 		// A corrupted counter no write moves during the audit is reported,
 		// while the reservation moves the global, queue and share counters.
 		ghost := capacity.Key{Scope: capacity.ScopePipeline, ID: "ghost-" + p}
@@ -365,7 +384,7 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		Expect(err).NotTo(HaveOccurred())
 		Expect(table.Create(ctx, it)).To(Succeed())
 		between = &interleaved{Capacity: audit, after: func() {
-			Expect(prov.Reserve(ctx, k, envFor(k), 0)).To(Succeed())
+			Expect(prov.Reserve(ctx, l, envFor(l), 0)).To(Succeed())
 		}}
 		d, err = capacity.Audit(ctx, between)
 		Expect(err).NotTo(HaveOccurred())
@@ -487,8 +506,19 @@ func (c counterItem) Key() store.Key { return items.ExecutingKey(c.key) }
 // a write from live traffic would land.
 type interleaved struct {
 	items.Capacity
-	after func()
-	ran   bool
+	after        func()
+	ran          bool
+	afterRecount func()
+	recounted    bool
+}
+
+func (i *interleaved) Recount(ctx context.Context) (capacity.Snapshot, error) {
+	snap, err := i.Capacity.Recount(ctx)
+	if err == nil && i.afterRecount != nil && !i.recounted {
+		i.recounted = true
+		i.afterRecount()
+	}
+	return snap, err
 }
 
 func (i *interleaved) Stored(ctx context.Context) (capacity.Snapshot, error) {

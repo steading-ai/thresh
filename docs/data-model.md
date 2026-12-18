@@ -115,7 +115,7 @@ Some items never change, or change only one way, and carry no version:
 - receipts, chunk index entries and pipeline uploads are created with `attribute_not_exists(pk)`, so a replay finds the original;
 - a credential's revocation sets `revocation` and `revoked_at` under `attribute_not_exists(revocation)`, or over an `outcome` revocation, which leaves a job token accepted for `finish` until its environment's termination replaces it (`docs/security.md`, "Credentials").
 
-Counters (`in_use`, `estimate`, `count`) aren't versioned either. They change by `ADD`, guarded by their own conditions.
+Counters (`in_use`, `estimate`, `count`) aren't versioned either. They change by `ADD`, guarded by their own conditions. Every update that moves a capacity or executing counter's `in_use`, or a share's `envs` or `runnable`, also adds one to the item's `writes`, in the tables below as elsewhere: `capacity.Audit` reads the counters before and after recounting the records, and reports a difference only for a counter whose `writes` didn't change, so a write from live traffic between its reads, even one a later write undid, isn't reported as drift.
 
 ## Reservation transaction
 

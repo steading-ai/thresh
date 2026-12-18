@@ -16,6 +16,8 @@ type Share struct {
 	Runnable int `dynamodbav:"runnable"`
 	// Since is the round from which it has waited, and Eligible whether
 	// the last pass found it eligible.
+	// Writes counts the writes that moved Envs or Runnable (counted).
+	Writes   int    `dynamodbav:"writes,omitempty"`
 	Since    uint64 `dynamodbav:"since,omitempty"`
 	Eligible bool   `dynamodbav:"eligible,omitempty"`
 }
@@ -34,7 +36,7 @@ func ShareKey(queue, pipeline string) store.Key {
 // shareRunnable is the update that adds n to a share item's runnable
 // jobs, creating the item when it doesn't exist.
 func shareRunnable(n int) expression.UpdateBuilder {
-	return expression.Add(expression.Name("runnable"), expression.Value(n))
+	return counted(expression.Add(expression.Name("runnable"), expression.Value(n)))
 }
 
 // shareKeyed groups counts by share item, so a transaction touches each

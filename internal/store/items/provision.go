@@ -335,7 +335,7 @@ func (s Provisioning) reservation(j provision.Job, env provision.Env, e, spend s
 		if k.Scope == capacity.ScopeGlobal {
 			cond = expression.AttributeExists(expression.Name("limit")).And(under)
 		}
-		upd := expression.Add(expression.Name(inUse), expression.Value(1))
+		upd := counted(expression.Add(expression.Name(inUse), expression.Value(1)))
 		if k.Scope == capacity.ScopeQueue && round != 0 {
 			upd = upd.Add(expression.Name("rounds"), expression.Value(1))
 		}
@@ -356,8 +356,8 @@ func (s Provisioning) reservation(j provision.Job, env provision.Env, e, spend s
 	if j.PipelineID == "" {
 		return tx
 	}
-	share := expression.Add(expression.Name("envs"), expression.Value(1)).
-		Add(expression.Name("runnable"), expression.Value(-1))
+	share := counted(expression.Add(expression.Name("envs"), expression.Value(1)).
+		Add(expression.Name("runnable"), expression.Value(-1)))
 	var cond expression.ConditionBuilder
 	if round != 0 {
 		share = share.Set(expression.Name("since"), expression.Value(round))
@@ -406,7 +406,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		expression.Name("state").Equal(expression.Value(env.State)).And(expression.Name("version").Equal(expression.Value(env.Version))))
 	for _, k := range env.Holds {
 		tx.Update(CapacityKey(k),
-			expression.Add(expression.Name(inUse), expression.Value(-1)),
+			counted(expression.Add(expression.Name(inUse), expression.Value(-1))),
 			expression.Name(inUse).GreaterThan(expression.Value(0)))
 	}
 	// The ledger of the reservation's month takes the environment's actual
@@ -426,7 +426,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	var share expression.UpdateBuilder
 	shared := env.PipelineID != ""
 	if shared {
-		share = expression.Add(expression.Name("envs"), expression.Value(-1))
+		share = counted(expression.Add(expression.Name("envs"), expression.Value(-1)))
 	}
 	j, err := provisionGet[Job](ctx, s.Table, JobKey(env.JobID))
 	// jobAt is the index of the job's update, if any: conditioned on the
@@ -447,7 +447,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 		tx.Update(JobKey(j.ID), s.lostJob(j, j.State, job.Finish{ExitStatus: job.LostExitStatus}),
 			expression.Name("state").Equal(expression.Value(j.State)).And(expression.Name("version").Equal(expression.Value(j.Version))))
 		for _, k := range executingScopes(j.QueueID, j.PipelineID) {
-			tx.Update(ExecutingKey(k), expression.Add(expression.Name(inUse), expression.Value(-1)), expression.ConditionBuilder{})
+			tx.Update(ExecutingKey(k), counted(expression.Add(expression.Name(inUse), expression.Value(-1))), expression.ConditionBuilder{})
 		}
 	case j.State == state.JobProvisioning && j.EnvID == env.ID:
 		// The job returns to its pipeline's runnable count, in the share

@@ -95,6 +95,18 @@ func executingScopes(queueID, pipelineID string) []capacity.Key {
 	return out
 }
 
+// writes is the attribute of a counter or share item that every write
+// moving its counts adds one to, in the same update, so an audit can tell
+// a counter no write moved between two reads from one that writes moved
+// and moved back.
+const writes = "writes"
+
+// counted is u, which moves a counter's or share item's counts, adding
+// one to its writes.
+func counted(u expression.UpdateBuilder) expression.UpdateBuilder {
+	return u.Add(expression.Name(writes), expression.Value(1))
+}
+
 // Capacity reads the capacity counters, and recounts them from the
 // environments and jobs, for capacity.Audit. Both read the whole table,
 // so they suit tests, the load suite and the reconciler's own cadence,
@@ -122,19 +134,24 @@ func (c Capacity) Stored(ctx context.Context) (capacity.Snapshot, error) {
 				}
 				key := capacity.ShareKey(queue, strings.TrimPrefix(k.SK, sharePrefix))
 				snap.ShareEnvironments[key], snap.ShareRunnable[key] = s.Envs, s.Runnable
+				snap.ShareWrites[key] = s.Writes
 				continue
 			}
 			n, err := number(it[inUse])
 			if err != nil {
 				return fmt.Errorf("%s: %w", k, err)
 			}
+			w, err := number(it[writes])
+			if err != nil {
+				return fmt.Errorf("%s: %w", k, err)
+			}
 			if s, ok := strings.CutPrefix(k.PK, "CAPACITY#"); ok {
 				if key, ok := parseScope(s); ok {
-					snap.Environments[key] = n
+					snap.Environments[key], snap.EnvironmentWrites[key] = n, w
 				}
 			} else if s, ok := strings.CutPrefix(k.PK, "EXECUTING#"); ok {
 				if key, ok := parseScope(s); ok {
-					snap.Executing[key] = n
+					snap.Executing[key], snap.ExecutingWrites[key] = n, w
 				}
 			}
 		}
@@ -200,6 +217,7 @@ func newSnapshot() capacity.Snapshot {
 	return capacity.Snapshot{
 		Environments: map[capacity.Key]int{}, Executing: map[capacity.Key]int{},
 		ShareEnvironments: map[capacity.Key]int{}, ShareRunnable: map[capacity.Key]int{},
+		EnvironmentWrites: map[capacity.Key]int{}, ExecutingWrites: map[capacity.Key]int{}, ShareWrites: map[capacity.Key]int{},
 	}
 }
 

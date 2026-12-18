@@ -76,11 +76,19 @@ func (e *LimitReached) Error() string {
 // acquired until terminal (R11). ShareEnvironments and ShareRunnable count,
 // for each share, its pipeline's environments in its queue that haven't
 // ended and its runnable jobs there. A counter at zero may be absent.
+//
+// The writes maps count, for each environment counter, executing counter
+// and share, the writes that have moved its counts, which a store keeps
+// only on the counters as stored (Stored), for Audit.
 type Snapshot struct {
 	Environments      map[Key]int
 	Executing         map[Key]int
 	ShareEnvironments map[Key]int
 	ShareRunnable     map[Key]int
+
+	EnvironmentWrites map[Key]int
+	ExecutingWrites   map[Key]int
+	ShareWrites       map[Key]int
 }
 
 // Drift is a counter whose stored count differs from the one its
@@ -110,11 +118,12 @@ type AuditStore interface {
 // and exactly once, so a caller logs any at error level.
 //
 // The counters and the records are separate reads, so a write between
-// them shows a difference that isn't drift. A write moves a counter and
-// its records in one transaction, so Audit reads the counters again after
-// the records, and reports only a counter that no write moved meanwhile.
-// A drift whose counter traffic moved during the audit goes unreported
-// until a quieter one.
+// them shows a difference that isn't drift. Every write that moves a
+// counter's records moves the counter and its writes in one transaction,
+// so Audit reads the counters again after the recount and reports only a
+// counter whose writes didn't change meanwhile: no write moved its
+// records between the reads. A drift whose counter traffic moved during
+// the audit goes unreported until an audit no write to it overlaps.
 func Audit(ctx context.Context, s AuditStore) ([]Drift, error) {
 	stored, err := s.Stored(ctx)
 	if err != nil {
@@ -131,15 +140,16 @@ func Audit(ctx context.Context, s AuditStore) ([]Drift, error) {
 	var drift []Drift
 	for _, c := range []struct {
 		counter             string
-		stored, want, after map[Key]int
+		stored, want        map[Key]int
+		writes, writesAfter map[Key]int
 	}{
-		{"environments", stored.Environments, want.Environments, after.Environments},
-		{"executing", stored.Executing, want.Executing, after.Executing},
-		{"environments", stored.ShareEnvironments, want.ShareEnvironments, after.ShareEnvironments},
-		{"runnable", stored.ShareRunnable, want.ShareRunnable, after.ShareRunnable},
+		{"environments", stored.Environments, want.Environments, stored.EnvironmentWrites, after.EnvironmentWrites},
+		{"executing", stored.Executing, want.Executing, stored.ExecutingWrites, after.ExecutingWrites},
+		{"environments", stored.ShareEnvironments, want.ShareEnvironments, stored.ShareWrites, after.ShareWrites},
+		{"runnable", stored.ShareRunnable, want.ShareRunnable, stored.ShareWrites, after.ShareWrites},
 	} {
 		for _, d := range diff(c.counter, c.stored, c.want) {
-			if c.after[d.Key] == d.Stored {
+			if c.writes[d.Key] == c.writesAfter[d.Key] {
 				drift = append(drift, d)
 			}
 		}

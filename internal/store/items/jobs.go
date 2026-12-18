@@ -138,7 +138,7 @@ func (s Jobs) Acquire(ctx context.Context, j job.Job, f job.Fields) error {
 	tx.Update(EnvironmentKey(j.EnvID), s.Table.Deadlines(expression.UpdateBuilder{}, state.EntityEnvironment, timers),
 		expression.Name("state").Equal(expression.Value(state.EnvBound)))
 	for _, k := range executingScopes(j.QueueID, j.PipelineID) {
-		tx.Update(ExecutingKey(k), expression.Add(expression.Name(inUse), expression.Value(1)), expression.ConditionBuilder{})
+		tx.Update(ExecutingKey(k), counted(expression.Add(expression.Name(inUse), expression.Value(1))), expression.ConditionBuilder{})
 	}
 	err := s.Table.Write(ctx, tx)
 	var txErr *store.TxError
@@ -189,7 +189,7 @@ func (s Jobs) Transition(ctx context.Context, j job.Job, to state.JobState, f jo
 			// Unconditional: the counter limits nothing, so a count off by
 			// one must not hold the job back; the job's version makes the
 			// decrement happen once, and capacity.Audit reports drift.
-			tx.Update(ExecutingKey(k), expression.Add(expression.Name(inUse), expression.Value(-1)), expression.ConditionBuilder{})
+			tx.Update(ExecutingKey(k), counted(expression.Add(expression.Name(inUse), expression.Value(-1))), expression.ConditionBuilder{})
 		}
 	}
 	err := s.Table.Write(ctx, tx)

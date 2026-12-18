@@ -36,7 +36,7 @@ const (
 	seededSpending int64 = 100000000
 )
 
-var _ = Describe("Milestone 3: capacity, queueing and fairness", Ordered, Serial, Label(testsupport.E2E, "milestone:m3"), func() {
+var _ = Describe("Milestone 3: capacity, queueing and fairness", Ordered, Serial, Label(testsupport.Acceptance, testsupport.E2E, "milestone:m3"), func() {
 	var op *operator
 
 	BeforeAll(func(ctx SpecContext) {

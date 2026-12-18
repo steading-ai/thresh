@@ -51,7 +51,7 @@ func exit(j item) string {
 	return j.Finish.ExitStatus
 }
 
-var _ = Describe("Load scenarios", Serial, Label(testsupport.Load, testsupport.Req(36)), func() {
+var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsupport.Load, testsupport.Req(36)), func() {
 	It("saturates a global limit of 200 with 600 jobs across 6 pipelines and 3 queues at mixed priorities, never oversubscribing", Label(testsupport.Req(11), testsupport.Req(12), testsupport.Req(14)), func(ctx SpecContext) {
 		sc := begin("Saturation")
 		queues := []string{"a", "a", "b", "b", "c", "c"}

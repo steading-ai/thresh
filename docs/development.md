@@ -136,6 +136,23 @@ mise run test:e2e -- --label-filter='faults' --seed=<seed>
 
 `mise run test:load` runs the specs labelled `load`: the log storage measurement in `internal/store`, which records its figures in ADR 0008, and the load suite in `test/load`. The suite starts its own offline stack with the synthetic profile under a `testkit.RunName` project, runs four scenarios of at least 200 environments each while a monitor checks the capacity counters and every job, writes `docs/load/report.md`, and removes the stack. It takes about 30 minutes; keep the host awake through it, since a host that sleeps leaves the emulators' request signatures expired. `docs/load/README.md` describes the scenarios, the invariants and the measurements. The `unit` run `hk` makes leaves load specs out.
 
+### Acceptance
+
+`mise run acceptance` (`test/acceptance.sh`) runs every demonstration `docs/acceptance.md` records, and stops at the first that fails. It brings this checkout's current stack down, and refuses to start while containers of another Thresh stack remain, naming them. Then it runs:
+
+1. the `acceptance` label, which milestones 2 to 5, the fault scenarios and the load scenarios carry. The e2e and load suites each start a stack of their own and remove it.
+2. `capmodel`, since the load suite rewrites `docs/load/report.md` and `docs/capacity.md`'s tables are computed from it.
+3. the compatibility matrix and open-question specs.
+4. `tracereq -strict`.
+5. `gk check` and `hk check --all`.
+
+Last, it checks that no container of a Thresh stack or environment is left. A run takes over an hour. To prove it needs no network, run it under the sandbox profile from [the offline rule](#the-offline-rule), with loopback allowed for the stacks' published ports:
+
+```bash
+P='(version 1)(allow default)(deny network-outbound (remote ip))(allow network-outbound (remote ip "localhost:*"))(deny network-outbound (remote unix-socket (path-regex #"^/private/var/run/mDNSResponder")))'
+sandbox-exec -p "$P" env MISE_OFFLINE=1 mise run acceptance
+```
+
 ## Workshop and the file proxy
 
 Thresh uses Workshop (`github.com/steading-ai/workshop`, a local-only repository at `~/src/github.com/steading-ai/workshop`) only at tagged versions, through a file-system Go module proxy. `mise.toml` sets:

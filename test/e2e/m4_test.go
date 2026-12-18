@@ -105,7 +105,7 @@ var (
 	jwtText      = regexp.MustCompile(`eyJ[A-Za-z0-9_-]+\.eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+`)
 )
 
-var _ = Describe("Milestone 4: every supported job-side command with the real agent", Ordered, Serial, ContinueOnFailure, Label(testsupport.E2E, "milestone:m4", testsupport.Req(6), testsupport.Req(7)), func() {
+var _ = Describe("Milestone 4: every supported job-side command with the real agent", Ordered, Serial, ContinueOnFailure, Label(testsupport.Acceptance, testsupport.E2E, "milestone:m4", testsupport.Req(6), testsupport.Req(7)), func() {
 	var (
 		u                 *submitter
 		protocol, sibling string

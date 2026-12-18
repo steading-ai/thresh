@@ -85,6 +85,10 @@ run = "env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u
 description = "Synthetic agents at scale"
 run = "go tool devtool test --label load"
 
+[tasks.acceptance]
+description = "Every acceptance demonstration from a clean runtime, then the matrix, tracereq -strict, gk check and hk check --all (docs/acceptance.md)"
+run = "test/acceptance.sh"
+
 [tasks."trace:strict"]
 description = "Fail unless every requirement and supported operation has a spec (R37)"
 run = "go run ./internal/tools/tracereq -strict"

@@ -177,7 +177,7 @@ func removed(ctx SpecContext, job string) {
 	}).WithTimeout(2 * time.Minute).WithPolling(time.Second).Should(Succeed())
 }
 
-var _ = Describe("Milestone 2: real Buildkite pipelines end to end", Serial, Label(testsupport.E2E, "milestone:m2"), func() {
+var _ = Describe("Milestone 2: real Buildkite pipelines end to end", Serial, Label(testsupport.Acceptance, testsupport.E2E, "milestone:m2"), func() {
 	var u *submitter
 
 	BeforeEach(func(ctx SpecContext) {

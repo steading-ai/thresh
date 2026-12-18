@@ -18,7 +18,7 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
-var _ = Describe("Milestone 5: Thresh end to end through the CLI and MCP", Serial, Label(testsupport.E2E, "milestone:m5", testsupport.Req(29), testsupport.Req(30), testsupport.Req(31), testsupport.Req(32), testsupport.Req(33)), func() {
+var _ = Describe("Milestone 5: Thresh end to end through the CLI and MCP", Serial, Label(testsupport.Acceptance, testsupport.E2E, "milestone:m5", testsupport.Req(29), testsupport.Req(30), testsupport.Req(31), testsupport.Req(32), testsupport.Req(33)), func() {
 	milestone5("the CLI", func(_ SpecContext, endpoint, token string) surface { return cli{endpoint, token} })
 	milestone5("MCP", func(ctx SpecContext, endpoint, token string) surface { return newMCPServer(ctx, endpoint, token) })
 })

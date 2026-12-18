@@ -123,7 +123,7 @@ func answered2xx(requests []edgeRequest, op string, match func(edgeRequest) bool
 // Every probabilistic rule and random kill draws from a source seeded with
 // the run's random seed, which a spec records: `--seed` gives the same
 // draws in the same order.
-var _ = Describe("Thresh's invariants under injected faults", Serial, Label(testsupport.E2E, "faults"), func() {
+var _ = Describe("Thresh's invariants under injected faults", Serial, Label(testsupport.Acceptance, testsupport.E2E, "faults"), func() {
 	var seed uint64
 
 	BeforeEach(func() {

@@ -144,7 +144,8 @@ mise run test:e2e -- --label-filter='faults' --seed=<seed>
 2. `capmodel`, since the load suite rewrites `docs/load/report.md` and `docs/capacity.md`'s tables are computed from it.
 3. the compatibility matrix and open-question specs.
 4. `tracereq -strict`.
-5. `gk check` and `hk check --all`.
+5. every unit spec, among them the conformance specs the matrix names and the documentation checks, since `hk check --all` runs none.
+6. `gk check` and `hk check --all`.
 
 Last, it checks that no container of a Thresh stack or environment is left. A run takes over an hour. To prove it needs no network, run it under the sandbox profile from [the offline rule](#the-offline-rule), with loopback allowed for the stacks' published ports. The rule allowing loopback must come last, or a later deny refuses it too:
 

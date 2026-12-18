@@ -11,23 +11,23 @@ unset AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_PROFILE
 
 step() { printf '\n== %s\n' "$*"; }
 
-# leftovers prints the containers any Thresh stack or environment left.
+# leftovers prints the name of each container a Thresh stack or
+# environment left, once. It fails when docker does.
 leftovers() {
-  {
-    docker ps --all --quiet --filter label=thresh.run_id
-    docker ps --all --quiet --filter label=com.docker.compose.project | while read -r id; do
-      docker inspect --format '{{.ID}} {{index .Config.Labels "com.docker.compose.project"}}' "$id"
-    done | awk '$2 ~ /^thresh-/ {print $1}'
-  } | sort -u
+  local environments stacks
+  environments=$(docker ps --all --filter label=thresh.run_id --format '{{.Names}}') || return
+  stacks=$(docker ps --all --filter label=com.docker.compose.project --format '{{.Names}} {{.Label "com.docker.compose.project"}}') || return
+  { printf '%s\n' "$environments"; awk '$2 ~ /^thresh-/ {print $1}' <<<"$stacks"; } | sed '/^$/d' | sort -u
 }
 
 step "Bringing the current development stack down"
 if [[ -f .thresh/current ]]; then
   go run ./internal/tools/devstack down
 fi
-if [[ -n "$(leftovers)" ]]; then
+left=$(leftovers)
+if [[ -n $left ]]; then
   echo "acceptance: containers of an earlier Thresh stack remain; remove them first:" >&2
-  leftovers | xargs docker inspect --format '{{.Name}}' >&2
+  echo "$left" >&2
   exit 1
 fi
 
@@ -43,14 +43,18 @@ go tool ginkgo --label-filter=unit ./internal/compat
 step "Demonstration 7: strict traceability"
 go run ./internal/tools/tracereq -strict
 
+step "Every unit spec: the matrix's conformance specs and the documentation checks among them"
+go tool devtool test --label unit
+
 step "Demonstrations 8 and 9: documentation and the foundation"
 gk check
 hk check --all
 
 step "No container left"
-if [[ -n "$(leftovers)" ]]; then
+left=$(leftovers)
+if [[ -n $left ]]; then
   echo "acceptance: containers remain after the run:" >&2
-  leftovers | xargs docker inspect --format '{{.Name}}' >&2
+  echo "$left" >&2
   exit 1
 fi
 

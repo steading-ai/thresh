@@ -72,7 +72,7 @@ Specs are Ginkgo. Every spec carries one of these labels:
 - `integration`: runs against the emulators in the Compose stack;
 - `e2e`: runs the real pinned agent;
 - `load`: synthetic agents at scale, run with `mise run test:load` (`docs/load/README.md`);
-- `acceptance`: milestone demonstrations.
+- `acceptance`, alongside `e2e` or `load`: the demonstrations `mise run acceptance` runs, milestones 2 to 5, the fault scenarios and the load scenarios (`docs/acceptance.md` records the last run).
 
 A `unit` spec that checks a document of the repository also carries `docs`, so `go tool ginkgo -r --label-filter='unit && docs'` runs those alone; `internal/tools/citecheck` checks that every figure in `docs/capacity.md`'s analysis carries its source. `internal/tools/capmodel` computes that analysis's tables from `docs/load/report.md`: rerun `go run ./internal/tools/capmodel` after regenerating the report.
 

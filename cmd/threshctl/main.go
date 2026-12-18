@@ -6,6 +6,7 @@
 //	threshctl [-aws] secret delete (-cluster name | -pipeline slug) [-table name] key
 //	threshctl [-aws] capacity [-audit | -watch interval] [-table name]
 //	threshctl [-aws] token [-scopes s] [-description d] [-pipeline slug ...] [-table name]
+//	threshctl [-aws] stream replay [-dry-run] [-queue name] [-function name | -invoke-url url]
 //
 // seed brings the operator configuration in the table into line with a
 // YAML file (internal/domain/config, File), creating and updating but
@@ -28,6 +29,18 @@
 //
 // token issues a native API token into the table and prints its bearer
 // once: a deployment's first operator token (docs/deployment.md).
+//
+// stream replay reads the batches the reactor's event-source mapping gave
+// up on from the stream-recovery queue, reads each batch's records back
+// from the table's stream, and invokes the reactor with those its filter
+// passes, as the mapping would have (internal/adapters/streamreplay). It
+// deletes a message once the reactor has handled every record of its
+// batch, prints one JSON line a message, and exits 1 if any is left in
+// the queue: one whose records the stream no longer holds, past its 24
+// hours, or that the reactor failed again. With -dry-run it reads the
+// records and invokes nothing. A deployment's queue and function are
+// named after it, such as thresh-prod-stream-recovery and
+// thresh-prod-reactor.
 //
 // Each reaches the table and Parameter Store the AWS SDK's environment
 // names. With no AWS_ENDPOINT_URL_DYNAMODB set, it uses the checkout's
@@ -66,7 +79,8 @@ var errUsage = errors.New("usage: threshctl [-aws] seed [-image ref] [-table nam
 	"       threshctl [-aws] secret put (-cluster name | -pipeline slug) [-table name] key < value\n" +
 	"       threshctl [-aws] secret delete (-cluster name | -pipeline slug) [-table name] key\n" +
 	"       threshctl [-aws] capacity [-audit | -watch interval] [-table name]\n" +
-	"       threshctl [-aws] token [-scopes read|submit|operate] [-description d] [-pipeline slug ...] [-table name]")
+	"       threshctl [-aws] token [-scopes read|submit|operate] [-description d] [-pipeline slug ...] [-table name]\n" +
+	"       threshctl [-aws] stream replay [-dry-run] [-queue name] [-function name | -invoke-url url]")
 
 // reachAWS is whether the command line began with -aws: each command then
 // opens the table through the AWS SDK's own configuration, never a local
@@ -86,6 +100,9 @@ func run(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.
 	}
 	if len(args) > 0 && args[0] == "capacity" {
 		return runCapacity(ctx, args[1:], stdout, stderr)
+	}
+	if len(args) > 0 && args[0] == "stream" {
+		return runStream(ctx, args[1:], stdout, stderr)
 	}
 	if len(args) > 0 && args[0] == "dump" {
 		return runDump(ctx, args[1:], stdout, stderr)

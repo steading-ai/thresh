@@ -8,9 +8,9 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams/types"
 )
 
-// event returns the payload Lambda sends a function for a batch of stream
+// Event returns the payload Lambda sends a function for a batch of stream
 // records (https://docs.aws.amazon.com/lambda/latest/dg/with-ddb.html).
-func event(streamArn string, records []types.Record) (events.DynamoDBEvent, error) {
+func Event(streamArn string, records []types.Record) (events.DynamoDBEvent, error) {
 	e := events.DynamoDBEvent{Records: make([]events.DynamoDBEventRecord, len(records))}
 	for i, r := range records {
 		out := events.DynamoDBEventRecord{

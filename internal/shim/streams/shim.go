@@ -236,17 +236,25 @@ func (s *Shim) laneOf(r types.Record) int {
 
 // passes reports whether r gets through the mapping's filter.
 func (s *Shim) passes(r types.Record) bool {
-	if len(s.cfg.FilterSortKeys) == 0 && len(s.cfg.FilterPartitionKeys) == 0 {
+	return Passes(s.cfg.FilterSortKeys, s.cfg.FilterPartitionKeys, s.partitionKey, r)
+}
+
+// Passes reports whether a mapping filtering on sortKeys and
+// partitionKeys, the values of sk and of partitionKey a record's keys may
+// hold, delivers r: any record when both are empty, else one whose key
+// holds one of them.
+func Passes(sortKeys, partitionKeys []string, partitionKey string, r types.Record) bool {
+	if len(sortKeys) == 0 && len(partitionKeys) == 0 {
 		return true
 	}
 	if r.Dynamodb == nil {
 		return false
 	}
-	if sk, ok := r.Dynamodb.Keys["sk"].(*types.AttributeValueMemberS); ok && slices.Contains(s.cfg.FilterSortKeys, sk.Value) {
+	if sk, ok := r.Dynamodb.Keys["sk"].(*types.AttributeValueMemberS); ok && slices.Contains(sortKeys, sk.Value) {
 		return true
 	}
-	pk, ok := r.Dynamodb.Keys[s.partitionKey].(*types.AttributeValueMemberS)
-	return ok && slices.Contains(s.cfg.FilterPartitionKeys, pk.Value)
+	pk, ok := r.Dynamodb.Keys[partitionKey].(*types.AttributeValueMemberS)
+	return ok && slices.Contains(partitionKeys, pk.Value)
 }
 
 // lane delivers the records it receives in batches, one batch at a time.

@@ -4,7 +4,9 @@
 //
 //   - "fail-once": the first batch holding the record reports it as a
 //     batch item failure; later batches succeed;
-//   - "error": every batch holding the record fails with a function error.
+//   - "error": every batch holding the record fails with a function error;
+//   - "error-until-healed": as "error" until the file /tmp/healed exists,
+//     which a spec copies into the container to stand for a fixed fault.
 //
 // Every other record succeeds. The handler keeps what it has failed in
 // memory, so a spec that relies on "fail-once" runs one replica.
@@ -13,6 +15,7 @@ package main
 import (
 	"context"
 	"errors"
+	"os"
 	"sync"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -33,6 +36,10 @@ func handle(_ context.Context, e events.DynamoDBEvent) (events.DynamoDBEventResp
 		switch r.Change.NewImage["behaviour"].String() {
 		case "error":
 			return resp, errors.New("handler: record " + seq + " always fails")
+		case "error-until-healed":
+			if _, err := os.Stat("/tmp/healed"); err != nil {
+				return resp, errors.New("handler: record " + seq + " fails until healed")
+			}
 		case "fail-once":
 			if !failed[seq] {
 				failed[seq] = true

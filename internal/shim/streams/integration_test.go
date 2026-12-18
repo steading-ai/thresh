@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -23,9 +24,12 @@ import (
 	ddbtypes "github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	"github.com/aws/aws-sdk-go-v2/service/dynamodbstreams"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
+	sqstypes "github.com/aws/aws-sdk-go-v2/service/sqs/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/onsi/gomega/gstruct"
 
+	"github.com/steading-ai/thresh/internal/adapters/streamreplay"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/shim/streams"
@@ -99,6 +103,7 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 	var (
 		endpoints devstack.Endpoints
 		urls      []string
+		replicas  []string
 		db        *dynamodb.Client
 		st        *dynamodbstreams.Client
 		q         *sqs.Client
@@ -126,6 +131,7 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 			DeferCleanup(func(ctx context.Context) { docker(ctx, "rm", "--force", c) })
 			docker(ctx, "cp", bootstrap, c+":/var/runtime/bootstrap")
 			docker(ctx, "start", c)
+			replicas = append(replicas, c)
 			port := strings.Split(docker(ctx, "port", c, "8080"), "\n")[0]
 			urls = append(urls, "http://"+port+"/2015-03-31/functions/function/invocations")
 		}
@@ -309,6 +315,45 @@ var _ = Describe("the streams shim against the stack", Ordered, Label(testsuppor
 		Expect(versions(f.rec.Records())).To(ContainElements("4", "5"))
 	})
 
+	It("replays a discarded batch from the on-failure queue once its fault is fixed, and empties the queue", func(ctx SpecContext) {
+		f := newFixture(ctx)
+		f.cfg.MaximumRetryAttempts = 1
+		writes(ctx, f, "R", 3, 2, "error-until-healed")
+		putKey(ctx, f, "R", "CHUNK#1", map[string]string{"v": "chunk"})
+		start(ctx, f)
+		Eventually(func() int {
+			n, err := depth(ctx, q, f.table)
+			Expect(err).NotTo(HaveOccurred())
+			return n
+		}).WithTimeout(30 * time.Second).Should(Equal(1))
+		poison := f.rec.Sequences()[0][1]
+
+		replay := &streamreplay.Replayer{Queue: q, Stream: st, Invoker: f.rec, QueueName: f.table, Mapping: defs.ReactorStream, DryRun: true}
+		out, err := replay.Run(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(HaveExactElements(gstruct.MatchFields(gstruct.IgnoreExtras, gstruct.Fields{"Start": Equal(poison), "End": Equal(poison), "Records": Equal(1), "Replayed": BeFalse()})))
+		Expect(depth(ctx, q, f.table)).To(Equal(1), "a dry run leaves the message")
+
+		replay.DryRun = false
+		out, err = replay.Run(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(HaveExactElements(gstruct.MatchFields(gstruct.IgnoreExtras, gstruct.Fields{"Replayed": BeFalse(), "Reason": ContainSubstring("the reactor failed")})))
+		Expect(depth(ctx, q, f.table)).To(Equal(1), "a batch the function fails again stays in the queue")
+
+		healed := filepath.Join(GinkgoT().TempDir(), "healed")
+		Expect(os.WriteFile(healed, nil, 0o600)).To(Succeed())
+		for _, c := range replicas {
+			docker(ctx, "cp", healed, c+":/tmp/healed")
+			DeferCleanup(func(ctx context.Context) { docker(ctx, "exec", c, "rm", "-f", "/tmp/healed") })
+		}
+		before := len(f.rec.Sequences())
+		out, err = replay.Run(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(HaveExactElements(gstruct.MatchFields(gstruct.IgnoreExtras, gstruct.Fields{"Replayed": BeTrue(), "Records": Equal(1)})))
+		Expect(f.rec.Sequences()[before:]).To(Equal([][]string{{poison}}), "the replay invoked the function with the batch's record alone")
+		Expect(depth(ctx, q, f.table)).To(BeZero())
+	})
+
 	It("delivers every record at least twice, with the same sequence numbers, under redelivery fault injection", func(ctx SpecContext) {
 		f := newFixture(ctx)
 		f.cfg.RedeliverOnce = true
@@ -385,6 +430,26 @@ func receive(ctx context.Context, q *sqs.Client, queue string) []string {
 		Expect(err).NotTo(HaveOccurred())
 	}
 	return bodies
+}
+
+// depth counts the messages in queue, visible or not.
+func depth(ctx context.Context, q *sqs.Client, queue string) (int, error) {
+	url, err := q.GetQueueUrl(ctx, &sqs.GetQueueUrlInput{QueueName: &queue})
+	if err != nil {
+		return 0, err
+	}
+	a, err := q.GetQueueAttributes(ctx, &sqs.GetQueueAttributesInput{QueueUrl: url.QueueUrl, AttributeNames: []sqstypes.QueueAttributeName{
+		sqstypes.QueueAttributeNameApproximateNumberOfMessages, sqstypes.QueueAttributeNameApproximateNumberOfMessagesNotVisible,
+	}})
+	if err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, v := range a.Attributes {
+		i, _ := strconv.Atoi(v)
+		n += i
+	}
+	return n, nil
 }
 
 func docker(ctx context.Context, args ...string) string {

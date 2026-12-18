@@ -108,6 +108,21 @@ The epic's AWS work is small in volume. Each row estimates its node's spend at t
 
 The sum is `$0.012 + $1.84 + $0.03 + $1.10 + $1.23 + $0.15 + $1.50 = $5.86`. Data transfer, the functions' requests past their free tiers, and reruns add to it, so **a budget of $25 for the epic's month** leaves room for several reruns of every node. No charge for an API Gateway custom domain name appears on the API Gateway pricing page or in its Price List offer, and AWS states none either way.[^rest-price] Thresh#113 decides whether environments get public IPv4 addresses, which AWS bills by the hour. An AWS Budgets budget costs nothing unless it carries actions, and the first two action-enabled budgets are free.[^budgets-price]
 
+## Recovering discarded stream batches
+
+The reactor's event-source mapping retries a failing batch of the table's stream five times, bisecting it to isolate the record at fault, and then gives up on it: it sends the batch's shard and sequence-number range, not its records, to the queue `<name>-stream-recovery`, and moves on (`docs/adr/0003-events-and-deadlines.md`, "Reactor"). Nothing reacts to those records until someone replays them, so a build whose records were discarded stalls: a job that never gets an environment, a build that never finishes. The queue's `ApproximateNumberOfMessages` above zero is the sign.
+
+Fix the fault first, such as a missing permission in the reactor's role, or a replay fails the same way. Then, within 24 hours of the discard, while the stream still holds the records:
+
+```bash
+AWS_REGION=<region> go run ./cmd/threshctl -aws stream replay -dry-run -queue thresh-prod-stream-recovery -function thresh-prod-reactor
+AWS_REGION=<region> go run ./cmd/threshctl -aws stream replay -queue thresh-prod-stream-recovery -function thresh-prod-reactor
+```
+
+`-dry-run` reads each batch's records and prints what it would replay, one JSON line a message. Without it, `threshctl` invokes the reactor with each batch's records that the mapping's filter passes, and deletes a message once the reactor has handled all of them. The reactor's handlers are idempotent (R20), so a record handled before is handled again harmlessly. It exits 1 when any message is left in the queue, each with its reason: the reactor failed the batch again, or the stream no longer holds its records. A batch past the stream's 24 hours can't be replayed: its message stays, and the builds it touched are canceled by hand. Delete such a message from the queue once they are.
+
+The credentials it runs with need `sqs:GetQueueUrl`, `sqs:ReceiveMessage`, `sqs:DeleteMessage` and `sqs:ChangeMessageVisibility` on the queue, `dynamodb:GetShardIterator` and `dynamodb:GetRecords` on the table's stream, and `lambda:InvokeFunction` on the reactor.
+
 ## Tearing down
 
 1. Empty the deployment's buckets, `<name>` and `<name>-cache`. The module doesn't force their deletion, so `destroy` fails on a bucket that still holds objects, logs or artifacts among them. The buckets aren't versioned, so removing every object empties them, and their lifecycle rules abort unfinished uploads.

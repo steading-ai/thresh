@@ -108,7 +108,7 @@ func (s *Shim) deliver(ctx context.Context, shardID string, batch []types.Record
 // until it does, without spending a retry, as Lambda retries one it
 // couldn't make; ok is false only when ctx ends.
 func (s *Shim) invoke(ctx context.Context, records []types.Record) (r result, invokes int, ok bool) {
-	e, err := event(s.streamArn, records)
+	e, err := Event(s.streamArn, records)
 	if err != nil {
 		s.log.Error("build event", "error", err)
 		return result{complete: true, functionError: true}, 0, true

@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/steading-ai/thresh/internal/exec"
@@ -155,7 +156,7 @@ func (b *Backend) Provision(ctx context.Context, spec exec.EnvSpec) (exec.Handle
 	}
 	id, errs, err := b.c.API.Launch(ctx, Launch{
 		EnvID: spec.ID, JobID: spec.JobID, Queue: spec.Queue, Credential: spec.BootstrapCredential,
-		Endpoint: spec.Endpoint, Arch: spec.Template.Resources.Arch, Image: spec.Template.Image,
+		Endpoint: strings.TrimSuffix(strings.TrimSuffix(spec.Endpoint, "/"), "/v3"), Arch: spec.Template.Resources.Arch, Image: spec.Template.Image,
 		Types: types, DiskGiB: DiskGiB(spec.Template.Resources.DiskMiB),
 	})
 	if err != nil {

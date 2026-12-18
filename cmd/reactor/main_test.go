@@ -45,6 +45,25 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Expect(err).To(MatchError(ContainSubstring("THRESH_GLOBAL_ENV_LIMIT is required")))
 	})
 
+	DescribeTable("refuses the ec2 backend without its network and identity",
+		func(missing string) {
+			vars := required()
+			vars["THRESH_BACKEND"], vars["THRESH_RUN_ID"] = "ec2", "thresh-stead"
+			vars["THRESH_EC2_SUBNET_IDS"], vars["THRESH_EC2_SECURITY_GROUP_ID"] = "subnet-1,subnet-2", "sg-1"
+			vars["THRESH_EC2_INSTANCE_PROFILE_ARN"] = "arn:aws:iam::000000000000:instance-profile/thresh-stead-environment"
+			s, _, err := load(nil, env(vars))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(s.EC2Subnets).To(Equal([]string{"subnet-1", "subnet-2"}))
+			Expect(s.EC2Agent).To(Equal(AgentVersion))
+			delete(vars, missing)
+			_, _, err = load(nil, env(vars))
+			Expect(err).To(MatchError(ContainSubstring(missing)))
+		},
+		Entry(nil, "THRESH_EC2_SUBNET_IDS"),
+		Entry(nil, "THRESH_EC2_SECURITY_GROUP_ID"),
+		Entry(nil, "THRESH_EC2_INSTANCE_PROFILE_ARN"),
+	)
+
 	DescribeTable("refuses to start misconfigured",
 		func(key, value, message string) {
 			vars := required()
@@ -57,9 +76,10 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 			Expect(err).To(MatchError(ContainSubstring(message)))
 		},
 		Entry("a limit below 1", "THRESH_GLOBAL_ENV_LIMIT", "0", "at least 1"),
-		Entry("no backend", "THRESH_BACKEND", "", "THRESH_BACKEND must be local or fake"),
-		Entry("an unknown backend", "THRESH_BACKEND", "ec2", "THRESH_BACKEND must be local or fake"),
+		Entry("no backend", "THRESH_BACKEND", "", "THRESH_BACKEND must be ec2, local or fake"),
+		Entry("an unknown backend", "THRESH_BACKEND", "ecs", "THRESH_BACKEND must be ec2, local or fake"),
 		Entry("local without a run ID", "THRESH_BACKEND", "local", "THRESH_RUN_ID"),
+		Entry("ec2 without a run ID", "THRESH_BACKEND", "ec2", "the ec2 backend requires THRESH_RUN_ID"),
 		Entry("no edge endpoint", "THRESH_EDGE_ENDPOINT", "", "THRESH_EDGE_ENDPOINT is required"),
 		Entry("a lifetime that isn't positive", "THRESH_ENV_LIFETIME_SECONDS", "0", "env_lifetime_seconds must be positive"),
 		Entry("a trigger depth limit that isn't positive", "THRESH_TRIGGER_DEPTH_LIMIT", "0", "trigger_depth_limit must be positive"),

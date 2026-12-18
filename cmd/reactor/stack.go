@@ -9,6 +9,7 @@ import (
 
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/exec/ec2"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/reactor"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -69,6 +70,9 @@ type function struct {
 	// Handle returns
 	// (https://docs.aws.amazon.com/lambda/latest/dg/lambda-runtime-environment.html).
 	flush func()
+	// ec2 is the EC2 backend, when the deployment runs it, which EC2's
+	// events are reported on.
+	ec2 *ec2.Backend
 }
 
 // Handle runs the reactor over a batch of stream records.

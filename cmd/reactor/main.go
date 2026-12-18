@@ -20,6 +20,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/acquisition"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/compaction"
+	"github.com/steading-ai/thresh/internal/adapters/fleet"
 	"github.com/steading-ai/thresh/internal/adapters/github"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
@@ -40,6 +41,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/status"
 	"github.com/steading-ai/thresh/internal/domain/targeting"
 	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/exec/ec2"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/exec/local"
 	"github.com/steading-ai/thresh/internal/exec/synthetic"
@@ -79,6 +81,10 @@ type settings struct {
 	S3PathStyle      bool     `config:"s3_path_style"`
 	GitHubAppID      string   `config:"github_app_id"`
 	GitHubAppKey     string   `config:"github_app_key_parameter"`
+	EC2Subnets       []string `config:"ec2_subnet_ids"`
+	EC2Group         string   `config:"ec2_security_group_id"`
+	EC2Profile       string   `config:"ec2_instance_profile_arn"`
+	EC2Agent         string   `config:"ec2_agent_version"`
 }
 
 var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
@@ -86,11 +92,11 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
 	{Name: "key_file", Usage: "the file-backed P-256 signing key, generated when missing; used when kms_keys is empty"},
 	{Name: "kms_keys", Usage: "KMS key IDs or ARNs whose tokens verify, the signing key first"},
-	{Name: "backend", Usage: "the execution backend: local (containers) or fake (in-process, for development)"},
+	{Name: "backend", Usage: "the execution backend: ec2 (instant Spot fleets), local (containers) or fake (in-process, for development)"},
 	{Name: "edge_endpoint", Usage: "the edge's /v3 URL, as an environment reaches it"},
 	{Name: "env_lifetime_seconds", Default: fmt.Sprint(defs.MaxJobRuntime * 3600), Usage: "how long an environment may exist; positive, and at most the longest a job may run"},
 	{Name: "acquisition_token_ttl_seconds", Default: "600", Usage: "how long an environment's acquisition token is accepted for; positive"},
-	{Name: "run_id", Usage: "the deployment's name, which the local backend labels its containers with; required by local"},
+	{Name: "run_id", Usage: "the deployment's name, which the local backend labels its containers with and the ec2 backend its instances and launch templates; required by local and ec2"},
 	{Name: "env_network", Usage: "the container network the local backend's environments join"},
 	{Name: "env_ssm_endpoint", Usage: "the SSM endpoint, as the local backend's environments reach it"},
 	{Name: "env_ssm_region", Usage: "the SSM region the local backend's environments use"},
@@ -106,6 +112,10 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
 	{Name: "github_app_id", Usage: "the GitHub App that reports webhook builds' states as commit statuses; none reports nothing"},
 	{Name: "github_app_key_parameter", Default: "/thresh/github/app-private-key", Usage: "the SSM parameter holding the GitHub App's private key, in PEM"},
+	{Name: "ec2_subnet_ids", Usage: "the subnets the ec2 backend's fleets launch in; required by ec2"},
+	{Name: "ec2_security_group_id", Usage: "the security group of the ec2 backend's instances; required by ec2"},
+	{Name: "ec2_instance_profile_arn", Usage: "the instance profile of the ec2 backend's instances, their bootstrap identity; required by ec2"},
+	{Name: "ec2_agent_version", Default: AgentVersion, Usage: "the agent version whose environment images the ec2 backend launches, by their thresh:agent-version tag"},
 	{Name: "synthetic_endpoint", Usage: "the load driver's control API (cmd/thresh-load), for queues whose template names the synthetic backend; none when empty"},
 }}
 
@@ -115,7 +125,7 @@ func main() {
 		log.New("reactor").Error(context.Background(), "reactor stopped", "error", err.Error())
 		os.Exit(1)
 	}
-	lambda.Start(meter.Invocation(log.New("reactor").Info, "reactor", r.Handle))
+	lambda.Start(meter.Invocation(log.New("reactor").Info, "reactor", r.Invoke))
 }
 
 // load reads the settings and the global limit, before anything reaches
@@ -138,10 +148,12 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, fmt.Errorf("reactor: %w", err)
 	}
 	switch {
-	case s.Backend != "local" && s.Backend != "fake":
-		return settings{}, 0, fmt.Errorf("reactor: THRESH_BACKEND must be local or fake, not %q", s.Backend)
-	case s.Backend == "local" && s.RunID == "":
-		return settings{}, 0, errors.New("reactor: the local backend requires THRESH_RUN_ID")
+	case s.Backend != "local" && s.Backend != "fake" && s.Backend != ec2.Name:
+		return settings{}, 0, fmt.Errorf("reactor: THRESH_BACKEND must be ec2, local or fake, not %q", s.Backend)
+	case (s.Backend == "local" || s.Backend == ec2.Name) && s.RunID == "":
+		return settings{}, 0, fmt.Errorf("reactor: the %s backend requires THRESH_RUN_ID", s.Backend)
+	case s.Backend == ec2.Name && (len(s.EC2Subnets) == 0 || s.EC2Group == "" || s.EC2Profile == ""):
+		return settings{}, 0, errors.New("reactor: the ec2 backend requires THRESH_EC2_SUBNET_IDS, THRESH_EC2_SECURITY_GROUP_ID and THRESH_EC2_INSTANCE_PROFILE_ARN")
 	case s.EdgeEndpoint == "":
 		return settings{}, 0, errors.New("reactor: THRESH_EDGE_ENDPOINT is required")
 	case s.TriggerDepth <= 0:
@@ -221,6 +233,16 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 			return nil, err
 		}
 		p.Backend = b
+	case ec2.Name:
+		client, err := fleet.Open(ctx, fleet.Config{
+			Deployment: s.RunID, SubnetIDs: s.EC2Subnets, SecurityGroupID: s.EC2Group,
+			InstanceProfileARN: s.EC2Profile, AgentVersion: s.EC2Agent,
+		})
+		if err != nil {
+			return nil, err
+		}
+		b := ec2.New(ec2.Config{API: client, Limits: EC2Limits}, sink)
+		p.Backend, fn.ec2 = b, b
 	case "fake":
 		f := fake.New(sink, fake.Options{})
 		p.Backend = stackBackend{Backend: f, observe: p.Observe}

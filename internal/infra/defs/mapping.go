@@ -151,9 +151,18 @@ var TimersQueue = QueueMapping{
 	ReportBatchItemFailures: true,
 }
 
+// EC2EventsQueue feeds EC2's events to the reactor, up to 10 at a time;
+// one that fails is the only one delivered again.
+var EC2EventsQueue = QueueMapping{
+	Function:                "reactor",
+	Queue:                   EC2Events.Name,
+	BatchSize:               10,
+	ReportBatchItemFailures: true,
+}
+
 // StreamMappings are every event-source mapping that reads the table's
 // stream.
 var StreamMappings = []EventSourceMapping{ReactorStream}
 
 // QueueMappings are every event-source mapping that reads a queue.
-var QueueMappings = []QueueMapping{SchedulingQueue, SchedulingDeadLetters, TimersQueue, LogCompactionQueue}
+var QueueMappings = []QueueMapping{SchedulingQueue, SchedulingDeadLetters, TimersQueue, LogCompactionQueue, EC2EventsQueue}

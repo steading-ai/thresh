@@ -138,6 +138,12 @@
       "function": "compactor",
       "queue": "thresh-log-compaction",
       "report_batch_item_failures": true
+    },
+    {
+      "batch_size": 10,
+      "function": "reactor",
+      "queue": "thresh-ec2-events",
+      "report_batch_item_failures": true
     }
   ],
   "queues": [
@@ -180,6 +186,12 @@
       "max_receives": 5,
       "name": "thresh-log-compaction",
       "visibility_timeout_seconds": 1800
+    },
+    {
+      "fifo": false,
+      "high_throughput": false,
+      "name": "thresh-ec2-events",
+      "visibility_timeout_seconds": 30
     }
   ],
   "stream_mappings": [

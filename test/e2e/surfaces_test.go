@@ -108,8 +108,9 @@ type surface interface {
 	// delivered and the cursor after them, or after if it delivered none;
 	// an error says the stream broke off.
 	watch(ctx context.Context, tool string, req map[string]any, after string) ([]map[string]any, string, error)
-	// tail follows a job's log until the job has ended, calling cut once,
-	// when line 0300 has arrived, and returns every byte it read.
+	// tail follows a job's log until the job has ended, calling cut once
+	// line 0300 has arrived until a stream has broken off, and returns
+	// every byte it read.
 	tail(ctx context.Context, job string, cut func()) []byte
 }
 
@@ -117,6 +118,9 @@ type surface interface {
 // (docs/mcp.md) the milestone uses.
 var toolCommands = map[string][]string{
 	"create_token":              {"token", "create"},
+	"list_tokens":               {"tokens", "list"},
+	"list_clusters":             {"clusters", "list"},
+	"get_pipeline":              {"pipeline", "get"},
 	"create_cluster":            {"cluster", "create"},
 	"create_queue":              {"queue", "create"},
 	"list_queues":               {"queues", "list"},
@@ -210,25 +214,33 @@ func (c cli) watch(ctx context.Context, tool string, req map[string]any, after s
 	return got, after, nil
 }
 
-// tail runs thresh log watch, which resumes after a disconnect itself.
+// tail runs thresh log watch, which resumes after a disconnect itself
+// and says so on stderr. A cut can fall between two of its streams, when
+// it holds only idle connections, so from line 0300 it cuts again every
+// 50 lines, about a second, until it has said a stream broke off.
 func (c cli) tail(ctx context.Context, job string, cut func()) []byte {
 	GinkgoHelper()
 	// Text mode, the log's own bytes, is the default only on a terminal.
 	cmd := c.command(ctx, "log", "watch", job, "-o", "text")
-	var stderr bytes.Buffer
+	var stderr syncBuffer
 	cmd.Stderr = &stderr
 	out, err := cmd.StdoutPipe()
 	Expect(err).NotTo(HaveOccurred())
 	Expect(cmd.Start()).To(Succeed())
+	const brokeOff = "broke off at byte"
 	var got []byte
 	r := bufio.NewReader(out)
-	cutDone := false
+	sinceCut := -1
 	for {
 		line, err := r.ReadBytes('\n')
 		got = append(got, line...)
-		if !cutDone && bytes.Contains(got, []byte("line 0300")) {
+		if sinceCut >= 0 {
+			sinceCut++
+		}
+		if bytes.Contains(got, []byte("line 0300")) && !strings.Contains(stderr.String(), brokeOff) && (sinceCut < 0 || sinceCut >= 50) {
+			Expect(got).NotTo(ContainSubstring("line 0900"), "a cut broke a stream off while the job was printing: %s", stderr.String())
 			cut()
-			cutDone = true
+			sinceCut = 0
 		}
 		if errors.Is(err, io.EOF) {
 			break
@@ -236,8 +248,26 @@ func (c cli) tail(ctx context.Context, job string, cut func()) []byte {
 		Expect(err).NotTo(HaveOccurred())
 	}
 	Expect(cmd.Wait()).To(Succeed(), stderr.String())
-	Expect(cutDone).To(BeTrue(), "the log reached line 0300")
+	Expect(strings.Count(stderr.String(), brokeOff)).To(BeNumerically(">=", 1), "log watch resumed a stream the cut broke off")
 	return got
+}
+
+// syncBuffer is a bytes.Buffer a process writes while a spec reads it.
+type syncBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (s *syncBuffer) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.Write(p)
+}
+
+func (s *syncBuffer) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.b.String()
 }
 
 // mcpServer is a thresh mcp serve --stdio process with one token, through

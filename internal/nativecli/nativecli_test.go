@@ -123,6 +123,11 @@ var _ = Describe("thresh", Label(testsupport.Unit, testsupport.Req(29)), func() 
 	})
 })
 
+// failingWriter fails every write, as a closed pipe does.
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
+
 // fakeLogs serves scripted GetLog answers and WatchLog streams.
 type fakeLogs struct {
 	mu      sync.Mutex
@@ -325,6 +330,40 @@ var _ = Describe("log watch", Label(testsupport.Unit, testsupport.Req(29)), func
 		Expect(logs.got).To(HaveLen(maxBreaks))
 		Expect(strings.Count(errOut, "resuming")).To(Equal(maxBreaks - 1))
 		Expect(waits).To(Equal([]int{1, 2, 3, 4}), "each break that wrote nothing waits longer")
+	})
+
+	It("counts breaks only since bytes were last written", func(ctx SpecContext) {
+		broke := func() *fakeStream {
+			return &fakeStream{err: connect.NewError(connect.CodeUnavailable, "connection reset")}
+		}
+		var gets []*threshv1.GetLogResponse
+		var streams []*fakeStream
+		for range maxBreaks - 1 {
+			gets = append(gets, &threshv1.GetLogResponse{NextOffset: 0, Cursor: "c0"})
+			streams = append(streams, broke())
+		}
+		gets = append(gets, &threshv1.GetLogResponse{Content: []byte("x"), NextOffset: 1, Cursor: "c1"})
+		streams = append(streams, broke())
+		for range maxBreaks - 2 {
+			gets = append(gets, &threshv1.GetLogResponse{NextOffset: 1, Cursor: "c1"})
+			streams = append(streams, broke())
+		}
+		gets = append(gets, &threshv1.GetLogResponse{NextOffset: 1, Complete: true})
+		logs := &fakeLogs{gets: gets, streams: streams}
+		code, out, errOut := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(0), errOut)
+		Expect(out).To(Equal("x"))
+		Expect(strings.Count(errOut, "resuming")).To(Equal(2*maxBreaks - 2))
+	})
+
+	It("fails at once when it can't write the log out, without reading again", func(ctx SpecContext) {
+		logs := written()
+		cmd := logWatchWith(func() logReader { return logs }, func(context.Context, int) error { return nil })
+		var errOut bytes.Buffer
+		code := cli.Run(cmd, []string{"job-1", "-o", "text"}, strings.NewReader(""), failingWriter{}, &errOut, cli.WithContext(ctx))
+		Expect(code).To(Equal(1))
+		Expect(logs.got).To(HaveLen(1), "a failed write isn't a break to resume")
+		Expect(errOut.String()).NotTo(ContainSubstring("resuming"))
 	})
 
 	It("stops with status 0 on an interrupt", func(ctx SpecContext) {

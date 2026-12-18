@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -35,6 +36,10 @@ func milestone5(name string, open func(ctx SpecContext, endpoint, token string) 
 			operator, submitter, reader surface
 			cluster, buildQueue         string
 			holdQueue, build            string
+			// events are the cursors of the build's events the read token
+			// has watched, and after the cursor its watch resumes from.
+			events []string
+			after  string
 		)
 
 		// ok calls tool through on and expects it to succeed.
@@ -108,17 +113,32 @@ func milestone5(name string, open func(ctx SpecContext, endpoint, token string) 
 				"slug": slug, "cluster_id": cluster, "repository": "git://git/fixture.git", "default_branch": "main",
 			}})
 
-			By("refusing configuration to the submit and read tokens, leaving the cluster as it was")
+			By("refusing configuration and tokens to the submit and read tokens, leaving everything as it was")
 			for _, on := range []surface{submitter, reader} {
+				refused(ctx, on, "create_token", map[string]any{"token": map[string]any{"description": "refused " + name, "scope": "SCOPE_READ"}})
+				refused(ctx, on, "create_cluster", map[string]any{"cluster": map[string]any{"name": slug + "-refused"}})
+				refused(ctx, on, "create_pipeline", map[string]any{"pipeline": map[string]any{"slug": slug + "-refused", "cluster_id": cluster, "repository": "git://git/fixture.git"}})
 				refused(ctx, on, "create_queue", map[string]any{"queue": map[string]any{"cluster_id": cluster, "key": "refused"}})
 				refused(ctx, on, "set_limits", map[string]any{"limits": []any{map[string]any{"scope": "LIMIT_SCOPE_QUEUE", "queue_id": holdQueue, "max_environments": 2}}})
 			}
+			for _, t := range list(ok(ctx, operator, "list_tokens", map[string]any{"page_size": 100}), "tokens") {
+				Expect(text(t, "description")).NotTo(Equal("refused "+name), "no token was issued")
+			}
+			for _, cl := range list(ok(ctx, operator, "list_clusters", map[string]any{"page_size": 100}), "clusters") {
+				Expect(text(cl, "name")).NotTo(Equal(slug+"-refused"), "no cluster was created")
+			}
+			_, missing := operator.call(ctx, "get_pipeline", map[string]any{"slug": slug + "-refused"})
+			Expect(missing).NotTo(BeNil(), "no pipeline was created")
+			Expect(missing.Reason).To(Equal("not_found"))
 			Expect(list(ok(ctx, operator, "list_queues", map[string]any{"cluster_id": cluster}), "queues")).To(HaveLen(2))
+			limited := false
 			for _, u := range list(ok(ctx, operator, "get_limits", map[string]any{"queue_id": holdQueue}), "limits") {
 				if enum(u, "scope") == "queue" {
 					Expect(number(u, "max_environments")).To(Equal(int64(1)))
+					limited = true
 				}
 			}
+			Expect(limited).To(BeTrue(), "get_limits answered the hold queue's limit")
 		}, SpecTimeout(2*time.Minute))
 
 		It("submits a build with a block step with a submit token", func(ctx SpecContext) {
@@ -132,68 +152,37 @@ func milestone5(name string, open func(ctx SpecContext, endpoint, token string) 
 			Eventually(ctx, func() []map[string]any {
 				return list(ok(ctx, reader, "list_builds", map[string]any{"pipeline_slug": slug}), "builds")
 			}).WithTimeout(30*time.Second).WithPolling(time.Second).Should(HaveLen(1), "the read token's submission made nothing")
-			Consistently(ctx, func() []map[string]any {
-				return list(ok(ctx, reader, "list_builds", map[string]any{"pipeline_slug": slug}), "builds")
-			}).WithTimeout(3*time.Second).WithPolling(time.Second).Should(HaveLen(1), "the read token's submission made nothing")
+			Consistently(ctx, func() []string {
+				var ids []string
+				for _, b := range list(ok(ctx, reader, "list_builds", map[string]any{"pipeline_slug": slug}), "builds") {
+					ids = append(ids, text(b, "build_id"))
+				}
+				return ids
+			}).WithTimeout(3*time.Second).WithPolling(time.Second).Should(Equal([]string{build}), "the read token's submission made nothing")
 		}, SpecTimeout(time.Minute))
 
-		It("tails a log and watches events with a read token, each resuming once after a forced disconnect", Label(testsupport.Req(10)), func(ctx SpecContext) {
+		It("tails a log with a read token, resuming once after a forced disconnect, and watches events until the block step is blocked", Label(testsupport.Req(10)), func(ctx SpecContext) {
 			By("tailing count's log, cut once line 0300 has arrived")
 			Eventually(ctx, func() string { return enum(job(ctx, "count"), "state") }).
 				WithTimeout(3 * time.Minute).WithPolling(time.Second).Should(Equal("running"))
 			count := text(job(ctx, "count"), "job_id")
-			cuts := 0
-			tailed := reader.tail(ctx, count, func() {
-				cuts += c.cut()
-			})
-			Expect(cuts).To(BeNumerically(">", 0), "the cut closed a connection")
+			var cuts atomic.Int64
+			tailed := reader.tail(ctx, count, func() { cuts.Add(int64(c.cut())) })
+			Expect(cuts.Load()).To(BeNumerically(">", 0), "the cut closed a connection")
 			Expect(string(tailed)).To(Equal(string(logThrough(ctx, reader, count))), "the tail is the log, byte for byte")
 			Expect(tailed).To(ContainSubstring("line 1000"))
 
-			By("watching the build's events until its block step is blocked, cut once a second into the first read")
-			var cursors []string
-			after, broken := "", false
-			blocked := func(msgs []map[string]any) bool {
-				return slices.ContainsFunc(msgs, func(m map[string]any) bool {
+			By("watching the build's events from the start until its block step is blocked")
+			for done := false; !done; {
+				msgs, cursor, err := reader.watch(ctx, "watch_events", map[string]any{"build_id": build}, after)
+				Expect(err).NotTo(HaveOccurred())
+				events = append(events, eventCursors(msgs)...)
+				after = cursor
+				done = slices.ContainsFunc(msgs, func(m map[string]any) bool {
 					return text(m, "event", "job", "step_key") == "release" && enum(m, "event", "job", "state") == "blocked"
 				})
 			}
-			for done := false; !done; {
-				var timer *time.Timer
-				if !broken {
-					timer = time.AfterFunc(time.Second, func() { c.cut() })
-				}
-				msgs, cursor, err := reader.watch(ctx, "watch_events", map[string]any{"build_id": build}, after)
-				if timer != nil {
-					timer.Stop()
-				}
-				for _, m := range msgs {
-					if field(m, "event") != nil {
-						cursors = append(cursors, text(m, "cursor"))
-					}
-				}
-				after, done = cursor, blocked(msgs)
-				if err != nil {
-					Expect(timer).NotTo(BeNil(), "only the cut breaks a stream off: %v", err)
-					broken = true
-				}
-			}
-			Expect(broken).To(BeTrue())
-
-			By("reading the same events again in one pass, which match the resumed watch")
-			var whole []string
-			for after = ""; !slices.Contains(whole, cursors[len(cursors)-1]); {
-				var msgs []map[string]any
-				var err error
-				msgs, after, err = reader.watch(ctx, "watch_events", map[string]any{"build_id": build}, after)
-				Expect(err).NotTo(HaveOccurred())
-				for _, m := range msgs {
-					if field(m, "event") != nil {
-						whole = append(whole, text(m, "cursor"))
-					}
-				}
-			}
-			Expect(whole[:slices.Index(whole, cursors[len(cursors)-1])+1]).To(Equal(cursors), "the resumed watch saw every event once, in order")
+			Expect(after).NotTo(BeEmpty())
 
 			By("refusing the read token's unblock and cancel, leaving the build blocked")
 			release := text(job(ctx, "release"), "job_id")
@@ -203,9 +192,55 @@ func milestone5(name string, open func(ctx SpecContext, endpoint, token string) 
 			Expect(enum(ok(ctx, reader, "get_build", map[string]any{"build_id": build}), "build", "state")).NotTo(BeElementOf("canceling", "canceled"))
 		}, SpecTimeout(8*time.Minute))
 
-		It("unblocks the build with the submit token, and the build finishes with flaky's first attempt failed", func(ctx SpecContext) {
+		It("unblocks the build with the submit token, which the read token's watch follows to its end, resuming once after a forced disconnect", Label(testsupport.Req(33)), func(ctx SpecContext) {
 			ok(ctx, submitter, "unblock_job", map[string]any{"job_id": text(job(ctx, "release"), "job_id")})
-			buildState(ctx, 5*time.Minute, "failed")
+
+			By("following the events on from where the watch stopped, cut a second into the first read")
+			var cuts atomic.Int64
+			broken, resumedFrom, resumed := false, "", 0
+			for done := false; !done; {
+				from := after
+				var timer *time.Timer
+				if !broken {
+					timer = time.AfterFunc(time.Second, func() { cuts.Add(int64(c.cut())) })
+				} else if resumedFrom == "" {
+					resumedFrom = from
+				}
+				msgs, cursor, err := reader.watch(ctx, "watch_events", map[string]any{"build_id": build}, from)
+				if timer != nil {
+					timer.Stop()
+				}
+				got := eventCursors(msgs)
+				events = append(events, got...)
+				if broken {
+					resumed += len(got)
+				}
+				after = cursor
+				done = slices.ContainsFunc(msgs, func(m map[string]any) bool {
+					return enum(m, "event", "build", "state") == "failed"
+				})
+				if err != nil {
+					Expect(timer).NotTo(BeNil(), "only the cut breaks a stream off: %v", err)
+					broken = true
+				}
+			}
+			Expect(broken).To(BeTrue(), "the cut broke a read off")
+			Expect(cuts.Load()).To(BeNumerically(">", 0))
+			Expect(resumedFrom).NotTo(BeEmpty(), "the read after the cut resumed from a cursor")
+			Expect(resumed).To(BeNumerically(">", 0), "the resumed reads delivered the build's later events")
+
+			By("reading the build's events again in one pass from the start, which match the watch's, every one once and in order")
+			var whole []string
+			last := events[len(events)-1]
+			for from := ""; !slices.Contains(whole, last); {
+				msgs, cursor, err := reader.watch(ctx, "watch_events", map[string]any{"build_id": build}, from)
+				Expect(err).NotTo(HaveOccurred())
+				whole = append(whole, eventCursors(msgs)...)
+				from = cursor
+			}
+			Expect(whole[:slices.Index(whole, last)+1]).To(Equal(events))
+
+			buildState(ctx, time.Minute, "failed")
 			Expect(enum(job(ctx, "artifact"), "state")).To(Equal("finished"))
 			Expect(number(job(ctx, "artifact"), "exit_status")).To(Equal(int64(0)))
 			Expect(number(job(ctx, "flaky"), "exit_status")).NotTo(Equal(int64(0)))
@@ -256,9 +291,10 @@ func milestone5(name string, open func(ctx SpecContext, endpoint, token string) 
 			}
 			Expect(usage()).To(Equal(int64(1)))
 
-			By("refusing the submit token's terminate, leaving the environment bound")
+			By("refusing the submit and read tokens' terminate, leaving the environment bound")
 			id := text(env, "environment_id")
 			refused(ctx, submitter, "terminate_environment", map[string]any{"environment_id": id})
+			refused(ctx, reader, "terminate_environment", map[string]any{"environment_id": id})
 			Expect(enum(ok(ctx, operator, "get_environment", map[string]any{"environment_id": id}), "environment", "state")).To(Equal("bound"))
 
 			ok(ctx, operator, "terminate_environment", map[string]any{"environment_id": id})
@@ -272,6 +308,18 @@ func milestone5(name string, open func(ctx SpecContext, endpoint, token string) 
 			}).WithTimeout(time.Minute).WithPolling(time.Second).Should(Equal("failed"))
 		}, SpecTimeout(6*time.Minute))
 	})
+}
+
+// eventCursors returns the cursor of each message of msgs that carries an
+// event.
+func eventCursors(msgs []map[string]any) []string {
+	var out []string
+	for _, m := range msgs {
+		if field(m, "event") != nil {
+			out = append(out, text(m, "cursor"))
+		}
+	}
+	return out
 }
 
 // logThrough reads a job's whole log through a surface's get_log.

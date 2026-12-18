@@ -115,13 +115,32 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 		It("reads the graph item and the step's own jobs, not the build's", func(ctx SpecContext) {
 			b, id := wide(ctx)
 			reads := &jobKeys{API: db}
-			counted := &step.Service{Store: items.Steps{Table: store.New(reads, table.Name())}, Receipts: store.Receipts{Table: table}}
-			me := step.Caller{JobID: b.JobIDs[0]}
-			Expect(counted.Export(ctx, me, step.Ref{IDOrKey: "target"}, "state", "")).To(Equal("waiting"))
-			Expect(reads.keys.Load()).To(Equal(int32(1)), "the step's one job of the build's %d", width)
-			reads.keys.Store(0)
-			Expect(counted.Export(ctx, me, step.Ref{IDOrKey: id}, "state", "")).To(Equal("waiting"))
-			Expect(reads.keys.Load()).To(Equal(int32(1)), "by its ID too")
+			counted := items.Steps{Table: store.New(reads, table.Name())}
+			for _, ref := range []string{"target", id} {
+				reads.keys.Store(0)
+				got, err := counted.Steps(ctx, b.BuildID, ref)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(got).To(HaveLen(1))
+				Expect(got[0].Jobs).To(HaveLen(1))
+				Expect(got[0].Jobs[0].ID).To(Equal(b.JobIDs[width-1]))
+				Expect(reads.keys.Load()).To(Equal(int32(1)), "%s: the step's one job of the build's %d", ref, width)
+			}
+		})
+
+		It("answers for a step an upload wrote before the graph naming its node commits, with no jobs", func(ctx SpecContext) {
+			b, id := wide(ctx)
+			sibling, err := table.Get(ctx, items.StepKey(b.BuildID, id), true)
+			Expect(err).NotTo(HaveOccurred())
+			st, err := items.Decode[items.Step](sibling)
+			Expect(err).NotTo(HaveOccurred())
+			ahead := width + 5
+			it, err := items.Encode(items.Step{ID: "staged", BuildID: b.BuildID, Definition: st.Definition, Node: &ahead})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+			got, err := items.Steps{Table: table}.Steps(ctx, b.BuildID, "staged")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(HaveLen(1))
+			Expect(got[0].Jobs).To(BeEmpty())
 		})
 
 		It("reads the build's snapshot for a step written without its node, with the same answer", func(ctx SpecContext) {
@@ -130,8 +149,11 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 			tx.Update(items.StepKey(b.BuildID, id), expression.Remove(expression.Name("node")), expression.AttributeExists(expression.Name("node")))
 			Expect(table.Write(ctx, &tx)).To(Succeed())
 			reads := &jobKeys{API: db}
-			counted := &step.Service{Store: items.Steps{Table: store.New(reads, table.Name())}, Receipts: store.Receipts{Table: table}}
-			Expect(counted.Export(ctx, step.Caller{JobID: b.JobIDs[0]}, step.Ref{IDOrKey: "target"}, "state", "")).To(Equal("waiting"))
+			got, err := items.Steps{Table: store.New(reads, table.Name())}.Steps(ctx, b.BuildID, "target")
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(HaveLen(1))
+			Expect(got[0].Jobs).To(HaveLen(1))
+			Expect(got[0].Jobs[0].ID).To(Equal(b.JobIDs[width-1]))
 			Expect(reads.keys.Load()).To(Equal(int32(width)), "every job of the build")
 		})
 	})
@@ -239,10 +261,18 @@ var _ = Describe("a job's steps against the table", Label(testsupport.Integratio
 	})
 })
 
-// jobKeys is a DynamoDB client that counts the job items batches request.
+// jobKeys is a DynamoDB client that counts the job items its reads
+// request, one at a time or in batches.
 type jobKeys struct {
 	store.API
 	keys atomic.Int32
+}
+
+func (r *jobKeys) GetItem(ctx context.Context, in *dynamodb.GetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.GetItemOutput, error) {
+	if pk, ok := in.Key["pk"].(*types.AttributeValueMemberS); ok && strings.HasPrefix(pk.Value, "JOB#") {
+		r.keys.Add(1)
+	}
+	return r.API.GetItem(ctx, in, opts...)
 }
 
 func (r *jobKeys) BatchGetItem(ctx context.Context, in *dynamodb.BatchGetItemInput, opts ...func(*dynamodb.Options)) (*dynamodb.BatchGetItemOutput, error) {

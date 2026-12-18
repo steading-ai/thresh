@@ -118,7 +118,8 @@ func (s Steps) Steps(ctx context.Context, buildID, idOrKey string) ([]step.Step,
 }
 
 // stepNodes reads the latest attempts of the jobs of the graph nodes
-// steps name, by node: the graph item and those nodes' jobs alone, or,
+// steps name, by node: the graph item and those nodes' jobs alone, a
+// matrix or parallel step's siblings with it, or,
 // when a step names no node, every job of the build's snapshot.
 func (s Steps) stepNodes(ctx context.Context, buildID string, steps []Step) (map[dag.ID][]build.Job, error) {
 	if slices.ContainsFunc(steps, func(st Step) bool { return st.Node == nil }) {
@@ -132,8 +133,14 @@ func (s Steps) stepNodes(ctx context.Context, buildID string, steps []Step) (map
 	var named []GraphNode
 	var ids []dag.ID
 	for _, st := range steps {
-		if *st.Node < 0 || *st.Node >= len(gi.Nodes) {
-			return nil, fmt.Errorf("items: step %s names node %d of a graph of %d", st.ID, *st.Node, len(gi.Nodes))
+		switch {
+		case *st.Node < 0:
+			return nil, fmt.Errorf("items: step %s names node %d", st.ID, *st.Node)
+		case *st.Node >= len(gi.Nodes):
+			// An upload writes its steps before the graph that adds their
+			// nodes commits: such a step isn't the build's yet, and has
+			// no jobs.
+			continue
 		}
 		if !slices.Contains(ids, dag.ID(*st.Node)) {
 			ids = append(ids, dag.ID(*st.Node))

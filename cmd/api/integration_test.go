@@ -130,12 +130,47 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 		}
 		named := fmt.Sprintf(`{"pipeline_slug":%q,"key":"GHCR_TOKEN"}`, pl.GetPipeline().GetSlug())
 
-		thresh("", "secret", "create", "--secret", named, "--value", "first")
+		slug := pl.GetPipeline().GetSlug()
+		thresh("", "secret", "create", "--pipeline-slug", slug, "--key", "GHCR_TOKEN", "--value", "first")
 		Expect(value()).To(Equal("first"))
-		thresh("", "secret", "update", "--secret", named, "--value", "second")
+		thresh("", "secret", "update", "--pipeline-slug", slug, "--key", "GHCR_TOKEN", "--value", "second")
 		Expect(value()).To(Equal("second"))
 		thresh(fmt.Sprintf(`{"secret":%s,"value":"third"}`, named), "secret", "update", "--file", "-")
 		Expect(value()).To(Equal("third"))
+	})
+
+	It("creates and updates a cluster, a queue and a pipeline through the thresh CLI's flag per field", Label(testsupport.Req(29)), func(ctx SpecContext) {
+		thresh := func(args ...string) map[string]any {
+			GinkgoHelper()
+			env := map[string]string{"THRESH_ENDPOINT": gateway, "THRESH_TOKEN": operate}
+			root, err := nativecli.Root(func(k string) string { return env[k] }, "v0.0.0")
+			Expect(err).NotTo(HaveOccurred())
+			var out, errOut bytes.Buffer
+			Expect(cli.Run(root, append(args, "-o", "json"), strings.NewReader(""), &out, &errOut, cli.WithContext(ctx))).To(Equal(0), "thresh %v: %s", args, errOut.String())
+			var got map[string]any
+			Expect(json.Unmarshal(out.Bytes(), &got)).To(Succeed())
+			return got
+		}
+		field := func(m map[string]any, resource, name string) any {
+			GinkgoHelper()
+			Expect(m).To(HaveKey(resource))
+			return m[resource].(map[string]any)[name]
+		}
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+
+		cluster := field(thresh("cluster", "create", "--name", "flags-"+suffix), "cluster", "cluster_id").(string)
+		Expect(field(thresh("cluster", "update", "--cluster-id", cluster, "--description", "renamed"), "cluster", "description")).To(Equal("renamed"))
+
+		queue := field(thresh("queue", "create", "--cluster-id", cluster, "--key", "flags-"+suffix,
+			"--template", `{"image":"i","vcpu_millis":1000,"memory_mib":2048,"disk_mib":10240,"arch":"arm64"}`), "queue", "queue_id").(string)
+		Expect(field(thresh("queue", "update", "--queue-id", queue, "--description", "more"), "queue", "description")).To(Equal("more"))
+
+		slug := "flags-" + suffix
+		thresh("pipeline", "create", "--slug", slug, "--cluster-id", cluster, "--repository", "https://github.com/thresh-test/flags.git", "--default-branch", "main")
+		updated := thresh("pipeline", "update", "--slug", slug, "--cancel-running-branch-builds", "--cancel-running-branch-builds-filter", "!main")
+		Expect(field(updated, "pipeline", "cancel_running_branch_builds")).To(BeTrue())
+		Expect(field(updated, "pipeline", "cancel_running_branch_builds_filter")).To(Equal("!main"))
+		Expect(field(updated, "pipeline", "repository")).To(Equal("https://github.com/thresh-test/flags.git"), "a field the flags don't name is kept")
 	})
 
 	It("builds a signed push of a pipeline's repository once per delivery, and refuses an unsigned one", Label(testsupport.Req(30)), func(ctx SpecContext) {

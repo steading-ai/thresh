@@ -142,8 +142,9 @@ CreateCluster creates a cluster.
 ```text
 thresh cluster create [flags]
 
-      --cluster string        cluster is the cluster to create. (a JSON object; required)
+      --description string    description says what the cluster is for.
       --file string           read the whole request as a JSON object from this path, or - for stdin
+      --name string           name is the cluster's display name. Required to create.
       --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]   print the request's JSON Schema and send nothing
 ```
@@ -180,8 +181,10 @@ UpdateCluster changes the fields of a cluster that update_mask names.
 ```text
 thresh cluster update [flags]
 
-      --cluster string            cluster carries the cluster's cluster_id and the new values of the fields update_mask names. (a JSON object; required)
+      --cluster-id string         cluster_id identifies the cluster; the server sets it on create.
+      --description string        description says what the cluster is for.
       --file string               read the whole request as a JSON object from this path, or - for stdin
+      --name string               name is the cluster's display name. Required to create.
       --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
       --update-mask stringArray   update_mask names the fields to change; omitted, the fields cluster sets. (field paths, comma-separated) (repeatable)
@@ -402,10 +405,23 @@ CreatePipeline creates a pipeline.
 ```text
 thresh pipeline create [flags]
 
-      --file string           read the whole request as a JSON object from this path, or - for stdin
-      --pipeline string       pipeline is the pipeline to create. (a JSON object; required)
-      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schema[=true|false]   print the request's JSON Schema and send nothing
+      --cancel-running-branch-builds[=true|false]    cancel_running_branch_builds cancels a branch's running builds when a newer one is created.
+      --cancel-running-branch-builds-filter string   cancel_running_branch_builds_filter: branch patterns it applies to.
+      --cluster-id string                            cluster_id identifies the cluster whose queues the pipeline's jobs run in. Required to create.
+      --default-branch string                        default_branch is the branch a build runs for when it names none. Required to create.
+      --default-timeout-minutes string               default_timeout_minutes is the timeout of its command steps that set none; 0 for none.
+      --file string                                  read the whole request as a JSON object from this path, or - for stdin
+      --maximum-timeout-minutes string               maximum_timeout_minutes is the longest any of its command steps may take; 0 for none.
+      --name string                                  name is the pipeline's display name; empty names it by its slug.
+      --oidc-audiences stringArray                   oidc_audiences are the audiences its jobs' OIDC tokens may name besides the deployment's default. (repeatable)
+      --priority string                              priority is the priority its jobs take when their step sets none; higher runs first.
+      --repository string                            repository is the URL the pipeline's jobs clone. Required to create.
+      --request-id string                            the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]                          print the request's JSON Schema and send nothing
+      --skip-queued-branch-builds[=true|false]       skip_queued_branch_builds cancels a branch's queued builds when a newer one is created.
+      --skip-queued-branch-builds-filter string      skip_queued_branch_builds_filter: branch patterns it applies to.
+      --slug string                                  slug identifies the pipeline, such as "web-app". (required)
+      --steps string                                 steps is the pipeline's steps, in Buildkite's YAML, which a build submitted without its own runs; empty runs 'buildkite-agent pipeline upload'.
 ```
 
 ### thresh pipeline delete
@@ -440,11 +456,24 @@ UpdatePipeline changes the fields of a pipeline that update_mask names.
 ```text
 thresh pipeline update [flags]
 
-      --file string               read the whole request as a JSON object from this path, or - for stdin
-      --pipeline string           pipeline carries the pipeline's slug and the new values of the fields update_mask names. (a JSON object; required)
-      --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schema[=true|false]       print the request's JSON Schema and send nothing
-      --update-mask stringArray   update_mask names the fields to change; omitted, the fields pipeline sets. (field paths, comma-separated) (repeatable)
+      --cancel-running-branch-builds[=true|false]    cancel_running_branch_builds cancels a branch's running builds when a newer one is created.
+      --cancel-running-branch-builds-filter string   cancel_running_branch_builds_filter: branch patterns it applies to.
+      --cluster-id string                            cluster_id identifies the cluster whose queues the pipeline's jobs run in. Required to create.
+      --default-branch string                        default_branch is the branch a build runs for when it names none. Required to create.
+      --default-timeout-minutes string               default_timeout_minutes is the timeout of its command steps that set none; 0 for none.
+      --file string                                  read the whole request as a JSON object from this path, or - for stdin
+      --maximum-timeout-minutes string               maximum_timeout_minutes is the longest any of its command steps may take; 0 for none.
+      --name string                                  name is the pipeline's display name; empty names it by its slug.
+      --oidc-audiences stringArray                   oidc_audiences are the audiences its jobs' OIDC tokens may name besides the deployment's default. (repeatable)
+      --priority string                              priority is the priority its jobs take when their step sets none; higher runs first.
+      --repository string                            repository is the URL the pipeline's jobs clone. Required to create.
+      --request-id string                            the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]                          print the request's JSON Schema and send nothing
+      --skip-queued-branch-builds[=true|false]       skip_queued_branch_builds cancels a branch's queued builds when a newer one is created.
+      --skip-queued-branch-builds-filter string      skip_queued_branch_builds_filter: branch patterns it applies to.
+      --slug string                                  slug identifies the pipeline, such as "web-app". (required)
+      --steps string                                 steps is the pipeline's steps, in Buildkite's YAML, which a build submitted without its own runs; empty runs 'buildkite-agent pipeline upload'.
+      --update-mask stringArray                      update_mask names the fields to change; omitted, the fields pipeline sets. (field paths, comma-separated) (repeatable)
 ```
 
 ### thresh pipelines list
@@ -481,10 +510,14 @@ CreateQueue creates a queue.
 ```text
 thresh queue create [flags]
 
-      --file string           read the whole request as a JSON object from this path, or - for stdin
-      --queue string          queue is the queue to create. (a JSON object; required)
-      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schema[=true|false]   print the request's JSON Schema and send nothing
+      --cluster-default[=true|false]   cluster_default makes it the queue a job with no queue rule targets; a cluster has at most one.
+      --cluster-id string              cluster_id identifies the cluster the queue belongs to. Required to create.
+      --description string             description says what the queue is for.
+      --file string                    read the whole request as a JSON object from this path, or - for stdin
+      --key string                     key names the queue within its cluster, as a step's agents: queue=<key> targets it. Required to create.
+      --request-id string              the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]            print the request's JSON Schema and send nothing
+      --template string                template describes each environment the queue provisions. Required to create. (a JSON object)
 ```
 
 ### thresh queue delete
@@ -519,11 +552,16 @@ UpdateQueue changes the fields of a queue that update_mask names.
 ```text
 thresh queue update [flags]
 
-      --file string               read the whole request as a JSON object from this path, or - for stdin
-      --queue string              queue carries the queue's queue_id and the new values of the fields update_mask names. (a JSON object; required)
-      --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schema[=true|false]       print the request's JSON Schema and send nothing
-      --update-mask stringArray   update_mask names the fields to change; omitted, the fields queue sets. (field paths, comma-separated) (repeatable)
+      --cluster-default[=true|false]   cluster_default makes it the queue a job with no queue rule targets; a cluster has at most one.
+      --cluster-id string              cluster_id identifies the cluster the queue belongs to. Required to create.
+      --description string             description says what the queue is for.
+      --file string                    read the whole request as a JSON object from this path, or - for stdin
+      --key string                     key names the queue within its cluster, as a step's agents: queue=<key> targets it. Required to create.
+      --queue-id string                queue_id identifies the queue; the server sets it on create.
+      --request-id string              the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]            print the request's JSON Schema and send nothing
+      --template string                template describes each environment the queue provisions. Required to create. (a JSON object)
+      --update-mask stringArray        update_mask names the fields to change; omitted, the fields queue sets. (field paths, comma-separated) (repeatable)
 ```
 
 ### thresh queues list
@@ -547,10 +585,18 @@ CreateSchedule creates a schedule that builds a pipeline on a cronline.
 ```text
 thresh schedule create [flags]
 
-      --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schedule string       schedule is the schedule to create. (a JSON object; required)
-      --schema[=true|false]   print the request's JSON Schema and send nothing
+      --branch string          branch defaults to the pipeline's.
+      --commit string          commit defaults to HEAD.
+      --cronline string        cronline is crontab's five fields or a macro, then an optional IANA zone: "0 6 * * MON-FRI Europe/London". (required)
+      --enabled[=true|false]   enabled defaults to true.
+      --env string             env is set in its builds' jobs. (a JSON object)
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --id string              id is assigned on create.
+      --label string           label describes the schedule; its builds' message by default. (required)
+      --message string         message defaults to label.
+      --pipeline-slug string   pipeline_slug names its pipeline. (required)
+      --request-id string      the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]    print the request's JSON Schema and send nothing
 ```
 
 ### thresh schedule delete
@@ -587,9 +633,17 @@ UpdateSchedule changes the fields of a schedule that update_mask names.
 ```text
 thresh schedule update [flags]
 
+      --branch string             branch defaults to the pipeline's.
+      --commit string             commit defaults to HEAD.
+      --cronline string           cronline is crontab's five fields or a macro, then an optional IANA zone: "0 6 * * MON-FRI Europe/London". (required)
+      --enabled[=true|false]      enabled defaults to true.
+      --env string                env is set in its builds' jobs. (a JSON object)
       --file string               read the whole request as a JSON object from this path, or - for stdin
+      --id string                 id is assigned on create.
+      --label string              label describes the schedule; its builds' message by default. (required)
+      --message string            message defaults to label.
+      --pipeline-slug string      pipeline_slug names its pipeline. (required)
       --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schedule string           schedule names a schedule by pipeline_slug and id, with the new values. (a JSON object; required)
       --schema[=true|false]       print the request's JSON Schema and send nothing
       --update-mask stringArray   update_mask names the fields to change; omitted, the fields schedule sets. (field paths, comma-separated) (repeatable)
 ```
@@ -615,11 +669,13 @@ CreateSecret creates a secret with its value.
 ```text
 thresh secret create [flags]
 
-      --file string           read the whole request as a JSON object from this path, or - for stdin
-      --request-id string     the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
-      --schema[=true|false]   print the request's JSON Schema and send nothing
-      --secret string         secret is the secret to create. (a JSON object; required)
-      --value string          value is the secret's value. It is stored encrypted, never logged and never returned. (required)
+      --cluster-id string      cluster_id identifies the cluster the secret belongs to; set it or pipeline_slug.
+      --file string            read the whole request as a JSON object from this path, or - for stdin
+      --key string             key names the secret within its owner, matched without regard to case. (required)
+      --pipeline-slug string   pipeline_slug names the pipeline the secret belongs to.
+      --request-id string      the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
+      --schema[=true|false]    print the request's JSON Schema and send nothing
+      --value string           value is the secret's value. It is stored encrypted, never logged and never returned. (required)
 ```
 
 ### thresh secret delete
@@ -658,10 +714,12 @@ UpdateSecret replaces a secret's value.
 ```text
 thresh secret update [flags]
 
+      --cluster-id string         cluster_id identifies the cluster the secret belongs to; set it or pipeline_slug.
       --file string               read the whole request as a JSON object from this path, or - for stdin
+      --key string                key names the secret within its owner, matched without regard to case. (required)
+      --pipeline-slug string      pipeline_slug names the pipeline the secret belongs to.
       --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
-      --secret string             secret names the secret by its cluster_id or pipeline_slug and its key. (a JSON object; required)
       --update-mask stringArray   update_mask isn't used; an update changes only the value. (field paths, comma-separated) (repeatable)
       --value string              value replaces the secret's value. It is never logged or returned. (required)
 ```

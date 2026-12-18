@@ -3960,15 +3960,17 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"r\n" +
 	"\x15ListPipelinesResponse\x121\n" +
 	"\tpipelines\x18\x01 \x03(\v2\x13.thresh.v1.PipelineR\tpipelines\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"m\n" +
-	"\x15CreatePipelineRequest\x125\n" +
-	"\bpipeline\x18\x01 \x01(\v2\x13.thresh.v1.PipelineB\x04\xe2A\x01\x02R\bpipeline\x12\x1d\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"s\n" +
+	"\x15CreatePipelineRequest\x12;\n" +
+	"\bpipeline\x18\x01 \x01(\v2\x13.thresh.v1.PipelineB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\bpipeline\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"I\n" +
 	"\x16CreatePipelineResponse\x12/\n" +
-	"\bpipeline\x18\x01 \x01(\v2\x13.thresh.v1.PipelineR\bpipeline\"\xaa\x01\n" +
-	"\x15UpdatePipelineRequest\x125\n" +
-	"\bpipeline\x18\x01 \x01(\v2\x13.thresh.v1.PipelineB\x04\xe2A\x01\x02R\bpipeline\x12;\n" +
+	"\bpipeline\x18\x01 \x01(\v2\x13.thresh.v1.PipelineR\bpipeline\"\xb0\x01\n" +
+	"\x15UpdatePipelineRequest\x12;\n" +
+	"\bpipeline\x18\x01 \x01(\v2\x13.thresh.v1.PipelineB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\bpipeline\x12;\n" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12\x1d\n" +
 	"\n" +
@@ -3991,15 +3993,17 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"page_token\x18\x02 \x01(\tR\tpageToken\"n\n" +
 	"\x14ListClustersResponse\x12.\n" +
 	"\bclusters\x18\x01 \x03(\v2\x12.thresh.v1.ClusterR\bclusters\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"i\n" +
-	"\x14CreateClusterRequest\x122\n" +
-	"\acluster\x18\x01 \x01(\v2\x12.thresh.v1.ClusterB\x04\xe2A\x01\x02R\acluster\x12\x1d\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"o\n" +
+	"\x14CreateClusterRequest\x128\n" +
+	"\acluster\x18\x01 \x01(\v2\x12.thresh.v1.ClusterB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\acluster\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"E\n" +
 	"\x15CreateClusterResponse\x12,\n" +
-	"\acluster\x18\x01 \x01(\v2\x12.thresh.v1.ClusterR\acluster\"\xa6\x01\n" +
-	"\x14UpdateClusterRequest\x122\n" +
-	"\acluster\x18\x01 \x01(\v2\x12.thresh.v1.ClusterB\x04\xe2A\x01\x02R\acluster\x12;\n" +
+	"\acluster\x18\x01 \x01(\v2\x12.thresh.v1.ClusterR\acluster\"\xac\x01\n" +
+	"\x14UpdateClusterRequest\x128\n" +
+	"\acluster\x18\x01 \x01(\v2\x12.thresh.v1.ClusterB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\acluster\x12;\n" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12\x1d\n" +
 	"\n" +
@@ -4024,15 +4028,17 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"f\n" +
 	"\x12ListQueuesResponse\x12(\n" +
 	"\x06queues\x18\x01 \x03(\v2\x10.thresh.v1.QueueR\x06queues\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"a\n" +
-	"\x12CreateQueueRequest\x12,\n" +
-	"\x05queue\x18\x01 \x01(\v2\x10.thresh.v1.QueueB\x04\xe2A\x01\x02R\x05queue\x12\x1d\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"g\n" +
+	"\x12CreateQueueRequest\x122\n" +
+	"\x05queue\x18\x01 \x01(\v2\x10.thresh.v1.QueueB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\x05queue\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"=\n" +
 	"\x13CreateQueueResponse\x12&\n" +
-	"\x05queue\x18\x01 \x01(\v2\x10.thresh.v1.QueueR\x05queue\"\x9e\x01\n" +
-	"\x12UpdateQueueRequest\x12,\n" +
-	"\x05queue\x18\x01 \x01(\v2\x10.thresh.v1.QueueB\x04\xe2A\x01\x02R\x05queue\x12;\n" +
+	"\x05queue\x18\x01 \x01(\v2\x10.thresh.v1.QueueR\x05queue\"\xa4\x01\n" +
+	"\x12UpdateQueueRequest\x122\n" +
+	"\x05queue\x18\x01 \x01(\v2\x10.thresh.v1.QueueB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\x05queue\x12;\n" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12\x1d\n" +
 	"\n" +
@@ -4098,16 +4104,18 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"j\n" +
 	"\x13ListSecretsResponse\x12+\n" +
 	"\asecrets\x18\x01 \x03(\v2\x11.thresh.v1.SecretR\asecrets\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x82\x01\n" +
-	"\x13CreateSecretRequest\x12/\n" +
-	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretB\x04\xe2A\x01\x02R\x06secret\x12\x1b\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x88\x01\n" +
+	"\x13CreateSecretRequest\x125\n" +
+	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\x06secret\x12\x1b\n" +
 	"\x05value\x18\x02 \x01(\tB\x05\xe2A\x02\x02\x04R\x05value\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x03 \x01(\tR\trequestId\"A\n" +
 	"\x14CreateSecretResponse\x12)\n" +
-	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"\xd2\x01\n" +
-	"\x13UpdateSecretRequest\x12/\n" +
-	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretB\x04\xe2A\x01\x02R\x06secret\x12?\n" +
+	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretR\x06secret\"\xd8\x01\n" +
+	"\x13UpdateSecretRequest\x125\n" +
+	"\x06secret\x18\x01 \x01(\v2\x11.thresh.v1.SecretB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\x06secret\x12?\n" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskB\x02\x18\x01R\n" +
 	"updateMask\x12 \n" +
 	"\x05value\x18\x03 \x01(\tB\x05\xe2A\x02\x02\x04H\x00R\x05value\x88\x01\x01\x12\x1d\n" +
@@ -4136,15 +4144,17 @@ const file_thresh_v1_operator_service_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"r\n" +
 	"\x15ListSchedulesResponse\x121\n" +
 	"\tschedules\x18\x01 \x03(\v2\x13.thresh.v1.ScheduleR\tschedules\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"m\n" +
-	"\x15CreateScheduleRequest\x125\n" +
-	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleB\x04\xe2A\x01\x02R\bschedule\x12\x1d\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"s\n" +
+	"\x15CreateScheduleRequest\x12;\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\bschedule\x12\x1d\n" +
 	"\n" +
 	"request_id\x18\x02 \x01(\tR\trequestId\"I\n" +
 	"\x16CreateScheduleResponse\x12/\n" +
-	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleR\bschedule\"\xaa\x01\n" +
-	"\x15UpdateScheduleRequest\x125\n" +
-	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleB\x04\xe2A\x01\x02R\bschedule\x12;\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleR\bschedule\"\xb0\x01\n" +
+	"\x15UpdateScheduleRequest\x12;\n" +
+	"\bschedule\x18\x01 \x01(\v2\x13.thresh.v1.ScheduleB\n" +
+	"\xe2A\x01\x02\x92\xe7\x18\x02\x18\x01R\bschedule\x12;\n" +
 	"\vupdate_mask\x18\x02 \x01(\v2\x1a.google.protobuf.FieldMaskR\n" +
 	"updateMask\x12\x1d\n" +
 	"\n" +

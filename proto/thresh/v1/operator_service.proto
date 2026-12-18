@@ -269,7 +269,10 @@ message ListPipelinesResponse {
 // CreatePipelineRequest describes the pipeline to create.
 message CreatePipelineRequest {
   // pipeline is the pipeline to create.
-  Pipeline pipeline = 1 [(google.api.field_behavior) = REQUIRED];
+  Pipeline pipeline = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   string request_id = 2;
 }
 
@@ -282,7 +285,10 @@ message CreatePipelineResponse {
 // UpdatePipelineRequest names the pipeline and the fields to change.
 message UpdatePipelineRequest {
   // pipeline carries the pipeline's slug and the new values of the fields update_mask names.
-  Pipeline pipeline = 1 [(google.api.field_behavior) = REQUIRED];
+  Pipeline pipeline = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   // update_mask names the fields to change; omitted, the fields pipeline sets.
   google.protobuf.FieldMask update_mask = 2;
   string request_id = 3;
@@ -332,7 +338,10 @@ message ListClustersResponse {
 // CreateClusterRequest describes the cluster to create.
 message CreateClusterRequest {
   // cluster is the cluster to create.
-  Cluster cluster = 1 [(google.api.field_behavior) = REQUIRED];
+  Cluster cluster = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   string request_id = 2;
 }
 
@@ -345,7 +354,10 @@ message CreateClusterResponse {
 // UpdateClusterRequest names the cluster and the fields to change.
 message UpdateClusterRequest {
   // cluster carries the cluster's cluster_id and the new values of the fields update_mask names.
-  Cluster cluster = 1 [(google.api.field_behavior) = REQUIRED];
+  Cluster cluster = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   // update_mask names the fields to change; omitted, the fields cluster sets.
   google.protobuf.FieldMask update_mask = 2;
   string request_id = 3;
@@ -397,7 +409,10 @@ message ListQueuesResponse {
 // CreateQueueRequest describes the queue to create.
 message CreateQueueRequest {
   // queue is the queue to create.
-  Queue queue = 1 [(google.api.field_behavior) = REQUIRED];
+  Queue queue = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   string request_id = 2;
 }
 
@@ -410,7 +425,10 @@ message CreateQueueResponse {
 // UpdateQueueRequest names the queue and the fields to change.
 message UpdateQueueRequest {
   // queue carries the queue's queue_id and the new values of the fields update_mask names.
-  Queue queue = 1 [(google.api.field_behavior) = REQUIRED];
+  Queue queue = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   // update_mask names the fields to change; omitted, the fields queue sets.
   google.protobuf.FieldMask update_mask = 2;
   string request_id = 3;
@@ -552,7 +570,10 @@ message ListSecretsResponse {
 // CreateSecretRequest describes the secret to create and its value.
 message CreateSecretRequest {
   // secret is the secret to create.
-  Secret secret = 1 [(google.api.field_behavior) = REQUIRED];
+  Secret secret = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   // value is the secret's value. It is stored encrypted, never logged and never returned.
   string value = 2 [
     (google.api.field_behavior) = REQUIRED,
@@ -570,7 +591,10 @@ message CreateSecretResponse {
 // UpdateSecretRequest names the secret and its new value.
 message UpdateSecretRequest {
   // secret names the secret by its cluster_id or pipeline_slug and its key.
-  Secret secret = 1 [(google.api.field_behavior) = REQUIRED];
+  Secret secret = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   // update_mask isn't used; an update changes only the value.
   google.protobuf.FieldMask update_mask = 2 [deprecated = true];
   // value replaces the secret's value. It is never logged or returned.
@@ -633,7 +657,10 @@ message ListSchedulesResponse {
 // CreateScheduleRequest describes the schedule to create.
 message CreateScheduleRequest {
   // schedule is the schedule to create.
-  Schedule schedule = 1 [(google.api.field_behavior) = REQUIRED];
+  Schedule schedule = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   string request_id = 2;
 }
 
@@ -646,7 +673,10 @@ message CreateScheduleResponse {
 // UpdateScheduleRequest changes a schedule.
 message UpdateScheduleRequest {
   // schedule names a schedule by pipeline_slug and id, with the new values.
-  Schedule schedule = 1 [(google.api.field_behavior) = REQUIRED];
+  Schedule schedule = 1 [
+    (google.api.field_behavior) = REQUIRED,
+    (steading.surface.v1.field).flatten = true
+  ];
   // update_mask names the fields to change; omitted, the fields schedule sets.
   google.protobuf.FieldMask update_mask = 2;
   string request_id = 3;

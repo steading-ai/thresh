@@ -16,17 +16,29 @@ import (
 )
 
 // counts is what threshctl capacity prints: each counter's stored count,
-// named as capacity.Key names it, and with -audit every counter whose
+// named as capacity.Key names it, each pipeline's fair share of a queue,
+// as "<queue>/<pipeline>", and with -audit every counter and share whose
 // stored count differs from its environments' and jobs' recount, of
-// those no write moved during the audit (capacity.Audit).
+// those no write moved during the audit (capacity.Audit), the shares'
+// apart, since a share is counted for fairness and never limits.
 type counts struct {
-	Environments map[string]int `json:"environments"`
-	Executing    map[string]int `json:"executing"`
-	Drift        []string       `json:"drift,omitempty"`
+	Environments map[string]int   `json:"environments"`
+	Executing    map[string]int   `json:"executing"`
+	Shares       map[string]share `json:"shares"`
+	Drift        []string         `json:"drift,omitempty"`
+	ShareDrift   []string         `json:"share_drift,omitempty"`
 }
 
-// runCapacity prints the capacity counters as one JSON object and, with
-// -audit, fails with status 1 when any has drifted (capacity.Audit).
+// share is a pipeline's fair share of a queue: its environments there
+// that haven't ended, and its runnable jobs there.
+type share struct {
+	Environments int `json:"envs"`
+	Runnable     int `json:"runnable"`
+}
+
+// runCapacity prints the capacity counters and fair shares as one JSON
+// object and, with -audit, fails with status 1 when any has drifted
+// (capacity.Audit).
 func runCapacity(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("capacity", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -55,7 +67,7 @@ func runCapacity(ctx context.Context, args []string, stdout, stderr io.Writer) i
 		_, _ = fmt.Fprintln(stderr, "threshctl capacity:", err)
 		return 1
 	}
-	out := counts{Environments: named(snap.Environments), Executing: named(snap.Executing)}
+	out := counts{Environments: named(snap.Environments), Executing: named(snap.Executing), Shares: shares(snap)}
 	if *audit {
 		drift, err := capacity.Audit(ctx, c)
 		if err != nil {
@@ -63,7 +75,11 @@ func runCapacity(ctx context.Context, args []string, stdout, stderr io.Writer) i
 			return 1
 		}
 		for _, d := range drift {
-			out.Drift = append(out.Drift, d.String())
+			if d.Key.Scope == capacity.ScopeShare {
+				out.ShareDrift = append(out.ShareDrift, d.String())
+			} else {
+				out.Drift = append(out.Drift, d.String())
+			}
 		}
 	}
 	if err := json.NewEncoder(stdout).Encode(out); err != nil {
@@ -72,9 +88,31 @@ func runCapacity(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	}
 	if len(out.Drift) > 0 {
 		_, _ = fmt.Fprintf(stderr, "threshctl capacity: %d counters drifted: %v\n", len(out.Drift), out.Drift)
+	}
+	if len(out.ShareDrift) > 0 {
+		_, _ = fmt.Fprintf(stderr, "threshctl capacity: %d fair shares drifted: %v\n", len(out.ShareDrift), out.ShareDrift)
+	}
+	if len(out.Drift) > 0 || len(out.ShareDrift) > 0 {
 		return 1
 	}
 	return 0
+}
+
+// shares are snap's fair shares, each named by its key's ID,
+// "<queue>/<pipeline>".
+func shares(snap capacity.Snapshot) map[string]share {
+	out := map[string]share{}
+	for k, n := range snap.ShareEnvironments {
+		s := out[k.ID]
+		s.Environments = n
+		out[k.ID] = s
+	}
+	for k, n := range snap.ShareRunnable {
+		s := out[k.ID]
+		s.Runnable = n
+		out[k.ID] = s
+	}
+	return out
 }
 
 // sample is one line threshctl capacity -watch prints.

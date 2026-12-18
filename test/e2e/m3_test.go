@@ -278,6 +278,7 @@ type counts struct {
 	Environments map[string]int `json:"environments"`
 	Executing    map[string]int `json:"executing"`
 	Drift        []string       `json:"drift"`
+	ShareDrift   []string       `json:"share_drift"`
 }
 
 // capacity runs threshctl capacity, with -audit when audit is set, and
@@ -309,6 +310,7 @@ func expectSettled(ctx context.Context) {
 		c, err := capacity(ctx, true)
 		g.Expect(err).NotTo(HaveOccurred())
 		g.Expect(c.Drift).To(BeEmpty())
+		g.Expect(c.ShareDrift).To(BeEmpty())
 		g.Expect(c.Environments).To(BeEmpty())
 	}).WithTimeout(3 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 }

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -165,6 +166,7 @@ var _ = Describe("threshctl seed against the stack", Label(testsupport.Integrati
 		var counted counts
 		Expect(json.Unmarshal(stdout.Bytes(), &counted)).To(Succeed())
 		Expect(counted.Drift).To(BeEmpty())
+		Expect(counted.ShareDrift).To(BeEmpty())
 
 		By("an environment no counter accounts for is reported as drift")
 		it, err := items.Encode(items.Environment{ID: "E", State: state.EnvBooting, Version: state.First, Holds: []string{"GLOBAL"}})
@@ -176,7 +178,27 @@ var _ = Describe("threshctl seed against the stack", Label(testsupport.Integrati
 		Expect(json.Unmarshal(stdout.Bytes(), &counted)).To(Succeed())
 		Expect(counted.Environments).NotTo(HaveKey("global"))
 		Expect(counted.Drift).To(ConsistOf("environments global: stored 0, expected 1"))
-		Expect(stderr.String()).To(ContainSubstring("1 counters drifted"))
+		Expect(counted.ShareDrift).To(BeEmpty())
+		Expect(stderr.String()).To(And(ContainSubstring("1 counters drifted"), Not(ContainSubstring("shares drifted"))))
+
+		By("a pipeline's fair share of a queue is listed, and its drift reported apart from the counters'")
+		ghost, err := items.Encode(keyedShare{key: items.ShareKey(q.ID, "ghost"), Share: items.Share{Runnable: 2}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Table.Create(ctx, ghost)).To(Succeed())
+		stdout.Reset()
+		stderr.Reset()
+		Expect(run(ctx, []string{"capacity", "-table", def.Name}, strings.NewReader(""), &stdout, &stderr)).To(Equal(0), stderr.String())
+		var listed counts
+		Expect(json.Unmarshal(stdout.Bytes(), &listed)).To(Succeed())
+		Expect(listed.Shares).To(HaveKeyWithValue(q.ID+"/ghost", share{Runnable: 2}))
+		Expect(listed.ShareDrift).To(BeEmpty(), "no audit, no drift")
+		stdout.Reset()
+		Expect(run(ctx, []string{"capacity", "-audit", "-table", def.Name}, strings.NewReader(""), &stdout, &stderr)).To(Equal(1))
+		var audited counts
+		Expect(json.Unmarshal(stdout.Bytes(), &audited)).To(Succeed())
+		Expect(audited.ShareDrift).To(ConsistOf(fmt.Sprintf("runnable share %s/ghost: stored 2, expected 0", q.ID)))
+		Expect(audited.Drift).To(ConsistOf("environments global: stored 0, expected 1"), "the counter's drift, under its own name")
+		Expect(stderr.String()).To(And(ContainSubstring("1 counters drifted"), ContainSubstring("1 fair shares drifted")))
 
 		By("watching prints the counters with their limits, a line each interval, until stopped")
 		watchCtx, stop := context.WithTimeout(ctx, 1200*time.Millisecond)
@@ -197,3 +219,11 @@ var _ = Describe("threshctl seed against the stack", Label(testsupport.Integrati
 		Expect(watched.Counters).To(ContainElement(And(HaveField("Name", "global"), HaveField("InUse", 0), HaveField("Limit", 10))))
 	})
 })
+
+// keyedShare is a share item at key.
+type keyedShare struct {
+	items.Share
+	key store.Key
+}
+
+func (s keyedShare) Key() store.Key { return s.key }

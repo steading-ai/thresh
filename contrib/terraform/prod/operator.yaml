@@ -10,18 +10,32 @@ global:
 clusters:
   - name: default
     queues:
+      # Each queue's environments are instant Spot fleets of one instance,
+      # on the newest environment image of its arch (image: latest). A job
+      # of 2 vCPUs and 4 GiB may land on a 2- or 4-vCPU type of its arch
+      # (internal/exec/ec2/types.go). The hourly price is an estimate for
+      # the spending limit: Spot for the 2-vCPU types in us-east-1 ran
+      # $0.027-$0.049 an hour on 2026-12-18 (describe-spot-price-history),
+      # against $0.073-$0.089 On-Demand, so $0.05 covers a 2-vCPU instance
+      # and its 20 GB of gp3, with room for a 4-vCPU one now and then.
       - key: default
         default: true
-        # Until the EC2 backend (thresh#113) exists the deployment runs the
-        # fake backend, and this image is a placeholder.
-        image: thresh-agent:placeholder
+        image: latest
         milli_cpu: 2000
-        memory_mib: 2048
+        memory_mib: 4096
         disk_mib: 20480
         arch: arm64
         limit: 4
-        # t4g.small on demand, $0.0168 an hour, plus its 20 GB of gp3.
-        hourly_price_micros: 20000
+        hourly_price_micros: 50000
+        expected_minutes: 15
+      - key: amd64
+        image: latest
+        milli_cpu: 2000
+        memory_mib: 4096
+        disk_mib: 20480
+        arch: amd64
+        limit: 4
+        hourly_price_micros: 50000
         expected_minutes: 15
 
 pipelines: []

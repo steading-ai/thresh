@@ -4,7 +4,10 @@
 # account's $100 AWS budget, which also pays for the control plane this
 # estimate leaves out (docs/adr/0005-capacity-and-limits.md, "Spending").
 global:
-  environments: 4
+  # Concurrency, not spending: the same builds cost the same at any limit.
+  # Eight environments of at most 8 vCPUs fit the account's 64-vCPU Spot
+  # quota (L-34B43A08).
+  environments: 8
   spending_micros: 50000000
 
 clusters:
@@ -38,7 +41,7 @@ clusters:
         memory_mib: 4096
         disk_mib: 20480
         arch: amd64
-        limit: 4
+        limit: 6
         hourly_price_micros: 50000
         expected_minutes: 15
         workload_identity: true

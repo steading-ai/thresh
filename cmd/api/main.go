@@ -2,9 +2,10 @@
 // (docs/adr/0006-ingress-and-native-api.md): every procedure, behind
 // native API token authentication, and the development submission route
 // under /dev/v1/ when configuration enables it. THRESH_ENTRY picks the
-// event it serves: the HTTP API's, or the REST API's stream mapping,
-// which carries the server-streaming procedures. With --addr it serves
-// the same handler over plain HTTP instead, for specs.
+// event it serves: the HTTP API's, the REST API's stream mapping, which
+// carries the server-streaming procedures, or by default whichever it is
+// invoked with, so one function serves both. With --addr it serves the
+// stream mapping's handler over plain HTTP instead, for specs.
 package main
 
 import (
@@ -32,18 +33,20 @@ func run(ctx context.Context, args []string, getenv func(string) string) error {
 	if err != nil {
 		return err
 	}
-	h, err := apiserver.Wire(ctx, s)
+	buffered, streamed, err := apiserver.Handlers(ctx, s)
 	if err != nil {
 		return err
 	}
 	switch {
 	case s.Addr != "":
-		srv := &http.Server{Addr: s.Addr, Handler: h, ReadHeaderTimeout: 10 * time.Second}
+		srv := &http.Server{Addr: s.Addr, Handler: streamed, ReadHeaderTimeout: 10 * time.Second}
 		return srv.ListenAndServe()
 	case s.Entry == "stream":
-		lambda.Start(lambdahttp.RESTStream(h))
+		lambda.Start(lambdahttp.RESTStream(streamed))
+	case s.Entry == "http":
+		lambda.Start(lambdahttp.HTTPAPI(buffered))
 	default:
-		lambda.Start(lambdahttp.HTTPAPI(h))
+		lambda.Start(lambdahttp.Any(buffered, streamed))
 	}
 	return nil
 }

@@ -54,7 +54,7 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 	})
 
 	It("refuses a streaming procedure on the HTTP API entry and serves it on the stream entry", Label(testsupport.Req(33)), func(ctx SpecContext) {
-		for entry, code := range map[string]int{"http": http.StatusNotFound, "stream": http.StatusOK} {
+		for entry, code := range map[string]int{"http": http.StatusNotFound, "stream": http.StatusOK, "any": http.StatusOK} {
 			s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENTRY": entry}))
 			Expect(err).NotTo(HaveOccurred())
 			h, err := apiserver.Wire(ctx, s)
@@ -64,9 +64,28 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 			req.Header.Set("Content-Type", "application/connect+json")
 			h.ServeHTTP(rec, req)
 			Expect(rec.Code).To(Equal(code), entry)
-			if entry == "stream" {
+			if entry != "http" {
 				Expect(rec.Body.String()).To(ContainSubstring("unauthenticated"), "it reaches the handler, which wants a token")
 			}
+		}
+	})
+
+	It("gives the any entry a buffered handler that refuses a streaming procedure and a streamed one that serves it", Label(testsupport.Req(33)), func(ctx SpecContext) {
+		s, err := apiserver.Load(nil, getenv(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.Entry).To(Equal("any"), "the default, so one function serves the HTTP API and the stream mapping")
+		buffered, streamed, err := apiserver.Handlers(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+		for _, c := range []struct {
+			h    http.Handler
+			code int
+		}{{buffered, http.StatusNotFound}, {streamed, http.StatusOK}} {
+			h, code := c.h, c.code
+			rec := httptest.NewRecorder()
+			req := httptest.NewRequest(http.MethodPost, "/thresh.v1.LogService/WatchLog", strings.NewReader("{}"))
+			req.Header.Set("Content-Type", "application/connect+json")
+			h.ServeHTTP(rec, req)
+			Expect(rec.Code).To(Equal(code))
 		}
 	})
 

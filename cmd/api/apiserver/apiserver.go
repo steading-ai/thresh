@@ -73,7 +73,7 @@ type Settings struct {
 // Table is how Settings are read from flags and THRESH_ variables.
 var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "addr", Flag: "addr", Usage: "serve plain HTTP on this address instead of running as a Lambda function; for specs only"},
-	{Name: "entry", Default: "http", Usage: "the Lambda event the function serves: http for the HTTP API's payload v2, or stream for the REST API's stream mapping"},
+	{Name: "entry", Default: "any", Usage: "the Lambda event the function serves: http for the HTTP API's payload v2, stream for the REST API's stream mapping, or any for whichever it is invoked with"},
 	{Name: "env", Default: "local", Usage: "where the function runs: local, or aws in a deployment"},
 	{Name: "dev_routes", Default: "false", Usage: "serve the development submission route under /dev/v1/; never in a deployment"},
 	{Name: "dev_token", Usage: "the token the development route requires; required with dev_routes"},
@@ -110,8 +110,8 @@ func check(s Settings) error {
 	switch {
 	case s.StreamMax <= 0 || time.Duration(s.StreamMax)*time.Second > apiobserve.DefaultMaxStream:
 		return fmt.Errorf("api: THRESH_STREAM_MAX_SECONDS must be from 1 to %d", int(apiobserve.DefaultMaxStream/time.Second))
-	case s.Entry != "http" && s.Entry != "stream":
-		return errors.New("api: THRESH_ENTRY must be http or stream")
+	case s.Entry != "http" && s.Entry != "stream" && s.Entry != "any":
+		return errors.New("api: THRESH_ENTRY must be http, stream or any")
 	case s.ArtifactExpiry <= 0 || time.Duration(s.ArtifactExpiry)*time.Second > artifacts.MaxExpiry:
 		return fmt.Errorf("api: THRESH_ARTIFACT_URL_EXPIRY_SECONDS must be from 1 to %d", int(artifacts.MaxExpiry/time.Second))
 	case s.Env != "local" && s.Env != "aws":
@@ -126,36 +126,53 @@ func check(s Settings) error {
 	return nil
 }
 
-// Wire builds the function's handler: the native API, the GitHub webhook
-// receiver, the development route when enabled, and 404 for every other
-// request.
+// Wire builds the handler for the entry s names: the HTTP API's, which
+// refuses the server-streaming procedures, or the stream mapping's, which
+// serves every procedure. With an address, or the any entry, it is the
+// stream mapping's.
 func Wire(ctx context.Context, s Settings) (http.Handler, error) {
-	after, err := config.Deadlines(nil)
+	buffered, streamed, err := Handlers(ctx, s)
 	if err != nil {
 		return nil, err
 	}
+	if s.Entry == "http" && s.Addr == "" {
+		return buffered, nil
+	}
+	return streamed, nil
+}
+
+// Handlers builds the function's two handlers, each serving the native
+// API, the GitHub webhook receiver, the development route when enabled,
+// and 404 for every other request: buffered, for the HTTP API, which
+// refuses the server-streaming procedures, and streamed, for the stream
+// mapping, which serves them.
+func Handlers(ctx context.Context, s Settings) (buffered, streamed http.Handler, err error) {
+	after, err := config.Deadlines(nil)
+	if err != nil {
+		return nil, nil, err
+	}
 	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	newID := func() string { return ids.ULID(time.Now()) }
 	bucket, err := blobs.Open(ctx, s.Bucket, s.S3PathStyle, defs.LogChunks.Tagging())
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	// A cluster's secrets refuse its delete.
 	secretKeys, err := secrets.Open(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	storage, err := artifacts.Open(ctx, s.Bucket, s.S3PathStyle, s.ArtifactEndpoint, time.Duration(s.ArtifactExpiry)*time.Second)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var hashKeys [][]byte
 	if len(s.KMSHashKeys) > 0 {
 		if hashKeys, err = kms.OpenHashKeys(ctx, s.KMSHashKeys...); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 	}
 	logService := &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour}
@@ -182,7 +199,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 	if s.TimersQueueARN != "" || s.TimersRole != "" {
 		timers, err := adtimers.OpenSchedules(ctx, adtimers.Target{QueueARN: s.TimersQueueARN, Role: s.TimersRole})
 		if err != nil {
-			return nil, fmt.Errorf("api: %w", err)
+			return nil, nil, fmt.Errorf("api: %w", err)
 		}
 		schedules = &schedule.Service{Store: items.Schedules{Table: t}, Timers: timers, NewID: newID}
 	}
@@ -204,12 +221,8 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 			Secrets: &secret.Service{Values: secretKeys, Meta: items.Secrets{Table: t}},
 		},
 	}))
-	var h http.Handler = mux
-	if s.Entry == "http" && s.Addr == "" {
-		h = refuseStreams(mux)
-	}
 	if !s.DevRoutes {
-		return h, nil
+		return refuseStreams(mux), mux, nil
 	}
 	dev := &devroute.Handler{
 		Token:     s.DevToken,
@@ -220,7 +233,7 @@ func Wire(ctx context.Context, s Settings) (http.Handler, error) {
 		Unblocker: unblocker,
 	}
 	mux.Handle(devroute.Prefix, dev.Routes())
-	return h, nil
+	return refuseStreams(mux), mux, nil
 }
 
 // refuseStreams answers 404, which a Connect client reads as

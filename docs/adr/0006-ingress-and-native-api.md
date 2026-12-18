@@ -51,6 +51,8 @@ Each binary mode is an `http.Handler` wrapped by Workshop's `lambdahttp` adapter
 - **REST proxy, STREAM** for the `stream` mapping: the handler's writes become the streamed body after the metadata prelude;
 - **REST proxy, buffered** is supported by the adapter but unused by this topology.
 
+The api function serves both the HTTP API and the `stream` mapping, so its default entry, `THRESH_ENTRY=any`, is the adapter's `lambdahttp.Any`. It reads each event's shape and serves a payload v2 event buffered, from a handler that answers the server-streaming procedures `404`, and a REST proxy event streamed, from one that serves them. One function, with one role, then sits behind both integrations; `http` and `stream` pin it to one.
+
 The domain and API code see only `http.Handler`. Locally, the gateway shim invokes the same entry points with the same event shapes, so local and deployed code paths match.
 
 Streaming procedures live within the REST STREAM limits. The server ends a `Watch` stream after at most 14 minutes, under the 15-minute stream limit and well under the Lambda's own 30-minute timeout, with its last `cursor`. It sends a heartbeat message (a response carrying only the current `cursor`) at least every 60 seconds, under the Regional 5-minute idle timeout. A client resumes with `after` (Workshop ADR 0002, decision 3).

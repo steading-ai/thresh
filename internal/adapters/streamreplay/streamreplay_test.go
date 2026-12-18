@@ -261,10 +261,13 @@ var _ = Describe("reading a batch's range from the stream", Label(testsupport.Un
 		rx = &reactor{response: `{"batchItemFailures":[]}`}
 	})
 
-	It("compares sequence numbers above 2^63 as numbers, across a change in their length", func(ctx SpecContext) {
-		base, _ := new(big.Int).SetString("999999999999999999999998", 10)
+	It("compares sequence numbers above 2^63 as numbers, across a change in their length and a wrap of their low 64 bits", func(ctx SpecContext) {
+		// 10^64 is a multiple of 2^64, so the range crosses from 64 digits
+		// to 65 where its low 64 bits wrap to zero: neither a comparison
+		// of the strings nor of their low 64 bits keeps its order.
+		base := new(big.Int).Sub(new(big.Int).Exp(big.NewInt(10), big.NewInt(64), nil), big.NewInt(2))
 		s := &bigStream{base: base, n: 5}
-		Expect(len(s.seq(1))).To(BeNumerically("<", len(s.seq(2))), "the range crosses from 24 digits to 25")
+		Expect(len(s.seq(1))).To(BeNumerically("<", len(s.seq(2))), "the range crosses from 64 digits to 65")
 		q.bodies["m"] = bigFailure(s.seq(1), s.seq(3))
 		r := &streamreplay.Replayer{Queue: q, Stream: s, Invoker: rx, QueueName: "recovery", Mapping: defs.ReactorStream}
 		out, err := r.Run(ctx)

@@ -82,6 +82,16 @@ var _ = Describe("posting commit statuses as a GitHub App", Label(testsupport.Un
 		Entry("past the commit's limit of statuses", http.StatusUnprocessableEntity),
 	)
 
+	DescribeTable("retries a 403 that is GitHub's rate limit", func(header http.Header) {
+		gh.Fail, gh.FailHeader = http.StatusForbidden, header
+		err := app.CreateStatus(context.Background(), repo, "c0ffee", pending)
+		Expect(err).To(MatchError(ContainSubstring("HTTP 403")))
+		Expect(err).NotTo(MatchError(status.ErrRefused))
+	},
+		Entry("the primary limit, spent", http.Header{"X-Ratelimit-Remaining": {"0"}}),
+		Entry("a secondary limit, with its wait", http.Header{"Retry-After": {"60"}}),
+	)
+
 	It("marks a repository the app isn't installed on as refused", func(ctx SpecContext) {
 		err := app.CreateStatus(ctx, status.Repo{Owner: "ivy", Name: "other"}, "c0ffee", pending)
 		Expect(err).To(MatchError(ContainSubstring("isn't installed on ivy/other")))

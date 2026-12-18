@@ -103,7 +103,7 @@ func (a *App) CreateStatus(ctx context.Context, repo status.Repo, sha string, s 
 		return err
 	}
 	path := fmt.Sprintf("/repos/%s/%s/statuses/%s", url.PathEscape(repo.Owner), url.PathEscape(repo.Name), url.PathEscape(sha))
-	code, _, err := a.do(ctx, http.MethodPost, path, "token "+tok, body)
+	code, header, _, err := a.do(ctx, http.MethodPost, path, "token "+tok, body)
 	if err != nil {
 		return err
 	}
@@ -113,6 +113,9 @@ func (a *App) CreateStatus(ctx context.Context, repo status.Repo, sha string, s 
 	case http.StatusUnauthorized:
 		a.forget(repo)
 	case http.StatusForbidden, http.StatusNotFound, http.StatusUnprocessableEntity:
+		if rateLimited(header) {
+			break
+		}
 		// No permission on the repository, a commit it doesn't have, or
 		// the commit's statuses at their limit.
 		return fmt.Errorf("github: status of %s/%s@%s: HTTP %d: %w", repo.Owner, repo.Name, sha, code, status.ErrRefused)
@@ -136,7 +139,7 @@ func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, 
 	}
 	if !known {
 		path := fmt.Sprintf("/repos/%s/%s/installation", url.PathEscape(repo.Owner), url.PathEscape(repo.Name))
-		code, out, err := a.do(ctx, http.MethodGet, path, "Bearer "+jwt, nil)
+		code, _, out, err := a.do(ctx, http.MethodGet, path, "Bearer "+jwt, nil)
 		if err != nil {
 			return "", err
 		}
@@ -155,7 +158,7 @@ func (a *App) installationToken(ctx context.Context, repo status.Repo) (string, 
 		}
 		id = inst.ID
 	}
-	code, out, err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), "Bearer "+jwt, nil)
+	code, _, out, err := a.do(ctx, http.MethodPost, fmt.Sprintf("/app/installations/%d/access_tokens", id), "Bearer "+jwt, nil)
 	if err != nil {
 		return "", err
 	}
@@ -214,8 +217,9 @@ func (a *App) jwt() (string, error) {
 	return signing + "." + enc.EncodeToString(sig), nil
 }
 
-// do sends a request and returns its status and at most 1 MiB of its body.
-func (a *App) do(ctx context.Context, method, path, auth string, body []byte) (int, []byte, error) {
+// do sends a request and returns its status, its headers and at most 1 MiB
+// of its body.
+func (a *App) do(ctx context.Context, method, path, auth string, body []byte) (int, http.Header, []byte, error) {
 	timeout := a.Timeout
 	if timeout <= 0 {
 		timeout = Timeout
@@ -232,7 +236,7 @@ func (a *App) do(ctx context.Context, method, path, auth string, body []byte) (i
 	}
 	req, err := http.NewRequestWithContext(ctx, method, base+path, r)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	req.Header.Set("Authorization", auth)
 	req.Header.Set("Accept", "application/vnd.github+json")
@@ -246,11 +250,11 @@ func (a *App) do(ctx context.Context, method, path, auth string, body []byte) (i
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		return 0, nil, fmt.Errorf("github: %s %s: %w", method, path, err)
+		return 0, nil, nil, fmt.Errorf("github: %s %s: %w", method, path, err)
 	}
 	defer func() { _ = res.Body.Close() }()
 	out, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
-	return res.StatusCode, out, err
+	return res.StatusCode, res.Header, out, err
 }
 
 func (a *App) now() time.Time {
@@ -258,4 +262,11 @@ func (a *App) now() time.Time {
 		return a.Now()
 	}
 	return time.Now()
+}
+
+// rateLimited reports whether a response is GitHub's rate limit, which
+// it answers with 403 as well as 429, and which a later retry passes
+// (https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api#exceeding-the-rate-limit).
+func rateLimited(h http.Header) bool {
+	return h.Get("Retry-After") != "" || h.Get("X-RateLimit-Remaining") == "0"
 }

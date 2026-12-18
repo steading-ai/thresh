@@ -45,6 +45,8 @@ type Server struct {
 	Fail int
 	// Hang holds every request until the client gives up, when set.
 	Hang bool
+	// FailHeader is sent with Fail's answers.
+	FailHeader http.Header
 }
 
 // New starts a stand-in for the app.
@@ -128,6 +130,9 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if fail != 0 {
+			for k, v := range s.FailHeader {
+				w.Header()[k] = v
+			}
 			http.Error(w, "failing", fail)
 			return
 		}

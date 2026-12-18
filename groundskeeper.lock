@@ -1,5 +1,5 @@
 foundation = 'steading'
-version = 'v0.11.3'
+version = 'v0.11.4'
 
 [[files]]
 path = '.editorconfig'
@@ -111,4 +111,4 @@ sha256 = '7fcf9e822669e8161e9db36a7f617d3daa55af52c8f44013e2d616fd74ca0a1e'
 path = 'third_party/steading/surface/v1/options.proto'
 class = 'managed'
 component = 'interfaces'
-sha256 = '3a34c98a320c25a75657e0387a1ad6515e3b2ca09e4b2380cc87714b0be2a490'
+sha256 = 'e28f03fb5707ed7bc33e320bdae9414720cd2b3ca01b327b8e4396005348b697'

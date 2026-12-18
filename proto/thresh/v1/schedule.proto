@@ -15,7 +15,7 @@ message Schedule {
     (google.api.field_behavior) = IMMUTABLE
   ];
   // id is assigned on create.
-  string id = 2 [(google.api.field_behavior) = IMMUTABLE];
+  string id = 2 [(google.api.field_behavior) = IDENTIFIER];
   // label describes the schedule; its builds' message by default.
   string label = 3 [(google.api.field_behavior) = REQUIRED];
   // cronline is crontab's five fields or a macro, then an optional IANA zone: "0 6 * * MON-FRI Europe/London".

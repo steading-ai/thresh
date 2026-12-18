@@ -86,7 +86,8 @@ message FieldSurface {
   // such as --key for secret.key, instead of one JSON flag for the whole
   // message. An OUTPUT_ONLY or deprecated subfield gets no flag, nor does
   // an IDENTIFIER one on a Create method. A subfield's flag is required
-  // when both the field and the subfield are REQUIRED. --file and the MCP
+  // when both the field and the subfield are REQUIRED, except on an update
+  // whose mask is derived from the field. --file and the MCP
   // tool still take the nested message.
   bool flatten = 3;
 }

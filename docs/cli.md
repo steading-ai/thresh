@@ -471,7 +471,7 @@ thresh pipeline update [flags]
       --schema[=true|false]                          print the request's JSON Schema and send nothing
       --skip-queued-branch-builds[=true|false]       skip_queued_branch_builds cancels a branch's queued builds when a newer one is created.
       --skip-queued-branch-builds-filter string      skip_queued_branch_builds_filter: branch patterns it applies to.
-      --slug string                                  slug identifies the pipeline, such as "web-app". (required)
+      --slug string                                  slug identifies the pipeline, such as "web-app".
       --steps string                                 steps is the pipeline's steps, in Buildkite's YAML, which a build submitted without its own runs; empty runs 'buildkite-agent pipeline upload'.
       --update-mask stringArray                      update_mask names the fields to change; omitted, the fields pipeline sets. (field paths, comma-separated) (repeatable)
 ```
@@ -591,7 +591,6 @@ thresh schedule create [flags]
       --enabled[=true|false]   enabled defaults to true.
       --env string             env is set in its builds' jobs. (a JSON object)
       --file string            read the whole request as a JSON object from this path, or - for stdin
-      --id string              id is assigned on create.
       --label string           label describes the schedule; its builds' message by default. (required)
       --message string         message defaults to label.
       --pipeline-slug string   pipeline_slug names its pipeline. (required)
@@ -635,14 +634,14 @@ thresh schedule update [flags]
 
       --branch string             branch defaults to the pipeline's.
       --commit string             commit defaults to HEAD.
-      --cronline string           cronline is crontab's five fields or a macro, then an optional IANA zone: "0 6 * * MON-FRI Europe/London". (required)
+      --cronline string           cronline is crontab's five fields or a macro, then an optional IANA zone: "0 6 * * MON-FRI Europe/London".
       --enabled[=true|false]      enabled defaults to true.
       --env string                env is set in its builds' jobs. (a JSON object)
       --file string               read the whole request as a JSON object from this path, or - for stdin
       --id string                 id is assigned on create.
-      --label string              label describes the schedule; its builds' message by default. (required)
+      --label string              label describes the schedule; its builds' message by default.
       --message string            message defaults to label.
-      --pipeline-slug string      pipeline_slug names its pipeline. (required)
+      --pipeline-slug string      pipeline_slug names its pipeline.
       --request-id string         the idempotency key; when none is given, one is minted and printed: pass it back when retrying, so the change happens once
       --schema[=true|false]       print the request's JSON Schema and send nothing
       --update-mask stringArray   update_mask names the fields to change; omitted, the fields schedule sets. (field paths, comma-separated) (repeatable)

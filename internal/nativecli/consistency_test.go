@@ -15,6 +15,7 @@ import (
 
 	"github.com/steading-ai/workshop/surface"
 
+	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/internal/nativecli"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -84,12 +85,26 @@ var takenApart = map[string]string{
 // command takes it.
 func splits(tables []surface.Table) []string {
 	type use struct{ command, how string }
+	commands := map[string]bool{}
+	for _, t := range tables {
+		for _, m := range t.Methods {
+			for _, c := range m.Commands {
+				words := strings.Fields(c)
+				commands[strings.Join(words[:len(words)-1], " ")] = true
+			}
+		}
+	}
 	nouns := map[string]map[string][]use{}
 	for _, t := range tables {
 		for _, m := range t.Methods {
 			for _, c := range m.Commands {
 				words := strings.Fields(c)
 				noun := strings.Join(words[:len(words)-1], " ")
+				// A list command names its noun in the plural, as secrets list
+				// does secret's.
+				if one, ok := strings.CutSuffix(noun, "s"); ok && commands[one] {
+					noun = one
+				}
 				if nouns[noun] == nil {
 					nouns[noun] = map[string][]use{}
 				}
@@ -124,5 +139,21 @@ func splits(tables []surface.Table) []string {
 var _ = Describe("the command tree", Label(testsupport.Unit, testsupport.Req(29)), func() {
 	It("takes each noun's identifying fields the same way in every command of the noun", func() {
 		Expect(splits(nativecli.Tables())).To(BeEmpty())
+	})
+
+	It("finds a noun whose commands take an identifying field in different ways, a list's plural included", func() {
+		method := func(command string, req proto.Message, flags ...surface.Flag) surface.Method {
+			return surface.Method{Commands: []string{command}, NewRequest: func() proto.Message { return proto.Clone(req) }, Flags: flags}
+		}
+		table := surface.Table{Methods: []surface.Method{
+			method("secret create", &threshv1.CreateSecretRequest{}, surface.Flag{Name: "secret", Field: "secret", Type: surface.FlagJSON}),
+			method("secret delete", &threshv1.DeleteSecretRequest{}, surface.Flag{Name: "key", Field: "key", Type: surface.FlagString}),
+			method("secrets list", &threshv1.ListSecretsRequest{}, surface.Flag{Name: "pipeline", Field: "pipeline_slug", Type: surface.FlagString}),
+			method("secret get", &threshv1.GetSecretRequest{}, surface.Flag{Name: "pipeline-slug", Field: "pipeline_slug", Type: surface.FlagString}),
+		}}
+		Expect(splits([]surface.Table{table})).To(ConsistOf(
+			"secret's key is taken secret create: inside --secret; secret delete: --key",
+			ContainSubstring("secret's pipeline_slug is taken"),
+		))
 	})
 })

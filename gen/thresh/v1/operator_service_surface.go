@@ -315,11 +315,10 @@ var OperatorServiceSurface = surface.Table{
 			Commands:    []string{"pipeline update"},
 			Flags: []surface.Flag{
 				{
-					Name:     "slug",
-					Field:    "pipeline.slug",
-					Type:     surface.FlagString,
-					Required: true,
-					Help:     "slug identifies the pipeline, such as \"web-app\".",
+					Name:  "slug",
+					Field: "pipeline.slug",
+					Type:  surface.FlagString,
+					Help:  "slug identifies the pipeline, such as \"web-app\".",
 				},
 				{
 					Name:  "name",
@@ -1463,12 +1462,6 @@ var OperatorServiceSurface = surface.Table{
 					Help:     "pipeline_slug names its pipeline.",
 				},
 				{
-					Name:  "id",
-					Field: "schedule.id",
-					Type:  surface.FlagString,
-					Help:  "id is assigned on create.",
-				},
-				{
 					Name:     "label",
 					Field:    "schedule.label",
 					Type:     surface.FlagString,
@@ -1541,11 +1534,10 @@ var OperatorServiceSurface = surface.Table{
 			Commands:    []string{"schedule update"},
 			Flags: []surface.Flag{
 				{
-					Name:     "pipeline-slug",
-					Field:    "schedule.pipeline_slug",
-					Type:     surface.FlagString,
-					Required: true,
-					Help:     "pipeline_slug names its pipeline.",
+					Name:  "pipeline-slug",
+					Field: "schedule.pipeline_slug",
+					Type:  surface.FlagString,
+					Help:  "pipeline_slug names its pipeline.",
 				},
 				{
 					Name:  "id",
@@ -1554,18 +1546,16 @@ var OperatorServiceSurface = surface.Table{
 					Help:  "id is assigned on create.",
 				},
 				{
-					Name:     "label",
-					Field:    "schedule.label",
-					Type:     surface.FlagString,
-					Required: true,
-					Help:     "label describes the schedule; its builds' message by default.",
+					Name:  "label",
+					Field: "schedule.label",
+					Type:  surface.FlagString,
+					Help:  "label describes the schedule; its builds' message by default.",
 				},
 				{
-					Name:     "cronline",
-					Field:    "schedule.cronline",
-					Type:     surface.FlagString,
-					Required: true,
-					Help:     "cronline is crontab's five fields or a macro, then an optional IANA zone: \"0 6 * * MON-FRI Europe/London\".",
+					Name:  "cronline",
+					Field: "schedule.cronline",
+					Type:  surface.FlagString,
+					Help:  "cronline is crontab's five fields or a macro, then an optional IANA zone: \"0 6 * * MON-FRI Europe/London\".",
 				},
 				{
 					Name:  "branch",

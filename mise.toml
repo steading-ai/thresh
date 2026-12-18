@@ -19,7 +19,7 @@ pkl = "0.33.1"
 docker-compose = "5.8.1"
 # gk builds from source through the file proxy; GONOSUMDB means no checksum
 # database vouches for it, so its lock entry pins only the version.
-"go:github.com/steading-ai/workshop/foundation/cmd/gk" = "v0.11.3"
+"go:github.com/steading-ai/workshop/foundation/cmd/gk" = "v0.11.4"
 # OpenTofu deploys Thresh (docs/adr/0009-packaging-and-deployment.md). mise
 # records no provenance for it, so its lock entries pin the archives by
 # SHA-256; the release's SHA256SUMS is cosign-signed by opentofu/opentofu's

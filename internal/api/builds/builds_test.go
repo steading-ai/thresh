@@ -223,6 +223,15 @@ var _ = Describe("BuildService and JobService", func() {
 		}}))
 	})
 
+	It("names the limit when it refuses a graph too large to store", Label(testsupport.Unit, testsupport.Req(30)), func(ctx SpecContext) {
+		w.uc.submitErr = fmt.Errorf("%w: %w", errors.New("items: the build's graph is too large to store"), &build.Unsupported{Path: "steps", Reason: "the build's graph would take 400000 bytes of node records; Thresh stores at most 389120"})
+		_, got := w.h.SubmitBuild(as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: "web"})
+		Expect(connect.CodeOf(got)).To(Equal(connect.CodeInvalidArgument))
+		var ce *connect.Error
+		Expect(errors.As(got, &ce)).To(BeTrue())
+		Expect(ce.Message()).To(ContainSubstring("Thresh stores at most 389120"))
+	})
+
 	DescribeTable("answers a submission the use case refuses with its reason and what to correct",
 		func(ctx SpecContext, err error, want string, code connect.Code, meta map[string]string) {
 			w.uc.submitErr = err

@@ -426,7 +426,10 @@ func recordCancel(u expression.UpdateBuilder, c *build.Cancel) expression.Update
 
 // retries adds to tx each of p's retries: its new job, the latest attempt
 // of its step, pending, and the link from the job it retries, conditioned
-// on that job's version and its having no retry yet. It returns the
+// on that job's version and its having no retry yet. It reads each
+// retry's cluster's queues, strongly consistent, outside the transaction,
+// to place the retry; a queue changed after that read is handled as for
+// any job (internal/domain/targeting, internal/domain/provision). It returns the
 // graph's update, which names each new job in its node in place of the
 // one it retries and moves the graph's version on.
 func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expression.UpdateBuilder, error) {
@@ -460,11 +463,10 @@ func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expres
 		// or changed since leaves it waiting rather than runnable on a
 		// queue that won't run it (R14); a trigger step's runs on none.
 		var placed []Keyed
-		switch {
-		case old.Trigger:
-		case old.ClusterID == "":
-			placed = PlacedJob(job, old.ClusterID, targeting.Placement{QueueID: old.QueueID, Rules: old.Agents, Reason: old.WaitReason})
-		default:
+		if old.Trigger {
+			job.ClusterID, job.Trigger = old.ClusterID, true
+			placed = []Keyed{job}
+		} else {
 			c, ok := clusters[old.ClusterID]
 			if !ok {
 				if c, err = (Targeting{Table: s.Table}).Cluster(ctx, old.ClusterID); err != nil {
@@ -473,10 +475,6 @@ func (s Builds) retries(ctx context.Context, tx *store.Tx, p build.Plan) (expres
 				clusters[old.ClusterID] = c
 			}
 			placed = PlacedJob(job, old.ClusterID, targeting.PlaceRules(c, old.Agents))
-		}
-		if old.Trigger {
-			job.ClusterID, job.Trigger = old.ClusterID, true
-			placed = []Keyed{job}
 		}
 		for _, v := range placed {
 			it, err := Encode(v)

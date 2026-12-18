@@ -5,6 +5,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/exec/ec2"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/exec/local"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -38,7 +39,7 @@ var _ = Describe("the scheduler's configuration", Label(testsupport.Unit, testsu
 	})
 
 	It("caps a pass at the Burst of each backend it may be configured with", Label(testsupport.Req(19)), func() {
-		Expect(limits).To(Equal(map[string]exec.Limits{"local": local.DefaultLimits, "fake": fake.DefaultLimits}))
+		Expect(limits).To(Equal(map[string]exec.Limits{ec2.Name: ec2.DefaultLimits, "local": local.DefaultLimits, "fake": fake.DefaultLimits}))
 		for name, l := range limits {
 			Expect(l.Burst).To(BeNumerically(">", 0), name)
 		}
@@ -51,6 +52,7 @@ var _ = Describe("the scheduler's configuration", Label(testsupport.Unit, testsu
 		},
 		Entry("without the scheduling queue", env("THRESH_BACKEND", "fake"), "THRESH_SCHEDULING_QUEUE_URL is required"),
 		Entry("with an aging threshold that isn't positive", env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "fake", "THRESH_AGING_ROUNDS", "0"), "aging_rounds must be positive"),
-		Entry("without a backend, whose Burst caps a pass", Label(testsupport.Req(19)), env("THRESH_SCHEDULING_QUEUE_URL", "q"), "THRESH_BACKEND must be local or fake"),
+		Entry("without a backend, whose Burst caps a pass", Label(testsupport.Req(19)), env("THRESH_SCHEDULING_QUEUE_URL", "q"), "THRESH_BACKEND must be ec2, local or fake"),
+		Entry("with an unknown backend", env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "ecs"), "THRESH_BACKEND must be ec2, local or fake"),
 	)
 })

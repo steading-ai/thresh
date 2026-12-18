@@ -24,6 +24,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/provision"
 	"github.com/steading-ai/thresh/internal/domain/spending"
 	"github.com/steading-ai/thresh/internal/exec"
+	"github.com/steading-ai/thresh/internal/exec/ec2"
 	"github.com/steading-ai/thresh/internal/exec/fake"
 	"github.com/steading-ai/thresh/internal/exec/local"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -88,8 +89,8 @@ func load(args []string, getenv func(string) string) (settings, error) {
 		return settings{}, errors.New("scheduler: THRESH_SCHEDULING_QUEUE_URL is required")
 	case s.Aging <= 0:
 		return settings{}, fmt.Errorf("scheduler: aging_rounds must be positive, got %d", s.Aging)
-	case s.Backend != "local" && s.Backend != "fake":
-		return settings{}, fmt.Errorf("scheduler: THRESH_BACKEND must be local or fake, as the reactor's, not %q", s.Backend)
+	case limits[s.Backend] == (exec.Limits{}):
+		return settings{}, fmt.Errorf("scheduler: THRESH_BACKEND must be ec2, local or fake, as the reactor's, not %q", s.Backend)
 	case s.ReconcileEvery < 60 || s.ReconcileEvery%60 != 0:
 		// The reconciler's schedule is a rate in whole minutes.
 		return settings{}, fmt.Errorf("scheduler: reconcile_interval_seconds must be a whole number of minutes, at least 60, got %d", s.ReconcileEvery)
@@ -98,7 +99,7 @@ func load(args []string, getenv func(string) string) (settings, error) {
 }
 
 // limits are the rate-limit hints of the backends THRESH_BACKEND names.
-var limits = map[string]exec.Limits{"local": local.DefaultLimits, "fake": fake.DefaultLimits}
+var limits = map[string]exec.Limits{ec2.Name: ec2.DefaultLimits, "local": local.DefaultLimits, "fake": fake.DefaultLimits}
 
 // wire wires a pass to the store and the provisioner's reservation,
 // capped at the configured backend's Burst, and the handler to the

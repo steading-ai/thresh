@@ -8,20 +8,12 @@ import (
 
 	"github.com/aws/aws-lambda-go/events"
 
-	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/ec2"
 )
 
 // AgentVersion is the agent images/agent/VERSIONS pins, which the
 // environment images carry.
 const AgentVersion = "4.15.0"
-
-// EC2Limits is the EC2 backend's rate-limit hint: EC2's RunInstances
-// bucket refills at 2 instances a second
-// (https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-throttling.html),
-// and a burst of 20 environments is more than the deployment's Spot vCPU
-// quota launches at once.
-var EC2Limits = exec.Limits{Rate: 2, Burst: 20}
 
 // Invoke is the reactor's Lambda handler: a batch of stream records, or of
 // EC2's events from the EC2 events queue.

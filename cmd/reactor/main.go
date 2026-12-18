@@ -241,7 +241,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		if err != nil {
 			return nil, err
 		}
-		b := ec2.New(ec2.Config{API: client, Limits: EC2Limits}, sink)
+		b := ec2.New(ec2.Config{API: client, Limits: ec2.DefaultLimits}, sink)
 		p.Backend, fn.ec2 = b, b
 	case "fake":
 		f := fake.New(sink, fake.Options{})

@@ -98,6 +98,13 @@ type Config struct {
 	Now        func() time.Time
 }
 
+// DefaultLimits is the backend's rate-limit hint: EC2's RunInstances
+// bucket refills at 2 instances a second
+// (https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-throttling.html),
+// and a burst of 20 environments is more than a deployment's Spot vCPU
+// quota launches at once.
+var DefaultLimits = exec.Limits{Rate: 2, Burst: 20}
+
 // CapacityRetry is how long to wait after a fleet found no Spot capacity
 // before asking again.
 const CapacityRetry = 30 * time.Second

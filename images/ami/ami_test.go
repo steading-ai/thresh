@@ -259,6 +259,13 @@ func boot(dir, userData string, agentStatus int) (int, string) {
 	if userData != "" {
 		Expect(os.WriteFile(filepath.Join(dir, "user-data"), []byte(userData), 0o600)).To(Succeed())
 	}
+	// The instance's tags, unless the spec wrote its own.
+	if _, err := os.Stat(filepath.Join(dir, "tags")); os.IsNotExist(err) {
+		Expect(os.MkdirAll(filepath.Join(dir, "tags"), 0o755)).To(Succeed())
+		for k, v := range instanceTags {
+			Expect(os.WriteFile(filepath.Join(dir, "tags", k), []byte(v), 0o600)).To(Succeed())
+		}
+	}
 	// Every fake writes its arguments and environment, NUL-separated, so
 	// the spec can look for the token in each.
 	record := `printf '%s\0' "$@" >>"` + log + `/$(basename "$0").argv"; /usr/bin/env -0 >>"` + log + `/$(basename "$0").env" 2>/dev/null || /usr/bin/env >>"` + log + `/$(basename "$0").env"` + "\n"
@@ -268,15 +275,18 @@ case $url in
   */latest/api/token) echo session ;;
   */latest/user-data) cat "` + dir + `/user-data" 2>/dev/null || exit 22 ;;
   */latest/meta-data/placement/region) echo us-east-1 ;;
+  */latest/meta-data/tags/instance/*) cat "` + dir + `/tags/${url##*/}" 2>/dev/null || exit 22 ;;
   *) exit 22 ;;
 esac
 `,
 		// aws prints the token, or dir/aws-out, or fails where dir/aws-fail
-		// exists.
+		// exists, or for as many calls as dir/aws-refuse says.
 		"aws": record + `[[ -e "` + dir + `/aws-fail" ]] && exit 255
+if [[ -s "` + dir + `/aws-refuse" ]]; then n=$(<"` + dir + `/aws-refuse"); if ((n > 0)); then echo $((n - 1)) >"` + dir + `/aws-refuse"; exit 254; fi; fi
 cat "` + dir + `/aws-out" 2>/dev/null || echo '` + token + `'
 `,
 		"systemctl": record,
+		"sleep":     record,
 		// runuser runs what follows --, as the real one does as the user.
 		"runuser": record + `while [[ $1 != -- ]]; do shift; done; shift; exec "$@"` + "\n",
 		// env -i runs the command from the fakes, with only the variables
@@ -315,12 +325,13 @@ func recorded(dir, name, kind string) []string {
 	return strings.FieldsFunc(string(b), func(r rune) bool { return r == 0 || r == '\n' })
 }
 
-const userData = `THRESH_JOB_ID=job-1
-THRESH_ENDPOINT=https://ci.example.com
-THRESH_ENV_ID=env-1
-THRESH_QUEUE=default
-THRESH_BOOTSTRAP_CREDENTIAL=/thresh/acquisition/env-1
-`
+const userData = "THRESH_ENDPOINT=https://ci.example.com\n"
+
+// instanceTags are the tags the fleet puts on an environment's instance.
+var instanceTags = map[string]string{
+	"thresh:job-id": "job-1", "thresh:env-id": "env-1", "thresh:queue": "default",
+	"thresh:bootstrap-credential": "/thresh/acquisition/env-1",
+}
 
 var _ = Describe("the environment image's boot script", Label(testsupport.Unit, testsupport.Req(3), testsupport.Op("agent.register")), func() {
 	var dir string
@@ -410,8 +421,40 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 		},
 		Entry("none", "", "the instance has no user data"),
 		Entry("an unknown key", userData+"BUILDKITE_AGENT_TOKEN=x\n", "unknown key: BUILDKITE_AGENT_TOKEN"),
-		Entry("a missing key", strings.Replace(userData, "THRESH_QUEUE=default\n", "", 1), "doesn't set THRESH_QUEUE"),
+		Entry("a job's key, which tags carry", userData+"THRESH_JOB_ID=job-2\n", "unknown key: THRESH_JOB_ID"),
+		Entry("no endpoint", "# nothing\n", "doesn't set THRESH_ENDPOINT"),
 	)
+
+	DescribeTable("refuses an instance missing one of its job's tags, starts no agent, and powers off",
+		func(missing string) {
+			Expect(os.MkdirAll(filepath.Join(dir, "tags"), 0o755)).To(Succeed())
+			for k, v := range instanceTags {
+				if k != missing {
+					Expect(os.WriteFile(filepath.Join(dir, "tags", k), []byte(v), 0o600)).To(Succeed())
+				}
+			}
+			status, stderr := boot(dir, userData, 0)
+			Expect(status).To(Equal(64))
+			Expect(stderr).To(ContainSubstring("the instance has no tag " + missing))
+			Expect(recorded(dir, "aws", "argv")).To(BeNil())
+			Expect(recorded(dir, "buildkite-agent", "argv")).To(BeNil())
+			Expect(recorded(dir, "systemctl", "argv")).To(Equal([]string{"poweroff"}))
+		},
+		Entry(nil, "thresh:job-id"),
+		Entry(nil, "thresh:env-id"),
+		Entry(nil, "thresh:queue"),
+		Entry(nil, "thresh:bootstrap-credential"),
+	)
+
+	It("waits for the parameter to be tagged for the instance, then starts the agent", func() {
+		Expect(os.WriteFile(filepath.Join(dir, "aws-refuse"), []byte("3"), 0o600)).To(Succeed())
+		status, stderr := boot(dir, userData, 0)
+		Expect(status).To(Equal(0), stderr)
+		Expect(recorded(dir, "sleep", "argv")).To(Equal([]string{"5", "5", "5"}))
+		fd3, err := os.ReadFile(filepath.Join(dir, "log", "fd3"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(fd3)).To(Equal(token + "\n"))
+	})
 
 	DescribeTable("starts no agent and powers off when it can't read the token",
 		func(file, content, message string) {

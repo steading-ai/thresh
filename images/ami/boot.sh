@@ -7,13 +7,17 @@
 # started. The script exits with the agent's status, so the journal shows
 # how the job's agent ended.
 #
-# The instance's user data names the job, as KEY=VALUE lines: THRESH_JOB_ID,
-# THRESH_ENDPOINT (the edge's base URL; the agent API lives under /v3 on
-# it), THRESH_ENV_ID, THRESH_QUEUE, and THRESH_BOOTSTRAP_CREDENTIAL, the
-# name of the SSM parameter holding the acquisition token (docs/security.md
-# "Acquisition token"), which the instance profile reads. Other keys are
-# refused. The instance metadata service is reached with an IMDSv2 session
-# token (https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html).
+# The instance's user data, which its launch template sets for every
+# instance of the deployment, is one KEY=VALUE line: THRESH_ENDPOINT, the
+# edge's base URL (the agent API lives under /v3 on it). Other keys are
+# refused. The instance's tags name its job: thresh:job-id, thresh:env-id,
+# thresh:queue, and thresh:bootstrap-credential, the name of the SSM
+# parameter holding the acquisition token (docs/security.md "Acquisition
+# token"), which the instance profile reads once the control plane has
+# tagged it for this instance. Both are read from the instance metadata
+# service with an IMDSv2 session token
+# (https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/configuring-instance-metadata-service.html,
+# https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/work-with-tags-in-IMDS.html).
 set -euo pipefail
 
 imds=http://169.254.169.254
@@ -38,30 +42,42 @@ metadata() {
 userdata=$(metadata user-data) || fail 64 "the instance has no user data"
 region=$(metadata meta-data/placement/region) || fail 65 "can't read the instance's Region"
 
-THRESH_JOB_ID='' THRESH_ENDPOINT='' THRESH_ENV_ID='' THRESH_QUEUE='' THRESH_BOOTSTRAP_CREDENTIAL=''
+THRESH_ENDPOINT=''
 while IFS= read -r line || [[ -n $line ]]; do
   [[ -z $line || $line == \#* ]] && continue
   key=${line%%=*}
   value=${line#*=}
   case $key in
-    THRESH_JOB_ID) THRESH_JOB_ID=$value ;;
     THRESH_ENDPOINT) THRESH_ENDPOINT=$value ;;
-    THRESH_ENV_ID) THRESH_ENV_ID=$value ;;
-    THRESH_QUEUE) THRESH_QUEUE=$value ;;
-    THRESH_BOOTSTRAP_CREDENTIAL) THRESH_BOOTSTRAP_CREDENTIAL=$value ;;
     *) fail 64 "user data names an unknown key: $key" ;;
   esac
 done <<<"$userdata"
-for name in THRESH_JOB_ID THRESH_ENDPOINT THRESH_ENV_ID THRESH_QUEUE THRESH_BOOTSTRAP_CREDENTIAL; do
-  [[ -n ${!name} ]] || fail 64 "user data doesn't set $name"
-done
+[[ -n $THRESH_ENDPOINT ]] || fail 64 "user data doesn't set THRESH_ENDPOINT"
+
+tag() {
+  local value
+  value=$(metadata "meta-data/tags/instance/$1") && [[ -n $value ]] || fail 64 "the instance has no tag $1"
+  printf '%s' "$value"
+}
+THRESH_JOB_ID=$(tag thresh:job-id)
+THRESH_ENV_ID=$(tag thresh:env-id)
+THRESH_QUEUE=$(tag thresh:queue)
+THRESH_BOOTSTRAP_CREDENTIAL=$(tag thresh:bootstrap-credential)
 
 # The token stays in this shell's unexported variable: the AWS CLI prints
 # it to a pipe, and it reaches the agent through a pipe on fd 3, which the
 # agent reads once as --token fd://3.
-token=$(aws ssm get-parameter --region "$region" --name "$THRESH_BOOTSTRAP_CREDENTIAL" \
-  --with-decryption --query Parameter.Value --output text) ||
-  fail 65 "can't read parameter $THRESH_BOOTSTRAP_CREDENTIAL"
+# The control plane tags the parameter for this instance once the fleet
+# names it, so the first reads may be refused: it tries for 90 seconds.
+token=''
+for ((attempt = 1; attempt <= 18; attempt++)); do
+  if token=$(aws ssm get-parameter --region "$region" --name "$THRESH_BOOTSTRAP_CREDENTIAL" \
+    --with-decryption --query Parameter.Value --output text); then
+    break
+  fi
+  ((attempt < 18)) || fail 65 "can't read parameter $THRESH_BOOTSTRAP_CREDENTIAL"
+  sleep 5
+done
 [[ -n $token && $token != None ]] || fail 65 "parameter $THRESH_BOOTSTRAP_CREDENTIAL holds no value"
 exec 3< <(printf '%s\n' "$token")
 unset token

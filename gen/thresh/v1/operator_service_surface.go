@@ -1056,7 +1056,6 @@ var OperatorServiceSurface = surface.Table{
 				},
 			},
 			RequestIDField: "request_id",
-			UpdateMask:     &surface.UpdateMask{Field: "update_mask", Resource: "secret"},
 			RequestSchema:  "surface_schemas/OperatorService/UpdateSecret.request.json",
 			Tool: &surface.Tool{
 				Name:         "update_secret",

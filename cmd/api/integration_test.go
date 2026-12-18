@@ -19,6 +19,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/cli"
 	"github.com/steading-ai/workshop/idempotency"
 	"github.com/steading-ai/workshop/log"
 
@@ -31,7 +32,9 @@ import (
 	"github.com/steading-ai/thresh/internal/creds"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/domain/ids"
+	"github.com/steading-ai/thresh/internal/domain/secret"
 	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/nativecli"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -96,6 +99,43 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 		Expect(err).NotTo(HaveOccurred())
 		Expect(r.Hash).To(Equal(idempotency.KeyedHash(keys[0], procedure, req)))
 		Expect(r.Hash).NotTo(Equal(idempotency.Hash(procedure, req)))
+	})
+
+	It("changes a secret's value through the thresh CLI's secret update, from flags or a file", Label(testsupport.Req(29)), func(ctx SpecContext) {
+		suffix := strings.ToLower(ids.ULID(time.Now()))
+		cl, err := operator.CreateCluster(as(ctx, operate), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: "secrets-" + suffix}})
+		Expect(err).NotTo(HaveOccurred())
+		pl, err := operator.CreatePipeline(as(ctx, operate), &threshv1.CreatePipelineRequest{Pipeline: &threshv1.Pipeline{
+			Slug: "secrets-" + suffix, ClusterId: cl.GetCluster().GetClusterId(), Repository: "https://github.com/thresh-test/secrets.git", DefaultBranch: "main",
+		}})
+		Expect(err).NotTo(HaveOccurred())
+
+		thresh := func(stdin string, args ...string) {
+			GinkgoHelper()
+			env := map[string]string{"THRESH_ENDPOINT": gateway, "THRESH_TOKEN": operate}
+			root, err := nativecli.Root(func(k string) string { return env[k] }, "v0.0.0")
+			Expect(err).NotTo(HaveOccurred())
+			var out, errOut bytes.Buffer
+			Expect(cli.Run(root, args, strings.NewReader(stdin), &out, &errOut)).To(Equal(0), "thresh %v: %s", args, errOut.String())
+		}
+		stored, err := items.Config{Table: table}.PipelineSlugged(ctx, pl.GetPipeline().GetSlug())
+		Expect(err).NotTo(HaveOccurred())
+		params, err := adaptsecrets.Open(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		value := func() string {
+			GinkgoHelper()
+			v, err := params.Get(ctx, secret.Name(secret.Scope{Kind: secret.Pipeline, ID: stored.ID}, "GHCR_TOKEN"))
+			Expect(err).NotTo(HaveOccurred())
+			return v
+		}
+		named := fmt.Sprintf(`{"pipeline_slug":%q,"key":"GHCR_TOKEN"}`, pl.GetPipeline().GetSlug())
+
+		thresh("", "secret", "create", "--secret", named, "--value", "first")
+		Expect(value()).To(Equal("first"))
+		thresh("", "secret", "update", "--secret", named, "--value", "second")
+		Expect(value()).To(Equal("second"))
+		thresh(fmt.Sprintf(`{"secret":%s,"value":"third"}`, named), "secret", "update", "--file", "-")
+		Expect(value()).To(Equal("third"))
 	})
 
 	It("builds a signed push of a pipeline's repository once per delivery, and refuses an unsigned one", Label(testsupport.Req(30)), func(ctx SpecContext) {

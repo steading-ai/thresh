@@ -1,8 +1,8 @@
 # The long-lived deployment Ivy's projects run on. Unlike the sandbox, it
-# keeps its table when destroyed by mistake (deletion protection), and its
-# backend and environment limit are inputs, so it moves to the EC2 backend
-# with a variable change once that backend exists. Its backend's bucket, key
-# and region are given at init with -backend-config.
+# keeps its table when destroyed by mistake (deletion protection), and it
+# runs jobs on the EC2 backend, as instant Spot fleets. Its backend and
+# environment limit are inputs. Its state backend's bucket, key and region
+# are given at init with -backend-config.
 
 terraform {
   required_version = ">= 1.13.0"
@@ -37,7 +37,7 @@ variable "zone_id" {
 variable "backend" {
   description = "The execution backend (the module's backend variable)."
   type        = string
-  default     = "fake"
+  default     = "ec2"
 }
 
 variable "global_env_limit" {

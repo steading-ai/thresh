@@ -138,6 +138,10 @@ func NewPayload(org Org, j Job, c Context, token string) (Payload, error) {
 		command = step.Command.Command
 	}
 	for k, v := range map[string]string{
+		// Always true in a Buildkite job
+		// (https://buildkite.com/docs/pipelines/configure/environment-variables).
+		"BUILDKITE":                         "true",
+		"CI":                                "true",
 		"BUILDKITE_JOB_ID":                  j.ID,
 		"BUILDKITE_BUILD_ID":                c.Build.ID,
 		"BUILDKITE_BUILD_NUMBER":            strconv.FormatUint(c.Build.Number, 10),

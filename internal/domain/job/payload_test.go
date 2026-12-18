@@ -34,6 +34,15 @@ var _ = Describe("The job payload", Label(testsupport.Unit, testsupport.Op("job.
 		Expect(p.Env).To(HaveKeyWithValue("BUILDKITE_AGENT_META_DATA_OS", "linux"))
 	})
 
+	It("tells every job it runs in Buildkite's CI, over a step's own env", func() {
+		withEnv := c
+		withEnv.Step.Env = map[string]string{"CI": "false"}
+		p, err := job.NewPayload(org, job.Job{ID: "j1", StepID: "s1"}, withEnv, "bkaj_x")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Env).To(HaveKeyWithValue("BUILDKITE", "true"))
+		Expect(p.Env).To(HaveKeyWithValue("CI", "true"))
+	})
+
 	It("refuses a job that was placed on no queue", func() {
 		unplaced := c
 		unplaced.Queue = config.Queue{}

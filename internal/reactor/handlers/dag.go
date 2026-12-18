@@ -12,8 +12,8 @@ import (
 
 // DAG registers the step graph's evaluation: a build created, which
 // releases its first steps, or a job of a build entering a terminal
-// state, an unblock included, placed on a queue after waiting for one, or
-// created as a retry, re-evaluates the build's steps and its state
+// state, an unblock included, starting to run, placed on a queue after
+// waiting for one, or created as a retry, re-evaluates the build's steps and its state
 // (docs/dependencies.md). The evaluator re-reads after a lost race
 // itself, so a record that still fails is retried.
 func DAG(reg *reactor.Registry, e *build.Evaluator) {
@@ -30,7 +30,7 @@ func DAG(reg *reactor.Registry, e *build.Evaluator) {
 		ended := state.Job.Terminal(cur.State) && (!hadOld || !state.Job.Terminal(old.State))
 		placed := hadOld && old.Unplaced && !cur.Unplaced
 		retry := !hadOld && cur.RetryOf != ""
-		started := cur.State == state.JobRunning && (!hadOld || old.State != state.JobRunning)
+		started := (cur.State == state.JobRunning || cur.State == state.JobTriggering) && (!hadOld || old.State != cur.State)
 		return ended || placed || retry || started
 	}, func(ctx context.Context, c reactor.Change) error {
 		return e.Evaluate(ctx, c.New.(provision.Job).BuildID)

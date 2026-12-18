@@ -382,15 +382,16 @@ func Status(j Job) dag.Status {
 	return dag.StatusOf(j.State, exit)
 }
 
-// started reports whether a job of jobs has begun running its command,
-// which moves a scheduled build to running: Buildkite's build starts when
-// its first job does
+// started reports whether a job of jobs has begun its work: a command
+// job running or run, or a trigger step's job creating or having created
+// its child build. That moves a scheduled build to running, as
+// Buildkite's build starts when its first job does
 // (https://buildkite.com/docs/pipelines/configure/defining-steps, started_at).
 func started(jobs map[dag.ID][]Job) bool {
 	for _, js := range jobs {
 		for _, j := range js {
 			switch j.State {
-			case state.JobRunning, state.JobFinished, state.JobTimingOut, state.JobTimedOut:
+			case state.JobRunning, state.JobFinished, state.JobTimingOut, state.JobTimedOut, state.JobTriggering, state.JobTriggered:
 				return true
 			}
 		}

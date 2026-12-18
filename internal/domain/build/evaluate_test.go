@@ -206,7 +206,19 @@ steps:
 		Entry("once it runs", state.JobRunning, state.JobWaiting, state.BuildRunning),
 		Entry("once it finished, between evaluations", state.JobFinished, state.JobWaiting, state.BuildRunning),
 		Entry("or straight to passed once every job has", state.JobFinished, state.JobFinished, state.BuildPassed),
+		Entry("once it is timing out", state.JobTimingOut, state.JobWaiting, state.BuildRunning),
+		Entry("once a trigger step's job creates its child", state.JobTriggering, state.JobWaiting, state.BuildRunning),
 	)
+
+	It("moves a scheduled build with a job running and another failed to failing", func() {
+		s := snapshot("steps:\n  - {key: a, command: x}\n  - {key: b, command: y}\n", state.BuildScheduled, map[string]build.Job{
+			"a": {State: state.JobRunning},
+			"b": {State: state.JobFinished, ExitStatus: "1"},
+		})
+		p, err := build.Decide(s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.State).To(Equal(state.BuildFailing))
+	})
 
 	It("plans nothing for a build already as the rules leave it", func() {
 		s := snapshot(chain, state.BuildRunning, map[string]build.Job{

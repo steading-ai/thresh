@@ -32,12 +32,13 @@ An edge allows failure when the dependency sets `allow_failure`, or when the ste
 
 A step whose dependencies are all satisfied becomes runnable, or blocked if it is a `block` or `input` step. A step with an unsatisfied dependency is stopped. A step with a dependency still unfinished waits.
 
-The reactor evaluates the whole graph after each job ends, while the build is scheduled, running, failing or blocked. One evaluation stops every step downstream of a failure. The evaluation is a function of the jobs' states alone, so evaluating the same states again decides the same things (R20), and it decides only events the job machine accepts in the jobs' current states.
+The reactor evaluates the whole graph after each job ends or starts running, while the build is scheduled, running, failing or blocked. One evaluation stops every step downstream of a failure. The evaluation is a function of the jobs' states alone, so evaluating the same states again decides the same things (R20), and it decides only events the job machine accepts in the jobs' current states.
 
 ## Build state
 
 After the decisions are carried out:
 
+- a `scheduled` build becomes `running` once one of its jobs has started running, as Buildkite's build starts with its first job; a build that is `running` can be superseded only by `cancel_running_branch_builds`, not `skip_queued_branch_builds`;
 - a build with active jobs stays `scheduled` or `running`, and becomes `failing` once a job fails;
 - a build with no active job and a blocked one is `blocked`, unless a job failed, which makes it `failed`. Its `blocked_state` is the most severe of the blocked steps': `failed`, then `running`, then `passed`;
 - a build whose jobs have all ended is `passed`, or `failed` if any job failed, was broken, didn't run or was canceled. A failure that a dependent allows still fails the build;

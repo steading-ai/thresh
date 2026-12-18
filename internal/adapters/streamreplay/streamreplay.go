@@ -6,6 +6,13 @@
 // reactor with them, as the mapping would have. The reactor's handlers
 // are idempotent (R20), so a record handled before is handled again
 // harmlessly.
+//
+// The streams shim (internal/shim/streams) is the repository's model of the
+// event-source mapping: the failure record it sends, the event it builds
+// from a batch and the filter it applies. A replay uses that model rather
+// than a second copy, so it gives the reactor what the mapping would; a
+// replay against a local stack also invokes the reactor through the
+// shim's emulator pool.
 package streamreplay
 
 import (
@@ -77,13 +84,18 @@ type Outcome struct {
 	Reason   string
 }
 
+// DryRunReason is the Reason of a message a dry run read whole and left.
+const DryRunReason = "dry run"
+
 // receiveWait is how long a receive waits for a message before the queue
 // counts as drained.
 const receiveWait = 2
 
-// hold is how long a received message stays hidden while it is replayed;
-// a message left in the queue is made visible again when the run ends.
-const hold = 300
+// hold is how long a received message stays hidden while it is replayed,
+// longer than reading its batch and one invocation take; a message left
+// in the queue is made visible again when the run ends, or after hold
+// when the run is killed.
+const hold = int32((invokeTimeout + 5*time.Minute) / time.Second)
 
 // Open returns a Replayer for queueName and the function named function,
 // with the AWS configuration the environment gives.
@@ -99,8 +111,8 @@ func Open(ctx context.Context, queueName, function string) (*Replayer, error) {
 	}, nil
 }
 
-// Run replays every message the queue holds, oldest first as SQS gives
-// them, and returns what became of each. A message whose batch can't be
+// Run replays every message the queue holds, one at a time, in the order
+// SQS gives them, and returns what became of each. A message whose batch can't be
 // read whole, or that the reactor doesn't handle whole, stays in the
 // queue, visible again once Run returns. Run fails only when it can't
 // reach the queue.
@@ -122,7 +134,7 @@ func (r *Replayer) Run(ctx context.Context) ([]Outcome, error) {
 	}()
 	for {
 		got, err := r.Queue.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
-			QueueUrl: aws.String(url), MaxNumberOfMessages: 10, WaitTimeSeconds: receiveWait, VisibilityTimeout: hold,
+			QueueUrl: aws.String(url), MaxNumberOfMessages: 1, WaitTimeSeconds: receiveWait, VisibilityTimeout: hold,
 		})
 		if err != nil {
 			return out, fmt.Errorf("streamreplay: receive from %s: %w", r.QueueName, err)
@@ -167,7 +179,7 @@ func (r *Replayer) replay(ctx context.Context, body string) Outcome {
 	}
 	o.Records = len(passed)
 	if r.DryRun {
-		o.Reason = "dry run"
+		o.Reason = DryRunReason
 		return o
 	}
 	if len(passed) > 0 {
@@ -186,8 +198,12 @@ func (r *Replayer) replay(ctx context.Context, body string) Outcome {
 var ErrRetention = errors.New("the stream no longer holds the batch's records")
 
 // emptyPages bounds how many empty pages in a row a read of an open shard
-// takes before giving up on reaching the batch's last record.
-const emptyPages = 10
+// takes before giving up on reaching the batch's last record, with
+// emptyPause between them.
+const (
+	emptyPages = 10
+	emptyPause = 250 * time.Millisecond
+)
 
 // records reads the batch's records, from its first sequence number to
 // its last, both included.
@@ -220,6 +236,11 @@ func (r *Replayer) records(ctx context.Context, info streams.DDBStreamBatchInfo)
 		if len(page.Records) == 0 {
 			if empty++; empty >= emptyPages {
 				break
+			}
+			select {
+			case <-time.After(emptyPause):
+			case <-ctx.Done():
+				return nil, ctx.Err()
 			}
 		} else {
 			empty = 0
@@ -265,7 +286,8 @@ func sequence(r types.Record) string {
 }
 
 // gone reports whether err says the stream no longer holds the records
-// asked for.
+// asked for: trimmed past its retention, or a shard it has removed, which
+// a wrong stream ARN also gives.
 func gone(err error) bool {
 	var trimmed *types.TrimmedDataAccessException
 	var missing *types.ResourceNotFoundException

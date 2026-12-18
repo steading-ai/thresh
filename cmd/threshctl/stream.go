@@ -55,7 +55,7 @@ func runStream(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	kept := 0
 	for _, o := range outcomes {
 		_ = enc.Encode(o)
-		if !o.Replayed {
+		if !o.Replayed && (!*dryRun || o.Reason != streamreplay.DryRunReason) {
 			kept++
 		}
 	}
@@ -63,8 +63,8 @@ func runStream(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		_, _ = fmt.Fprintln(stderr, "threshctl stream replay:", err)
 		return 1
 	}
-	if kept > 0 && !*dryRun {
-		_, _ = fmt.Fprintf(stderr, "threshctl stream replay: %d of %d messages left in %s\n", kept, len(outcomes), *queue)
+	if kept > 0 {
+		_, _ = fmt.Fprintf(stderr, "threshctl stream replay: %d of %d messages can't be replayed from %s\n", kept, len(outcomes), *queue)
 		return 1
 	}
 	return 0

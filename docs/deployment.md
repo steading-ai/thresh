@@ -112,14 +112,14 @@ The sum is `$0.012 + $1.84 + $0.03 + $1.10 + $1.23 + $0.15 + $1.50 = $5.86`. Dat
 
 The reactor's event-source mapping retries a failing batch of the table's stream five times, bisecting it to isolate the record at fault, and then gives up on it: it sends the batch's shard and sequence-number range, not its records, to the queue `<name>-stream-recovery`, and moves on (`docs/adr/0003-events-and-deadlines.md`, "Reactor"). Nothing reacts to those records until someone replays them, so a build whose records were discarded stalls: a job that never gets an environment, a build that never finishes. The queue's `ApproximateNumberOfMessages` above zero is the sign.
 
-Fix the fault first, such as a missing permission in the reactor's role, or a replay fails the same way. Then, within 24 hours of the discard, while the stream still holds the records:
+Fix the fault first, such as a missing permission in the reactor's role, or a replay fails the same way. Then replay them while the stream still holds the records: it keeps each for 24 hours from when it was written, and the discard comes only after the retries, so the window is somewhat less than 24 hours from the discard.
 
 ```bash
 AWS_REGION=<region> go run ./cmd/threshctl -aws stream replay -dry-run -queue thresh-prod-stream-recovery -function thresh-prod-reactor
 AWS_REGION=<region> go run ./cmd/threshctl -aws stream replay -queue thresh-prod-stream-recovery -function thresh-prod-reactor
 ```
 
-`-dry-run` reads each batch's records and prints what it would replay, one JSON line a message. Without it, `threshctl` invokes the reactor with each batch's records that the mapping's filter passes, and deletes a message once the reactor has handled all of them. The reactor's handlers are idempotent (R20), so a record handled before is handled again harmlessly. It exits 1 when any message is left in the queue, each with its reason: the reactor failed the batch again, or the stream no longer holds its records. A batch past the stream's 24 hours can't be replayed: its message stays, and the builds it touched are canceled by hand. Delete such a message from the queue once they are.
+`-dry-run` reads each batch's records and prints what it would replay, one JSON line a message, and exits 1 if any batch can't be read whole. Without it, `threshctl` invokes the reactor with each batch's records that the mapping's filter passes, and deletes a message once the reactor has handled all of them. The reactor's handlers are idempotent (R20), so a record handled before is handled again harmlessly. It exits 1 when any message is left in the queue, each with its reason: the reactor failed the batch again, or the stream no longer holds its records. A batch past the stream's 24 hours can't be replayed: its message stays, and the builds it touched are canceled by hand. Delete such a message from the queue once they are. A replay hides each message it works on for 20 minutes and makes those it leaves visible again when it ends; one killed outright leaves them hidden until the 20 minutes pass.
 
 The credentials it runs with need `sqs:GetQueueUrl`, `sqs:ReceiveMessage`, `sqs:DeleteMessage` and `sqs:ChangeMessageVisibility` on the queue, `dynamodb:GetShardIterator` and `dynamodb:GetRecords` on the table's stream, and `lambda:InvokeFunction` on the reactor.
 

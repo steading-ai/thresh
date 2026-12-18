@@ -10,6 +10,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/cancel"
 	"github.com/steading-ai/thresh/internal/domain/state"
+	"github.com/steading-ai/thresh/internal/domain/status"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/store"
 	"github.com/steading-ai/thresh/internal/store/items"
@@ -105,5 +106,42 @@ var _ = Describe("superseding a branch's intermediate builds in the table", Labe
 		for _, f := range fixtures {
 			Expect(read(f.id).Version).To(Equal(versions[f.id]), f.id+" is written no more")
 		}
+	})
+})
+
+var _ = Describe("finding a newer build of a commit in the table", Label(testsupport.Integration, testsupport.Req(20)), func() {
+	It("finds a later webhook build of the pipeline at the same commit, and nothing else", func(ctx SpecContext) {
+		e := stack.Use(ctx)
+		db := provision.NewClients(e.Provision(), devstack.Credentials()).DynamoDB
+		def := defs.Thresh
+		def.Name = testkit.RunName("thresh-successors")
+		_, err := provision.EnsureTable(ctx, db, def)
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) { Expect(provision.DropTable(ctx, db, def.Name)).To(Succeed()) })
+		table := store.New(db, def.Name)
+		put := func(b items.Build) {
+			GinkgoHelper()
+			b.Version = state.First
+			it, err := items.Encode(b)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(table.Create(ctx, it)).To(Succeed())
+		}
+		put(items.Build{ID: "older", PipelineID: "p", Number: 1, Commit: "aaa", Source: build.SourceWebhook, State: state.BuildScheduled})
+		put(items.Build{ID: "push", PipelineID: "p", Number: 2, Commit: "bbb", Source: build.SourceWebhook, State: state.BuildRunning})
+		put(items.Build{ID: "api", PipelineID: "p", Number: 3, Commit: "aaa", State: state.BuildScheduled})
+		put(items.Build{ID: "pull", PipelineID: "p", Number: 4, Commit: "bbb", Source: build.SourceWebhook, State: state.BuildScheduled})
+		put(items.Build{ID: "elsewhere", PipelineID: "q", Number: 5, Commit: "aaa", Source: build.SourceWebhook, State: state.BuildScheduled})
+
+		builds := items.Builds{Table: table}
+		newer := func(id string, n uint64, commit string) func(Gomega) bool {
+			return func(g Gomega) bool {
+				found, err := builds.NewerOfCommit(ctx, build.View{ID: id, PipelineID: "p", Number: n, Commit: commit}, status.SuccessorScan)
+				g.Expect(err).NotTo(HaveOccurred())
+				return found
+			}
+		}
+		Eventually(newer("push", 2, "bbb")).WithContext(ctx).Should(BeTrue(), "the pull request's build is newer, from the eventually consistent index")
+		Expect(newer("pull", 4, "bbb")(Default)).To(BeFalse(), "nothing newer builds it")
+		Expect(newer("older", 1, "aaa")(Default)).To(BeFalse(), "neither a build from the API nor another pipeline's counts")
 	})
 })

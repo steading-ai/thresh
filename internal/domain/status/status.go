@@ -55,10 +55,23 @@ type Pipelines interface {
 	Pipeline(ctx context.Context, id string) (config.Pipeline, error)
 }
 
+// Successors tells whether a newer webhook build of b's pipeline builds
+// b's commit: items.Builds.
+type Successors interface {
+	NewerOfCommit(ctx context.Context, b build.View, scan int) (bool, error)
+}
+
+// SuccessorScan is how many of a pipeline's newer builds Report reads for
+// one of b's commit.
+const SuccessorScan = 100
+
 // Service reports webhook builds' states.
 type Service struct {
 	GitHub    Poster
 	Pipelines Pipelines
+	// Builds finds a newer build of the same commit; nil reports every
+	// build.
+	Builds Successors
 	// Log records the statuses GitHub refused; nil discards them.
 	Log *slog.Logger
 }
@@ -102,7 +115,11 @@ func Changed(old build.View, hadOld bool, cur build.View) bool {
 }
 
 // Report posts b's state to its pipeline's repository, under the
-// context naming its pipeline. A pipeline whose repository isn't on
+// context naming its pipeline. The context belongs to the newest webhook
+// build of the commit, so b posts nothing once a newer one builds the same
+// commit, as a pull request's build does a branch push's: otherwise the
+// older build's end, such as its cancellation as superseded, would hide
+// the newer build's state. A pipeline whose repository isn't on
 // github.com is reported nowhere, and a status GitHub refuses for good is
 // logged and dropped, so its record isn't retried. Posting the same state
 // again only repeats what GitHub shows, so a change delivered twice is
@@ -119,6 +136,15 @@ func (s *Service) Report(ctx context.Context, b build.View) error {
 	if !sha.MatchString(b.Commit) {
 		s.log().Warn("status: not a commit GitHub names", "build", b.ID, "commit", b.Commit)
 		return nil
+	}
+	if s.Builds != nil {
+		newer, err := s.Builds.NewerOfCommit(ctx, b, SuccessorScan)
+		if err != nil {
+			return fmt.Errorf("status of build %s: %w", b.ID, err)
+		}
+		if newer {
+			return nil
+		}
 	}
 	st, desc := Of(b.State)
 	err = s.GitHub.CreateStatus(ctx, repo, b.Commit, Status{State: st, Description: desc, Context: "thresh/" + p.Slug})

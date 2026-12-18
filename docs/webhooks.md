@@ -76,7 +76,7 @@ When a GitHub App is configured, the reactor reports each build a delivery submi
 | failed | `failure` |
 | canceled, skipped or not run | `error` |
 
-It posts when the build is created and whenever the commit state changes, so a build a retry reopens goes back to `pending`. A build from the native API or a trigger step posts nothing, nor does a pipeline whose repository isn't on github.com.
+It posts when the build is created and whenever the commit state changes, so a build a retry reopens goes back to `pending`. The context belongs to the newest build of the commit: once a newer delivery builds the same commit, as a pull request's build does after the branch push's, the older build posts nothing more, so its end, such as being canceled as superseded, never hides the newer build's state. A build from the native API or a trigger step posts nothing, nor does a pipeline whose repository isn't on github.com.
 
 To turn it on:
 

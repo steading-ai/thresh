@@ -43,6 +43,22 @@ func (p pipelineOf) Pipeline(context.Context, string) (config.Pipeline, error) {
 	return config.Pipeline{ID: "p1", Slug: "app", Repository: string(p)}, nil
 }
 
+// commitBuilds holds a pipeline's webhook builds: NewerOfCommit finds one
+// above b of b's commit.
+type commitBuilds struct {
+	builds []build.View
+	err    error
+}
+
+func (c *commitBuilds) NewerOfCommit(_ context.Context, b build.View, _ int) (bool, error) {
+	for _, o := range c.builds {
+		if o.PipelineID == b.PipelineID && o.Number > b.Number && o.Commit == b.Commit {
+			return true, nil
+		}
+	}
+	return false, c.err
+}
+
 var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.Req(20)), func() {
 	DescribeTable("maps each build state to GitHub's", func(s state.BuildState, want string) {
 		got, desc := status.Of(s)
@@ -119,6 +135,50 @@ var _ = Describe("a build's commit status", Label(testsupport.Unit, testsupport.
 		s := &status.Service{GitHub: r, Pipelines: pipelineOf("https://gitlab.com/ivy/app.git")}
 		Expect(s.Report(ctx, webhook(state.BuildPassed))).To(Succeed())
 		Expect(r.posted).To(BeEmpty())
+	})
+
+	Describe("of a commit two builds build", func() {
+		var (
+			r          *recorder
+			s          *status.Service
+			push, pull build.View
+		)
+		BeforeEach(func() {
+			r = &recorder{}
+			push = build.View{ID: "push", PipelineID: "p1", Number: 26, Source: build.SourceWebhook, Commit: "c0ffee"}
+			pull = build.View{ID: "pull", PipelineID: "p1", Number: 27, Source: build.SourceWebhook, Commit: "c0ffee"}
+			s = &status.Service{GitHub: r, Pipelines: pipelineOf("git@github.com:ivy/app.git"), Builds: &commitBuilds{builds: []build.View{push, pull}}}
+		})
+		at := func(b build.View, st state.BuildState) build.View {
+			b.State = st
+			return b
+		}
+
+		It("leaves the newer build's state when the older is canceled as superseded after it", func(ctx SpecContext) {
+			Expect(s.Report(ctx, at(pull, state.BuildRunning))).To(Succeed())
+			Expect(s.Report(ctx, at(push, state.BuildCanceled))).To(Succeed())
+			Expect(r.posted).To(Equal([]status.Status{{State: status.Pending, Description: "Running", Context: "thresh/app"}}))
+		})
+
+		It("leaves the newer build's state whichever ends last", func(ctx SpecContext) {
+			Expect(s.Report(ctx, at(push, state.BuildFailed))).To(Succeed())
+			Expect(s.Report(ctx, at(pull, state.BuildPassed))).To(Succeed())
+			Expect(s.Report(ctx, at(push, state.BuildFailed))).To(Succeed(), "a redelivered record of the older build")
+			Expect(r.posted).To(Equal([]status.Status{{State: status.Success, Description: "Passed", Context: "thresh/app"}}))
+		})
+
+		It("still reports an older build whose commit no newer build builds", func(ctx SpecContext) {
+			other := push
+			other.Commit = "facade"
+			Expect(s.Report(ctx, at(other, state.BuildCanceled))).To(Succeed())
+			Expect(r.posted).To(Equal([]status.Status{{State: status.Error, Description: "Canceled", Context: "thresh/app"}}))
+		})
+
+		It("fails, for its record to be retried, when it can't tell", func(ctx SpecContext) {
+			s.Builds = &commitBuilds{err: errors.New("throttled")}
+			Expect(s.Report(ctx, at(push, state.BuildPassed))).To(MatchError(ContainSubstring("throttled")))
+			Expect(r.posted).To(BeEmpty())
+		})
 	})
 
 	DescribeTable("reads a GitHub repository from", func(raw string, want status.Repo, ok bool) {

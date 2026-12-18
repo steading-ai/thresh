@@ -304,7 +304,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		if app, err := githubApp(ctx, s); err != nil {
 			logger.Error("reactor: reporting commit statuses is off", "error", err)
 		} else {
-			handlers.Status(reg, &status.Service{GitHub: app, Pipelines: items.Config{Table: t}, Log: logger})
+			handlers.Status(reg, &status.Service{GitHub: app, Pipelines: items.Config{Table: t}, Builds: items.Builds{Table: t}, Log: logger})
 		}
 	}
 	fn.reactor = &reactor.Reactor{Codec: codec{}, Registry: reg, Log: logger}

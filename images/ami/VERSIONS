@@ -18,9 +18,10 @@
 #
 # AL2023_ARCHES are the architectures the image is meant for, as AL2023
 # names them; one component serves each, installing the agent for the
-# architecture it runs on. AL2023_ARCH is the architecture the environments
-# module reads. The x86_64 image's name for this release is unverified until
-# it is first built.
+# architecture it runs on. The environments module builds a pipeline for
+# each; AL2023_ARCH is the fallback it reads where AL2023_ARCHES is absent.
+# The x86_64 image's name for this release is unverified until it is first
+# built.
 AL2023_RELEASE=2023.12.20261217
 AL2023_KERNEL=6.18
 AL2023_ARCHES="arm64 x86_64"

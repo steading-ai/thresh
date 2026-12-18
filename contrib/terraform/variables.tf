@@ -49,6 +49,12 @@ variable "oidc_issuer" {
   default     = null
 }
 
+variable "previous_request_hash_key" {
+  description = "The ARN of the request-hash KMS key a rotation replaced, which the API still derives a key from, and may call kms:GenerateMac with, until the receipts hashed under it are deleted (docs/security.md, \"Secrets\"); null outside a rotation."
+  type        = string
+  default     = null
+}
+
 variable "workload_identity" {
   description = "The role whose sessions the edge narrows to one job, and the URL jobs fetch them from; null leaves workload identity off, and the edge without sts:AssumeRole."
   type        = object({ role_arn = string, credentials_url = string })

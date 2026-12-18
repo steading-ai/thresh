@@ -1,8 +1,8 @@
 // Package provision creates the AWS resources internal/infra/defs
 // describes (the table with its indexes, stream and TTL, the queues, the
-// buckets and the KMS keys) through the real AWS SDK clients. The local stack runs it
-// against the emulators; it changes nothing that already exists, so a
-// second run is a no-op.
+// buckets and the KMS keys) through the real AWS SDK clients. The local
+// stack runs it against the emulators; it changes nothing that already
+// exists, so a second run is a no-op.
 package provision
 
 import (

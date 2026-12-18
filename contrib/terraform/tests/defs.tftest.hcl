@@ -134,6 +134,33 @@ run "every_function_and_mapping" {
     condition     = local.function_environment["scheduler"].THRESH_DEAD_LETTER_QUEUE == "deploy-scheduling-dlq.fifo"
     error_message = "The scheduler doesn't know its dead-letter queue by the deployment's name for it."
   }
+
+  assert {
+    condition = (
+      local.function_environment["api"].THRESH_KMS_HASH_KEYS == module.data.keys["thresh-request-hash"].arn &&
+      !strcontains(local.policies["api"], "PreviousRequestHash")
+    )
+    error_message = "Outside a rotation the API should derive from the current request-hash key alone."
+  }
+}
+
+run "a_request_hash_key_rotation" {
+  command = apply
+
+  variables {
+    previous_request_hash_key = "arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+  }
+
+  assert {
+    condition     = local.function_environment["api"].THRESH_KMS_HASH_KEYS == "${module.data.keys["thresh-request-hash"].arn},arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000"
+    error_message = "During a rotation the API should derive from the current key, then the previous one."
+  }
+
+  assert {
+    condition = contains([for s in jsondecode(local.policies["api"]).Statement : s.Resource if s.Action == "kms:GenerateMac"],
+    "arn:aws:kms:us-east-1:111122223333:key/00000000-0000-0000-0000-000000000000")
+    error_message = "During a rotation the API should be allowed kms:GenerateMac with the previous key."
+  }
 }
 
 run "the_table_as_defs_declares_it" {

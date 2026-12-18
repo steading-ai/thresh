@@ -28,6 +28,7 @@ locals {
     store           = module.data.buckets["thresh"].arn
     signing_key     = module.data.signing_key.arn
     request_hash    = module.data.keys["thresh-request-hash"].arn
+    previous_hash   = coalesce(var.previous_request_hash_key, "unused")
     parameters      = "arn:aws:ssm:${local.region}:${local.account}:parameter"
     schedules       = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
     timers_role     = module.data.scheduler.role_arn
@@ -37,8 +38,8 @@ locals {
   # Each queue's ARN as queue_<its name in defs, with - and . as _>.
   queue_vars = { for n, q in module.data.queues : "queue_${replace(replace(n, "-", "_"), ".", "_")}" => q.arn }
 
-  # policies/<function>.json, and the edge's policies/edge.<feature>.json
-  # for each feature turned on.
+  # policies/<function>.json, and policies/<function>.<feature>.json for
+  # each feature turned on.
   policies = { for f in local.defs.functions : f.name => jsonencode({
     Version = "2012-10-17"
     Statement = flatten([
@@ -46,6 +47,7 @@ locals {
         [f.name],
         f.name == "edge" && var.oidc_issuer != null ? ["edge.oidc"] : [],
         f.name == "edge" && var.workload_identity != null ? ["edge.workload"] : [],
+        f.name == "api" && var.previous_request_hash_key != null ? ["api.rotation"] : [],
         ) : jsondecode(templatefile("${path.module}/policies/${p}.json", merge(local.policy_vars, local.queue_vars, {
           log_group = "arn:aws:logs:${local.region}:${local.account}:log-group:/aws/lambda/${var.name}-${f.name}"
       }))).Statement
@@ -79,8 +81,9 @@ locals {
       },
     )
     api = {
-      THRESH_ENV           = "aws"
-      THRESH_KMS_HASH_KEYS = module.data.keys["thresh-request-hash"].arn
+      THRESH_ENV = "aws"
+      # The current key, then the one a rotation replaced.
+      THRESH_KMS_HASH_KEYS = join(",", compact([module.data.keys["thresh-request-hash"].arn, var.previous_request_hash_key]))
     }
     reactor = merge(local.timers_environment, {
       THRESH_BACKEND              = var.backend

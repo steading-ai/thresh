@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "PreviousRequestHash",
+      "Effect": "Allow",
+      "Action": "kms:GenerateMac",
+      "Resource": "${previous_hash}"
+    }
+  ]
+}

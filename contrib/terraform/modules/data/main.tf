@@ -193,7 +193,10 @@ resource "aws_kms_alias" "signing" {
 }
 
 # The symmetric keys defs declares, such as the HMAC key the API derives its
-# idempotency request-hash key from (docs/security.md, "Secrets").
+# idempotency request-hash key from (docs/security.md, "Secrets"). None
+# rotates automatically: the API's derived key is a function of the key's
+# material, so new material would refuse every live receipt as key_reused;
+# a rotation is a new key, as "Secrets" describes.
 resource "aws_kms_key" "this" {
   for_each = local.keys
 

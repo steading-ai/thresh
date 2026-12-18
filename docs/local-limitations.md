@@ -52,7 +52,7 @@ The Compose stack signs with a file-backed P-256 key instead of KMS (`docs/secur
 
 ## KMS request-hash key
 
-The Compose stack's `thresh-request-hash` HMAC key is in Moto, which provisioning makes after the stack is up (`internal/adapters/provision`), so the API container derives its request-hash key through the real KMS client (`docs/security.md` "Secrets"). Moto authorizes every call, so the key policy and the API role's `kms:GenerateMac` grant are not evaluated, and KMS's request quota and latency at a cold start are not exercised. The gateway shim's in-process stream entry point derives no key, since the streaming procedures write no receipts. The deployment epic checks that the API derives its key under its role and that no other function may.
+The Compose stack's `thresh-request-hash` HMAC key is in Moto, which provisioning makes after the stack is up (`internal/adapters/provision`), so the API container derives its request-hash key through the real KMS client (`docs/security.md` "Secrets"). Moto authorizes every call, so the key policy and the API role's `kms:GenerateMac` grant are not evaluated, and KMS's request quota and latency at a cold start are not exercised. The gateway shim's in-process stream entry point derives no key, since the streaming procedures write no receipts. Moto keeps its keys in memory, and only starting a stack provisions them, so a Moto that restarts under a running stack loses the key: an API container that starts after that fails until the stack is started again, and its new key refuses the receipts written before as `key_reused`, as Moto's SSM loses secrets. The deployment epic checks that the API derives its key under its role and that no other function may.
 
 ## OIDC
 

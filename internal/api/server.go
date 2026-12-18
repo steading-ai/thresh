@@ -52,8 +52,9 @@ func Viewer(ctx context.Context) domainobserve.Viewer {
 // thresh.v1, behind the access log, panic recovery, Authenticate and the
 // idempotency interceptor, in that order, so every call is authenticated
 // before anything else reads state, and a request_id is scoped to the
-// token that sent it and its request hashed under HashKeys. A procedure without a handler answers
-// unimplemented, once its caller is authenticated and in scope.
+// token that sent it and its request hashed under HashKeys. A procedure
+// without a handler answers unimplemented, once its caller is
+// authenticated and in scope.
 func NewServer(o Options) *connect.Server {
 	var access []rpclog.Option
 	if o.Logger != nil {

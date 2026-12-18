@@ -63,6 +63,7 @@ module "thresh" {
   domain_name         = var.domain_name
   zone_id             = var.zone_id
   environment_network = true
+  github_app_id       = "6282608" # thresh-stead, installed on ivy/containerfiles
   tags                = { "thresh:environment" = "prod" }
 
   # The job-runner role is declared in signing.tf; its ARN is built from its

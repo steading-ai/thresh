@@ -28,6 +28,11 @@ opentofu = "1.13.12"
 # TFLint lints the module in tf:check (ADR 0009); mise verifies its GitHub
 # release attestation.
 tflint = "0.66.0"
+# ShellCheck lints every shell script, the EC2 image's boot script among
+# them (hk's shellcheck step). The release publishes no attestation, so its
+# mise.lock entries pin the archives by SHA-256, which match the digests
+# GitHub reports for the release's assets (checked 2026-12-17).
+shellcheck = "0.12.0"
 
 [env]
 # Workshop is consumed only through this file proxy, which Workshop's
@@ -106,6 +111,10 @@ run = [
 [tasks."tf:check"]
 description = "Format, validate, test and lint contrib/terraform offline, from what fetch cached (docs/adr/0009-packaging-and-deployment.md)"
 run = "contrib/terraform/check.sh"
+
+[tasks."image:ami"]
+description = "Check offline everything the EC2 environment image's build uses; the build itself runs in AWS (docs/development.md)"
+run = "images/ami/build.sh"
 
 [tasks."image:agent"]
 description = "Build the pinned agent environment image, offline, and record its tag"

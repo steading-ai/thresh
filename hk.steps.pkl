@@ -27,6 +27,11 @@ steps: Mapping<String, Config.Step | Config.Group> = new {
         glob = List("contrib/terraform/**", "docs/security.md")
         check = "mise run tf:check"
     }
+    // Every shell script, the EC2 image's boot script among them.
+    ["shellcheck"] {
+        glob = List("**/*.sh")
+        check = "shellcheck {{files}}"
+    }
     // The files the foundation manages match what groundskeeper.toml and
     // groundskeeper.lock say (docs/development.md, "Foundation").
     ["gk-check"] {

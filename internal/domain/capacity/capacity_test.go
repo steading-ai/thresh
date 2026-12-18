@@ -16,6 +16,31 @@ type counts struct{ stored, recount capacity.Snapshot }
 func (c counts) Stored(context.Context) (capacity.Snapshot, error)  { return c.stored, nil }
 func (c counts) Recount(context.Context) (capacity.Snapshot, error) { return c.recount, nil }
 
+// traffic is an AuditStore over global's environments, read in the order
+// Audit reads them, with write run after the read numbered at: an
+// environment reserved, which raises its counter and adds its record at
+// once.
+type traffic struct {
+	counter, records, reads, at int
+}
+
+func (t *traffic) read(n int) capacity.Snapshot {
+	t.reads++
+	if t.reads == t.at {
+		t.counter++
+		t.records++
+	}
+	return capacity.Snapshot{Environments: map[capacity.Key]int{global: n}}
+}
+
+func (t *traffic) Stored(context.Context) (capacity.Snapshot, error) {
+	return t.read(t.counter), nil
+}
+
+func (t *traffic) Recount(context.Context) (capacity.Snapshot, error) {
+	return t.read(t.records), nil
+}
+
 var (
 	global = capacity.Key{Scope: capacity.ScopeGlobal}
 	queueQ = capacity.Key{Scope: capacity.ScopeQueue, ID: "q"}
@@ -43,6 +68,23 @@ var _ = Describe("capacity accounting", Label(testsupport.Unit, testsupport.Req(
 		snap := capacity.Snapshot{Environments: map[capacity.Key]int{global: 2, queueQ: 1}, Executing: map[capacity.Key]int{queueQ: 1}}
 		Expect(capacity.Audit(ctx, counts{snap, snap})).To(BeEmpty())
 	})
+
+	DescribeTable("reports no drift a write between its reads causes, and a drift that is there when no write moved its counter",
+		func(ctx SpecContext, at int, reported bool) {
+			Expect(capacity.Audit(ctx, &traffic{counter: 2, records: 2, at: at})).To(BeEmpty())
+			drift, err := capacity.Audit(ctx, &traffic{counter: 3, records: 2, at: at})
+			Expect(err).NotTo(HaveOccurred())
+			if !reported {
+				Expect(drift).To(BeEmpty(), "its counter moved during the audit")
+				return
+			}
+			Expect(drift).To(Equal([]capacity.Drift{{Counter: "environments", Key: global, Stored: 3, Expected: 2}}))
+		},
+		Entry("with no write", 0, true),
+		Entry("after the counters are read", 1, false),
+		Entry("after the records are recounted", 2, false),
+		Entry("after the audit", 3, true),
+	)
 
 	It("reports every counter that drifted, including one with no records at all, in a stable order", func(ctx SpecContext) {
 		stored := capacity.Snapshot{

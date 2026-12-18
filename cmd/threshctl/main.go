@@ -19,7 +19,8 @@
 //
 // capacity prints the stored capacity counters as one JSON object; with
 // -audit it recounts them from the environments and jobs and fails when
-// any has drifted (internal/domain/capacity, Audit); with -watch it
+// any that no write moved during the audit has drifted
+// (internal/domain/capacity, Audit); with -watch it
 // prints every counter with its limit, one JSON line each interval, until
 // interrupted.
 //

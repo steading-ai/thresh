@@ -17,7 +17,8 @@ import (
 
 // counts is what threshctl capacity prints: each counter's stored count,
 // named as capacity.Key names it, and with -audit every counter whose
-// stored count differs from its environments' and jobs' recount.
+// stored count differs from its environments' and jobs' recount, of
+// those no write moved during the audit (capacity.Audit).
 type counts struct {
 	Environments map[string]int `json:"environments"`
 	Executing    map[string]int `json:"executing"`

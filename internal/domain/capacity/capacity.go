@@ -108,6 +108,13 @@ type AuditStore interface {
 // Audit reports every counter whose stored count differs from its
 // recount, in a stable order. Drift is a bug: releases are event-driven
 // and exactly once, so a caller logs any at error level.
+//
+// The counters and the records are separate reads, so a write between
+// them shows a difference that isn't drift. A write moves a counter and
+// its records in one transaction, so Audit reads the counters again after
+// the records, and reports only a counter that no write moved meanwhile.
+// A drift whose counter traffic moved during the audit goes unreported
+// until a quieter one.
 func Audit(ctx context.Context, s AuditStore) ([]Drift, error) {
 	stored, err := s.Stored(ctx)
 	if err != nil {
@@ -117,10 +124,26 @@ func Audit(ctx context.Context, s AuditStore) ([]Drift, error) {
 	if err != nil {
 		return nil, err
 	}
-	drift := diff("environments", stored.Environments, want.Environments)
-	drift = append(drift, diff("executing", stored.Executing, want.Executing)...)
-	drift = append(drift, diff("environments", stored.ShareEnvironments, want.ShareEnvironments)...)
-	drift = append(drift, diff("runnable", stored.ShareRunnable, want.ShareRunnable)...)
+	after, err := s.Stored(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var drift []Drift
+	for _, c := range []struct {
+		counter             string
+		stored, want, after map[Key]int
+	}{
+		{"environments", stored.Environments, want.Environments, after.Environments},
+		{"executing", stored.Executing, want.Executing, after.Executing},
+		{"environments", stored.ShareEnvironments, want.ShareEnvironments, after.ShareEnvironments},
+		{"runnable", stored.ShareRunnable, want.ShareRunnable, after.ShareRunnable},
+	} {
+		for _, d := range diff(c.counter, c.stored, c.want) {
+			if c.after[d.Key] == d.Stored {
+				drift = append(drift, d)
+			}
+		}
+	}
 	return drift, nil
 }
 

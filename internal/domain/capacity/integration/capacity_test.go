@@ -345,6 +345,33 @@ var _ = Describe("capacity reserved and released in the table", Label(testsuppor
 		))
 	})
 
+	It("reports no drift a reservation between its reads causes, and still reports a counter corrupted while another moved", Label(testsupport.Req(11)), func(ctx SpecContext) {
+		q, p := limits(ctx, 10, 10, 10)
+		j, k := runnable(ctx, "between-a", q, p), runnable(ctx, "between-b", q, "")
+		Expect(drift(ctx)).To(BeEmpty())
+
+		between := &interleaved{Capacity: audit, after: func() {
+			Expect(prov.Reserve(ctx, j, envFor(j), 0)).To(Succeed())
+		}}
+		d, err := capacity.Audit(ctx, between)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(between.ran).To(BeTrue(), "the reservation ran between the audit's reads")
+		Expect(d).To(BeEmpty(), "every counter it moved moved during the audit")
+
+		// A corrupted counter no write moves during the audit is reported,
+		// while the reservation moves the global, queue and share counters.
+		ghost := capacity.Key{Scope: capacity.ScopePipeline, ID: "ghost-" + p}
+		it, err := items.Encode(counterItem{key: ghost, InUse: 1})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(table.Create(ctx, it)).To(Succeed())
+		between = &interleaved{Capacity: audit, after: func() {
+			Expect(prov.Reserve(ctx, k, envFor(k), 0)).To(Succeed())
+		}}
+		d, err = capacity.Audit(ctx, between)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(d).To(Equal([]capacity.Drift{{Counter: "executing", Key: ghost, Stored: 1, Expected: 0}}))
+	})
+
 	It("counts a job a concurrency slot makes runnable into its share, with no drift", Label(testsupport.Req(16)), func(ctx SpecContext) {
 		q, p := limits(ctx, 10, 10, 10)
 		j := items.Job{
@@ -445,3 +472,30 @@ type shareItem struct {
 }
 
 func (s shareItem) Key() store.Key { return items.ShareKey(s.queue, s.pipeline) }
+
+// counterItem is an executing-jobs counter written directly, as a
+// corruption would.
+type counterItem struct {
+	key   capacity.Key
+	InUse int `dynamodbav:"in_use"`
+}
+
+func (c counterItem) Key() store.Key { return items.ExecutingKey(c.key) }
+
+// interleaved is a capacity.AuditStore over the table that runs after once,
+// after the audit's first read of the counters and before its recount, as
+// a write from live traffic would land.
+type interleaved struct {
+	items.Capacity
+	after func()
+	ran   bool
+}
+
+func (i *interleaved) Stored(ctx context.Context) (capacity.Snapshot, error) {
+	snap, err := i.Capacity.Stored(ctx)
+	if err == nil && !i.ran {
+		i.ran = true
+		i.after()
+	}
+	return snap, err
+}

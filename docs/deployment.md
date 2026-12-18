@@ -2,7 +2,7 @@
 
 How to deploy Thresh into an AWS account from `contrib/terraform/`, bootstrap its first operator token, and tear it down again, with what each step needs and what it costs. [ADR 0009](adr/0009-packaging-and-deployment.md) records the decisions behind the module; [ADR 0006](adr/0006-ingress-and-native-api.md) its ingress.
 
-The module is built and checked offline (`mise run tf:check`), but it hasn't been applied yet. The sandbox deployment (thresh#107) is its first apply. Until then, read each step as the intended procedure: the first apply may change it, and the AWS behaviours `docs/local-limitations.md` lists remain unverified until this epic's later nodes prove them.
+The module is built and checked offline (`mise run tf:check`), and its `prod` configuration, `contrib/terraform/prod/`, was first applied on 2026-12-18 as the deployer, with the fake backend: that apply proved the deployer policy, the OpenTofu `s3` backend with S3's lock file, the custom domain, the first operator token and the operator configuration's seed. The sandbox deployment (thresh#107) proves the rest of its paths, and the AWS behaviours `docs/local-limitations.md` lists remain unverified until this epic's later nodes prove them.
 
 ## What you need
 
@@ -51,7 +51,7 @@ The steps run from the repository's root with the profile in `AWS_PROFILE`, here
      -var="edge_endpoint=https://<domain>/v3"
    ```
 
-4. Read the plan, then apply it. The certificate's validation waits for its DNS records to resolve, which can take several minutes.
+4. Read the plan, then apply it. The certificate's validation waits for its DNS records to resolve, which can take several minutes. For several minutes after the API mapping is created, every path the HTTP API serves on the custom domain answers 403 `{"message":"Forbidden"}` without invoking a function; on 2026-12-18 it took nine.
 
    ```bash
    tofu -chdir=contrib/terraform/sandbox apply thresh.plan

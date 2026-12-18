@@ -20,11 +20,16 @@ const (
 	E2E         = "e2e"         // the real pinned agent
 	Load        = "load"        // synthetic agents at scale
 	Acceptance  = "acceptance"  // milestone demonstrations
+	AWS         = "aws"         // a deployment in AWS, through THRESH_AWS_PROFILE
 )
 
 // Docs marks a spec, besides its label above, as one that checks a
 // document of the repository.
 const Docs = "docs"
+
+// Smoke marks an aws spec, besides its label, as one of the quick checks
+// that a deployment's basic paths work.
+const Smoke = "smoke"
 
 // Req is the label naming requirement Rn of docs/requirements.md.
 func Req(n int) string { return "req:R" + strconv.Itoa(n) }

@@ -76,12 +76,12 @@ run "the_pinned_image" {
   }
 
   assert {
-    condition     = aws_imagebuilder_image_recipe.environment.parent_image == data.aws_ami.base.id && output.image.al2023_release == "2023.12.20261217"
+    condition     = aws_imagebuilder_image_recipe.environment.parent_image == data.aws_ami.base.id && strcontains(file("../../images/ami/VERSIONS"), "AL2023_RELEASE=${output.image.al2023_release}\n")
     error_message = "The recipe doesn't build on the pinned release's image."
   }
 
   assert {
-    condition     = anytrue([for f in data.aws_ami.base.filter : f.name == "name" && contains(f.values, "al2023-ami-2023.12.20261217.*-kernel-6.18-arm64")]) && data.aws_ami.base.owners == tolist(["amazon"])
+    condition     = anytrue([for f in data.aws_ami.base.filter : f.name == "name" && contains(f.values, "al2023-ami-${output.image.al2023_release}.*-kernel-6.18-arm64")]) && data.aws_ami.base.owners == tolist(["amazon"])
     error_message = "The base image isn't looked up by the pinned release's name, owned by Amazon."
   }
 
@@ -94,4 +94,15 @@ run "the_pinned_image" {
     condition     = aws_imagebuilder_infrastructure_configuration.environment.terminate_instance_on_failure && aws_imagebuilder_infrastructure_configuration.environment.instance_metadata_options[0].http_tokens == "required"
     error_message = "A failed build would leave its instance, or the build instance allows IMDSv1."
   }
+
+  assert {
+    condition     = can(regex("^4\\.15\\.[0-9]+$", aws_imagebuilder_component.environment.version)) && can(regex("^4\\.15\\.[0-9]+$", aws_imagebuilder_image_recipe.environment.version)) && aws_imagebuilder_component.environment.version != aws_imagebuilder_image_recipe.environment.version
+    error_message = "The component's and recipe's versions aren't the agent's major and minor with patches derived from their content."
+  }
+
+  assert {
+    condition     = aws_imagebuilder_component.environment.skip_destroy && !aws_imagebuilder_image_pipeline.environment.image_tests_configuration[0].image_tests_enabled
+    error_message = "The component's earlier versions would be deleted, or the pipeline would test the image by booting it without a job."
+  }
 }
+

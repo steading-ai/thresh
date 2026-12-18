@@ -10,6 +10,20 @@ locals {
   pins = { for l in split("\n", file("${var.image_dir}/VERSIONS")) :
     split("=", l)[0] => trim(join("=", slice(split("=", l), 1, length(split("=", l)))), "\"")
   if length(regexall("^[A-Z0-9_]+=", l)) > 0 }
+
+  component = templatefile("${var.image_dir}/component.yaml", {
+    boot_script  = file("${var.image_dir}/boot.sh")
+    service_unit = file("${var.image_dir}/thresh-agent.service")
+  })
+
+  # Image Builder versions are major.minor.patch, and a version's content
+  # can't change. Each version here is the agent's major and minor with a
+  # patch derived from what the resource holds, so any change makes a new
+  # version beside the old one, which Terraform creates before the
+  # pipeline moves to it (https://docs.aws.amazon.com/imagebuilder/latest/userguide/ibhow-semantic-versioning.html).
+  agent_minor       = join(".", slice(split(".", local.pins.AGENT_VERSION), 0, 2))
+  component_version = "${local.agent_minor}.${parseint(substr(sha256(local.component), 0, 7), 16)}"
+  recipe_version    = "${local.agent_minor}.${parseint(substr(sha256("${local.component_version} ${data.aws_ami.base.id}"), 0, 7), 16)}"
 }
 
 # The release's image, by the name format
@@ -33,19 +47,21 @@ data "aws_ami" "base" {
 resource "aws_imagebuilder_component" "environment" {
   name     = "${var.name}-environment"
   platform = "Linux"
-  # A component version can't change its document, so the version is the
-  # agent's, and any other change to the document replaces the component.
-  version = local.pins.AGENT_VERSION
-  data = templatefile("${var.image_dir}/component.yaml", {
-    boot_script  = file("${var.image_dir}/boot.sh")
-    service_unit = file("${var.image_dir}/thresh-agent.service")
-  })
-  tags = var.tags
+  version  = local.component_version
+  data     = local.component
+  # Earlier versions stay, since a recipe that built an image may still
+  # name them; they cost nothing.
+  skip_destroy = true
+  tags         = var.tags
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_imagebuilder_image_recipe" "environment" {
   name         = "${var.name}-environment"
-  version      = local.pins.AGENT_VERSION
+  version      = local.recipe_version
   parent_image = data.aws_ami.base.id
 
   component {
@@ -55,7 +71,7 @@ resource "aws_imagebuilder_image_recipe" "environment" {
   tags = var.tags
 
   lifecycle {
-    replace_triggered_by = [aws_imagebuilder_component.environment]
+    create_before_destroy = true
   }
 }
 
@@ -129,4 +145,11 @@ resource "aws_imagebuilder_image_pipeline" "environment" {
   infrastructure_configuration_arn = aws_imagebuilder_infrastructure_configuration.environment.arn
   distribution_configuration_arn   = aws_imagebuilder_distribution_configuration.environment.arn
   tags                             = var.tags
+
+  # The image boots boot.sh, which powers off an instance launched without
+  # a job's user data, so Image Builder's test instance couldn't run; the
+  # EC2 backend's specs test the image instead.
+  image_tests_configuration {
+    image_tests_enabled = false
+  }
 }

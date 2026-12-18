@@ -93,7 +93,11 @@ case $url in
   *) exit 22 ;;
 esac
 `,
-		"aws":       record + "echo '" + token + "'\n",
+		// aws prints the token, or dir/aws-out, or fails where dir/aws-fail
+		// exists.
+		"aws": record + `[[ -e "` + dir + `/aws-fail" ]] && exit 255
+cat "` + dir + `/aws-out" 2>/dev/null || echo '` + token + `'
+`,
 		"systemctl": record,
 		// runuser runs what follows --, as the real one does as the user.
 		"runuser": record + `while [[ $1 != -- ]]; do shift; done; shift; exec "$@"` + "\n",
@@ -198,9 +202,21 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 		), "the agent's environment holds only what the script gives it")
 	})
 
-	It("powers off when the agent fails", func() {
-		status, stderr := boot(dir, userData, 3)
+	It("drops a trailing slash from the endpoint", func() {
+		status, stderr := boot(dir, strings.Replace(userData, "https://ci.example.com\n", "https://ci.example.com/\n", 1), 0)
 		Expect(status).To(Equal(0), stderr)
+		Expect(recorded(dir, "buildkite-agent", "argv")).To(ContainElement("https://ci.example.com/v3"))
+	})
+
+	It("never traces its commands, which would print the token", func() {
+		b, err := os.ReadFile("boot.sh")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(b)).NotTo(MatchRegexp(`set\s+[-+]\w*x|xtrace|BASH_XTRACEFD|^#!.*\s-\w*x`))
+	})
+
+	It("exits with the agent's status and powers off when the agent fails", func() {
+		status, stderr := boot(dir, userData, 3)
+		Expect(status).To(Equal(3), stderr)
 		Expect(stderr).To(ContainSubstring("the agent exited 3"))
 		Expect(recorded(dir, "systemctl", "argv")).To(Equal([]string{"poweroff"}))
 	})
@@ -218,4 +234,29 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 		Entry("an unknown key", userData+"BUILDKITE_AGENT_TOKEN=x\n", "unknown key: BUILDKITE_AGENT_TOKEN"),
 		Entry("a missing key", strings.Replace(userData, "THRESH_QUEUE=default\n", "", 1), "doesn't set THRESH_QUEUE"),
 	)
+
+	DescribeTable("starts no agent and powers off when it can't read the token",
+		func(file, content, message string) {
+			Expect(os.WriteFile(filepath.Join(dir, file), []byte(content), 0o600)).To(Succeed())
+			status, stderr := boot(dir, userData, 0)
+			Expect(status).To(Equal(65))
+			Expect(stderr).To(ContainSubstring(message))
+			Expect(recorded(dir, "buildkite-agent", "argv")).To(BeNil())
+			Expect(recorded(dir, "systemctl", "argv")).To(Equal([]string{"poweroff"}))
+		},
+		Entry("the parameter can't be read", "aws-fail", "", "can't read parameter /thresh/acquisition/env-1"),
+		Entry("the parameter is empty", "aws-out", "\n", "holds no value"),
+		Entry("the parameter has no value", "aws-out", "None\n", "holds no value"),
+	)
+})
+
+var _ = Describe("the environment image's systemd unit", Label(testsupport.Unit, testsupport.Req(3)), func() {
+	It("powers the instance off however the service ends", func() {
+		b, err := os.ReadFile("thresh-agent.service")
+		Expect(err).NotTo(HaveOccurred())
+		unit := string(b)
+		Expect(unit).To(MatchRegexp(`(?m)^\[Unit\]\n(?:[^\[].*\n)*SuccessAction=poweroff\n`))
+		Expect(unit).To(MatchRegexp(`(?m)^\[Unit\]\n(?:[^\[].*\n)*FailureAction=poweroff\n`))
+		Expect(unit).To(ContainSubstring("ExecStart=/opt/thresh/boot.sh\n"))
+	})
 })

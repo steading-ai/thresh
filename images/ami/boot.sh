@@ -2,7 +2,10 @@
 # Starts the agent for this instance's one job, with the flags
 # docs/adr/0002-execution-model.md "Agent bootstrap" fixes, then powers the
 # instance off whatever the agent did, so the environment ends with it.
-# thresh-agent.service runs it once at boot, as root.
+# thresh-agent.service runs it once at boot, as root, and powers the
+# instance off itself when the script ends some other way, killed or never
+# started. The script exits with the agent's status, so the journal shows
+# how the job's agent ended.
 #
 # The instance's user data names the job, as KEY=VALUE lines: THRESH_JOB_ID,
 # THRESH_ENDPOINT (the edge's base URL; the agent API lives under /v3 on
@@ -71,9 +74,10 @@ runuser -u "$user" -- env -i \
   buildkite-agent start \
   --acquire-job "$THRESH_JOB_ID" \
   --ping-mode poll-only \
-  --endpoint "$THRESH_ENDPOINT/v3" \
+  --endpoint "${THRESH_ENDPOINT%/}/v3" \
   --token fd://3 \
   --name "thresh-$THRESH_ENV_ID" \
   --spawn 1 \
   --queue "$THRESH_QUEUE" || status=$?
 echo "thresh-agent: the agent exited $status; powering off" >&2
+exit "$status"

@@ -177,9 +177,9 @@ resource "aws_lambda_permission" "mapped" {
   source_arn    = "${aws_api_gateway_rest_api.mapped[each.value[0].mapping].execution_arn}/*"
 }
 
-# The custom domain: Regional, TLS 1.2, with a DNS-validated certificate in
-# the consumer's hosted zone
-# (https://docs.aws.amazon.com/apigateway/latest/developerguide/rest-api-mappings.html).
+# The custom domain, as docs/adr/0006-ingress-and-native-api.md "Topology"
+# sets it: Regional, TLS 1.2, with a DNS-validated certificate in the
+# consumer's hosted zone.
 
 resource "aws_acm_certificate" "domain" {
   domain_name       = var.domain.name

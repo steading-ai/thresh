@@ -1,0 +1,71 @@
+# The long-lived deployment Ivy's projects run on. Unlike the sandbox, it
+# keeps its table when destroyed by mistake (deletion protection), and its
+# backend and environment limit are inputs, so it moves to the EC2 backend
+# with a variable change once that backend exists. Its backend's bucket, key
+# and region are given at init with -backend-config.
+
+terraform {
+  required_version = ">= 1.13.0"
+
+  required_providers {
+    aws = {
+      source  = "hashicorp/aws"
+      version = "6.75.0"
+    }
+  }
+
+  backend "s3" {
+    use_lockfile = true
+  }
+}
+
+variable "region" {
+  description = "The deployment's Region."
+  type        = string
+}
+
+variable "domain_name" {
+  description = "The deployment's custom domain."
+  type        = string
+}
+
+variable "zone_id" {
+  description = "The ID of the Route 53 public hosted zone holding domain_name."
+  type        = string
+}
+
+variable "backend" {
+  description = "The execution backend (the module's backend variable)."
+  type        = string
+  default     = "fake"
+}
+
+variable "global_env_limit" {
+  description = "The most environments the deployment runs at once."
+  type        = number
+  default     = 4
+}
+
+provider "aws" {
+  region = var.region
+}
+
+module "thresh" {
+  source = "../"
+
+  name                = "thresh-stead"
+  deletion_protection = true
+  package_dir         = "${path.root}/../../../.thresh/dist"
+  log_retention_days  = 14
+  global_env_limit    = var.global_env_limit
+  backend             = var.backend
+  edge_endpoint       = "https://${var.domain_name}/v3"
+  domain_name         = var.domain_name
+  zone_id             = var.zone_id
+  tags                = { "thresh:environment" = "prod" }
+}
+
+output "thresh" {
+  description = "Everything the module reports."
+  value       = module.thresh
+}

@@ -1,0 +1,27 @@
+# The prod deployment's operator configuration, loaded with
+# `go run ./cmd/threshctl -aws seed -table thresh-stead contrib/terraform/prod/operator.yaml`
+# (docs/deployment.md, step 6). The spending limit sits well under the
+# account's $100 AWS budget, which also pays for the control plane this
+# estimate leaves out (docs/adr/0005-capacity-and-limits.md, "Spending").
+global:
+  environments: 4
+  spending_micros: 50000000
+
+clusters:
+  - name: default
+    queues:
+      - key: default
+        default: true
+        # Until the EC2 backend (thresh#113) exists the deployment runs the
+        # fake backend, and this image is a placeholder.
+        image: thresh-agent:placeholder
+        milli_cpu: 2000
+        memory_mib: 2048
+        disk_mib: 20480
+        arch: arm64
+        limit: 4
+        # t4g.small on demand, $0.0168 an hour, plus its 20 GB of gp3.
+        hourly_price_micros: 20000
+        expected_minutes: 15
+
+pipelines: []

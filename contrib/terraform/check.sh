@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # mise run tf:check (ADR 0009, "Offline validation"): formats, initialises,
-# validates, tests and lints the module and the sandbox's configuration from
+# validates, tests and lints the module and the sandbox's and prod's configurations from
 # what fetch.sh cached, with no network and no AWS credentials.
 set -euo pipefail
 
@@ -28,7 +28,7 @@ export TF_CLI_CONFIG_FILE="$config" TF_IN_AUTOMATION=1
 unset AWS_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN
 
 tofu fmt -check -recursive "$here"
-for name in root sandbox; do
+for name in root sandbox prod; do
   dir=$here
   [[ $name == root ]] || dir="$here/$name"
   export TF_DATA_DIR="$cache/tofu/data/check-$name"

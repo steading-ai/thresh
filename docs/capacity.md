@@ -180,7 +180,7 @@ An operator may set a monthly spending limit beside the environment limits (R18)
 - for each environment reserved and not yet ended, its queue's hourly price times its expected duration;
 - for each ended environment, its hourly price times its billable life, from its reservation to its end, or nothing if the backend never accepted it.
 
-Each queue's template carries its price, `hourly_price_micros`, and its expected duration, `expected_minutes`, in the configuration file. `config/dev.yaml` sets simulated prices, since the local backend has none. A template with no price costs nothing, and one with no expected duration is estimated at nothing until it ends. `internal/domain/spending` computes the estimate by the formula of ADR 0005, `Estimate`, and reports the month's limit, estimate and headroom with the reservations behind them, `StatusAt`.
+Each queue's template carries its price, `hourly_price_micros`, and its expected duration, `expected_minutes`, in the configuration file. `config/dev.yaml` sets simulated prices, since the local backend has none. A template with no price costs nothing, and one with no expected duration is estimated at nothing until it ends. An EC2 queue launches Spot instances, whose price moves and differs by type and zone, so its operator sets the price the estimate should assume: the highest recent Spot price of the types the template allows (ADR 0002, "EC2 Fleet backend", has a sample), plus its root volume's gp3 price per hour. The estimate is the operator's figure, not EC2's bill. `internal/domain/spending` computes the estimate by the formula of ADR 0005, `Estimate`, and reports the month's limit, estimate and headroom with the reservations behind them, `StatusAt`.
 
 **What isn't.** The estimate leaves out:
 

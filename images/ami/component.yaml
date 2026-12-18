@@ -20,7 +20,7 @@ phases:
         action: ExecuteBash
         inputs:
           commands:
-            - dnf install -y git
+            - dnf install -y git podman
       - name: InstallAgent
         action: ExecuteBash
         inputs:
@@ -42,6 +42,8 @@ phases:
         inputs:
           commands:
             - useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite
+            - usermod --add-subuids 100000-165535 --add-subgids 100000-165535 buildkite
+            - loginctl enable-linger buildkite
       - name: InstallBootScript
         action: CreateFile
         inputs:
@@ -70,3 +72,15 @@ phases:
         inputs:
           commands:
             - /usr/local/bin/buildkite-agent --version | grep -F "buildkite-agent version 4.15.0"
+      - name: RootlessPodman
+        action: ExecuteBash
+        inputs:
+          commands:
+            - set -euo pipefail
+            - as_buildkite() { runuser -u buildkite -- env -i HOME=/home/buildkite PATH=/usr/local/bin:/usr/bin:/bin XDG_RUNTIME_DIR=/run/user/10001 "$@"; }
+            - as_buildkite podman info --format '{{.Host.Security.Rootless}} {{.Store.GraphDriverName}}' | grep -Fx 'true overlay'
+            - root=$(mktemp -d)
+            - for f in /usr/bin/true $(ldd /usr/bin/true | grep -o '/[^ ]*'); do cp --parents "$f" "$root"; done
+            - tar -C "$root" -c . | as_buildkite podman import - localhost/thresh-validate
+            - as_buildkite podman run --rm localhost/thresh-validate /usr/bin/true
+            - as_buildkite podman system reset --force

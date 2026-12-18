@@ -73,6 +73,35 @@ var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsup
 	})
 })
 
+// commands returns the commands of each of the component's ExecuteBash
+// steps, by step name.
+func commands() map[string][]string {
+	GinkgoHelper()
+	b, err := os.ReadFile("component.yaml")
+	Expect(err).NotTo(HaveOccurred())
+	var doc struct {
+		Phases []struct {
+			Steps []struct {
+				Name   string
+				Action string
+				Inputs yaml.Node
+			}
+		}
+	}
+	Expect(yaml.Unmarshal(b, &doc)).To(Succeed())
+	out := map[string][]string{}
+	for _, p := range doc.Phases {
+		for _, s := range p.Steps {
+			if s.Action == "ExecuteBash" {
+				var in struct{ Commands []string }
+				Expect(s.Inputs.Decode(&in)).To(Succeed())
+				out[s.Name] = in.Commands
+			}
+		}
+	}
+	return out
+}
+
 // installAgent runs the component's InstallAgent step, which holds no
 // templatefile interpolation, so it runs as written, on a machine whose uname -m is machine, with
 // fakes for the commands that reach outside it. It returns the step's exit
@@ -80,30 +109,9 @@ var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsup
 // checked.
 func installAgent(machine string) (status int, url, checked string) {
 	GinkgoHelper()
-	b, err := os.ReadFile("component.yaml")
-	Expect(err).NotTo(HaveOccurred())
-	var doc struct {
-		Phases []struct {
-			Name  string
-			Steps []struct {
-				Name   string
-				Inputs yaml.Node
-			}
-		}
-	}
-	Expect(yaml.Unmarshal(b, &doc)).To(Succeed())
-	var commands []string
-	for _, p := range doc.Phases {
-		for _, s := range p.Steps {
-			if s.Name == "InstallAgent" {
-				var in struct{ Commands []string }
-				Expect(s.Inputs.Decode(&in)).To(Succeed())
-				commands = in.Commands
-			}
-		}
-	}
-	Expect(commands).NotTo(BeEmpty())
-	script := strings.Join(commands, "\n")
+	install := commands()["InstallAgent"]
+	Expect(install).NotTo(BeEmpty())
+	script := strings.Join(install, "\n")
 	Expect(script).NotTo(ContainSubstring("${"), "the step would need rendering")
 
 	dir := GinkgoT().TempDir()
@@ -131,6 +139,63 @@ func installAgent(machine string) (status int, url, checked string) {
 	sum, _ := os.ReadFile(log + ".sum")
 	return status, string(u), strings.TrimSpace(string(sum))
 }
+
+var _ = Describe("the environment image's rootless podman", Label(testsupport.Unit, testsupport.Req(3)), func() {
+	It("installs podman and gives buildkite subordinate IDs clear of every system ID", func() {
+		steps := commands()
+		Expect(steps["InstallPackages"]).To(ContainElement("dnf install -y git podman"))
+		Expect(steps["CreateUser"]).To(HaveExactElements(
+			"useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite",
+			"usermod --add-subuids 100000-165535 --add-subgids 100000-165535 buildkite",
+			"loginctl enable-linger buildkite",
+		), "65,536 IDs from 100000, above the user's own 10001, so a container's root maps to no user of the host")
+	})
+
+	It("runs the agent with the runtime directory the user's linger keeps, once its user manager has started", func() {
+		boot, err := os.ReadFile("boot.sh")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(boot)).To(ContainSubstring("\nruntime_dir=/run/user/10001\n"))
+		unit, err := os.ReadFile("thresh-agent.service")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(unit)).To(MatchRegexp(`(?m)^Wants=.*\buser@10001\.service\b`))
+		Expect(string(unit)).To(MatchRegexp(`(?m)^After=.*\buser@10001\.service\b`))
+	})
+
+	It("validates podman as buildkite, running a local image, and leaves no containers storage in the image", func() {
+		validate := commands()["RootlessPodman"]
+		Expect(validate).To(ContainElement(HavePrefix("as_buildkite() { runuser -u buildkite -- env -i ")))
+		var podman []string
+		for _, c := range validate {
+			if strings.Contains(c, "podman ") {
+				podman = append(podman, c)
+			}
+		}
+		for _, c := range podman[1:] {
+			Expect(c).To(MatchRegexp(`(^|\| )as_buildkite podman `), "every podman command runs as buildkite")
+		}
+		Expect(validate).To(ContainElement(ContainSubstring("grep -Fx 'true overlay'")))
+		Expect(validate).To(ContainElement("as_buildkite podman run --rm localhost/thresh-validate /usr/bin/true"))
+		Expect(validate[len(validate)-1]).To(Equal("as_buildkite podman system reset --force"))
+	})
+
+	It("grants buildkite no root: no sudo, no privileged group, no rootful socket, no setuid file", func() {
+		b, err := os.ReadFile("component.yaml")
+		Expect(err).NotTo(HaveOccurred())
+		c := string(b)
+		for _, forbidden := range []string{"sudo", "wheel", "usermod -a", "usermod -G", "gpasswd", "podman.socket", "docker", "--privileged", "u+s", "chmod 4", "setcap"} {
+			Expect(c).NotTo(ContainSubstring(forbidden))
+		}
+		var enabled []string
+		for _, steps := range commands() {
+			for _, cmd := range steps {
+				if strings.Contains(cmd, "systemctl enable") {
+					enabled = append(enabled, cmd)
+				}
+			}
+		}
+		Expect(enabled).To(HaveExactElements("systemctl enable thresh-agent.service"))
+	})
+})
 
 var _ = Describe("the environment image's component, on each architecture", Label(testsupport.Unit, testsupport.Req(3)), func() {
 	DescribeTable("installs that architecture's agent, checked against its sum, and no other",
@@ -257,7 +322,7 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 		Expect(err).NotTo(HaveOccurred())
 		Expect(string(fd3)).To(Equal(token + "\n"))
 		Expect(recorded(dir, "runuser", "argv")).To(HaveExactElements("-u", "buildkite", "--", "env", "-i",
-			"HOME=/home/buildkite", "PATH=/usr/local/bin:/usr/bin:/bin", "BUILDKITE_BUILD_PATH=/home/buildkite/builds",
+			"HOME=/home/buildkite", "PATH=/usr/local/bin:/usr/bin:/bin", "BUILDKITE_BUILD_PATH=/home/buildkite/builds", "XDG_RUNTIME_DIR=/run/user/10001",
 			"buildkite-agent", "start", "--acquire-job", "job-1", "--ping-mode", "poll-only", "--endpoint", "https://ci.example.com/v3",
 			"--token", "fd://3", "--name", "thresh-env-1", "--spawn", "1", "--queue", "default"))
 		Expect(recorded(dir, "aws", "argv")).To(Equal([]string{
@@ -286,7 +351,7 @@ var _ = Describe("the environment image's boot script", Label(testsupport.Unit, 
 			}
 		}
 		Expect(agentEnv).To(ConsistOf(
-			"HOME=/home/buildkite", "PATH=/usr/local/bin:/usr/bin:/bin", "BUILDKITE_BUILD_PATH=/home/buildkite/builds",
+			"HOME=/home/buildkite", "PATH=/usr/local/bin:/usr/bin:/bin", "BUILDKITE_BUILD_PATH=/home/buildkite/builds", "XDG_RUNTIME_DIR=/run/user/10001",
 		), "the agent's environment holds only what the script gives it")
 	})
 

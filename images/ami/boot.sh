@@ -19,6 +19,9 @@ set -euo pipefail
 imds=http://169.254.169.254
 user=buildkite
 home=/home/buildkite
+# The user's runtime directory, which its linger keeps from boot
+# (component.yaml), so rootless podman runs without a login session.
+runtime_dir=/run/user/10001
 
 trap 'systemctl poweroff' EXIT
 
@@ -71,6 +74,7 @@ runuser -u "$user" -- env -i \
   HOME="$home" \
   PATH=/usr/local/bin:/usr/bin:/bin \
   BUILDKITE_BUILD_PATH="$home/builds" \
+  XDG_RUNTIME_DIR="$runtime_dir" \
   buildkite-agent start \
   --acquire-job "$THRESH_JOB_ID" \
   --ping-mode poll-only \

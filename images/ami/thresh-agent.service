@@ -4,8 +4,8 @@
 # (https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html#SuccessAction=).
 [Unit]
 Description=Thresh environment agent
-Wants=network-online.target
-After=network-online.target
+Wants=network-online.target user@10001.service
+After=network-online.target user@10001.service
 SuccessAction=poweroff
 FailureAction=poweroff
 

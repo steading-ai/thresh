@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"strconv"
+	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 	. "github.com/onsi/ginkgo/v2"
@@ -247,6 +248,84 @@ var _ = Describe("the reactor", Label(testsupport.Unit, testsupport.Req(20)), fu
 			resp, err := newReactor(reg).Handle(context.Background(), ev)
 			Expect(err).NotTo(HaveOccurred())
 			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 2)}}))
+		})
+
+		It("reports a detached handler's failure without holding back the item's later records or the record's other handlers", func() {
+			var published, applied []state.Version
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, reactor.Detached(func(_ context.Context, c reactor.Change) error {
+				if c.NewVersion == 2 {
+					return errors.New("queue unreachable")
+				}
+				published = append(published, c.NewVersion)
+				return nil
+			}))
+			reg.Register(reactor.EntityJob, nil, func(_ context.Context, c reactor.Change) error {
+				applied = append(applied, c.NewVersion)
+				return nil
+			})
+			ev := events.DynamoDBEvent{Records: []events.DynamoDBEventRecord{record(1, "a", 1, "x"), record(2, "a", 2, "x")}}
+			resp, err := newReactor(reg).Handle(context.Background(), ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 1)}}))
+			Expect(applied).To(Equal([]state.Version{2, 3}), "the other handler ran on the failed record, and the later record ran")
+			Expect(published).To(Equal([]state.Version{3}))
+		})
+
+		It("still skips an item's later records when a blocking handler fails beside a detached one", func() {
+			var seen []state.Version
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, reactor.Detached(func(_ context.Context, c reactor.Change) error {
+				if c.NewVersion == 2 {
+					return errors.New("queue unreachable")
+				}
+				return nil
+			}))
+			reg.Register(reactor.EntityJob, nil, func(_ context.Context, c reactor.Change) error {
+				if c.NewVersion == 2 {
+					return errors.New("throttled")
+				}
+				seen = append(seen, c.NewVersion)
+				return nil
+			})
+			ev := events.DynamoDBEvent{Records: []events.DynamoDBEventRecord{record(1, "a", 1, "x"), record(2, "a", 2, "x")}}
+			resp, err := newReactor(reg).Handle(context.Background(), ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{{ItemIdentifier: fmt.Sprintf("%021d", 1)}}))
+			Expect(seen).To(BeEmpty())
+		})
+
+		It("starts no record within the reserve of the deadline, and reports every one it didn't start", func() {
+			var started int
+			reg := &reactor.Registry{}
+			reg.Register(reactor.EntityJob, nil, func(context.Context, reactor.Change) error { started++; return nil })
+			var ev events.DynamoDBEvent
+			for i := 1; i <= 4; i++ {
+				ev.Records = append(ev.Records, record(i, "j"+strconv.Itoa(i), 1, "x"))
+			}
+			t0 := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+			ctx, cancel := context.WithDeadline(context.Background(), t0.Add(4*time.Second))
+			defer cancel()
+			r := newReactor(reg)
+			r.Reserve = 5 * time.Second
+			r.Now = func() time.Time { return t0 }
+			resp, err := r.Handle(ctx, ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(started).To(BeZero())
+			Expect(resp.BatchItemFailures).To(HaveLen(4))
+
+			By("running out of time part way through")
+			ctx, cancel = context.WithDeadline(context.Background(), t0.Add(time.Minute))
+			defer cancel()
+			now := t0
+			r.Now = func() time.Time { return now }
+			reg.Register(reactor.EntityJob, nil, func(context.Context, reactor.Change) error { now = now.Add(28 * time.Second); return nil })
+			resp, err = r.Handle(ctx, ev)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(started).To(Equal(2), "the third record would start 4s before the deadline")
+			Expect(resp.BatchItemFailures).To(Equal([]events.DynamoDBBatchItemFailure{
+				{ItemIdentifier: fmt.Sprintf("%021d", 3)}, {ItemIdentifier: fmt.Sprintf("%021d", 4)},
+			}))
 		})
 
 		It("lists a record it can't decode", func() {

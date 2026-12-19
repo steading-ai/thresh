@@ -50,3 +50,41 @@ func (r *Registry) Dispatch(ctx context.Context, c Change) error {
 	}
 	return errors.Join(errs...)
 }
+
+// DetachedError is a detached handler's failure.
+type DetachedError struct{ Err error }
+
+func (e *DetachedError) Error() string { return "detached: " + e.Err.Error() }
+
+// Unwrap returns the handler's error.
+func (e *DetachedError) Unwrap() error { return e.Err }
+
+// Detached marks h's failure as one that holds back nothing else: its
+// record is reported failed, so it is delivered again, but the item's
+// later records are still handled. h's effect must not need the item's
+// earlier records' effects to be in place, nor be one the later records'
+// handlers need.
+func Detached(h Handler) Handler {
+	return func(ctx context.Context, c Change) error {
+		if err := h(ctx, c); err != nil {
+			return &DetachedError{Err: err}
+		}
+		return nil
+	}
+}
+
+// detached reports whether err is made only of detached handlers'
+// failures.
+func detached(err error) bool {
+	parts := []error{err}
+	if j, ok := err.(interface{ Unwrap() []error }); ok {
+		parts = j.Unwrap()
+	}
+	for _, p := range parts {
+		var d *DetachedError
+		if !errors.As(p, &d) {
+			return false
+		}
+	}
+	return len(parts) > 0
+}

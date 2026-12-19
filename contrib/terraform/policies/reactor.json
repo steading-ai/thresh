@@ -75,7 +75,8 @@
         "${queue_thresh_log_compaction}",
         "${queue_thresh_scheduling_fifo}",
         "${queue_thresh_timers}",
-        "${queue_thresh_stream_recovery}"
+        "${queue_thresh_stream_recovery}",
+        "${queue_thresh_events_fifo}"
       ]
     },
     {
@@ -88,6 +89,18 @@
       ],
       "Resource": [
         "${queue_thresh_ec2_events}"
+      ]
+    },
+    {
+      "Sid": "ReceiveEvents",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": [
+        "${queue_thresh_events_fifo}"
       ]
     },
     {

@@ -71,18 +71,18 @@ var _ = Describe("the event log written from the events queue in the stack", Lab
 	}
 
 	// write runs writers concurrent writers on the queue at url until
-	// done, each receiving a batch as Lambda's mapping would, handing it
-	// to the writer, deleting the messages it handled and making those it
-	// reported visible again at once. It returns how many messages the
-	// writer reported.
-	write := func(ctx context.Context, url string, writers int, done func() bool) int64 {
+	// they have handled want messages, each receiving a batch as Lambda's
+	// mapping would, handing it to the writer, deleting the messages it
+	// handled and making those it reported visible again at once. It
+	// returns how many messages the writer reported.
+	write := func(ctx context.Context, url string, writers int, want int64) int64 {
 		w := &handlers.EventLog{Log: log, Logger: slog.New(slog.DiscardHandler)}
-		var failures atomic.Int64
+		var failures, handled atomic.Int64
 		var wg sync.WaitGroup
 		for range writers {
 			wg.Go(func() {
 				defer GinkgoRecover()
-				for !done() && ctx.Err() == nil {
+				for handled.Load() < want && ctx.Err() == nil {
 					out, err := queues.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{
 						QueueUrl: aws.String(url), MaxNumberOfMessages: 10, WaitTimeSeconds: 1,
 						MessageSystemAttributeNames: []sqstypes.MessageSystemAttributeName{sqstypes.MessageSystemAttributeNameAll},
@@ -103,6 +103,7 @@ var _ = Describe("the event log written from the events queue in the stack", Lab
 						failed[f.ItemIdentifier] = true
 					}
 					failures.Add(int64(len(failed)))
+					handled.Add(int64(len(out.Messages) - len(failed)))
 					for _, m := range out.Messages {
 						if failed[aws.ToString(m.MessageId)] {
 							_, err = queues.ChangeMessageVisibility(ctx, &sqs.ChangeMessageVisibilityInput{QueueUrl: aws.String(url), ReceiptHandle: m.ReceiptHandle, VisibilityTimeout: 0})
@@ -136,19 +137,12 @@ var _ = Describe("the event log written from the events queue in the stack", Lab
 		}
 	}
 
-	lastIs := func(ctx context.Context, pipeline string, n uint64) func() bool {
-		return func() bool {
-			last, err := st.Last(ctx, pipeline)
-			return err == nil && last >= n
-		}
-	}
-
-	It("logs 200 producers' changes to one pipeline without a gap, a repeat or a failure, each subject's in version order", func(ctx SpecContext) {
+	It("logs 200 producers' changes to one pipeline without a gap, a repeat or a failure, each subject's in version order, dropping copies the queue delivers", func(ctx SpecContext) {
 		url := newQueue(ctx)
 		pub := eventlog.Queue{API: queues, URL: url}
 		pipeline := "pipeline-" + url[len(url)-17:len(url)-5]
 
-		By("publishing three versions of each of 200 jobs, from a producer each, while 10 more send some again")
+		By("publishing three versions of each of 200 jobs, from a producer each, while 10 more send each job's first again")
 		var producers sync.WaitGroup
 		for i := range 200 {
 			producers.Go(func() {
@@ -162,16 +156,25 @@ var _ = Describe("the event log written from the events queue in the stack", Lab
 			producers.Go(func() {
 				defer GinkgoRecover()
 				for i := r; i < 200; i += 10 {
-					Expect(pub.Publish(ctx, job(pipeline, i, 1))).To(Succeed())
+					// Under a deduplication ID of its own, since the queue
+					// drops a repeated one, so the copy reaches the writer,
+					// which must drop it itself.
+					body, err := event.Marshal(job(pipeline, i, 1))
+					Expect(err).NotTo(HaveOccurred())
+					_, err = queues.SendMessage(ctx, &sqs.SendMessageInput{
+						QueueUrl: aws.String(url), MessageBody: aws.String(string(body)),
+						MessageGroupId: aws.String(pipeline), MessageDeduplicationId: aws.String(fmt.Sprintf("copy-%d", i)),
+					})
+					Expect(err).NotTo(HaveOccurred())
 				}
 			})
 		}
 
 		writing, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		defer cancel()
-		failures := write(writing, url, 4, lastIs(ctx, pipeline, 600))
+		failures := write(writing, url, 4, 600+200)
 		producers.Wait()
-		Expect(writing.Err()).NotTo(HaveOccurred(), "the writers logged every change in time")
+		Expect(writing.Err()).NotTo(HaveOccurred(), "the writers handled every message, copies too, in time")
 		Expect(failures).To(BeZero())
 
 		last, err := st.Last(ctx, pipeline)
@@ -198,7 +201,7 @@ var _ = Describe("the event log written from the events queue in the stack", Lab
 		}
 		writing, cancel := context.WithTimeout(ctx, time.Minute)
 		defer cancel()
-		Expect(write(writing, url, 1, lastIs(ctx, pipeline, 3))).To(BeZero())
+		Expect(write(writing, url, 1, 4)).To(BeZero())
 		Expect(writing.Err()).NotTo(HaveOccurred())
 		Expect(readAll(ctx, pipeline)).To(HaveExactElements(
 			And(HaveField("Sequence", uint64(1)), HaveField("SubjectID", "J001"), HaveField("Version", state.Version(1))),

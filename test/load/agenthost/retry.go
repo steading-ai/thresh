@@ -60,7 +60,7 @@ func (r *Retrier) wait(ctx context.Context, d time.Duration) error {
 }
 
 // Do calls f until it succeeds, fails in a way a retry can't change, or
-// the budget or ctx runs out, and returns its last error. call names it
+// the budget or ctx runs out, and returns f's last error. call names it
 // in the record.
 func (r *Retrier) Do(ctx context.Context, call string, f func(context.Context) error) error {
 	deadline := r.now().Add(r.Budget)
@@ -77,10 +77,11 @@ func (r *Retrier) Do(ctx context.Context, call string, f func(context.Context) e
 		r.mu.Lock()
 		r.retries = append(r.retries, report.Retry{At: r.now(), Retried: report.Retried{Call: call, Reason: reason}})
 		r.mu.Unlock()
-		// Full jitter, so the agents' and the suite's retries don't fall
-		// in step.
-		if err := r.wait(ctx, backoff/2+rand.N(backoff/2+1)); err != nil {
-			return errors.Join(err, ctx.Err())
+		// Equal jitter, half the backoff and a random part of the other
+		// half, so the agents' and the suite's retries don't fall in
+		// step. Once ctx is done the call's own last error is returned.
+		if r.wait(ctx, backoff/2+rand.N(backoff/2+1)) != nil {
+			return err
 		}
 		backoff = min(2*backoff, r.Max)
 	}

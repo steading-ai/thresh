@@ -58,6 +58,8 @@ func selectTarget() target {
 	switch v := os.Getenv(targetVar); v {
 	case "", "local":
 		return newLocal()
+	case "aws":
+		return newAWS()
 	default:
 		Fail(targetVar + " must be unset, local or aws, not " + v)
 	}

@@ -101,3 +101,8 @@ const Streaming = "streaming"
 // bodies, escaped paths and payload limits (docs/local-limitations.md).
 // It runs one synthetic job and costs a few Lambda seconds.
 const Ingress = "ingress"
+
+// Dataplane marks an aws spec, besides its label, as one that proves on
+// AWS a data-plane or IAM behaviour the emulators can't show
+// (docs/local-limitations.md). It costs a few API calls.
+const Dataplane = "dataplane"

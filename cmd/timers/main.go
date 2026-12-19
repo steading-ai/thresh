@@ -222,7 +222,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	}
 	tokens := provision.TokenSweep{Store: items.Provisioning{Table: t}, Published: published, Error: logger.ErrorContext}
 	starved := &scheduler.Starved{Store: items.Scheduling{Table: t}, Enqueuer: passes, After: time.Duration(s.StarvedAfter) * time.Second, Log: logger}
-	steps := []timers.Step{sweep, groups, tokens, starved}
+	steps := []timers.Step{sweep, groups, starved, tokens}
 	d.Reconciler = &timers.Reconciler{Steps: steps, Cursors: timers.MemoryCursors{}, PageSize: s.ReconcilePage, Budget: reconcileBudget}
 	return d, nil
 }

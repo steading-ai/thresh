@@ -122,7 +122,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 }}
 
 func main() {
-	r, err := wire(context.Background(), os.Args[1:], os.LookupEnv)
+	r, err := wire(context.Background(), os.Args[1:], os.LookupEnv, nil)
 	if err != nil {
 		log.New("reactor").Error(context.Background(), "reactor stopped", "error", err.Error())
 		os.Exit(1)
@@ -185,8 +185,9 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 
 // wire wires the provisioner and the step graph's evaluator to the
 // store, the backend and the credentials, and registers their handlers
-// and the log compaction's.
-func wire(ctx context.Context, args []string, lookup func(string) (string, bool)) (*function, error) {
+// and the log compaction's. It reaches DynamoDB through db, or through
+// the SDK's client when db is nil.
+func wire(ctx context.Context, args []string, lookup func(string) (string, bool), db store.API) (*function, error) {
 	fn := &function{}
 	s, limit, err := load(args, lookup)
 	if err != nil {
@@ -197,7 +198,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	if err != nil {
 		return nil, err
 	}
-	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}})
+	t, err := store.Open(ctx, store.Options{Table: s.Table, Endpoint: s.DynamoDBEndpoint, Deadlines: store.Deadlines{After: after}, API: db})
 	if err != nil {
 		return nil, err
 	}

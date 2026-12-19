@@ -89,20 +89,26 @@ type Options struct {
 	Endpoint string
 	// Deadlines are the deadlines its writers arm; none when zero.
 	Deadlines Deadlines
+	// API, when set, is the client the table calls in place of the one
+	// Open makes from the SDK's configuration, so specs can inject one.
+	API API
 }
 
-// Open loads the AWS SDK's default configuration and returns the table it
-// reaches.
+// Open returns the table o names, reached through o.API or else through
+// a client of the AWS SDK's default configuration.
 func Open(ctx context.Context, o Options, load ...func(*config.LoadOptions) error) (*Table, error) {
-	cfg, err := config.LoadDefaultConfig(ctx, load...)
-	if err != nil {
-		return nil, fmt.Errorf("store: load AWS configuration: %w", err)
-	}
-	client := dynamodb.NewFromConfig(cfg, func(opts *dynamodb.Options) {
-		if o.Endpoint != "" {
-			opts.BaseEndpoint = aws.String(o.Endpoint)
+	client := o.API
+	if client == nil {
+		cfg, err := config.LoadDefaultConfig(ctx, load...)
+		if err != nil {
+			return nil, fmt.Errorf("store: load AWS configuration: %w", err)
 		}
-	})
+		client = dynamodb.NewFromConfig(cfg, func(opts *dynamodb.Options) {
+			if o.Endpoint != "" {
+				opts.BaseEndpoint = aws.String(o.Endpoint)
+			}
+		})
+	}
 	name := o.Table
 	if name == "" {
 		name = defs.Thresh.Name

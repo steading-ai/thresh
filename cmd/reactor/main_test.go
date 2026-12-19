@@ -55,7 +55,7 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 	It("refuses to start without THRESH_GLOBAL_ENV_LIMIT, before reaching anything", func(ctx SpecContext) {
 		vars := required()
 		delete(vars, "THRESH_GLOBAL_ENV_LIMIT")
-		_, err := wire(ctx, nil, env(vars))
+		_, err := wire(ctx, nil, env(vars), nil)
 		Expect(err).To(MatchError(ContainSubstring("THRESH_GLOBAL_ENV_LIMIT is required")))
 	})
 

@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,23 +42,78 @@ const operatorSet = "operator_set"
 // sets the limit of the one there, until the operator sets the global
 // limits. After that the counter keeps the operator's limit, so a
 // starting function's default never overrides it.
+//
+// Every reservation and release holds the counter in a transaction, and a
+// plain write that meets one fails with a TransactionConflictException,
+// which the SDK doesn't retry. So it reads the counter first and writes
+// only when it is missing or its limit is to change, leaving a counter
+// that is already right alone; a write that conflicts anyway is tried
+// again after capacityBackoff.
 func EnsureGlobalCapacity(ctx context.Context, t *store.Table, limit int) error {
-	err := t.Create(ctx, store.Item{
-		"pk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.PK},
-		"sk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.SK},
-		inUse:   &types.AttributeValueMemberN{Value: "0"},
-		"limit": &types.AttributeValueMemberN{Value: fmt.Sprint(limit)},
-	})
-	if !errors.Is(err, store.ErrExists) {
+	var err error
+	for attempt := range capacityRetries + 1 {
+		if attempt > 0 {
+			if werr := capacityBackoff(ctx, attempt); werr != nil {
+				return errors.Join(err, werr)
+			}
+		}
+		if err = ensureGlobalCapacity(ctx, t, limit); !writeConflicted(err) {
+			return err
+		}
+	}
+	return err
+}
+
+// ensureGlobalCapacity is one attempt of EnsureGlobalCapacity.
+func ensureGlobalCapacity(ctx context.Context, t *store.Table, limit int) error {
+	it, err := t.Get(ctx, GlobalCapacityKey, true)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		err = t.Create(ctx, store.Item{
+			"pk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.PK},
+			"sk":    &types.AttributeValueMemberS{Value: GlobalCapacityKey.SK},
+			inUse:   &types.AttributeValueMemberN{Value: "0"},
+			"limit": &types.AttributeValueMemberN{Value: fmt.Sprint(limit)},
+		})
+		if !errors.Is(err, store.ErrExists) {
+			return err
+		}
+		// Another function created it since the read: set its limit
+		// below, under the same condition.
+	case err != nil:
 		return err
+	case globalLimitHeld(it, limit):
+		return nil
 	}
 	_, err = t.Update(ctx, GlobalCapacityKey, expression.Set(expression.Name("limit"), expression.Value(limit)),
-		expression.AttributeNotExists(expression.Name(operatorSet)))
+		expression.AttributeNotExists(expression.Name(operatorSet)).And(
+			expression.AttributeNotExists(expression.Name("limit")).Or(expression.Name("limit").NotEqual(expression.Value(limit)))))
 	var cond *store.ConditionError
 	if errors.As(err, &cond) {
 		return nil
 	}
 	return err
+}
+
+// globalLimitHeld reports whether the global counter it needs no write to
+// have limit: the operator set its limit, or it has limit already.
+func globalLimitHeld(it store.Item, limit int) bool {
+	if _, ok := it[operatorSet]; ok {
+		return true
+	}
+	n, ok := it["limit"].(*types.AttributeValueMemberN)
+	if !ok {
+		return false
+	}
+	v, err := strconv.Atoi(n.Value)
+	return err == nil && v == limit
+}
+
+// writeConflicted reports a plain write DynamoDB refused because a
+// transaction in flight held its item.
+func writeConflicted(err error) bool {
+	var conflict *types.TransactionConflictException
+	return errors.As(err, &conflict)
 }
 
 // GlobalCapacity reads the global capacity counter.

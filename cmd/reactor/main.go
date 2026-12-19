@@ -316,6 +316,8 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	}
 	handlers.Events(reg, published)
 	fn.eventLog = &handlers.EventLog{Log: &event.Log{Store: items.Events{Table: t}}, Logger: logger}
+	fn.eventsQueue, fn.ec2Queue = consumedQueues(s.EventsQueue)
+	fn.log = logger
 	if s.GitHubAppID != "" {
 		// Without its key the reactor reports nothing, and does the rest
 		// of its work.

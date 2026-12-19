@@ -41,24 +41,57 @@ var _ = Describe("EC2's events, as the reactor receives them", Label(testsupport
 		Entry("no JSON", `not json`, ec2.Notice{}, false),
 	)
 
+	// arn is the ARN of the queue named name, and source a record's
+	// fields naming it.
+	arn := func(name string) string { return "arn:aws:sqs:us-east-1:000000000000:" + name }
+	source := func(name string) string { return `"eventSource":"aws:sqs","eventSourceARN":"` + arn(name) + `"` }
+
 	It("drops EC2's events when the deployment runs no EC2 backend", func(ctx SpecContext) {
 		f := &function{}
-		_, err := f.Invoke(ctx, []byte(`{"Records":[{"eventSource":"aws:sqs","messageId":"m1","body":"{}"}]}`))
-		Expect(err).NotTo(HaveOccurred(), "an SQS batch with no EC2 backend drops its messages")
+		f.eventsQueue, f.ec2Queue = consumedQueues("http://sqs/000000000000/thresh-events.fifo")
+		out, err := f.Invoke(ctx, []byte(`{"Records":[{`+source("thresh-ec2-events")+`,"messageId":"m1","body":"{}"}]}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(Equal(events.SQSEventResponse{}), "an SQS batch with no EC2 backend drops its messages")
 	})
 
-	It("hands the events queue's messages to the event-log writer, by their source's ARN", func(ctx SpecContext) {
-		evs := observetest.NewEvents()
-		f := &function{eventLog: &handlers.EventLog{Log: evs.Log, Logger: slog.New(slog.DiscardHandler)}}
-		body := strconv.Quote(`{"pipeline_id":"P","build_id":"B","kind":"build","subject_id":"B","state":"running","version":2}`)
-		out, err := f.Invoke(ctx, []byte(`{"Records":[{"eventSource":"aws:sqs","eventSourceARN":"arn:aws:sqs:us-east-1:000000000000:thresh-events.fifo",`+
-			`"messageId":"m1","attributes":{"MessageGroupId":"P"},"body":`+body+`}]}`))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(out).To(Equal(events.SQSEventResponse{}))
-		p, err := evs.Read(ctx, "P", "", 10)
-		Expect(err).NotTo(HaveOccurred())
-		Expect(p.Events).To(HaveExactElements(And(HaveField("Sequence", uint64(1)), HaveField("SubjectID", "B"))))
-	})
+	DescribeTable("hands each queue's messages to its handler by the queue's name, under the deployment's prefix",
+		func(eventsURL, eventsQueue, ec2Queue string) {
+			ctx := context.Background()
+			evs := observetest.NewEvents()
+			f := &function{eventLog: &handlers.EventLog{Log: evs.Log, Logger: slog.New(slog.DiscardHandler)}}
+			f.eventsQueue, f.ec2Queue = consumedQueues(eventsURL)
+			Expect(f.eventsQueue).To(Equal(eventsQueue))
+			Expect(f.ec2Queue).To(Equal(ec2Queue))
+
+			body := strconv.Quote(`{"pipeline_id":"P","build_id":"B","kind":"build","subject_id":"B","state":"running","version":2}`)
+			out, err := f.Invoke(ctx, []byte(`{"Records":[{`+source(eventsQueue)+`,"messageId":"m1","attributes":{"MessageGroupId":"P"},"body":`+body+`}]}`))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(Equal(events.SQSEventResponse{}))
+			p, err := evs.Read(ctx, "P", "", 10)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.Events).To(HaveExactElements(And(HaveField("Sequence", uint64(1)), HaveField("SubjectID", "B"))))
+
+			By("dropping the EC2 events queue's message, with no EC2 backend")
+			out, err = f.Invoke(ctx, []byte(`{"Records":[{`+source(ec2Queue)+`,"messageId":"m2","body":"{}"}]}`))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).To(Equal(events.SQSEventResponse{}))
+
+			By("reporting the messages of a queue it doesn't consume, so they aren't lost")
+			for _, other := range []string{"thresh-events.fifo", "thresh-ec2-events", "elsewhere-events.fifo"} {
+				if other == eventsQueue || other == ec2Queue {
+					continue
+				}
+				out, err = f.Invoke(ctx, []byte(`{"Records":[{`+source(other)+`,"messageId":"m3","body":"{}"},{`+source(other)+`,"messageId":"m4","body":"{}"}]}`))
+				Expect(err).NotTo(HaveOccurred())
+				Expect(out).To(Equal(events.SQSEventResponse{BatchItemFailures: []events.SQSBatchItemFailure{{ItemIdentifier: "m3"}, {ItemIdentifier: "m4"}}}), other)
+			}
+			p, err = evs.Read(ctx, "P", "", 10)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(p.Events).To(HaveLen(1))
+		},
+		Entry("as defs names them", "http://sqs:9324/000000000000/thresh-events.fifo", "thresh-events.fifo", "thresh-ec2-events"),
+		Entry("renamed by a deployment", "https://sqs.us-east-1.amazonaws.com/000000000000/thresh-stead-events.fifo", "thresh-stead-events.fifo", "thresh-stead-ec2-events"),
+	)
 
 	It("asks for again only the messages whose event it couldn't report", func(ctx SpecContext) {
 		var reported []exec.Event
@@ -67,14 +100,15 @@ var _ = Describe("EC2's events, as the reactor receives them", Label(testsupport
 			return nil
 		}}, exec.SinkFunc(func(exec.Event) {}))
 		f := &function{ec2: b}
+		f.eventsQueue, f.ec2Queue = consumedQueues("https://sqs.us-east-1.amazonaws.com/000000000000/thresh-stead-events.fifo")
 		body := func(id string) string {
 			return strconv.Quote(`{"source":"aws.ec2","detail-type":"EC2 Instance State-change Notification","time":"2026-12-18T12:00:00Z","detail":{"instance-id":"` + id + `","state":"running"}}`)
 		}
 		out, err := f.Invoke(ctx, []byte(`{"Records":[`+
-			`{"eventSource":"aws:sqs","messageId":"m1","body":`+body("i-ours")+`},`+
-			`{"eventSource":"aws:sqs","messageId":"m2","body":`+body("i-theirs")+`},`+
-			`{"eventSource":"aws:sqs","messageId":"m3","body":`+body("i-unknown")+`},`+
-			`{"eventSource":"aws:sqs","messageId":"m4","body":"not json"}]}`))
+			`{`+source("thresh-stead-ec2-events")+`,"messageId":"m1","body":`+body("i-ours")+`},`+
+			`{`+source("thresh-stead-ec2-events")+`,"messageId":"m2","body":`+body("i-theirs")+`},`+
+			`{`+source("thresh-stead-ec2-events")+`,"messageId":"m3","body":`+body("i-unknown")+`},`+
+			`{`+source("thresh-stead-ec2-events")+`,"messageId":"m4","body":"not json"}]}`))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(out).To(Equal(events.SQSEventResponse{BatchItemFailures: []events.SQSBatchItemFailure{{ItemIdentifier: "m3"}}}))
 		Expect(reported).To(ConsistOf(And(HaveField("EnvID", "env-1"), HaveField("Kind", exec.Running), HaveField("Ref", "i-ours"))))

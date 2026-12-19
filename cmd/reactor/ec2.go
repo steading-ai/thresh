@@ -35,7 +35,7 @@ func (f *function) Invoke(ctx context.Context, raw json.RawMessage) (any, error)
 		if err := json.Unmarshal(raw, &ev); err != nil {
 			return nil, fmt.Errorf("reactor: an SQS batch it can't read: %w", err)
 		}
-		if strings.HasSuffix(peek.Records[0].EventSourceARN, ":"+defs.Events.Name) {
+		if f.eventsQueue != "" && queueName(peek.Records[0].EventSourceARN) == f.eventsQueue {
 			return f.eventLog.Handle(ctx, ev), nil
 		}
 		return f.HandleEC2(ctx, ev), nil
@@ -50,10 +50,19 @@ func (f *function) Invoke(ctx context.Context, raw json.RawMessage) (any, error)
 // HandleEC2 reports EC2's events on the EC2 backend's environments. A
 // message whose event it couldn't record, or whose instance EC2 doesn't
 // describe yet, is delivered again; one it can't read, or that names
-// nothing the backend reports, is dropped.
+// nothing the backend reports, is dropped. A message from any queue but
+// the EC2 events queue is logged and delivered again, so a mapping the
+// reactor doesn't know sends its messages to their dead-letter queue
+// rather than losing them.
 func (f *function) HandleEC2(ctx context.Context, ev events.SQSEvent) events.SQSEventResponse {
 	var resp events.SQSEventResponse
 	for _, m := range ev.Records {
+		if source := queueName(m.EventSourceARN); source != f.ec2Queue {
+			f.logger().ErrorContext(ctx, "SQS message from a queue the reactor doesn't consume",
+				"source", m.EventSourceARN, "message_id", m.MessageId, "events_queue", f.eventsQueue, "ec2_events_queue", f.ec2Queue)
+			resp.BatchItemFailures = append(resp.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: m.MessageId})
+			continue
+		}
 		n, ok := notice([]byte(m.Body))
 		if !ok || f.ec2 == nil {
 			continue
@@ -63,6 +72,25 @@ func (f *function) HandleEC2(ctx context.Context, ev events.SQSEvent) events.SQS
 		}
 	}
 	return resp
+}
+
+// queueName is the queue an SQS ARN or URL names: its last segment.
+func queueName(arnOrURL string) string {
+	return arnOrURL[strings.LastIndexAny(arnOrURL, ":/")+1:]
+}
+
+// consumedQueues names the queues the reactor's mappings read, from the
+// events queue's URL: the deployment renames every queue of
+// internal/infra/defs by replacing its "thresh" prefix with the
+// deployment's name (contrib/terraform/modules/data), so the events
+// queue's name gives the EC2 events queue's.
+func consumedQueues(eventsURL string) (eventsQueue, ec2Queue string) {
+	eventsQueue = queueName(eventsURL)
+	deployment, ok := strings.CutSuffix(eventsQueue, strings.TrimPrefix(defs.Events.Name, "thresh"))
+	if !ok {
+		return eventsQueue, ""
+	}
+	return eventsQueue, deployment + strings.TrimPrefix(defs.EC2Events.Name, "thresh")
 }
 
 // notice reads an EventBridge event of EC2's: an instance state-change

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -76,6 +77,20 @@ type function struct {
 	ec2 *ec2.Backend
 	// eventLog writes the pipelines' event logs from the events queue.
 	eventLog *handlers.EventLog
+	// eventsQueue and ec2Queue name the queues the reactor's mappings
+	// read: an SQS batch from eventsQueue goes to eventLog, and one from
+	// ec2Queue to HandleEC2.
+	eventsQueue, ec2Queue string
+	// log is the function's logger; discarding when nil.
+	log *slog.Logger
+}
+
+// logger is f.log, or a logger that discards.
+func (f *function) logger() *slog.Logger {
+	if f.log == nil {
+		return slog.New(slog.DiscardHandler)
+	}
+	return f.log
 }
 
 // Handle runs the reactor over a batch of stream records.

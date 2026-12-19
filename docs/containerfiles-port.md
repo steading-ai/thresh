@@ -51,7 +51,11 @@ Checked with the promoter's own cosign on core, a Thresh-built samba digest is a
 
 ### Scheduled run
 
-Not yet run. The pipeline's schedule, `17 9 * * *` in UTC like `build.yml`'s, first fires on 2026-12-19, and its run will be recorded here.
+Build 143, the pipeline's first scheduled build, passed all 21 jobs on 2026-12-19. Its schedule, `17 9 * * *` in UTC like `build.yml`'s, created it at 09:17:47, 47 seconds after the cronline, through EventBridge Scheduler and the scheduler function. It started at 09:18:14 and finished at 09:38:08, 19 minutes 53 seconds later. Actions ran no counterpart, since `build.yml` was disabled that morning.
+
+A scheduled build plans every image, so it built all nine. The upload, lint and plan jobs took 3, 24 and 3 seconds. The image builds took from 2 minutes 56 seconds for sunshine to 8 minutes 55 for tailscale, and each publish 2 to 4 seconds, valkey's 16. zot, on `amd64-large`, started about ten minutes after the others and took 7 minutes 52, so it ended the build 26 seconds before its finish.
+
+It was the first build on environment images whose component the image pipeline reads from S3, and they booted and ran every job. Its 21 instances ran 0.98 instance-hours with no Spot interruption and cost $0.0575: $0.0484 of Spot, $0.0042 of volume and $0.0049 of public IPv4 address, measured from each instance's Spot price at its zone and time. More of its jobs ran on `c7i.large` than build 30's did, so its rate, about $0.059 an instance-hour, was lower than build 30's $0.080.
 
 ## What differs
 
@@ -99,7 +103,7 @@ Not in the total, since Cost Explorer will give them once a month of usage has s
 
 ## Spot interruptions
 
-None in builds 29 and 30. Every instance EC2 still listed for them ended with the reason "User initiated", none with a Spot interruption's, and the reactor, which receives EC2's Spot interruption warning for every instance, logged none during either build.
+None in builds 29, 30 and 143. Every instance EC2 still listed for them ended with the reason "User initiated", none with a Spot interruption's, and the reactor, which receives EC2's Spot interruption warning for every instance, logged none during either build.
 
 ## For retiring the Actions workflow
 
@@ -108,9 +112,9 @@ Established by these runs:
 - Thresh builds every image of a pull request and a push to main, and passes them as Actions does.
 - What Thresh publishes is signed with the KMS key, and core's promoter accepts it.
 - A build costs Thresh several times less than Actions' list price.
+- The schedule fires within a minute of its cronline, and a scheduled build of every image passes, for about $0.06 of instances.
 
 Still open:
 
-- **The scheduled run.** Not yet recorded.
 - **The one retry.** Build 30 needed a retry for a download timeout Actions didn't hit in the same run. containerfiles PR #213 now retries that download, and no run since has shown whether that was enough.
-- **Publishing from both systems.** While both publish, core follows whichever digest lands on `:latest` last, so the two must not both stay on for long.
+- **Publishing from both systems.** While both publish, core follows whichever digest lands on `:latest` last. `build.yml` was disabled on 2026-12-19, so only Thresh publishes now; deleting the workflow is the remaining step.

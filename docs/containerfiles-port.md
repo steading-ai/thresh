@@ -20,7 +20,7 @@ Thresh's wall time runs from the build's creation to its last job's end. Actions
 
 ### Pull request
 
-Both systems built all nine images and passed, with publishing skipped as it should be for a pull request. Each time below is one image's build job. Thresh's runs from the agent starting the job, after its instance has booted, which takes about 75 seconds, to the job's end. Actions' is the job's duration, which includes its runner's set-up steps. In build 30, whose instances are listed under Cost, Thresh's `amd64` and `amd64-large` instances mostly had 4 vCPUs, against Actions' 2-core runner, which likely accounts for most of the difference. Why steam was slower on Thresh hasn't been looked into.
+Both systems built all nine images and passed, with publishing skipped as it should be for a pull request. Each time below is one image's build job. Thresh's runs from the agent starting the job, after its instance has booted, which takes about 20 seconds, to the job's end. Actions' is the job's duration, which includes its runner's set-up steps. In build 30, whose instances are listed under Cost, Thresh's `amd64` and `amd64-large` instances mostly had 4 vCPUs, against Actions' 2-core runner, which likely accounts for most of the difference. Why steam was slower on Thresh hasn't been looked into.
 
 | Image | Thresh (build 29) | Actions |
 |---|---|---|
@@ -71,30 +71,31 @@ Actions bills each job by the minute, rounded up, at $0.006 a minute for a Linux
 Cost Explorer held no figures yet for a day-old account, so Thresh's costs are computed from the instances. Each instance carries its job's ID in the tag `thresh:job-id`. Its lifetime, from launch to termination, is priced at the Spot price its type and Availability Zone had at launch (`describe-spot-price-history`), with gp3 volumes at $0.08 per GB-month (20 GB on the `amd64` and `default` queues, 60 GB on `amd64-large`) and a public IPv4 address at $0.005 an hour.
 
 - **Build 30, measured.** EC2 still listed 19 of its 22 instances; it drops a terminated instance after about an hour, and the upload, lint and plan jobs' instances were gone. Those 19 ran 0.95 instance-hours: Spot $0.0670, volumes $0.0038, IPv4 $0.0047, $0.0755 in all. The 19 were c7i.xlarge at $0.0661 to $0.0778 an hour, with two c7i.large at $0.0310 and one m7i.xlarge at $0.0846, since 4-vCPU types were the price-capacity-optimized choice at almost the same price as 2-vCPU ones. The three missing jobs each ran under a minute after boot, so at those rates they add under $0.01, for about $0.08 in all.
-- **Build 29, estimated.** Its 12 jobs' durations, each with 75 seconds of boot, at $0.07 an hour on `amd64` and $0.03 on `default`, come to 1.03 instance-hours and about $0.081. The same estimate gives build 30's 22 jobs $0.10, against about $0.08 from its instances, so it likely errs high by about a quarter.
+- **Build 29, estimated.** Its 12 jobs' durations, each with 21 seconds of overhead, at $0.07 an hour on `amd64` and $0.03 on `default`, come to 0.85 instance-hours and about $0.067. The same estimate gives build 30's 22 jobs about $0.077, against about $0.08 from its instances.
+- **Overhead, measured.** Across 23 jobs of two builds on 2026-12-19, joined to their instances by the `thresh:job-id` tag, an instance ran a median of 20 seconds longer than its job: 19 seconds from launch to the job's start, 17 to 40, and under a second from the job's end to the termination request, after which EC2 stops billing. EC2 bills at least 60 seconds an instance, so a job under about 40 seconds pays more; counting that, the mean was 28 seconds. Altogether the 23 instances billed 6,792 seconds for 6,143 seconds of jobs, 9.6% overhead. An environment canceled after its launch pays the 60-second minimum for nothing.
 - **Control plane.** All of 2026-12-18, test and smoke builds included, cost about $0.04: 20,137 Lambda invocations on arm64 using about 260 GB-seconds ($0.0075), and DynamoDB on-demand at 67,671 read and 39,014 write request units ($0.032). The five KMS keys cost about $5 a month whatever runs.
 
-On these two builds, Actions' list price is 5.2 times Thresh's instance cost for the pull request ($0.42 against $0.081) and 6.0 to 8.1 times for the push to main ($0.61 against $0.10 estimated or $0.0755 measured for 19 jobs). The ratios leave out the control plane, a few cents a day shared by every pipeline, and the keys' fixed $5 a month, and rest on one build of each kind.
+On these two builds, Actions' list price is 5.2 times Thresh's instance cost for the pull request ($0.42 against $0.067) and 7.9 to 8.1 times for the push to main ($0.61 against $0.077 estimated or $0.0755 measured for 19 jobs). The ratios leave out the control plane, a few cents a day shared by every pipeline, and the keys' fixed $5 a month, and rest on one build of each kind.
 
 ### A month of containerfiles
 
 Between 2026-11-18 and 2026-12-18, `build.yml` ran 1,000 times: 890 for pull requests, most of them Renovate's, 88 for pushes and 22 on its schedule. Those runs held 6,011 jobs that ran 295 job-hours, counted from each job's start to its end with the GitHub API, and 21,519 billable minutes, $129 at list price.
 
-On Thresh each job adds about 75 seconds of boot, so those jobs come to about `295 + 6,011 × 75 s ≈ 420` instance-hours. Thresh also runs an upload job for each build, which Actions has no counterpart for: 1,000 more instances on `default`, about 30 seconds of work and 75 of boot each, so about 29 instance-hours at roughly half the `amd64` rate. At build 30's measured `$0.0755 / 0.95 h ≈ $0.080` an instance-hour, Spot, volume and address together, the instances come to about $35 a month.
+On Thresh each job adds the measured mean of 28 seconds, so those jobs come to about `295 + 6,011 × 28 s ≈ 342` instance-hours. Thresh also runs an upload job for each build, which Actions has no counterpart for: 1,000 more instances on `default`, each billed EC2's 60-second minimum, so about 17 instance-hours at roughly half the `amd64` rate. At build 30's measured `$0.0755 / 0.95 h ≈ $0.080` an instance-hour, Spot, volume and address together, the instances come to about $28 a month.
 
-That is an estimate, and its errors run both ways. It runs high because it keeps Actions' durations, which include each runner's set-up steps, though Thresh's 4-vCPU instances built most images faster. It runs low because its rate is one build's, on one day's Spot prices; because the `amd64-large` jobs, the longest, have 60 GB volumes and may get larger instance types than the sample's; and because it counts no retries. Even at twice the rate, the instances would cost about $70 a month.
+That is an estimate, and its errors run both ways. It runs high because it keeps Actions' durations, which include each runner's set-up steps, though Thresh's 4-vCPU instances built most images faster. It runs low because its rate is one build's, on one day's Spot prices; because the `amd64-large` jobs, the longest, have 60 GB volumes and may get larger instance types than the sample's; and because it counts no retries. Even at twice the rate, the instances would cost about $56 a month.
 
 | Item | A month |
 |---|---:|
-| Instances for containerfiles' builds | about $35 |
+| Instances for containerfiles' builds | about $28 |
 | KMS keys, five at $1 | $5 |
 | Route 53 hosted zone | $0.50 |
 | Lambda and DynamoDB requests | about $1.20 |
-| **Total, before the items below** | **about $42** |
+| **Total, before the items below** | **about $35** |
 
 The requests line takes 2026-12-18's whole-deployment figure, about $0.04 for a day whose containerfiles builds ran up to number 52, with the day's test and smoke builds besides, as a day's worth; containerfiles averaged about 33 builds a day over the month, so the figure is about right for it.
 
-Not in the total, since Cost Explorer will give them once a month of usage has settled there: CloudWatch Logs ingestion and storage, S3 storage of job logs and artifacts, DynamoDB storage past its free 25 GB, and the point-in-time recovery the module turns on for the table, priced by the table's size. The total leaves the deployment's $100 a month budget about $58 for them and for other pipelines, and about $24 if the instance rate doubles.
+Not in the total, since Cost Explorer will give them once a month of usage has settled there: CloudWatch Logs ingestion and storage, S3 storage of job logs and of artifacts, which the deployment deletes after `artifact_retention_days` (`docs/deployment.md`, "Artifact retention"), DynamoDB storage past its free 25 GB, and the point-in-time recovery the module turns on for the table, priced by the table's size. The total leaves the deployment's $100 a month budget about $65 for them and for other pipelines, and about $37 if the instance rate doubles.
 
 ## Spot interruptions
 

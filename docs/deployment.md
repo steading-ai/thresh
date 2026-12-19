@@ -70,6 +70,10 @@ The steps run from the repository's root with the profile in `AWS_PROFILE`, here
 
 6. Load the operator configuration: clusters, queues, pipelines and limits, from a file in `config/dev.yaml`'s format, with `threshctl -aws seed -table thresh-sandbox <file>`, or create them through the native API with the operator token. `config/dev.yaml` itself names the local stack's backends and image; a deployment's file names the backend the deployment runs and its image, which thresh#112 and thresh#113 settle.
 
+## Artifact retention
+
+Artifacts a job uploads to the deployment's storage are kept for `artifact_retention_days`, 30 by default, counted from each artifact's creation, as Buildkite's artifact retention is ([Buildkite's documentation](https://buildkite.com/docs/pipelines/configure/artifact-retention)). One setting serves every pipeline. It sets the store bucket's `artifacts` lifecycle rule, which deletes the objects under `artifacts/`, and the edge's and the API's `THRESH_ARTIFACT_RETENTION_DAYS`, past which they read an artifact as expired: an agent's search for finished artifacts leaves it out, and the native API lists it `EXPIRED` and refuses its download. Its record and its build stay. Shortening the setting deletes every artifact older than the new value at the next lifecycle run, and that can't be undone. An artifact the job sent to its own `BUILDKITE_ARTIFACT_UPLOAD_DESTINATION` is the job's to keep, and never expires here.
+
 ## Expected cost
 
 Prices are for `us-east-1`, from AWS's pricing pages or the AWS Price List API, read on the dates their footnotes give. [`docs/capacity.md`](capacity.md) prices running work in detail; this section covers what a deployment costs when idle and what this epic's verification spends.

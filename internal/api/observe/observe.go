@@ -334,7 +334,7 @@ func (h *Handlers) GetArtifactDownloadUrl( //nolint:revive // the generated hand
 	d, err := h.Service.DownloadURL(ctx, h.Viewer(ctx), req.GetBuildId(), req.GetArtifactId())
 	if errors.Is(err, observe.ErrExpired) {
 		return nil, rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT,
-			"the artifact expired: it is older than the deployment's artifact retention, and its bytes are deleted",
+			"the artifact expired: it is older than the deployment's artifact retention, and its bytes are deleted or about to be",
 			rpcerror.WithCode(connect.CodeFailedPrecondition), rpcerror.WithMetadata("field", "artifact_id"))
 	}
 	if errors.Is(err, observe.ErrNotDownloadable) {

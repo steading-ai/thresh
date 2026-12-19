@@ -83,7 +83,7 @@ var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding job logs, artifacts and the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact download URLs it presigns name, when callers reach S3 at another address than the function does"},
-	{Name: "artifact_retention_days", Default: fmt.Sprint(defs.Artifacts.Days), Usage: "how many days after its creation an artifact in the deployment's storage can be downloaded, as the storage's lifecycle rule keeps it; at least 1"},
+	{Name: "artifact_retention_days", Default: fmt.Sprint(defs.Artifacts.Days), Usage: "days after its creation that an artifact in the deployment's storage stays downloadable, the same days as the storage's lifecycle rule; at least 1"},
 	{Name: "artifact_url_expiry_seconds", Default: "600", Usage: "how long an artifact download URL works"},
 	{Name: "kms_hash_keys", Usage: "KMS HMAC key IDs, ARNs or aliases the idempotency request-hash keys derive from, the current one first; required where THRESH_ENV is aws, and with none a request's hash is unkeyed"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, thresh-timers, which pipeline schedules target; without it and timers_role_arn the API keeps no schedules"},

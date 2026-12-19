@@ -33,7 +33,7 @@ variable "log_retention_days" {
 }
 
 variable "artifact_retention_days" {
-  description = "How many days after its upload starts an artifact in the deployment's storage can be downloaded, after which a lifecycle rule deletes it, as Buildkite's artifact retention does (THRESH_ARTIFACT_RETENTION_DAYS)."
+  description = "How many days after its creation an artifact in the deployment's storage can be downloaded, after which a lifecycle rule deletes it, as Buildkite's artifact retention does (THRESH_ARTIFACT_RETENTION_DAYS)."
   type        = number
   default     = 30
 

@@ -115,7 +115,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks, artifacts and the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact URLs it presigns name, when environments reach S3 at another address than the edge does"},
-	{Name: "artifact_retention_days", Default: fmt.Sprint(defs.Artifacts.Days), Usage: "how many days after its creation an artifact in the deployment's storage can be downloaded, as the storage's lifecycle rule keeps it; at least 1"},
+	{Name: "artifact_retention_days", Default: fmt.Sprint(defs.Artifacts.Days), Usage: "days after its creation that an artifact in the deployment's storage stays downloadable, the same days as the storage's lifecycle rule; at least 1"},
 	{Name: "artifact_url_expiry_seconds", Default: fmt.Sprint(int(artifacts.MaxExpiry / time.Second)), Usage: "how long each presigned artifact URL lasts, in seconds; positive and at most an hour"},
 	{Name: "artifact_multipart_threshold_bytes", Default: fmt.Sprint(int64(artifact.DefaultThreshold)), Usage: "the size above which an artifact is uploaded in parts, in bytes; from 5 MiB to 5 GiB"},
 	{Name: "oidc_issuer", Usage: "the OIDC issuer, iss: the origin relying parties read /.well-known/openid-configuration from, such as https://ci.example.com; jobs get no OIDC tokens when it is empty"},

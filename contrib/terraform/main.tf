@@ -141,15 +141,16 @@ locals {
 module "functions" {
   source = "./modules/functions"
 
-  defs               = local.defs
-  name               = var.name
-  tags               = local.tags
-  package_dir        = var.package_dir
-  log_retention_days = var.log_retention_days
-  policies           = local.policies
-  environment        = local.function_environment
-  table              = module.data.table
-  queues             = module.data.queues
+  defs                 = local.defs
+  name                 = var.name
+  tags                 = local.tags
+  package_dir          = var.package_dir
+  log_retention_days   = var.log_retention_days
+  reserved_concurrency = var.reserved_concurrency
+  policies             = local.policies
+  environment          = local.function_environment
+  table                = module.data.table
+  queues               = module.data.queues
 }
 
 module "ingress" {

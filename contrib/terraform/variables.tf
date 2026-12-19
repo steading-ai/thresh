@@ -32,6 +32,17 @@ variable "log_retention_days" {
   default     = 30
 }
 
+variable "reserved_concurrency" {
+  description = "Concurrent executions reserved for each named function, out of the account's Lambda concurrency, so that another deployment in the account can't take them; each is also that function's ceiling. A function left out draws on the account's unreserved pool, of which AWS keeps at least 10."
+  type        = map(number)
+  default     = {}
+
+  validation {
+    condition     = alltrue([for n in values(var.reserved_concurrency) : n >= 0 && floor(n) == n])
+    error_message = "A reservation is a whole number of executions, 0 or more."
+  }
+}
+
 variable "artifact_retention_days" {
   description = "How many days after its creation an artifact in the deployment's storage can be downloaded, after which a lifecycle rule deletes it, as Buildkite's artifact retention does (THRESH_ARTIFACT_RETENTION_DAYS)."
   type        = number

@@ -23,6 +23,12 @@ variable "log_retention_days" {
   type        = number
 }
 
+variable "reserved_concurrency" {
+  description = "Concurrent executions reserved for a function, by function name; a function left out draws on the account's unreserved pool."
+  type        = map(number)
+  default     = {}
+}
+
 variable "policies" {
   description = "Each function's execution-role policy document, as JSON, by function name."
   type        = map(string)

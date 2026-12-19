@@ -410,6 +410,11 @@ run "the_functions_as_defs_declares_them" {
   }
 
   assert {
+    condition     = alltrue([for f in jsondecode(file("defs.json")).functions : aws_lambda_function.this[f.name].reserved_concurrent_executions == -1])
+    error_message = "A function should reserve no concurrency unless reserved_concurrency names it."
+  }
+
+  assert {
     condition = alltrue([for m in jsondecode(file("defs.json")).queue_mappings : (
       aws_lambda_event_source_mapping.queue[m.queue].batch_size == m.batch_size &&
       contains(aws_lambda_event_source_mapping.queue[m.queue].function_response_types, "ReportBatchItemFailures") == m.report_batch_item_failures
@@ -437,4 +442,69 @@ run "the_functions_as_defs_declares_them" {
     )])
     error_message = "A mapping reads the wrong queue, or the stream's failures go to the wrong one."
   }
+}
+
+run "a_concurrency_reservation" {
+  command = apply
+
+  module {
+    source = "./modules/functions"
+  }
+
+  variables {
+    defs               = jsondecode(file("defs.json"))
+    name               = "deploy"
+    tags               = {}
+    package_dir        = "tests/packages"
+    log_retention_days = 30
+    policies           = { for f in jsondecode(file("defs.json")).functions : f.name => jsonencode({ Version = "2012-10-17", Statement = [] }) }
+    environment        = { for f in jsondecode(file("defs.json")).functions : f.name => { THRESH_TABLE = "deploy" } }
+    table = {
+      name       = "deploy"
+      arn        = "arn:aws:dynamodb:us-east-1:123456789012:table/deploy"
+      stream_arn = "arn:aws:dynamodb:us-east-1:123456789012:table/deploy/stream/2026-01-01T00:00:00.000"
+    }
+    queues = { for q in jsondecode(file("defs.json")).queues : q.name => {
+      name = q.name
+      url  = "https://sqs.us-east-1.amazonaws.com/123456789012/${q.name}"
+      arn  = "arn:aws:sqs:us-east-1:123456789012:${q.name}"
+    } }
+    reserved_concurrency = { edge = 25, reactor = 0 }
+  }
+
+  assert {
+    condition     = aws_lambda_function.this["edge"].reserved_concurrent_executions == 25 && aws_lambda_function.this["reactor"].reserved_concurrent_executions == 0 && aws_lambda_function.this["api"].reserved_concurrent_executions == -1
+    error_message = "A function should reserve what reserved_concurrency gives it, 0 included, and one it leaves out nothing."
+  }
+}
+
+run "a_reservation_for_no_function" {
+  command = plan
+
+  module {
+    source = "./modules/functions"
+  }
+
+  variables {
+    defs               = jsondecode(file("defs.json"))
+    name               = "deploy"
+    tags               = {}
+    package_dir        = "tests/packages"
+    log_retention_days = 30
+    policies           = { for f in jsondecode(file("defs.json")).functions : f.name => jsonencode({ Version = "2012-10-17", Statement = [] }) }
+    environment        = { for f in jsondecode(file("defs.json")).functions : f.name => { THRESH_TABLE = "deploy" } }
+    table = {
+      name       = "deploy"
+      arn        = "arn:aws:dynamodb:us-east-1:123456789012:table/deploy"
+      stream_arn = "arn:aws:dynamodb:us-east-1:123456789012:table/deploy/stream/2026-01-01T00:00:00.000"
+    }
+    queues = { for q in jsondecode(file("defs.json")).queues : q.name => {
+      name = q.name
+      url  = "https://sqs.us-east-1.amazonaws.com/123456789012/${q.name}"
+      arn  = "arn:aws:sqs:us-east-1:123456789012:${q.name}"
+    } }
+    reserved_concurrency = { reacter = 25 }
+  }
+
+  expect_failures = [aws_lambda_function.this]
 }

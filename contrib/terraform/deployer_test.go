@@ -39,7 +39,7 @@ var deployerNeeds = map[string][]string{
 	"aws_scheduler_schedule_group":                       {"scheduler:CreateScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:ListTagsForResource", "scheduler:DeleteSchedule"},
 	"aws_iam_role":                                       {"iam:CreateRole", "iam:GetRole", "iam:UpdateAssumeRolePolicy", "iam:TagRole", "iam:ListRoleTags", "iam:ListRolePolicies", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:DeleteRole"},
 	"aws_iam_role_policy":                                {"iam:PutRolePolicy", "iam:GetRolePolicy", "iam:DeleteRolePolicy"},
-	"aws_lambda_function":                                {"lambda:CreateFunction", "lambda:GetFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:ListVersionsByFunction", "lambda:TagResource", "lambda:DeleteFunction", "iam:PassRole"},
+	"aws_lambda_function":                                {"lambda:CreateFunction", "lambda:GetFunction", "lambda:UpdateFunctionCode", "lambda:UpdateFunctionConfiguration", "lambda:PutFunctionConcurrency", "lambda:DeleteFunctionConcurrency", "lambda:ListVersionsByFunction", "lambda:TagResource", "lambda:DeleteFunction", "iam:PassRole"},
 	"aws_lambda_permission":                              {"lambda:AddPermission", "lambda:GetPolicy", "lambda:RemovePermission"},
 	"aws_lambda_event_source_mapping":                    {"lambda:CreateEventSourceMapping", "lambda:GetEventSourceMapping", "lambda:UpdateEventSourceMapping", "lambda:DeleteEventSourceMapping"},
 	"aws_cloudwatch_log_group":                           {"logs:CreateLogGroup", "logs:DescribeLogGroups", "logs:PutRetentionPolicy", "logs:ListTagsForResource", "logs:TagResource", "logs:DeleteLogGroup"},

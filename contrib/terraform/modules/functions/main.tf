@@ -53,6 +53,9 @@ resource "aws_lambda_function" "this" {
   # what Lambda reports (ADR 0009, "Reproducible builds").
   code_sha256 = filebase64sha256("${var.package_dir}/${each.key}.zip")
 
+  # -1 reserves nothing: https://registry.terraform.io/providers/hashicorp/aws/6.75.0/docs/resources/lambda_function#reserved_concurrent_executions-1
+  reserved_concurrent_executions = lookup(var.reserved_concurrency, each.key, -1)
+
   logging_config {
     log_format = "JSON"
     log_group  = aws_cloudwatch_log_group.function[each.key].name
@@ -65,6 +68,13 @@ resource "aws_lambda_function" "this" {
   tags = var.tags
 
   depends_on = [aws_iam_role_policy.function]
+
+  lifecycle {
+    precondition {
+      condition     = alltrue([for f in keys(var.reserved_concurrency) : contains(keys(local.functions), f)])
+      error_message = "reserved_concurrency names a function defs.json doesn't declare."
+    }
+  }
 }
 
 resource "aws_lambda_event_source_mapping" "queue" {

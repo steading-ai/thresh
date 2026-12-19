@@ -30,6 +30,7 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 			"THRESH_TIMERS_QUEUE_URL":     "http://sqs/000000000000/thresh-timers",
 			"THRESH_TIMERS_QUEUE_ARN":     "arn:aws:sqs:us-east-1:000000000000:thresh-timers",
 			"THRESH_TIMERS_ROLE_ARN":      "arn:aws:iam::000000000000:role/thresh-timers",
+			"THRESH_SCHEDULE_GROUP":       "thresh",
 		}
 	}
 
@@ -42,15 +43,15 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Expect(s.TriggerDepth).To(Equal(build.DefaultTriggerDepth))
 	})
 
-	It("keeps its schedules in the group THRESH_SCHEDULE_GROUP names, or the default group without one", func() {
-		s, _, err := load(nil, env(required()))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(s.ScheduleGroup).To(BeEmpty())
+	It("keeps its schedules in the group THRESH_SCHEDULE_GROUP names, and refuses to start without one", func() {
 		vars := required()
 		vars["THRESH_SCHEDULE_GROUP"] = "thresh-stead"
-		s, _, err = load(nil, env(vars))
+		s, _, err := load(nil, env(vars))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.ScheduleGroup).To(Equal("thresh-stead"))
+		delete(vars, "THRESH_SCHEDULE_GROUP")
+		_, _, err = load(nil, env(vars))
+		Expect(err).To(MatchError(ContainSubstring("THRESH_SCHEDULE_GROUP is required")), "not the account's default group")
 	})
 
 	It("refuses to start without THRESH_GLOBAL_ENV_LIMIT, before reaching anything", func(ctx SpecContext) {

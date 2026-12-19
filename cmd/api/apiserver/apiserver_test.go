@@ -12,8 +12,15 @@ import (
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
+// getenv looks k up in vars, with the schedule group every deployment
+// sets unless vars names THRESH_SCHEDULE_GROUP itself.
 func getenv(vars map[string]string) func(string) string {
-	return func(k string) string { return vars[k] }
+	return func(k string) string {
+		if v, ok := vars[k]; ok || k != "THRESH_SCHEDULE_GROUP" {
+			return v
+		}
+		return "thresh"
+	}
 }
 
 var _ = Describe("the api function's configuration", Label(testsupport.Unit, testsupport.Req(30), testsupport.Op("pipeline.upload")), func() {
@@ -35,13 +42,12 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 		Expect(s.DevRoutes).To(BeFalse())
 	})
 
-	It("keeps pipeline schedules in the group THRESH_SCHEDULE_GROUP names, and refuses one Scheduler can't name", func() {
+	It("keeps pipeline schedules in the group THRESH_SCHEDULE_GROUP names, and refuses none or one Scheduler can't name", func() {
 		s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_SCHEDULE_GROUP": "thresh-stead"}))
 		Expect(err).NotTo(HaveOccurred())
 		Expect(s.ScheduleGroup).To(Equal("thresh-stead"))
-		s, err = apiserver.Load(nil, getenv(nil))
-		Expect(err).NotTo(HaveOccurred())
-		Expect(s.ScheduleGroup).To(BeEmpty(), "the account's default group")
+		_, err = apiserver.Load(nil, getenv(map[string]string{"THRESH_SCHEDULE_GROUP": ""}))
+		Expect(err).To(MatchError(ContainSubstring("THRESH_SCHEDULE_GROUP is required")), "not the account's default group")
 		for _, bad := range []string{"thresh/stead", "thresh stead", strings.Repeat("g", 65)} {
 			_, err = apiserver.Load(nil, getenv(map[string]string{"THRESH_SCHEDULE_GROUP": bad}))
 			Expect(err).To(MatchError(ContainSubstring("THRESH_SCHEDULE_GROUP")), bad)

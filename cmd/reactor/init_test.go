@@ -27,6 +27,7 @@ var _ = Describe("The reactor's cold start", Label(testsupport.Unit, testsupport
 			"THRESH_TIMERS_QUEUE_URL":     "http://sqs/000000000000/thresh-timers",
 			"THRESH_TIMERS_QUEUE_ARN":     "arn:aws:sqs:us-east-1:000000000000:thresh-timers",
 			"THRESH_TIMERS_ROLE_ARN":      "arn:aws:iam::000000000000:role/thresh-timers",
+			"THRESH_SCHEDULE_GROUP":       "thresh",
 			"THRESH_KEY_FILE":             filepath.Join(GinkgoT().TempDir(), "signing.pem"),
 		}
 	}

@@ -89,7 +89,7 @@ var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "kms_hash_keys", Usage: "KMS HMAC key IDs, ARNs or aliases the idempotency request-hash keys derive from, the current one first; required where THRESH_ENV is aws, and with none a request's hash is unkeyed"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, thresh-timers, which pipeline schedules target; without it and timers_role_arn the API keeps no schedules"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send a pipeline schedule's timer to the timers queue"},
-	{Name: "schedule_group", Usage: "the EventBridge Scheduler group every schedule goes in, the deployment's own; empty for the account's default group"},
+	{Name: "schedule_group", Usage: "the EventBridge Scheduler group every schedule goes in, the deployment's own; required"},
 	{Name: "stream_max_seconds", Default: "840", Usage: "how long a Watch procedure streams before it ends with its cursor; at most 840, under REST STREAM's 15 minutes"},
 }}
 
@@ -128,6 +128,8 @@ func check(s Settings) error {
 		return errors.New("api: THRESH_DEV_ROUTES needs THRESH_DEV_TOKEN")
 	case s.Env == "aws" && len(s.KMSHashKeys) == 0:
 		return errors.New("api: THRESH_KMS_HASH_KEYS is required where THRESH_ENV is aws, so no receipt confirms a guess of a secret")
+	case s.ScheduleGroup == "":
+		return errors.New("api: THRESH_SCHEDULE_GROUP is required")
 	}
 	if err := adtimers.CheckGroup(s.ScheduleGroup); err != nil {
 		return fmt.Errorf("api: THRESH_SCHEDULE_GROUP: %w", err)

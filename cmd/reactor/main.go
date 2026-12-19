@@ -113,7 +113,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, which deadlines are delayed messages to; required"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which deadline schedules target; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
-	{Name: "schedule_group", Usage: "the EventBridge Scheduler group every schedule goes in, the deployment's own; empty for the account's default group"},
+	{Name: "schedule_group", Usage: "the EventBridge Scheduler group every schedule goes in, the deployment's own; required"},
 	{Name: "trigger_depth_limit", Default: fmt.Sprint(build.DefaultTriggerDepth), Usage: "how many triggered builds deep a chain of trigger steps may go; positive"},
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
@@ -181,6 +181,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, errors.New("reactor: THRESH_EVENTS_QUEUE_URL is required")
 	case s.TimersQueue == "" || s.TimersQueueARN == "" || s.TimersRole == "":
 		return settings{}, 0, errors.New("reactor: THRESH_TIMERS_QUEUE_URL, THRESH_TIMERS_QUEUE_ARN and THRESH_TIMERS_ROLE_ARN are required")
+	case s.ScheduleGroup == "":
+		return settings{}, 0, errors.New("reactor: THRESH_SCHEDULE_GROUP is required")
 	case s.TokenTTL <= 0:
 		return settings{}, 0, fmt.Errorf("reactor: acquisition_token_ttl_seconds must be positive, got %d", s.TokenTTL)
 	}

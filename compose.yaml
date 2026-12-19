@@ -598,6 +598,8 @@ services:
       # How long a Watch streams before it ends with its cursor; the e2e
       # suite shortens it to exercise resuming.
       THRESH_STREAM_MAX_SECONDS: ${THRESH_STREAM_MAX_SECONDS:-840}
+      # Required of every api entry, though this one arms no schedule.
+      THRESH_SCHEDULE_GROUP: thresh
       THRESH_S3_PATH_STYLE: "true"
       FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-{function}-{n}:8080/2015-03-31/functions/function/invocations
     ports: ["127.0.0.1::8080"]

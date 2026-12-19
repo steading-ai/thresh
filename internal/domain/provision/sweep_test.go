@@ -123,13 +123,58 @@ var _ = Describe("the acquisition-token sweep", Label(testsupport.Unit, testsupp
 		Expect(pub.deletes).To(Equal([][]string{{"ended"}}))
 	})
 
-	It("leaves its cursor where it was when the delete fails, so the next pass reads the page again", func(ctx SpecContext) {
+	It("reports a failed delete, and leaves its cursor where it was without failing the pass, so the next pass reads the page again", func(ctx SpecContext) {
+		var reported []string
+		ts.Error = func(_ context.Context, msg string, _ ...any) { reported = append(reported, msg) }
 		add("bound", state.EnvBound)
 		add("ended", state.EnvTerminated)
-		pub.deleteErr = errors.New("throttled until the pass ran out of time")
+		pub.deleteErr = errors.New("AccessDeniedException: not authorized to perform ssm:DeleteParameters")
 		next, n, err := ts.Sweep(ctx, "1", 100)
-		Expect(err).To(MatchError(pub.deleteErr))
+		Expect(err).NotTo(HaveOccurred(), "a pass that fails is delivered again, with no dead-letter queue")
 		Expect(next).To(Equal("1"))
 		Expect(n).To(BeZero())
+		Expect(reported).To(ConsistOf(ContainSubstring("deleting acquisition tokens")))
+	})
+
+	It("deletes nothing, and doesn't fail the pass, when it can't read an environment", func(ctx SpecContext) {
+		var reported []string
+		ts.Error = func(_ context.Context, msg string, _ ...any) { reported = append(reported, msg) }
+		add("ended", state.EnvTerminated)
+		ts.Store = unreadable{s}
+		next, n, err := ts.Sweep(ctx, "", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(next).To(BeEmpty())
+		Expect(n).To(BeZero())
+		Expect(pub.deletes).To(BeEmpty())
+		Expect(reported).To(ConsistOf(ContainSubstring("reading the environments")))
+	})
+
+	It("deletes the token of an environment that registered, whose withdrawal was throttled, once it has ended", func(ctx SpecContext) {
+		c := newCalls()
+		p := &provision.Provisioner{Store: s, Credentials: throttledWithdraw{credentials{calls: c}}, Tokens: credentials{calls: c}}
+		add("e1", state.EnvBound)
+		Expect(p.Registered(ctx, "e1")).To(Succeed(), "a throttled withdrawal doesn't fail the record")
+
+		next, _, err := ts.Sweep(ctx, "", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(next).To(BeEmpty())
+		Expect(pub.deletes).To(BeEmpty(), "a live environment's token stays")
+
+		s.envs["e1"] = provision.Env{ID: "e1", State: state.EnvTerminated, Version: state.First.Next(), Registered: true}
+		Expect(p.Gone(ctx, s.envs["e1"])).To(Succeed())
+		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}), "Gone leaves the withdrawal to Registered")
+		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
+
+		_, _, err = ts.Sweep(ctx, "", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(pub.deletes).To(Equal([][]string{{"e1"}}))
+		Expect(pub.ids).To(BeEmpty())
 	})
 })
+
+// unreadable is a store whose environments can't be read.
+type unreadable struct{ *store }
+
+func (unreadable) Env(context.Context, string) (provision.Env, error) {
+	return provision.Env{}, errors.New("ProvisionedThroughputExceededException")
+}

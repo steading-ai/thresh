@@ -213,7 +213,10 @@ const DeleteEvery = 500 * time.Millisecond
 
 // Sweeper lists the acquisition tokens under Path and deletes them in
 // batches, at most one DeleteParameters call each Every. It implements
-// provision.Published.
+// provision.Published. The limit holds per Sweeper, so per process:
+// concurrent timers invocations, such as a scheduled pass and the final
+// one, or a pass and the reactor's withdrawals, can together exceed SSM's
+// rate, and the calls SSM throttles then wait out Backoff.
 type Sweeper struct {
 	SSM SweepAPI
 	// Every is the least time between DeleteParameters calls; DeleteEvery

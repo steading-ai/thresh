@@ -390,9 +390,6 @@ services:
       # A build's lifetime reads its graph, which may be in the bucket;
       # versitygw takes requests by path, not by bucket host name.
       THRESH_S3_PATH_STYLE: "true"
-      # Each reconciler pass deletes ended environments' acquisition
-      # tokens from Moto's Parameter Store, which authorizes everything.
-      THRESH_SWEEP_ACQUISITION_TOKENS: "true"
     depends_on:
       dynamodb: {condition: service_healthy}
       s3: {condition: service_healthy}

@@ -34,9 +34,17 @@ type Published interface {
 // in a terminal state: a token of an environment the Store doesn't know
 // may be another deployment's, and one of a live environment is still
 // needed or Registered's to withdraw.
+//
+// Its failures never fail the reconciler's pass: a pass that fails is
+// delivered again, and a role without the parameter store's permissions
+// would fail every one. A failed page is reported to Error and left
+// where it was, for the next pass.
 type TokenSweep struct {
 	Store     Store
 	Published Published
+	// Error receives each failure, with the cursor it stopped at;
+	// discarded when nil.
+	Error func(ctx context.Context, msg string, args ...any)
 }
 
 // Name implements timers.Step.
@@ -48,31 +56,42 @@ func (TokenSweep) Name() string { return "acquisition-tokens" }
 // from a page would make the next page skip as many tokens; after a page
 // it deleted from, Sweep reads from the same cursor again, and moves on
 // past a page once it has nothing left to delete there but what it has
-// just deleted, which a store may go on listing for a moment. On an error
-// the cursor stays where it was, so the next pass reads the page again.
+// just deleted, which a store may go on listing for a moment. On a
+// failure, of the parameter store or of the Store, it deletes nothing
+// more, reports the failure and returns the cursor it was given, which
+// ends the step for this pass without failing it.
 func (s TokenSweep) Sweep(ctx context.Context, cursor string, limit int) (string, int, error) {
 	handled := 0
 	var deleted []string
 	for handled < limit {
 		ids, next, err := s.Published.Page(ctx, cursor, min(limit-handled, WithdrawBatch))
 		if err != nil {
-			return cursor, 0, err
+			return s.failed(ctx, cursor, "listing acquisition tokens", err)
 		}
 		handled += len(ids)
 		ended, err := s.ended(ctx, ids)
 		if err != nil {
-			return cursor, 0, err
+			return s.failed(ctx, cursor, "reading the environments of acquisition tokens", err)
 		}
 		ended = slices.DeleteFunc(ended, func(id string) bool { return slices.Contains(deleted, id) })
 		if len(ended) == 0 {
 			return next, handled, nil
 		}
 		if err := s.Published.Delete(ctx, ended); err != nil {
-			return cursor, 0, err
+			return s.failed(ctx, cursor, "deleting acquisition tokens", err)
 		}
 		deleted = ended
 	}
 	return cursor, handled, nil
+}
+
+// failed reports err, unless the step's share of the pass ran out, and
+// leaves the cursor where it was.
+func (s TokenSweep) failed(ctx context.Context, cursor, what string, err error) (string, int, error) {
+	if ctx.Err() == nil && s.Error != nil {
+		s.Error(ctx, "acquisition-token sweep: "+what+" failed; the next pass tries again", "cursor", cursor, "error", err.Error())
+	}
+	return cursor, 0, nil
 }
 
 // ended returns those of ids whose environments the Store holds in a

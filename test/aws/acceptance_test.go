@@ -1,0 +1,748 @@
+package aws_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/ec2"
+	ec2types "github.com/aws/aws-sdk-go-v2/service/ec2/types"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	"github.com/steading-ai/workshop/testkit"
+
+	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
+	"github.com/steading-ai/thresh/internal/adapters/fleet"
+	"github.com/steading-ai/thresh/internal/adapters/idle"
+	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/testsupport"
+)
+
+// Milestone 2's pipelines are test/e2e/testdata/m2's, which the e2e
+// suite's m2_test.go runs on a local stack. Those in m2Uploaded are
+// submitted through an upload step, as m2_test.go submits them.
+const (
+	m2Queue = "m2"
+	// m2Child is the pipeline trigger.yml triggers, which
+	// test/e2e/testdata/config.yaml seeds; this spec creates its own and
+	// names it in trigger.yml's place.
+	m2Child = "m2-child"
+	// m2Wait is how long a scenario waits for its build: its jobs queue
+	// behind every other scenario's for the deployment's few
+	// environments, and each takes an instance's boot.
+	m2Wait = 30 * time.Minute
+	// idleMinutesVar names the idle window's length in minutes, 30 when
+	// unset.
+	idleMinutesVar = "THRESH_AWS_IDLE_MINUTES"
+)
+
+// m2Files are the scenarios in the order the spec submits them: first
+// those whose job runs until the spec acts on it, so they hold the
+// deployment's environments for as short a time as they can.
+var m2Files = []string{
+	"cancel.yml", "lost.yml", "timeout.yml", "retry-255.yml", "block.yml",
+	"dag.yml", "parallel.yml", "matrix.yml", "dynamic.yml", "soft-fail.yml", "if.yml", "trigger.yml",
+}
+
+var m2Uploaded = map[string]bool{"dag.yml": true, "parallel.yml": true, "matrix.yml": true, "if.yml": true}
+
+// startedLine is the line the jobs that run until the spec acts print
+// first.
+var startedLine = regexp.MustCompile(`(?m)^started$`)
+
+var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsupport.AWS, testsupport.Acceptance, "milestone:m2", testsupport.Req(4), testsupport.Req(5)), func() {
+	var (
+		run      = testkit.RunName("thresh-m2")
+		childRun = testkit.RunName("thresh-m2-child")
+		arch     = "arm64"
+		api      *native
+		ec       *ec2.Client
+		probe    idle.Probe
+
+		tokenID, clusterID, queueID string
+		pipelines                   []string
+		// builds are the scenarios' builds by testdata file, and
+		// triggered the builds their trigger steps started.
+		builds    = map[string]string{}
+		triggered []string
+		// envs are the environments the builds' jobs were seen with.
+		envs []string
+
+		// The teardown's steps, each of which does nothing once it has
+		// succeeded, so the idle spec runs them before its window and the
+		// cleanups after it find nothing left.
+		removeAll, instancesGone, revokeToken func(ctx context.Context) error
+	)
+	window, windowErr := idleWindow()
+
+	addEnv := func(id string) {
+		if id != "" && !slices.Contains(envs, id) {
+			envs = append(envs, id)
+		}
+	}
+	build := func(file string) string {
+		GinkgoHelper()
+		b := builds[file]
+		Expect(b).NotTo(BeEmpty(), "%s was submitted", file)
+		return b
+	}
+
+	BeforeAll(func(ctx SpecContext) {
+		if a := os.Getenv(ec2ArchVar); a != "" {
+			arch = a
+		}
+		Expect(unames).To(HaveKey(arch), "%s must be arm64 or amd64", ec2ArchVar)
+		cfg, err := awsconfig.LoadDefaultConfig(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		ec = ec2.NewFromConfig(cfg)
+		probe, err = idle.Open(ctx)
+		Expect(err).NotTo(HaveOccurred())
+		api = newNative()
+
+		revokeToken = func(ctx context.Context) error {
+			if api.bearer == "" {
+				return nil
+			}
+			if tokenID == "" {
+				t, err := findToken(ctx, api, run)
+				if err != nil {
+					return fmt.Errorf("finding the m2 spec's token to revoke it: %w", err)
+				}
+				tokenID = t.GetTokenId()
+			}
+			if tokenID != "" {
+				if _, err := api.ops.RevokeToken(api.as(ctx), &threshv1.RevokeTokenRequest{TokenId: tokenID}); err != nil {
+					return fmt.Errorf("revoking the m2 spec's token: %w", err)
+				}
+			}
+			api.bearer, tokenID = "", ""
+			return nil
+		}
+		instancesGone = func(ctx context.Context) error {
+			if len(envs) == 0 {
+				return nil
+			}
+			if err := noInstanceOutlives(ctx, ec, envs); err != nil {
+				return err
+			}
+			envs = nil
+			return nil
+		}
+		removeAll = func(ctx context.Context) error {
+			if api.bearer == "" {
+				return nil
+			}
+			var errs []error
+			ids := slices.Concat(triggered, slices.Collect(maps.Values(builds)))
+			errs = append(errs, endBuilds(ctx, api, ids))
+			if queueID != "" {
+				// Environments no graph showed, such as one provisioned as a
+				// build was canceled; once the builds have ended, no more
+				// come.
+				live, err := liveEnvironments(ctx, api, queueID)
+				errs = append(errs, err)
+				for _, e := range live {
+					addEnv(e.GetEnvironmentId())
+				}
+			}
+			for _, slug := range pipelines {
+				errs = append(errs, retry(ctx, time.Minute, func() error {
+					_, err := api.ops.DeletePipeline(api.as(ctx), &threshv1.DeletePipelineRequest{Slug: slug})
+					return gone(err)
+				}))
+			}
+			if queueID != "" {
+				// The queue is refused while its environments live, and an
+				// EC2 environment takes minutes to end.
+				errs = append(errs, retry(ctx, 5*time.Minute, func() error {
+					_, err := api.ops.DeleteQueue(api.as(ctx), &threshv1.DeleteQueueRequest{QueueId: queueID})
+					return gone(err)
+				}))
+			}
+			if clusterID != "" {
+				errs = append(errs, retry(ctx, time.Minute, func() error {
+					_, err := api.ops.DeleteCluster(api.as(ctx), &threshv1.DeleteClusterRequest{ClusterId: clusterID})
+					return gone(err)
+				}))
+			}
+			if err := errors.Join(errs...); err != nil {
+				return fmt.Errorf("removing what the m2 spec created: %w", err)
+			}
+			builds, triggered, pipelines, queueID, clusterID = map[string]string{}, nil, nil, "", ""
+			return nil
+		}
+
+		// Cleanups run last first: what the spec created goes, then the
+		// check that no instance of its environments outlives it, then the
+		// token, which every removal needs.
+		DeferCleanup(func(ctx SpecContext) { Expect(revokeToken(ctx)).To(Succeed()) }, NodeTimeout(time.Minute))
+		DeferCleanup(func(ctx SpecContext) { Expect(instancesGone(ctx)).To(Succeed()) }, NodeTimeout(6*time.Minute))
+		DeferCleanup(func(ctx SpecContext) { Expect(removeAll(ctx)).To(Succeed()) }, NodeTimeout(endBuildBudget+10*time.Minute))
+	}, NodeTimeout(2*time.Minute))
+
+	It("submits Milestone 2's pipelines to a queue of EC2 environments, which arms the reconciler while they run", Label(testsupport.Req(17)), func(ctx SpecContext) {
+		api.bearer = strings.TrimSpace(threshctl(ctx, "token", "-scopes", "operate", "-description", run, "-table", suite.Table))
+		mine, err := findToken(ctx, api, run)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(mine).NotTo(BeNil(), "ListTokens lists the token threshctl issued")
+		tokenID = mine.GetTokenId()
+
+		cluster, err := api.ops.CreateCluster(api.as(ctx), &threshv1.CreateClusterRequest{Cluster: &threshv1.Cluster{Name: run, Description: "the aws suite's Milestone 2 spec"}})
+		Expect(err).NotTo(HaveOccurred())
+		clusterID = cluster.GetCluster().GetClusterId()
+		queue, err := api.ops.CreateQueue(api.as(ctx), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{
+			ClusterId: clusterID, Key: m2Queue, ClusterDefault: true,
+			Template: &threshv1.EnvironmentTemplate{Image: "latest", Arch: arch, VcpuMillis: 1000, MemoryMib: 2048, DiskMib: 8192},
+		}})
+		Expect(err).NotTo(HaveOccurred())
+		queueID = queue.GetQueue().GetQueueId()
+
+		seeded, err := config.Load(filepath.Join(suite.Root, "test", "e2e", "testdata", "config.yaml"))
+		Expect(err).NotTo(HaveOccurred())
+		var childSteps string
+		for _, p := range seeded.Pipelines {
+			if p.Slug == m2Child {
+				childSteps = p.Steps
+			}
+		}
+		Expect(childSteps).NotTo(BeEmpty(), "test/e2e/testdata/config.yaml seeds %s's steps", m2Child)
+		for _, p := range []*threshv1.Pipeline{
+			{Slug: run, Name: run, ClusterId: clusterID, Repository: ec2Repository, DefaultBranch: "main"},
+			{Slug: childRun, Name: childRun, ClusterId: clusterID, Repository: ec2Repository, DefaultBranch: "main", Steps: childSteps},
+		} {
+			created, err := api.ops.CreatePipeline(api.as(ctx), &threshv1.CreatePipelineRequest{Pipeline: p})
+			Expect(err).NotTo(HaveOccurred())
+			pipelines = append(pipelines, created.GetPipeline().GetSlug())
+		}
+
+		for _, file := range m2Files {
+			data, err := os.ReadFile(filepath.Join(suite.Root, "test", "e2e", "testdata", "m2", file))
+			Expect(err).NotTo(HaveOccurred())
+			yaml := string(data)
+			if file == "trigger.yml" {
+				Expect(yaml).To(ContainSubstring("trigger: " + m2Child))
+				yaml = strings.ReplaceAll(yaml, "trigger: "+m2Child, "trigger: "+childRun)
+			}
+			if m2Uploaded[file] {
+				yaml = testsupport.Uploaded(yaml)
+			}
+			got, err := api.builds.SubmitBuild(api.as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: run, Branch: "main", Message: "acceptance_test.go: " + file, PipelineYaml: yaml})
+			Expect(err).NotTo(HaveOccurred(), file)
+			builds[file] = got.GetBuild().GetBuildId()
+		}
+
+		// ADR 0003: the reconciler's schedule exists while there is work.
+		Eventually(ctx, probe.ReconcilerScheduled).WithTimeout(3*time.Minute).WithPolling(5*time.Second).Should(BeTrue(), "the reconciler's schedule while builds run")
+	}, SpecTimeout(5*time.Minute))
+
+	It("cancels a running job by canceling its build, and terminates its environment", Label(testsupport.Req(22)), func(ctx SpecContext) {
+		b := build("cancel.yml")
+		job := awaitJob(ctx, api, b, "long", threshv1.JobState_JOB_STATE_RUNNING, m2Wait)
+		addEnv(job.GetEnvironmentId())
+		awaitStarted(ctx, api, job.GetJobId())
+		_, err := api.builds.CancelBuild(api.as(ctx), &threshv1.CancelBuildRequest{BuildId: b})
+		Expect(err).NotTo(HaveOccurred())
+		awaitJob(ctx, api, b, "long", threshv1.JobState_JOB_STATE_CANCELED, 5*time.Minute)
+		awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_CANCELED, 2*time.Minute)
+		Expect(jobOutput(ctx, api, job.GetJobId())).To(MatchRegexp(startedLine.String()))
+		awaitTerminated(ctx, api, job.GetEnvironmentId())
+	}, SpecTimeout(m2Wait+15*time.Minute))
+
+	It("loses a job whose instance is terminated, with exit -1, and retries it once by an exit_status -1 rule", Label(testsupport.Req(21)), func(ctx SpecContext) {
+		b := build("lost.yml")
+		job := awaitJob(ctx, api, b, "doomed", threshv1.JobState_JOB_STATE_RUNNING, m2Wait)
+		addEnv(job.GetEnvironmentId())
+		awaitStarted(ctx, api, job.GetJobId())
+		var running []string
+		for _, i := range instancesOf(ctx, ec, job.GetEnvironmentId()) {
+			if i.State != nil && i.State.Name == ec2types.InstanceStateNameRunning {
+				running = append(running, aws.ToString(i.InstanceId))
+			}
+		}
+		Expect(running).To(HaveLen(1), "the job's environment's running instance")
+		_, err := ec.TerminateInstances(ctx, &ec2.TerminateInstancesInput{InstanceIds: running})
+		Expect(err).NotTo(HaveOccurred())
+
+		awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+		js := attempts(ctx, api, b, "doomed")
+		Expect(js).To(HaveLen(2))
+		for _, j := range js {
+			addEnv(j.GetEnvironmentId())
+		}
+		Expect(js[0].GetJobId()).To(Equal(job.GetJobId()))
+		Expect(js[0].GetState()).To(Equal(threshv1.JobState_JOB_STATE_LOST))
+		Expect(js[0].ExitStatus).NotTo(BeNil())
+		Expect(js[0].GetExitStatus()).To(BeEquivalentTo(-1))
+		passedWith(js[1])
+		Expect(js[1].GetRetryOf()).To(Equal(js[0].GetJobId()))
+		Expect(js[1].GetEnvironmentId()).NotTo(Or(BeEmpty(), Equal(js[0].GetEnvironmentId())))
+		expectLines(jobOutput(ctx, api, js[1].GetJobId()), "retried")
+	}, SpecTimeout(2*m2Wait+5*time.Minute))
+
+	It("times out a job that outlives timeout_in_minutes, and terminates its environment", Label(testsupport.Req(2), testsupport.Req(23)), func(ctx SpecContext) {
+		b := build("timeout.yml")
+		job := awaitJob(ctx, api, b, "slow", threshv1.JobState_JOB_STATE_RUNNING, m2Wait)
+		addEnv(job.GetEnvironmentId())
+		began := time.Now()
+		job = awaitJob(ctx, api, b, "slow", threshv1.JobState_JOB_STATE_TIMED_OUT, 5*time.Minute)
+		// A real minute here, and Scheduler fires within the minute after
+		// the deadline (docs/adr/0003-events-and-deadlines.md, "Timers").
+		Expect(time.Since(began)).To(BeNumerically("<", 3*time.Minute), "a one-minute timeout, fired within a minute of its deadline")
+		if job.GetStartedAt().IsValid() && job.GetFinishedAt().IsValid() {
+			Expect(job.GetFinishedAt().AsTime().Sub(job.GetStartedAt().AsTime())).To(BeNumerically(">=", time.Minute), "the job ran its minute")
+		}
+		Expect(jobOutput(ctx, api, job.GetJobId())).To(MatchRegexp(startedLine.String()))
+		awaitTerminated(ctx, api, job.GetEnvironmentId())
+	}, SpecTimeout(m2Wait+15*time.Minute))
+
+	It("retries an exit 255 once, in a second environment of its own", Label(testsupport.Req(1)), func(ctx SpecContext) {
+		b := build("retry-255.yml")
+		awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_FAILED, m2Wait)
+		js := attempts(ctx, api, b, "agent-error")
+		Expect(js).To(HaveLen(2))
+		for _, j := range js {
+			addEnv(j.GetEnvironmentId())
+			Expect(j.GetState()).To(Equal(threshv1.JobState_JOB_STATE_FINISHED))
+			Expect(j.GetExitStatus()).To(BeEquivalentTo(255))
+		}
+		Expect(js[1].GetRetryOf()).To(Equal(js[0].GetJobId()))
+		Expect(js[0].GetEnvironmentId()).NotTo(BeEmpty())
+		Expect(js[1].GetEnvironmentId()).NotTo(Or(BeEmpty(), Equal(js[0].GetEnvironmentId())))
+		Expect(instancesOf(ctx, ec, js[0].GetEnvironmentId())).To(HaveLen(1), "one instance for the first attempt")
+		Expect(instancesOf(ctx, ec, js[1].GetEnvironmentId())).To(HaveLen(1), "one instance for the retry")
+	}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("holds the steps after a block step until UnblockJob releases it", Label(testsupport.Req(30)), func(ctx SpecContext) {
+		b := build("block.yml")
+		block := awaitJob(ctx, api, b, "Approve", threshv1.JobState_JOB_STATE_BLOCKED, m2Wait)
+		jobs, _ := graphOf(ctx, api, b)
+		Expect(one(jobs, "released").GetState()).To(BeElementOf(threshv1.JobState_JOB_STATE_PENDING, threshv1.JobState_JOB_STATE_WAITING), "the step after the block waits for it")
+		_, err := api.builds.UnblockJob(api.as(ctx), &threshv1.UnblockJobRequest{JobId: block.GetJobId()})
+		Expect(err).NotTo(HaveOccurred())
+		awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+		jobs, _ = graphOf(ctx, api, b)
+		addEnvs(jobs, addEnv)
+		Expect(one(jobs, "Approve").GetState()).To(Equal(threshv1.JobState_JOB_STATE_UNBLOCKED))
+		for label, line := range map[string]string{"before": "before", "released": "released"} {
+			j := one(jobs, label)
+			passedWith(j)
+			expectLines(jobOutput(ctx, api, j.GetJobId()), line)
+		}
+	}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("runs a step after its depends_on, and the step after a continue_on_failure wait once a step before it failed",
+		Label(testsupport.Req(7), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+			b := build("dag.yml")
+			awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_FAILED, m2Wait)
+			jobs, edges := graphOf(ctx, api, b)
+			addEnvs(jobs, addEnv)
+			for label, line := range map[string]string{"build": "built", "dep": "after-build", "after": "ran-after-failure"} {
+				j := one(jobs, label)
+				passedWith(j)
+				expectLines(jobOutput(ctx, api, j.GetJobId()), line)
+			}
+			broken := one(jobs, "broken")
+			Expect(broken.GetState()).To(Equal(threshv1.JobState_JOB_STATE_FINISHED))
+			Expect(broken.GetExitStatus()).To(BeEquivalentTo(2))
+			Expect(edges).To(ContainElement(And(HaveField("FromJobId", one(jobs, "build").GetJobId()), HaveField("ToJobId", one(jobs, "dep").GetJobId()))), "dep depends on build")
+			Expect(edges).To(ContainElement(And(HaveField("FromJobId", broken.GetJobId()), HaveField("ToJobId", one(jobs, "after").GetJobId()))), "after waits for broken, through the wait")
+		}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("runs a step of parallelism 3 as three jobs, each with its own index",
+		Label(testsupport.Req(1), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+			b := build("parallel.yml")
+			awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+			jobs, _ := graphOf(ctx, api, b)
+			addEnvs(jobs, addEnv)
+			shards := commands(jobs)
+			Expect(shards).To(HaveLen(3))
+			var indexes []string
+			for _, j := range shards {
+				passedWith(j)
+				log := jobOutput(ctx, api, j.GetJobId())
+				expectLines(log, "BUILDKITE_PARALLEL_JOB_COUNT=3")
+				for _, i := range []string{"0", "1", "2"} {
+					if regexp.MustCompile(`(?m)^BUILDKITE_PARALLEL_JOB=` + i + `$`).MatchString(log) {
+						indexes = append(indexes, i)
+					}
+				}
+			}
+			Expect(indexes).To(ConsistOf("0", "1", "2"))
+		}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("runs a 2x2 matrix with one combination skipped as three jobs",
+		Label(testsupport.Req(7), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+			b := build("matrix.yml")
+			awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+			jobs, _ := graphOf(ctx, api, b)
+			addEnvs(jobs, addEnv)
+			combinations := commands(jobs)
+			Expect(combinations).To(HaveLen(3))
+			for _, j := range combinations {
+				passedWith(j)
+				expectLines(jobOutput(ctx, api, j.GetJobId()), "combination")
+			}
+		}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("inserts the steps a job uploads after it, before the wait that holds the last step",
+		Label(testsupport.Req(7), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+			b := build("dynamic.yml")
+			awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+			jobs, edges := graphOf(ctx, api, b)
+			addEnvs(jobs, addEnv)
+			inserted, last := one(jobs, "inserted"), one(jobs, "last")
+			passedWith(one(jobs, "generate"))
+			passedWith(inserted)
+			passedWith(last)
+			expectLines(jobOutput(ctx, api, inserted.GetJobId()), "inserted")
+			expectLines(jobOutput(ctx, api, last.GetJobId()), "last")
+			Expect(edges).To(ContainElement(And(HaveField("FromJobId", inserted.GetJobId()), HaveField("ToJobId", last.GetJobId()))), "the last step waits for the inserted one")
+		}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("passes a build whose only failure is soft", Label(testsupport.Req(7)), func(ctx SpecContext) {
+		b := build("soft-fail.yml")
+		awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+		jobs, _ := graphOf(ctx, api, b)
+		addEnvs(jobs, addEnv)
+		Expect(one(jobs, "soft").GetExitStatus()).To(BeEquivalentTo(4))
+		hard := one(jobs, "hard")
+		passedWith(hard)
+		expectLines(jobOutput(ctx, api, hard.GetJobId()), "fine")
+	}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("adds no job for a step whose if is false", Label(testsupport.Req(7), testsupport.Op("pipeline.upload")), func(ctx SpecContext) {
+		b := build("if.yml")
+		awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+		jobs, _ := graphOf(ctx, api, b)
+		addEnvs(jobs, addEnv)
+		always := one(jobs, "always")
+		passedWith(always)
+		expectLines(jobOutput(ctx, api, always.GetJobId()), "always")
+		Expect(labelled(jobs, "never")).To(BeEmpty())
+	}, SpecTimeout(m2Wait+5*time.Minute))
+
+	It("passes a synchronous trigger step when the child build passes, whose jobs name the parent build", Label(testsupport.Req(7)), func(ctx SpecContext) {
+		b := build("trigger.yml")
+		awaitBuild(ctx, api, b, threshv1.BuildState_BUILD_STATE_PASSED, m2Wait)
+		jobs, _ := graphOf(ctx, api, b)
+		trigger := one(jobs, "trigger")
+		Expect(trigger.GetType()).To(Equal(threshv1.JobType_JOB_TYPE_TRIGGER))
+		Expect(trigger.GetState()).To(Equal(threshv1.JobState_JOB_STATE_FINISHED))
+		child := trigger.GetTriggeredBuildId()
+		Expect(child).NotTo(BeEmpty())
+		triggered = append(triggered, child)
+		awaitBuild(ctx, api, child, threshv1.BuildState_BUILD_STATE_PASSED, 5*time.Minute)
+		childJobs, _ := graphOf(ctx, api, child)
+		addEnvs(childJobs, addEnv)
+		j := one(childJobs, "child")
+		passedWith(j)
+		expectLines(jobOutput(ctx, api, j.GetJobId()), "BUILDKITE_TRIGGERED_FROM_BUILD_ID="+b)
+	}, SpecTimeout(m2Wait+10*time.Minute))
+
+	It("terminates every environment of the run, by the native API and by EC2", Label(testsupport.Req(5)), func(ctx SpecContext) {
+		for _, b := range slices.Concat(slices.Collect(maps.Values(builds)), triggered) {
+			jobs, _ := graphOf(ctx, api, b)
+			addEnvs(jobs, addEnv)
+		}
+		Expect(envs).NotTo(BeEmpty(), "the run's environments")
+		Expect(queueID).NotTo(BeEmpty(), "the run's queue")
+		Eventually(ctx, func(g Gomega) {
+			live, err := liveEnvironments(ctx, api, queueID)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(live).To(BeEmpty(), "the queue's live environments")
+		}).WithTimeout(10 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
+		for _, id := range envs {
+			awaitTerminated(ctx, api, id)
+		}
+		GinkgoWriter.Printf("the run's %d environments have terminated\n", len(envs))
+		Expect(noInstanceOutlives(ctx, ec, envs)).To(Succeed())
+	}, SpecTimeout(20*time.Minute))
+
+	It("stays idle once the work drains: no instance of the deployment runs, and the reconciler's schedule doesn't exist, through the idle window",
+		Label(testsupport.Idle, testsupport.Req(17)), func(ctx SpecContext) {
+			Expect(windowErr).NotTo(HaveOccurred())
+			// Everything the spec created goes first, since every call to
+			// the native API invokes a function.
+			Expect(removeAll(ctx)).To(Succeed())
+			Expect(instancesGone(ctx)).To(Succeed())
+			Expect(revokeToken(ctx)).To(Succeed())
+
+			quiet := func(g Gomega) {
+				running, err := deploymentInstances(ctx, ec, suite.Table)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(running).To(BeEmpty(), "instances tagged %s=%s", fleet.TagDeployment, suite.Table)
+				scheduled, err := probe.ReconcilerScheduled(ctx)
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(scheduled).To(BeFalse(), "the reconciler's schedule")
+			}
+			Eventually(ctx, quiet).WithTimeout(15 * time.Minute).WithPolling(30 * time.Second).Should(Succeed())
+
+			start := time.Now().UTC()
+			GinkgoWriter.Printf("idle window of %s from %s\n", window, start.Format(time.RFC3339))
+			for time.Since(start) < window {
+				select {
+				case <-ctx.Done():
+					Fail("the idle window was cut short: " + ctx.Err().Error())
+				case <-time.After(min(time.Minute, window-time.Since(start))):
+				}
+				quiet(Default)
+			}
+			GinkgoWriter.Printf("idle window of %s from %s to %s\n", window, start.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
+		}, SpecTimeout(window+30*time.Minute))
+})
+
+// idleWindow is how long the idle spec watches: THRESH_AWS_IDLE_MINUTES,
+// 30 when unset.
+func idleWindow() (time.Duration, error) {
+	v := os.Getenv(idleMinutesVar)
+	if v == "" {
+		return 30 * time.Minute, nil
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n <= 0 {
+		return 30 * time.Minute, fmt.Errorf("%s must be a positive number of minutes, not %q", idleMinutesVar, v)
+	}
+	return time.Duration(n) * time.Minute, nil
+}
+
+// endBuilds ends every build of ids at once, as endBuild ends one.
+func endBuilds(ctx context.Context, api *native, ids []string) error {
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	for _, id := range ids {
+		wg.Go(func() {
+			err := endBuild(ctx, api, id)
+			mu.Lock()
+			defer mu.Unlock()
+			errs = append(errs, err)
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+// liveEnvironments lists queue's environments that haven't ended.
+func liveEnvironments(ctx context.Context, api *native, queue string) ([]*threshv1.Environment, error) {
+	var (
+		out  []*threshv1.Environment
+		page string
+	)
+	for {
+		got, err := api.ops.ListEnvironments(api.as(ctx), &threshv1.ListEnvironmentsRequest{QueueId: queue, Live: true, PageSize: 100, PageToken: page})
+		if err != nil {
+			return out, err
+		}
+		out = append(out, got.GetEnvironments()...)
+		if page = got.GetNextPageToken(); page == "" {
+			return out, nil
+		}
+	}
+}
+
+// graphOf returns build's jobs, every attempt included, and its edges.
+func graphOf(ctx context.Context, api *native, build string) ([]*threshv1.Job, []*threshv1.JobEdge) {
+	GinkgoHelper()
+	got, err := api.builds.GetBuildGraph(api.as(ctx), &threshv1.GetBuildGraphRequest{BuildId: build})
+	Expect(err).NotTo(HaveOccurred())
+	return got.GetJobs(), got.GetEdges()
+}
+
+// addEnvs passes each job's environment to add.
+func addEnvs(jobs []*threshv1.Job, add func(string)) {
+	for _, j := range jobs {
+		add(j.GetEnvironmentId())
+	}
+}
+
+// labelled returns the jobs labelled label.
+func labelled(jobs []*threshv1.Job, label string) []*threshv1.Job {
+	var out []*threshv1.Job
+	for _, j := range jobs {
+		if j.GetLabel() == label {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// one returns the only job labelled label.
+func one(jobs []*threshv1.Job, label string) *threshv1.Job {
+	GinkgoHelper()
+	js := labelled(jobs, label)
+	Expect(js).To(HaveLen(1), "jobs labelled %q", label)
+	return js[0]
+}
+
+// commands returns the command jobs but the upload step's.
+func commands(jobs []*threshv1.Job) []*threshv1.Job {
+	var out []*threshv1.Job
+	for _, j := range jobs {
+		if j.GetType() == threshv1.JobType_JOB_TYPE_COMMAND && j.GetLabel() != "upload" {
+			out = append(out, j)
+		}
+	}
+	return out
+}
+
+// attempts returns the attempts of the step labelled label, in order.
+func attempts(ctx context.Context, api *native, build, label string) []*threshv1.Job {
+	GinkgoHelper()
+	jobs, _ := graphOf(ctx, api, build)
+	js := labelled(jobs, label)
+	slices.SortFunc(js, func(a, b *threshv1.Job) int { return int(a.GetAttempt() - b.GetAttempt()) })
+	return js
+}
+
+// passedWith expects j finished with exit status 0.
+func passedWith(j *threshv1.Job) {
+	GinkgoHelper()
+	Expect(j.GetState()).To(Equal(threshv1.JobState_JOB_STATE_FINISHED), j.GetLabel())
+	Expect(j.ExitStatus).NotTo(BeNil(), j.GetLabel())
+	Expect(j.GetExitStatus()).To(BeZero(), j.GetLabel())
+}
+
+// awaitBuild waits up to timeout for build to reach want, and stops at
+// once if it ends otherwise.
+func awaitBuild(ctx SpecContext, api *native, build string, want threshv1.BuildState, timeout time.Duration) {
+	GinkgoHelper()
+	Eventually(ctx, func(g Gomega) {
+		got, err := api.builds.GetBuild(api.as(ctx), &threshv1.GetBuildRequest{BuildId: build})
+		g.Expect(err).NotTo(HaveOccurred())
+		state := got.GetBuild().GetState()
+		if state != want && ended(state) {
+			StopTrying(fmt.Sprintf("build %s ended %s, not %s", build, state, want)).Now()
+		}
+		g.Expect(state).To(Equal(want))
+	}).WithTimeout(timeout).WithPolling(5 * time.Second).Should(Succeed())
+}
+
+// awaitJob waits up to timeout for the latest attempt of the step
+// labelled label to reach want, and returns it; it stops at once if the
+// attempt ends otherwise.
+func awaitJob(ctx SpecContext, api *native, build, label string, want threshv1.JobState, timeout time.Duration) *threshv1.Job {
+	GinkgoHelper()
+	var job *threshv1.Job
+	Eventually(ctx, func(g Gomega) {
+		got, err := api.builds.GetBuildGraph(api.as(ctx), &threshv1.GetBuildGraphRequest{BuildId: build})
+		g.Expect(err).NotTo(HaveOccurred())
+		job = nil
+		for _, j := range labelled(got.GetJobs(), label) {
+			if job == nil || j.GetAttempt() > job.GetAttempt() {
+				job = j
+			}
+		}
+		g.Expect(job).NotTo(BeNil(), "a job labelled %q", label)
+		if job.GetState() != want && jobEnded(job.GetState()) {
+			StopTrying(fmt.Sprintf("the job labelled %q ended %s, not %s", label, job.GetState(), want)).Now()
+		}
+		g.Expect(job.GetState()).To(Equal(want), "the job labelled %q", label)
+	}).WithTimeout(timeout).WithPolling(2 * time.Second).Should(Succeed())
+	return job
+}
+
+// awaitStarted waits until the job's log so far holds the line started.
+func awaitStarted(ctx SpecContext, api *native, job string) {
+	GinkgoHelper()
+	Eventually(ctx, func(g Gomega) {
+		l, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job})
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(agentFraming.ReplaceAllString(string(l.GetContent()), "")).To(MatchRegexp(startedLine.String()))
+	}).WithTimeout(3 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+}
+
+// awaitTerminated waits until environment env has terminated.
+func awaitTerminated(ctx SpecContext, api *native, env string) {
+	GinkgoHelper()
+	Expect(env).NotTo(BeEmpty(), "an environment")
+	Eventually(ctx, func(g Gomega) {
+		e, err := api.ops.GetEnvironment(api.as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: env})
+		g.Expect(err).NotTo(HaveOccurred())
+		g.Expect(e.GetEnvironment().GetState()).To(Equal(threshv1.EnvironmentState_ENVIRONMENT_STATE_TERMINATED), "environment %s", env)
+	}).WithTimeout(5 * time.Minute).WithPolling(5 * time.Second).Should(Succeed())
+}
+
+// jobOutput reads the job's whole log once it is complete, page by page,
+// and returns it without the agent's framing.
+func jobOutput(ctx SpecContext, api *native, job string) string {
+	GinkgoHelper()
+	var log []byte
+	Eventually(ctx, func(g Gomega) {
+		log = nil
+		var offset int64
+		for {
+			l, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job, Offset: offset})
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(l.GetGaps()).To(BeEmpty(), "ranges of job %s's log no chunk covers", job)
+			log = append(log, l.GetContent()...)
+			if l.GetComplete() {
+				return
+			}
+			g.Expect(l.GetNextOffset()).To(BeNumerically(">", offset), "job %s's log is complete", job)
+			offset = l.GetNextOffset()
+		}
+	}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+	return agentFraming.ReplaceAllString(string(log), "")
+}
+
+// expectLines expects log to hold lines, one after another, each a whole
+// line, byte for byte.
+func expectLines(log string, lines ...string) {
+	GinkgoHelper()
+	want := "\n" + strings.Join(lines, "\n") + "\n"
+	Expect(strings.Contains(log, want)).To(BeTrue(), "the log holds the lines %q:\n%s", lines, log)
+}
+
+// instancesOf returns every instance, in any state, tagged with
+// environment env.
+func instancesOf(ctx context.Context, ec *ec2.Client, env string) []ec2types.Instance {
+	GinkgoHelper()
+	var out []ec2types.Instance
+	pages := ec2.NewDescribeInstancesPaginator(ec, &ec2.DescribeInstancesInput{Filters: []ec2types.Filter{{Name: aws.String("tag:" + fleet.TagEnvID), Values: []string{env}}}})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			// An AWS SDK error is reported by its message alone.
+			Fail(fmt.Sprintf("the instances of environment %s: %v", env, err))
+		}
+		for _, r := range page.Reservations {
+			out = append(out, r.Instances...)
+		}
+	}
+	return out
+}
+
+// deploymentInstances returns the IDs of the instances tagged with
+// deployment that haven't stopped or terminated.
+func deploymentInstances(ctx context.Context, ec *ec2.Client, deployment string) ([]string, error) {
+	var out []string
+	pages := ec2.NewDescribeInstancesPaginator(ec, &ec2.DescribeInstancesInput{Filters: []ec2types.Filter{
+		{Name: aws.String("tag:" + fleet.TagDeployment), Values: []string{deployment}},
+		{Name: aws.String("instance-state-name"), Values: []string{"pending", "running", "shutting-down", "stopping"}},
+	}})
+	for pages.HasMorePages() {
+		page, err := pages.NextPage(ctx)
+		if err != nil {
+			return nil, fmt.Errorf("the instances of deployment %s: %w", deployment, err)
+		}
+		for _, r := range page.Reservations {
+			for _, i := range r.Instances {
+				out = append(out, aws.ToString(i.InstanceId))
+			}
+		}
+	}
+	return out, nil
+}

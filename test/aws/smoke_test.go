@@ -11,6 +11,9 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/aws/aws-sdk-go-v2/aws"
+	awsconfig "github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/service/lambda"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/testkit"
@@ -184,6 +187,7 @@ var _ = Describe("A deployment in AWS", Ordered, Label(testsupport.AWS, testsupp
 		testsupport.Op("agent.register"), testsupport.Op("agent.connect"), testsupport.Op("job.acquire"), testsupport.Op("job.start"),
 		testsupport.Op("job.finish"), testsupport.Op("dispatch.ping"), testsupport.Op("agent.disconnect"),
 	), func(ctx SpecContext) {
+		skipUnlessSyntheticAgents(ctx)
 		j := jobs[normalStep]
 		Expect(j).NotTo(BeNil(), "the reactor provisioned the job's environment")
 		agent, seen := newAgent(ctx, run+"-"+normalStep, j)
@@ -207,6 +211,7 @@ var _ = Describe("A deployment in AWS", Ordered, Label(testsupport.AWS, testsupp
 	}, SpecTimeout(5*time.Minute))
 
 	It("fires the accepted-not-started deadline on a job whose agent stopped once it acquired it", Label(testsupport.Req(21), testsupport.Req(23)), func(ctx SpecContext) {
+		skipUnlessSyntheticAgents(ctx)
 		j := jobs[crashStep]
 		Expect(j).NotTo(BeNil(), "the reactor provisioned the job's environment")
 		agent, seen := newAgent(ctx, run+"-"+crashStep, j)
@@ -415,4 +420,24 @@ func permanent(err error) bool {
 		return true
 	}
 	return false
+}
+
+// skipUnlessSyntheticAgents skips a spec that runs its own agent for an
+// environment unless the deployment's reactor provisions with the fake
+// backend. Any other backend boots a real agent for the environment too,
+// which takes the job and the acquisition token first.
+func skipUnlessSyntheticAgents(ctx context.Context) {
+	GinkgoHelper()
+	cfg, err := awsconfig.LoadDefaultConfig(ctx)
+	Expect(err).NotTo(HaveOccurred())
+	fn := deployed("thresh") + "-reactor"
+	out, err := lambda.NewFromConfig(cfg).GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(fn)})
+	Expect(err).NotTo(HaveOccurred(), "reading %s's configuration", fn)
+	var backend string
+	if out.Environment != nil {
+		backend = out.Environment.Variables["THRESH_BACKEND"]
+	}
+	if backend != "fake" {
+		Skip(fmt.Sprintf("%s provisions with the %q backend, whose own agents take the environment's job", fn, backend))
+	}
 }

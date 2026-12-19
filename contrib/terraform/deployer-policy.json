@@ -278,6 +278,24 @@
       "Resource": "*"
     },
     {
+      "Sid": "EnvironmentComponent",
+      "Effect": "Allow",
+      "Action": [
+        "s3:PutObject",
+        "s3:GetObject",
+        "s3:GetObjectTagging",
+        "s3:DeleteObject",
+        "s3:DeleteObjectVersion"
+      ],
+      "Resource": "arn:aws:s3:::thresh*/images/environment/*"
+    },
+    {
+      "Sid": "EnvironmentComponentVersions",
+      "Effect": "Allow",
+      "Action": "s3:ListBucketVersions",
+      "Resource": "arn:aws:s3:::thresh*"
+    },
+    {
       "Sid": "Certificate",
       "Effect": "Allow",
       "Action": [

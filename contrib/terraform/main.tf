@@ -166,6 +166,7 @@ module "environments" {
   name                 = var.name
   tags                 = local.tags
   image_dir            = "${path.module}/../../images/ami"
+  bucket               = module.data.buckets["thresh"].name
   build_instance_types = var.image_build_instance_types
 }
 

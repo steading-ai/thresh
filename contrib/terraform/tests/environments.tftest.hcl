@@ -45,6 +45,7 @@ variables {
   name                 = "deploy"
   tags                 = {}
   image_dir            = "../../images/ami"
+  bucket               = "deploy"
   build_instance_types = { arm64 = ["c7g.large"], x86_64 = ["c7i.large"] }
 }
 
@@ -56,22 +57,22 @@ run "the_pinned_image" {
   }
 
   assert {
-    condition     = strcontains(aws_imagebuilder_component.environment.data, "buildkite-agent-linux-arm64-${output.image.agent_version}.tar.gz")
+    condition     = strcontains(aws_s3_object.component.content, "buildkite-agent-linux-arm64-${output.image.agent_version}.tar.gz")
     error_message = "The component doesn't install the pinned agent."
   }
 
   assert {
-    condition     = strcontains(aws_imagebuilder_component.environment.data, "              exec 3< <(printf '%s\\n' \"$token\")")
+    condition     = strcontains(aws_s3_object.component.content, "              exec 3< <(printf '%s\\n' \"$token\")")
     error_message = "The component doesn't carry boot.sh, indented into its content."
   }
 
   assert {
-    condition     = strcontains(aws_imagebuilder_component.environment.data, "              ExecStart=/opt/thresh/boot.sh")
+    condition     = strcontains(aws_s3_object.component.content, "              ExecStart=/opt/thresh/boot.sh")
     error_message = "The component doesn't carry thresh-agent.service."
   }
 
   assert {
-    condition     = length(regexall("\\$\\{", aws_imagebuilder_component.environment.data)) == length(regexall("\\$\\{", file("../../images/ami/boot.sh")))
+    condition     = length(regexall("\\$\\{", aws_s3_object.component.content)) == length(regexall("\\$\\{", file("../../images/ami/boot.sh")))
     error_message = "The component holds an interpolation templatefile didn't fill."
   }
 
@@ -96,7 +97,7 @@ run "the_pinned_image" {
   }
 
   assert {
-    condition     = !contains(keys(output.image.pipelines), "x86_64") || strcontains(aws_imagebuilder_component.environment.data, "buildkite-agent-linux-amd64-${output.image.agent_version}.tar.gz")
+    condition     = !contains(keys(output.image.pipelines), "x86_64") || strcontains(aws_s3_object.component.content, "buildkite-agent-linux-amd64-${output.image.agent_version}.tar.gz")
     error_message = "An x86_64 image is built from a component that doesn't install the amd64 agent."
   }
 

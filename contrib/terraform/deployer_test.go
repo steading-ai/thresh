@@ -60,6 +60,7 @@ var deployerNeeds = map[string][]string{
 	"aws_route53_record":                                 {"route53:ChangeResourceRecordSets", "route53:ListResourceRecordSets", "route53:GetHostedZone", "route53:GetChange"},
 	"aws_caller_identity":                                {"sts:GetCallerIdentity"},
 	"aws_ami":                                            {"ec2:DescribeImages"},
+	"aws_s3_object":                                      {"s3:PutObject", "s3:GetObject", "s3:GetObjectTagging", "s3:ListBucketVersions", "s3:DeleteObject", "s3:DeleteObjectVersion"},
 	"aws_imagebuilder_component":                         {"imagebuilder:CreateComponent", "imagebuilder:GetComponent", "imagebuilder:DeleteComponent", "imagebuilder:TagResource", "imagebuilder:ListTagsForResource"},
 	"aws_imagebuilder_image_recipe":                      {"imagebuilder:CreateImageRecipe", "imagebuilder:GetImageRecipe", "imagebuilder:DeleteImageRecipe"},
 	"aws_imagebuilder_infrastructure_configuration":      {"imagebuilder:CreateInfrastructureConfiguration", "imagebuilder:GetInfrastructureConfiguration", "imagebuilder:UpdateInfrastructureConfiguration", "imagebuilder:DeleteInfrastructureConfiguration", "iam:PassRole", "iam:GetInstanceProfile", "iam:CreateServiceLinkedRole"},

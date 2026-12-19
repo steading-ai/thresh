@@ -59,11 +59,22 @@ data "aws_ami" "base" {
   }
 }
 
+# The rendered component, which Image Builder reads with the deployer's
+# identity when it creates a version. Passing it by uri rather than as data
+# lifts the 16,000-character cap on inline data
+# (https://docs.aws.amazon.com/imagebuilder/latest/APIReference/API_CreateComponent.html).
+resource "aws_s3_object" "component" {
+  bucket       = var.bucket
+  key          = "images/environment/component.yaml"
+  content      = local.component
+  content_type = "application/yaml"
+}
+
 resource "aws_imagebuilder_component" "environment" {
   name     = "${var.name}-environment"
   platform = "Linux"
   version  = local.component_version
-  data     = local.component
+  uri      = "s3://${aws_s3_object.component.bucket}/${aws_s3_object.component.key}"
   # Earlier versions stay, since a recipe that built an image may still
   # name them; they cost nothing.
   skip_destroy = true

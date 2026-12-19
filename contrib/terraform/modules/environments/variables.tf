@@ -13,6 +13,11 @@ variable "image_dir" {
   type        = string
 }
 
+variable "bucket" {
+  description = "The deployment's bucket, which holds the rendered component under images/environment/."
+  type        = string
+}
+
 variable "build_instance_types" {
   description = "Per architecture built, as EC2 names it (arm64, x86_64), the instance types Image Builder may build that architecture's image on, which must be of that architecture."
   type        = map(list(string))

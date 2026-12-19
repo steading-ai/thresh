@@ -84,7 +84,16 @@ resource "aws_lambda_event_source_mapping" "queue" {
   event_source_arn        = var.queues[each.key].arn
   batch_size              = each.value.batch_size
   function_response_types = each.value.report_batch_item_failures ? ["ReportBatchItemFailures"] : []
-  tags                    = var.tags
+
+  # 0 leaves the mapping uncapped.
+  dynamic "scaling_config" {
+    for_each = each.value.maximum_concurrency > 0 ? [each.value.maximum_concurrency] : []
+    content {
+      maximum_concurrency = scaling_config.value
+    }
+  }
+
+  tags = var.tags
 }
 
 resource "aws_lambda_event_source_mapping" "stream" {

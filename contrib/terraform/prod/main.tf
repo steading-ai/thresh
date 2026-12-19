@@ -46,6 +46,11 @@ variable "global_env_limit" {
   default     = 4
 }
 
+variable "alarm_email" {
+  description = "Where the deployment's alarms send their email. AWS mails it a link to confirm before the first alarm reaches it."
+  type        = string
+}
+
 provider "aws" {
   region = var.region
 }
@@ -65,6 +70,7 @@ module "thresh" {
   environment_image   = true
   environment_network = true
   github_app_id       = "6282608" # thresh-stead, installed on ivy/containerfiles
+  alarm_actions       = [aws_sns_topic.alarms.arn]
   tags                = { "thresh:environment" = "prod" }
 
   # The sandbox shares this account's Lambda concurrency; prod's request
@@ -82,4 +88,15 @@ module "thresh" {
 output "thresh" {
   description = "Everything the module reports."
   value       = module.thresh
+}
+
+resource "aws_sns_topic" "alarms" {
+  name = "thresh-stead-alarms"
+  tags = { "thresh:environment" = "prod", "thresh:deployment" = "thresh-stead" }
+}
+
+resource "aws_sns_topic_subscription" "alarms" {
+  topic_arn = aws_sns_topic.alarms.arn
+  protocol  = "email"
+  endpoint  = var.alarm_email
 }

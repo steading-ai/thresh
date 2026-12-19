@@ -119,7 +119,7 @@ With no work, a deployment holds no environments, runs no function, and arms no 
 | Item | Price | Idle a month |
 |---|---|---:|
 | The KMS signing key | $1 a key a month[^kms-price] | `1 × $1 = $1.00` |
-| Alarms on the stream recovery queue and the scheduling dead-letter queue ([ADR 0003](adr/0003-events-and-deadlines.md)) and the log compaction dead-letter queue ([ADR 0009](adr/0009-packaging-and-deployment.md)) | $0.10 an alarm metric a month, ten free for the whole account[^cw-alarm] | `3 alarms ≤ 10 free = $0` |
+| Alarms on the stream recovery queue and the events and EC2 events dead-letter queues ([ADR 0003](adr/0003-events-and-deadlines.md)) and the log compaction dead-letter queue ([ADR 0009](adr/0009-packaging-and-deployment.md)) | $0.10 an alarm metric a month, ten free for the whole account[^cw-alarm] | `4 alarms ≤ 10 free = $0` |
 | DynamoDB storage of what the table keeps | $0.25 a GB-month, the first 25 GB free[^ddb-price] | `$0` up to 25 GB[^ddb-price] |
 | S3 storage of compacted logs and artifacts | $0.023 a GB-month, the first 50 TB[^s3-price] | by what is kept |
 | CloudWatch Logs storage of the functions' logs | $0.03 a GB-month[^cwl-price] | by what is kept |

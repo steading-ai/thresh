@@ -112,6 +112,7 @@ locals {
       THRESH_KMS_KEYS             = module.data.signing_key.arn
       THRESH_COMPACTION_QUEUE_URL = module.data.queues["thresh-log-compaction"].url
       THRESH_SCHEDULING_QUEUE_URL = module.data.queues["thresh-scheduling.fifo"].url
+      THRESH_EVENTS_QUEUE_URL     = module.data.queues["thresh-events.fifo"].url
       THRESH_GLOBAL_ENV_LIMIT     = tostring(var.global_env_limit)
       },
       var.github_app_id == null ? {} : { THRESH_GITHUB_APP_ID = var.github_app_id },

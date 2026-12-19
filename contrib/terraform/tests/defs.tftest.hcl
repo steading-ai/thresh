@@ -122,7 +122,7 @@ run "every_function_and_mapping" {
     condition = alltrue(flatten([for f, vars in {
       edge      = ["THRESH_TABLE", "THRESH_BUCKET", "THRESH_KMS_KEYS"]
       api       = ["THRESH_TABLE", "THRESH_BUCKET", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN"]
-      reactor   = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_EDGE_ENDPOINT", "THRESH_COMPACTION_QUEUE_URL", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN", "THRESH_GLOBAL_ENV_LIMIT", "THRESH_KMS_KEYS"]
+      reactor   = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_EDGE_ENDPOINT", "THRESH_COMPACTION_QUEUE_URL", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_EVENTS_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN", "THRESH_GLOBAL_ENV_LIMIT", "THRESH_KMS_KEYS"]
       scheduler = ["THRESH_TABLE", "THRESH_BACKEND", "THRESH_DEAD_LETTER_QUEUE", "THRESH_SCHEDULING_QUEUE_URL", "THRESH_TIMERS_QUEUE_URL", "THRESH_TIMERS_QUEUE_ARN", "THRESH_TIMERS_ROLE_ARN"]
       timers    = ["THRESH_TABLE", "THRESH_SCHEDULING_QUEUE_URL"]
       compactor = ["THRESH_TABLE", "THRESH_BUCKET"]
@@ -149,6 +149,17 @@ run "every_function_and_mapping" {
       [for f in ["reactor", "scheduler"] : one([for s in jsondecode(local.policies[f]).Statement : s.Resource if s.Sid == "Schedules"]) == "arn:aws:scheduler:us-east-1:123456789012:schedule/${output.scheduler.group}/*"],
     ))
     error_message = "The functions that keep schedules should keep them in the deployment's own group, and be allowed no other."
+  }
+
+  assert {
+    # The dead-letter queues no function drains, and the stream's recovery
+    # queue; the scheduling DLQ is drained by the scheduler.
+    condition = (
+      sort(keys(aws_cloudwatch_metric_alarm.failure_queue)) == sort(["thresh-ec2-events-dlq", "thresh-events-dlq.fifo", "thresh-log-compaction-dlq", "thresh-stream-recovery"]) &&
+      aws_cloudwatch_metric_alarm.failure_queue["thresh-events-dlq.fifo"].dimensions.QueueName == "deploy-events-dlq.fifo" &&
+      alltrue([for a in aws_cloudwatch_metric_alarm.failure_queue : a.threshold == 0 && a.comparison_operator == "GreaterThanThreshold" && length(a.alarm_actions) == 0])
+    )
+    error_message = "Each queue that only fills on a lasting failure should have an alarm on its depth, notifying no one unless alarm_actions says."
   }
 
   assert {
@@ -430,6 +441,21 @@ run "the_functions_as_defs_declares_them" {
       contains(aws_lambda_event_source_mapping.queue[m.queue].function_response_types, "ReportBatchItemFailures") == m.report_batch_item_failures
     )])
     error_message = "A queue's mapping isn't as defs.json declares it."
+  }
+
+  assert {
+    condition = alltrue([for m in jsondecode(file("defs.json")).queue_mappings : (
+      m.maximum_concurrency > 0
+      ? one(aws_lambda_event_source_mapping.queue[m.queue].scaling_config).maximum_concurrency == m.maximum_concurrency
+      : length(aws_lambda_event_source_mapping.queue[m.queue].scaling_config) == 0
+    )])
+    error_message = "A queue's mapping isn't capped as defs.json's maximum_concurrency says."
+  }
+
+  assert {
+    # The event-log writers stay under the reactor's reservation in prod.
+    condition     = one(aws_lambda_event_source_mapping.queue["thresh-events.fifo"].scaling_config).maximum_concurrency == 5
+    error_message = "The events queue's mapping should run at most 5 writers."
   }
 
   assert {

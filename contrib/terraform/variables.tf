@@ -43,6 +43,12 @@ variable "reserved_concurrency" {
   }
 }
 
+variable "alarm_actions" {
+  description = "The ARNs, such as SNS topics', that each alarm notifies when it fires and when it clears. Empty, the alarms change state without notifying anyone."
+  type        = list(string)
+  default     = []
+}
+
 variable "artifact_retention_days" {
   description = "How many days after its creation an artifact in the deployment's storage can be downloaded, after which a lifecycle rule deletes it, as Buildkite's artifact retention does (THRESH_ARTIFACT_RETENTION_DAYS)."
   type        = number

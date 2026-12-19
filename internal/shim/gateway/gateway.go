@@ -89,9 +89,9 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		in.path = raw
-		g.buffered(w, r, route, in.httpAPIEvent(), decodeHTTPAPI)
+		g.buffered(w, r, route, in.httpAPIEvent(), decodeHTTPAPI, routes.MaxInvokePayload)
 	case routes.RESTBuffered:
-		g.buffered(w, r, route, in.restEvent(), decodeREST)
+		g.buffered(w, r, route, in.restEvent(), decodeREST, 0)
 	case routes.RESTStream:
 		g.stream(w, r, route, in.restEvent())
 	default:
@@ -119,7 +119,11 @@ type response struct {
 // buffered invokes route's function with event and writes its response.
 // The client gets 504 once the integration timeout passes; the function
 // may still be running, as on AWS.
-func (g *Gateway) buffered(w http.ResponseWriter, r *http.Request, route routes.Route, event any, decode func([]byte) (response, error)) {
+// buffered invokes route's function with event and answers with its
+// response. An event over maxEvent, when that is positive, is answered 413
+// without invoking anything, as the HTTP API answers an event past
+// Lambda's invocation payload; how a REST API answers one is unmeasured.
+func (g *Gateway) buffered(w http.ResponseWriter, r *http.Request, route routes.Route, event any, decode func([]byte) (response, error), maxEvent int) {
 	inv := g.Functions[route.Function]
 	if inv == nil {
 		g.fail(r.Context(), w, route, errors.New("no function "+route.Function))
@@ -130,7 +134,7 @@ func (g *Gateway) buffered(w http.ResponseWriter, r *http.Request, route routes.
 		g.fail(r.Context(), w, route, err)
 		return
 	}
-	if len(payload) > routes.MaxInvokePayload {
+	if maxEvent > 0 && len(payload) > maxEvent {
 		reply(w, http.StatusRequestEntityTooLarge, msgTooLarge)
 		return
 	}

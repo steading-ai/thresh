@@ -24,7 +24,7 @@ const (
 	ingressQueue = "ingress"
 	ingressStep  = "log"
 	// ingressLog is the synthetic job's log: 1.2 MB in four seconds,
-	// more than one chunk at the agent's default chunk size.
+	// which the agent uploads in several chunks.
 	ingressLog      = 1_200_000
 	ingressPipeline = "steps:\n  - label: " + ingressStep + "\n    key: " + ingressStep + "\n    command: synthetic:normal:4s:300kbps\n"
 	// lambdaPayload is Lambda's limit on a synchronous invocation's
@@ -89,7 +89,7 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 		}, NodeTimeout(endBuildBudget+5*time.Minute))
 	})
 
-	It("bootstraps a token and writes a build of one synthetic job, whose environment the reactor provisions", func(ctx SpecContext) {
+	It("bootstraps a token and writes a build of one synthetic job, whose environment the reactor provisions", Label(testsupport.Req(31), testsupport.Req(17)), func(ctx SpecContext) {
 		api.bearer = strings.TrimSpace(threshctl(ctx, "token", "-scopes", "operate", "-description", run, "-table", suite.Table))
 		Expect(strings.HasPrefix(api.bearer, apitoken.Prefix)).To(BeTrue(), "threshctl printed something other than a native API token")
 		mine, err := findToken(ctx, api, run)
@@ -141,11 +141,11 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 			for {
 				got, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job.GetJobId(), Offset: offset})
 				g.Expect(err).NotTo(HaveOccurred())
-				if len(got.GetContent()) == 0 {
-					break
-				}
 				stored = append(stored, got.GetContent()...)
 				offset = got.GetNextOffset()
+				if got.GetComplete() || len(got.GetContent()) == 0 {
+					break
+				}
 			}
 			g.Expect(len(stored)).To(Equal(ingressLog), "the stored log's length")
 		}).WithTimeout(time.Minute).WithPolling(2 * time.Second).Should(Succeed())
@@ -168,6 +168,8 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 		Entry("a twice-escaped slash arrives as a real one", "x%252Fy", http.StatusNotFound),
 		Entry("a thrice-escaped slash arrives escaped, one segment", "x%25252Fy", http.StatusUnauthorized),
 		Entry("a lone percent after one decode is refused", "x%25y", http.StatusBadRequest),
+		// Delivered as x%y, which the function's adapter refuses.
+		Entry("a lone percent after two decodes reaches the function, which refuses it", "x%2525y", http.StatusBadRequest),
 	)
 
 	It("refuses a body over the HTTP API's limit at the gateway with 413", Label(testsupport.Req(35)), func(ctx SpecContext) {

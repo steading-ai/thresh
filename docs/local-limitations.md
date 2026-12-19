@@ -4,7 +4,7 @@ What the local stack can't show about the deployed system. Each entry says what 
 
 ## Gzip request bodies through the HTTP API
 
-Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). The local gateway shim (`internal/shim/gateway`) base64-encodes any body with a `Content-Encoding`, or that isn't UTF-8, unmodified and with its `Content-Encoding` header, as the deployed HTTP API does. On 2026-12-19 the `aws && ingress` spec (`test/aws/ingress_test.go`) uploaded a 1.2 MB synthetic log as four gzip chunks through the sandbox's `/v3`, each answered 201, and read it back through the native API byte for byte, as the deployment epic required (`thresh#109`).
+Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). The local gateway shim (`internal/shim/gateway`) base64-encodes any body with a `Content-Encoding`, or that isn't UTF-8, unmodified and with its `Content-Encoding` header, as the deployed HTTP API does. On 2026-12-19 the `aws && ingress` spec (`test/aws/ingress_test.go`) uploaded a 1.2 MB synthetic log as gzip chunks through the sandbox's `/v3` and read it back through the native API byte for byte, as the deployment epic required (`thresh#109`).
 
 ## Delivery of a stream's messages
 
@@ -18,7 +18,7 @@ The native API's streaming procedures carry protobuf request bodies (`applicatio
 
 The local gateway shim routes and builds events as API Gateway does, and enforces the HTTP API's 30-second integration timeout (`504`) and 10 MB payload limit (`413`) and the REST STREAM 15-minute stream and 5-minute idle timeouts, and answers `413`, as the deployed HTTP API does, for an event past Lambda's 6 MB limit on a synchronous invocation's payload, but not throttling, the REST STREAM bandwidth limit or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). On 2026-12-19 the deployed limits behaved as follows:
 
-- **10 MB payload limit:** a body one byte over it was answered `413` by the gateway, as the shim answers it.
+- **10 MB payload limit:** a body one byte over it was answered `413` by the gateway with no `Content-Type`; the shim answers the same status with `application/json`.
 - **Lambda's 6 MB invocation payload:** a 7 MB body under the HTTP API's limit was answered `413` too, with `Content-Type: application/json`, without invoking the edge, as the shim answers it.
 - **REST STREAM limits:** a quiet watch stayed open past the 5-minute idle timeout on heartbeats, and one held to the server's 14 minutes ended cleanly.
 
@@ -26,7 +26,7 @@ The `aws && ingress` and `aws && streaming` specs prove these for the deployment
 
 ## Path escapes through the HTTP API's custom domain
 
-The custom domain's front end undoes a request path's escapes once, refusing an invalid one with an HTML `400`, and the HTTP API undoes the result's once more, refusing an invalid one with `400` `{"message":"Bad Request"}`, before the function's `rawPath`. So `%2F` and `%252F` reach the edge as a real slash, `%25252F` as `%2F`, and `%25` is refused before any invocation. The gateway shim decodes twice in the same way (`internal/shim/gateway`); net/http's server stands in for the front end's refusal with a `400` of its own. The `aws && ingress` spec proves the deployed behaviour for the deployment epic (`test/aws/ingress_test.go`, `thresh#109`). The HTTP API's own `execute-api` URL, which no client uses, was not measured.
+Measured on 2026-12-19: the custom domain's front end undoes a request path's escapes once, refusing an invalid one with an HTML `400`, and the HTTP API undoes the result's once more, refusing an invalid one with `400` `{"message":"Bad Request"}`, before the function's `rawPath`. So `%2F` and `%252F` reach the edge as a real slash, `%25252F` as `%2F`, and `%25` is refused before any invocation; `%2525` reaches the function as a lone `%`, which Workshop's `lambdahttp` adapter refuses with `400`. Only `rawPath` was measured: the event's `requestContext.http.path` and path parameters are assumed to carry the same decoded path. The gateway shim decodes twice in the same way (`internal/shim/gateway`); net/http's server stands in for the front end's refusal with a `400` of its own. The `aws && ingress` spec proves the deployed behaviour for the deployment epic (`test/aws/ingress_test.go`, `thresh#109`). The HTTP API's own `execute-api` URL, which no client uses, was not measured.
 
 ## Lambda concurrency, scaling and cold starts
 

@@ -100,7 +100,8 @@ func (in inbound) httpAPIEvent() events.APIGatewayV2HTTPRequest {
 			TimeEpoch:    in.now.UnixMilli(),
 			HTTP: events.APIGatewayV2HTTPRequestContextHTTPDescription{
 				Method: in.r.Method,
-				// The same decoded path as rawPath.
+				// The same decoded path as rawPath; only rawPath was
+				// measured on AWS (docs/local-limitations.md).
 				Path:      in.path,
 				Protocol:  in.r.Proto,
 				SourceIP:  sourceIP(in.r),

@@ -35,4 +35,7 @@ enum ArtifactState {
   ARTIFACT_STATE_FINISHED = 2;
   // The job reported the upload failed.
   ARTIFACT_STATE_ERROR = 3;
+  // Uploaded, and past the deployment's artifact retention: its bytes
+  // are deleted, or soon will be, and it can't be downloaded.
+  ARTIFACT_STATE_EXPIRED = 4;
 }

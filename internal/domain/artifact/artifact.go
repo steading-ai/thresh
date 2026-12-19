@@ -23,6 +23,9 @@ const (
 	New      State = "new"
 	Finished State = "finished"
 	Error    State = "error"
+	// Expired is a finished artifact in Thresh's storage past the
+	// retention, which no record holds: a read derives it (Aged).
+	Expired State = "expired"
 )
 
 // Artifact is one artifact of a job.
@@ -55,6 +58,19 @@ type Artifact struct {
 
 // Hosted reports whether its bytes are in Thresh's storage.
 func (a Artifact) Hosted() bool { return a.UploadDestination == "" }
+
+// Aged returns a as a read at now sees it: Expired when it is a finished
+// artifact in Thresh's storage created retention or longer before now,
+// whose object the storage's lifecycle rule deletes
+// (internal/infra/defs, Artifacts). Its record is created before its
+// upload, so it reads as expired before its object can be gone. A
+// retention of zero keeps every artifact.
+func Aged(a Artifact, retention time.Duration, now time.Time) Artifact {
+	if retention > 0 && a.Hosted() && a.State == Finished && !now.Before(a.CreatedAt.Add(retention)) {
+		a.State = Expired
+	}
+	return a
+}
 
 // Batch is one artifacts.batch.create, keyed by the agent's batch ID.
 type Batch struct {
@@ -197,6 +213,9 @@ type Service struct {
 	// PartSize is the smallest part of a multipart upload but for any
 	// remainder the agent spreads; DefaultPartSize when zero.
 	PartSize int64
+	// Retention is how long after its creation an artifact in Thresh's
+	// storage can be downloaded (Aged); zero keeps every artifact.
+	Retention time.Duration
 	// NewID returns a new artifact ID; a random UUID when nil.
 	NewID func() string
 	// Now is the clock; time.Now when nil.

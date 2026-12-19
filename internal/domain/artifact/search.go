@@ -58,7 +58,7 @@ func (s *Service) Search(ctx context.Context, c Caller, buildID string, q Query)
 			return nil, ErrForbidden
 		}
 	}
-	as, err := s.Store.Artifacts(ctx, buildID)
+	as, err := s.Artifacts(ctx, buildID)
 	if err != nil {
 		return nil, err
 	}
@@ -123,9 +123,17 @@ func (s *Service) Search(ctx context.Context, c Caller, buildID string, q Query)
 	return out, nil
 }
 
-// Artifacts returns every artifact of build buildID, for the native API.
+// Artifacts returns every artifact of build buildID, as Aged sees each.
 func (s *Service) Artifacts(ctx context.Context, buildID string) ([]Artifact, error) {
-	return s.Store.Artifacts(ctx, buildID)
+	as, err := s.Store.Artifacts(ctx, buildID)
+	if err != nil {
+		return nil, err
+	}
+	now := s.now()
+	for i := range as {
+		as[i] = Aged(as[i], s.Retention, now)
+	}
+	return as, nil
 }
 
 // latestAttempts drops the artifacts of jobs a retry replaced.

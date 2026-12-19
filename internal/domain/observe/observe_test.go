@@ -318,4 +318,21 @@ var _ = Describe("A build's artifacts", Label(testsupport.Unit, testsupport.Req(
 		_, err = w.svc.DownloadURL(ctx, all, "B1", "A4")
 		Expect(err).To(MatchError(observe.ErrNotFound), "an artifact of another build")
 	})
+
+	It("lists a finished one past the retention as expired and refuses its download, keeping a newer one", func(ctx SpecContext) {
+		w.svc.ArtifactRetention = 7 * 24 * time.Hour
+		w.artifacts.As[0].CreatedAt = t0.Add(-7 * 24 * time.Hour)
+		w.artifacts.As[1].CreatedAt = t0.Add(-7*24*time.Hour + time.Second)
+		as, err := w.svc.ListArtifacts(ctx, all, "B1", observe.ArtifactFilter{})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(as).To(HaveExactElements(
+			And(HaveField("ID", "A1"), HaveField("State", artifact.Finished)),
+			HaveField("ID", "A2"),
+			And(HaveField("ID", "A3"), HaveField("State", artifact.Expired))))
+		_, err = w.svc.DownloadURL(ctx, all, "B1", "A3")
+		Expect(err).To(MatchError(observe.ErrExpired))
+		Expect(err).To(MatchError(observe.ErrNotDownloadable))
+		_, err = w.svc.DownloadURL(ctx, all, "B1", "A1")
+		Expect(err).NotTo(HaveOccurred())
+	})
 })

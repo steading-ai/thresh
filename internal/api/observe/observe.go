@@ -332,6 +332,11 @@ func (h *Handlers) GetArtifactDownloadUrl( //nolint:revive // the generated hand
 	ctx context.Context, req *threshv1.GetArtifactDownloadUrlRequest,
 ) (*threshv1.GetArtifactDownloadUrlResponse, error) {
 	d, err := h.Service.DownloadURL(ctx, h.Viewer(ctx), req.GetBuildId(), req.GetArtifactId())
+	if errors.Is(err, observe.ErrExpired) {
+		return nil, rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT,
+			"the artifact expired: it is older than the deployment's artifact retention, and its bytes are deleted",
+			rpcerror.WithCode(connect.CodeFailedPrecondition), rpcerror.WithMetadata("field", "artifact_id"))
+	}
 	if errors.Is(err, observe.ErrNotDownloadable) {
 		return nil, rpcerror.New(surfacev1.CommonReason_COMMON_REASON_INVALID_ARGUMENT,
 			"the artifact has no download: its upload didn't finish, or the job stored it elsewhere",
@@ -397,6 +402,8 @@ func artifactOf(a artifact.Artifact) *threshv1.Artifact {
 		st = threshv1.ArtifactState_ARTIFACT_STATE_FINISHED
 	case artifact.Error:
 		st = threshv1.ArtifactState_ARTIFACT_STATE_ERROR
+	case artifact.Expired:
+		st = threshv1.ArtifactState_ARTIFACT_STATE_EXPIRED
 	}
 	return &threshv1.Artifact{
 		ArtifactId: a.ID, BuildId: a.BuildID, JobId: a.JobID, Path: a.Path, SizeBytes: a.FileSize,

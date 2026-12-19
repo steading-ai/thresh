@@ -18,14 +18,18 @@ type Bucket struct {
 }
 
 // Expiry is a lifecycle rule expiring objects a number of whole days
-// after each was created: those that carry the tag, or every object when
-// TagKey is empty
+// after each was created: those that carry the tag, those under Prefix,
+// or every object when both are empty
 // (https://docs.aws.amazon.com/AmazonS3/latest/userguide/intro-lifecycle-rules.html).
+// A rule whose Setting is named takes its days from that deployment
+// setting, with Days its default.
 type Expiry struct {
 	ID       string
 	TagKey   string
 	TagValue string
+	Prefix   string
 	Days     int
+	Setting  string
 }
 
 // Tagging is the rule's tag as PutObject's Tagging header takes it.
@@ -64,13 +68,23 @@ var LogChunks = Expiry{
 // the item before the write time to fetch the object it named.
 var RetiredGraphs = Expiry{ID: "retired-graphs", TagKey: "thresh-object", TagValue: "graph-retired", Days: 1}
 
+// Artifacts expires the objects of artifacts uploaded to Thresh's
+// storage, all under artifacts/ (internal/domain/artifact, Key), a
+// deployment-wide number of days after each was created, as Buildkite's
+// artifact retention does
+// (https://buildkite.com/docs/pipelines/configure/artifact-retention).
+// The functions that read artifacts take the same days, so an artifact
+// reads as expired before its object can be gone: its record is created
+// before its upload, and S3 rounds an expiry up to the next midnight UTC.
+var Artifacts = Expiry{ID: "artifacts", Prefix: "artifacts/", Days: 30, Setting: "artifact_retention_days"}
+
 // Store holds job logs, artifacts and caches, under the per-job prefixes
 // docs/security.md scopes credentials to.
 // A compactor killed by its timeout, and an artifact whose agent never
 // reports its state, leave a multipart upload's parts, which S3 bills
 // until they are aborted; the rule aborts them once no compaction could
 // still complete them, long after an artifact's part URLs have expired.
-var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks, RetiredGraphs}, AbortUploadsAfter: 2}
+var Store = Bucket{Name: "thresh", Expiry: []Expiry{LogChunks, RetiredGraphs, Artifacts}, AbortUploadsAfter: 2}
 
 // CacheBlobs expires the cache's archives a retention after each was last
 // written. The agent rewrites an archive it restores by an exact hit, by

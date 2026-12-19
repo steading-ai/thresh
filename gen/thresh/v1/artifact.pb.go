@@ -35,6 +35,9 @@ const (
 	ArtifactState_ARTIFACT_STATE_FINISHED ArtifactState = 2
 	// The job reported the upload failed.
 	ArtifactState_ARTIFACT_STATE_ERROR ArtifactState = 3
+	// Uploaded, and past the deployment's artifact retention: its bytes
+	// are deleted, or soon will be, and it can't be downloaded.
+	ArtifactState_ARTIFACT_STATE_EXPIRED ArtifactState = 4
 )
 
 // Enum value maps for ArtifactState.
@@ -44,12 +47,14 @@ var (
 		1: "ARTIFACT_STATE_NEW",
 		2: "ARTIFACT_STATE_FINISHED",
 		3: "ARTIFACT_STATE_ERROR",
+		4: "ARTIFACT_STATE_EXPIRED",
 	}
 	ArtifactState_value = map[string]int32{
 		"ARTIFACT_STATE_UNSPECIFIED": 0,
 		"ARTIFACT_STATE_NEW":         1,
 		"ARTIFACT_STATE_FINISHED":    2,
 		"ARTIFACT_STATE_ERROR":       3,
+		"ARTIFACT_STATE_EXPIRED":     4,
 	}
 )
 
@@ -205,12 +210,13 @@ const file_thresh_v1_artifact_proto_rawDesc = "" +
 	"\x06sha256\x18\x06 \x01(\tB\x04\xe2A\x01\x03R\x06sha256\x124\n" +
 	"\x05state\x18\a \x01(\x0e2\x18.thresh.v1.ArtifactStateB\x04\xe2A\x01\x03R\x05state\x12?\n" +
 	"\n" +
-	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt*~\n" +
+	"created_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x03R\tcreatedAt*\x9a\x01\n" +
 	"\rArtifactState\x12\x1e\n" +
 	"\x1aARTIFACT_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ARTIFACT_STATE_NEW\x10\x01\x12\x1b\n" +
 	"\x17ARTIFACT_STATE_FINISHED\x10\x02\x12\x18\n" +
-	"\x14ARTIFACT_STATE_ERROR\x10\x03B\x99\x01\n" +
+	"\x14ARTIFACT_STATE_ERROR\x10\x03\x12\x1a\n" +
+	"\x16ARTIFACT_STATE_EXPIRED\x10\x04B\x99\x01\n" +
 	"\rcom.thresh.v1B\rArtifactProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +
 	"Thresh::V1b\x06proto3"
 

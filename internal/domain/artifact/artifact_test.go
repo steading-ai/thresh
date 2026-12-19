@@ -353,6 +353,23 @@ var _ = Describe("Artifacts", Label(testsupport.Unit, testsupport.Req(7)), func(
 				HaveField("DownloadURL", "https://bucket.s3.amazonaws.com/p/c.txt"), HaveField("UploadDestination", "s3://bucket/p"))))
 		})
 
+		It("leaves out of a finished search a hosted artifact past the retention, answering it expired with no URL, and keeps a newer one and a custom destination's", func() {
+			svc.Retention = 30 * 24 * time.Hour
+			upload(own, "job-1", "batch-1", "old.txt")
+			out := create(own, "job-1", artifact.CreateRequest{
+				BatchID: "batch-2", UploadDestination: "s3://bucket/p",
+				Artifacts: []artifact.NewArtifact{{Path: "c.txt", URL: "https://bucket.s3.amazonaws.com/p/c.txt"}},
+			})
+			finish(out.ArtifactIDs...)
+			clock = clock.Add(30 * 24 * time.Hour)
+			upload(own, "job-1", "batch-3", "new.txt")
+
+			Expect(paths(search(artifact.Query{Query: "*", State: artifact.Finished}))).To(Equal([]string{"c.txt", "new.txt"}))
+			Expect(search(artifact.Query{Query: "old.txt"})).To(HaveExactElements(And(
+				HaveField("State", artifact.Expired), HaveField("DownloadURL", ""))))
+			Expect(search(artifact.Query{Query: "old.txt", State: artifact.Expired})).To(HaveLen(1))
+		})
+
 		It("reads its own build, through a job token or its environment's agent token, and no other", Label(testsupport.Req(25)), func() {
 			upload(own, "job-1", "batch-1", "x.txt")
 			fs, err := svc.Search(ctx, artifact.Caller{EnvID: "env-1"}, "b1", artifact.Query{Query: "*"})
@@ -404,6 +421,23 @@ var _ = Describe("Artifacts", Label(testsupport.Unit, testsupport.Req(7)), func(
 				Expect(err).To(MatchError(artifact.ErrForbidden))
 			})
 		})
+	})
+
+	It("ages a finished hosted artifact into expired from the moment it is the retention old, and nothing else", func() {
+		created := time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC)
+		day := 24 * time.Hour
+		hosted := artifact.Artifact{State: artifact.Finished, CreatedAt: created}
+		Expect(artifact.Aged(hosted, 7*day, created.Add(7*day-time.Nanosecond)).State).To(Equal(artifact.Finished))
+		Expect(artifact.Aged(hosted, 7*day, created.Add(7*day)).State).To(Equal(artifact.Expired))
+		Expect(artifact.Aged(hosted, 0, created.Add(365*day)).State).To(Equal(artifact.Finished), "a zero retention keeps every artifact")
+		custom := hosted
+		custom.UploadDestination = "s3://bucket/p"
+		Expect(artifact.Aged(custom, 7*day, created.Add(8*day)).State).To(Equal(artifact.Finished), "the job's own storage keeps it")
+		for _, s := range []artifact.State{artifact.New, artifact.Error} {
+			a := hosted
+			a.State = s
+			Expect(artifact.Aged(a, 7*day, created.Add(8*day)).State).To(Equal(s))
+		}
 	})
 
 	It("refuses a threshold or part size S3 can't honour", func() {

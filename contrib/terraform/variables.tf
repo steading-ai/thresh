@@ -32,6 +32,17 @@ variable "log_retention_days" {
   default     = 30
 }
 
+variable "artifact_retention_days" {
+  description = "How many days after its upload starts an artifact in the deployment's storage can be downloaded, after which a lifecycle rule deletes it, as Buildkite's artifact retention does (THRESH_ARTIFACT_RETENTION_DAYS)."
+  type        = number
+  default     = 30
+
+  validation {
+    condition     = var.artifact_retention_days >= 1 && floor(var.artifact_retention_days) == var.artifact_retention_days
+    error_message = "artifact_retention_days is a whole number of days, at least 1."
+  }
+}
+
 variable "global_env_limit" {
   description = "The most environments the deployment runs at once (THRESH_GLOBAL_ENV_LIMIT)."
   type        = number

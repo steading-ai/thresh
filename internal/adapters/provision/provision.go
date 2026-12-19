@@ -408,7 +408,7 @@ func expire(ctx context.Context, c LifecycleAPI, b defs.Bucket) error {
 func lifecycle(b defs.Bucket) []s3types.LifecycleRule {
 	var rules []s3types.LifecycleRule
 	for _, e := range b.Expiry {
-		filter := &s3types.LifecycleRuleFilter{Prefix: aws.String("")}
+		filter := &s3types.LifecycleRuleFilter{Prefix: aws.String(e.Prefix)}
 		if e.TagKey != "" {
 			filter = &s3types.LifecycleRuleFilter{Tag: &s3types.Tag{Key: aws.String(e.TagKey), Value: aws.String(e.TagValue)}}
 		}

@@ -11,6 +11,7 @@ module "data" {
   name                = var.name
   tags                = local.tags
   deletion_protection = var.deletion_protection
+  expiry_days         = { artifact_retention_days = var.artifact_retention_days }
 }
 
 data "aws_region" "current" {}
@@ -80,8 +81,9 @@ locals {
   environment = {
     edge = merge(
       {
-        THRESH_KMS_KEYS     = module.data.signing_key.arn
-        THRESH_CACHE_BUCKET = module.data.buckets["thresh-cache"].name
+        THRESH_KMS_KEYS                = module.data.signing_key.arn
+        THRESH_CACHE_BUCKET            = module.data.buckets["thresh-cache"].name
+        THRESH_ARTIFACT_RETENTION_DAYS = tostring(var.artifact_retention_days)
       },
       var.oidc_issuer == null ? {} : { THRESH_OIDC_ISSUER = var.oidc_issuer },
       var.workload_identity == null ? {} : {
@@ -94,7 +96,8 @@ locals {
       },
     )
     api = {
-      THRESH_ENV = "aws"
+      THRESH_ENV                     = "aws"
+      THRESH_ARTIFACT_RETENTION_DAYS = tostring(var.artifact_retention_days)
       # The current key, then the one a rotation replaced.
       THRESH_KMS_HASH_KEYS = join(",", compact([module.data.keys["thresh-request-hash"].arn, var.previous_request_hash_key]))
       # Pipeline schedules send their timers to the timers queue.

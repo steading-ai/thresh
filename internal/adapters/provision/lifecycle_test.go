@@ -11,6 +11,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	"github.com/steading-ai/thresh/internal/adapters/provision"
+	"github.com/steading-ai/thresh/internal/domain/artifact"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
@@ -29,9 +30,9 @@ func (l *lifecycles) PutBucketLifecycleConfiguration(_ context.Context, in *s3.P
 var _ = Describe("the store bucket's lifecycle", Label(testsupport.Unit, testsupport.Req(10), testsupport.Op("logs.chunk.upload")), func() {
 	BeforeEach(testsupport.ForbidNetwork)
 
-	It("expires tagged log chunks and retired graphs after the days defs gives, and aborts incomplete uploads", Label(testsupport.Req(30)), func() {
+	It("expires tagged log chunks and retired graphs, and artifacts by prefix, after the days defs gives, and aborts incomplete uploads", Label(testsupport.Req(30)), func() {
 		rules := provision.Lifecycle(defs.Store)
-		Expect(rules).To(HaveLen(3))
+		Expect(rules).To(HaveLen(4))
 		for i, e := range []defs.Expiry{defs.LogChunks, defs.RetiredGraphs} {
 			r := rules[i]
 			Expect(aws.ToString(r.ID)).To(Equal(e.ID))
@@ -40,7 +41,13 @@ var _ = Describe("the store bucket's lifecycle", Label(testsupport.Unit, testsup
 			Expect(aws.ToInt32(r.Expiration.Days)).To(Equal(int32(e.Days)))
 			Expect(r.AbortIncompleteMultipartUpload).To(BeNil())
 		}
-		aborts := rules[2]
+		artifacts := rules[2]
+		Expect(aws.ToString(artifacts.ID)).To(Equal(defs.Artifacts.ID))
+		Expect(aws.ToString(artifacts.Filter.Prefix)).To(Equal("artifacts/"))
+		Expect(artifact.Key("b", "j", "a")).To(HavePrefix(aws.ToString(artifacts.Filter.Prefix)), "every artifact object is under it")
+		Expect(artifacts.Filter.Tag).To(BeNil())
+		Expect(aws.ToInt32(artifacts.Expiration.Days)).To(Equal(int32(defs.Artifacts.Days)))
+		aborts := rules[3]
 		Expect(aws.ToString(aborts.Filter.Prefix)).To(BeEmpty(), "every upload in the bucket")
 		Expect(aws.ToInt32(aborts.AbortIncompleteMultipartUpload.DaysAfterInitiation)).To(Equal(int32(defs.Store.AbortUploadsAfter)))
 		Expect(aborts.Expiration).To(BeNil())

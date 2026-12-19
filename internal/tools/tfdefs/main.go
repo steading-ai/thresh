@@ -53,7 +53,9 @@ type expiry struct {
 	ID       string `json:"id"`
 	TagKey   string `json:"tag_key,omitempty"`
 	TagValue string `json:"tag_value,omitempty"`
+	Prefix   string `json:"prefix,omitempty"`
 	Days     int    `json:"days"`
+	Setting  string `json:"setting,omitempty"`
 }
 
 type queue struct {

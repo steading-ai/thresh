@@ -50,20 +50,21 @@ import (
 
 // Settings is the function's configuration.
 type Settings struct {
-	Addr             string `config:"addr"`
-	Entry            string `config:"entry"`
-	Env              string `config:"env"`
-	DevRoutes        bool   `config:"dev_routes"`
-	DevToken         string `config:"dev_token"`
-	Table            string `config:"table"`
-	DynamoDBEndpoint string `config:"dynamodb_endpoint"`
-	Bucket           string `config:"bucket"`
-	S3PathStyle      bool   `config:"s3_path_style"`
-	ArtifactEndpoint string `config:"artifact_endpoint_url"`
-	ArtifactExpiry   int    `config:"artifact_url_expiry_seconds"`
-	StreamMax        int    `config:"stream_max_seconds"`
-	TimersQueueARN   string `config:"timers_queue_arn"`
-	TimersRole       string `config:"timers_role_arn"`
+	Addr              string `config:"addr"`
+	Entry             string `config:"entry"`
+	Env               string `config:"env"`
+	DevRoutes         bool   `config:"dev_routes"`
+	DevToken          string `config:"dev_token"`
+	Table             string `config:"table"`
+	DynamoDBEndpoint  string `config:"dynamodb_endpoint"`
+	Bucket            string `config:"bucket"`
+	S3PathStyle       bool   `config:"s3_path_style"`
+	ArtifactEndpoint  string `config:"artifact_endpoint_url"`
+	ArtifactExpiry    int    `config:"artifact_url_expiry_seconds"`
+	ArtifactRetention int    `config:"artifact_retention_days"`
+	StreamMax         int    `config:"stream_max_seconds"`
+	TimersQueueARN    string `config:"timers_queue_arn"`
+	TimersRole        string `config:"timers_role_arn"`
 	// KMSHashKeys name the KMS HMAC keys the request-hash keys derive
 	// from, the current first and then those receipts may still have been
 	// hashed under.
@@ -82,6 +83,7 @@ var Table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding job logs, artifacts and the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact download URLs it presigns name, when callers reach S3 at another address than the function does"},
+	{Name: "artifact_retention_days", Default: fmt.Sprint(defs.Artifacts.Days), Usage: "how many days after its creation an artifact in the deployment's storage can be downloaded, as the storage's lifecycle rule keeps it; at least 1"},
 	{Name: "artifact_url_expiry_seconds", Default: "600", Usage: "how long an artifact download URL works"},
 	{Name: "kms_hash_keys", Usage: "KMS HMAC key IDs, ARNs or aliases the idempotency request-hash keys derive from, the current one first; required where THRESH_ENV is aws, and with none a request's hash is unkeyed"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, thresh-timers, which pipeline schedules target; without it and timers_role_arn the API keeps no schedules"},
@@ -112,6 +114,8 @@ func check(s Settings) error {
 		return fmt.Errorf("api: THRESH_STREAM_MAX_SECONDS must be from 1 to %d", int(apiobserve.DefaultMaxStream/time.Second))
 	case s.Entry != "http" && s.Entry != "stream" && s.Entry != "any":
 		return errors.New("api: THRESH_ENTRY must be http, stream or any")
+	case s.ArtifactRetention < 1:
+		return fmt.Errorf("api: THRESH_ARTIFACT_RETENTION_DAYS must be at least 1, got %d", s.ArtifactRetention)
 	case s.ArtifactExpiry <= 0 || time.Duration(s.ArtifactExpiry)*time.Second > artifacts.MaxExpiry:
 		return fmt.Errorf("api: THRESH_ARTIFACT_URL_EXPIRY_SECONDS must be from 1 to %d", int(artifacts.MaxExpiry/time.Second))
 	case s.Env != "local" && s.Env != "aws":
@@ -177,14 +181,15 @@ func Handlers(ctx context.Context, s Settings) (buffered, streamed http.Handler,
 	}
 	logService := &logs.Service{Store: items.Logs{Table: t}, Blobs: bucket, MaxJobRuntime: defs.MaxJobRuntime * time.Hour}
 	reads := &observe.Service{
-		Store:          items.Observe{Table: t, Blobs: bucket},
-		Logs:           logService,
-		Events:         &event.Log{Store: items.Events{Table: t}},
-		Artifacts:      items.Artifacts{Table: t},
-		Annotations:    &annotation.Service{Store: items.Annotations{Table: t}},
-		Downloads:      storage,
-		DownloadExpiry: time.Duration(s.ArtifactExpiry) * time.Second,
-		Settle:         defs.EdgeTimeout * time.Second,
+		Store:             items.Observe{Table: t, Blobs: bucket},
+		Logs:              logService,
+		Events:            &event.Log{Store: items.Events{Table: t}},
+		Artifacts:         items.Artifacts{Table: t},
+		Annotations:       &annotation.Service{Store: items.Annotations{Table: t}},
+		Downloads:         storage,
+		DownloadExpiry:    time.Duration(s.ArtifactExpiry) * time.Second,
+		ArtifactRetention: time.Duration(s.ArtifactRetention) * 24 * time.Hour,
+		Settle:            defs.EdgeTimeout * time.Second,
 	}
 	submitter := &build.Submitter{Store: items.Submissions{Table: t, Blobs: bucket}, NewID: newID}
 	canceler := &cancel.Service{Store: items.Builds{Table: t, Blobs: bucket}}

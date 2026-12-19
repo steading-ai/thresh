@@ -141,11 +141,15 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
       }
       dynamic "filter" {
         for_each = try(rule.value.tag_key, null) == null ? [rule.value] : []
-        content {}
+        content {
+          prefix = try(rule.value.prefix, null)
+        }
       }
 
+      # A rule that names a setting takes its days from the deployment's
+      # value of it, when the deployment gives one.
       expiration {
-        days = rule.value.days
+        days = lookup(var.expiry_days, try(rule.value.setting, ""), rule.value.days)
       }
     }
   }

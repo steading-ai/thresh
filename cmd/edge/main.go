@@ -81,6 +81,7 @@ type settings struct {
 	S3PathStyle       bool     `config:"s3_path_style"`
 	ArtifactEndpoint  string   `config:"artifact_endpoint_url"`
 	ArtifactExpiry    int      `config:"artifact_url_expiry_seconds"`
+	ArtifactRetention int      `config:"artifact_retention_days"`
 	ArtifactThreshold int64    `config:"artifact_multipart_threshold_bytes"`
 	ArtifactPartSize  int64    `config:"artifact_part_size_bytes"`
 	OIDCIssuer        string   `config:"oidc_issuer"`
@@ -114,6 +115,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding large log chunks, artifacts and the build graphs too large for their items"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator needs"},
 	{Name: "artifact_endpoint_url", Usage: "the S3 endpoint the artifact URLs it presigns name, when environments reach S3 at another address than the edge does"},
+	{Name: "artifact_retention_days", Default: fmt.Sprint(defs.Artifacts.Days), Usage: "how many days after its creation an artifact in the deployment's storage can be downloaded, as the storage's lifecycle rule keeps it; at least 1"},
 	{Name: "artifact_url_expiry_seconds", Default: fmt.Sprint(int(artifacts.MaxExpiry / time.Second)), Usage: "how long each presigned artifact URL lasts, in seconds; positive and at most an hour"},
 	{Name: "artifact_multipart_threshold_bytes", Default: fmt.Sprint(int64(artifact.DefaultThreshold)), Usage: "the size above which an artifact is uploaded in parts, in bytes; from 5 MiB to 5 GiB"},
 	{Name: "oidc_issuer", Usage: "the OIDC issuer, iss: the origin relying parties read /.well-known/openid-configuration from, such as https://ci.example.com; jobs get no OIDC tokens when it is empty"},
@@ -184,6 +186,8 @@ func check(s settings) error {
 		// The agent would cut chunks the edge refuses with 413, and drop
 		// them.
 		return fmt.Errorf("edge: chunks_max_size_bytes %d is over the largest chunk the edge takes, %d", s.ChunksMaxSize, logs.DefaultMaxChunkSize)
+	case s.ArtifactRetention < 1:
+		return fmt.Errorf("edge: artifact_retention_days must be at least 1, got %d", s.ArtifactRetention)
 	case s.ArtifactExpiry <= 0 || time.Duration(s.ArtifactExpiry)*time.Second > artifacts.MaxExpiry:
 		return fmt.Errorf("edge: artifact_url_expiry_seconds must be from 1 to %d, got %d", int(artifacts.MaxExpiry/time.Second), s.ArtifactExpiry)
 	}
@@ -312,6 +316,7 @@ func build(ctx context.Context, s settings) (*edge.Router, error) {
 		Storage:   storage,
 		Threshold: s.ArtifactThreshold,
 		PartSize:  s.ArtifactPartSize,
+		Retention: time.Duration(s.ArtifactRetention) * 24 * time.Hour,
 	}})
 	edgecache.Register(rt, edgecache.Options{Cache: &cache.Service{Store: items.Caches{Table: t}, Retention: cache.DefaultRetention}})
 	edgemetadata.Register(rt, edgemetadata.Options{MetaData: &metadata.Service{Store: items.MetaDataStore{Table: t}}})

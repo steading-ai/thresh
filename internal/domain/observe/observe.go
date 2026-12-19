@@ -32,9 +32,12 @@ var (
 	// ErrBadCursor means a page cursor the store didn't return, which wraps
 	// ErrInvalid too.
 	ErrBadCursor = fmt.Errorf("%w: a cursor this list didn't return", ErrInvalid)
-	// ErrNotDownloadable means an artifact whose upload didn't finish, or that
-	// the job stored somewhere of its own.
+	// ErrNotDownloadable means an artifact whose upload didn't finish, that
+	// expired, or that the job stored somewhere of its own.
 	ErrNotDownloadable = errors.New("observe: the artifact has no download")
+	// ErrExpired means an artifact past the deployment's artifact
+	// retention (artifact.Aged); it is ErrNotDownloadable too.
+	ErrExpired = fmt.Errorf("%w: it expired", ErrNotDownloadable)
 )
 
 // Viewer is who reads: the pipelines, by slug, a token is restricted to,
@@ -155,6 +158,10 @@ type Service struct {
 	// Annotations reads annotations.
 	Annotations Annotations
 	Downloads   Downloads
+	// ArtifactRetention is how long after its creation an artifact in
+	// Thresh's storage can be downloaded (artifact.Aged); zero keeps every
+	// artifact.
+	ArtifactRetention time.Duration
 	// DownloadExpiry is how long a download URL works.
 	DownloadExpiry time.Duration
 	// Settle is how long after a job's finish is accepted every chunk the
@@ -491,6 +498,10 @@ func (s *Service) ListArtifacts(ctx context.Context, v Viewer, buildID string, f
 	if err != nil {
 		return nil, err
 	}
+	now := s.now()
+	for i := range as {
+		as[i] = artifact.Aged(as[i], s.ArtifactRetention, now)
+	}
 	var match func(string) bool
 	if f.PathGlob != "" {
 		re, err := artifact.Glob(f.PathGlob)
@@ -549,10 +560,14 @@ func (s *Service) DownloadURL(ctx context.Context, v Viewer, buildID, artifactID
 	if err != nil {
 		return Download{}, err
 	}
+	now := s.now()
+	a = artifact.Aged(a, s.ArtifactRetention, now)
+	if a.State == artifact.Expired {
+		return Download{}, fmt.Errorf("%w: artifact %s", ErrExpired, artifactID)
+	}
 	if a.State != artifact.Finished || a.Key == "" {
 		return Download{}, fmt.Errorf("%w: artifact %s is %s", ErrNotDownloadable, artifactID, a.State)
 	}
-	now := s.now()
 	url, err := s.Downloads.GetURL(ctx, a.Key)
 	if err != nil {
 		return Download{}, err

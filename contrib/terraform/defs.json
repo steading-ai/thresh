@@ -14,6 +14,12 @@
           "id": "retired-graphs",
           "tag_key": "thresh-object",
           "tag_value": "graph-retired"
+        },
+        {
+          "days": 30,
+          "id": "artifacts",
+          "prefix": "artifacts/",
+          "setting": "artifact_retention_days"
         }
       ],
       "job_reached": false,

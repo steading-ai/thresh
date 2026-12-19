@@ -292,6 +292,15 @@ run "the_table_as_defs_declares_it" {
     error_message = "A bucket's lifecycle rules, public access block, ownership or encryption aren't as defs.json declares them."
   }
 
+  # Compared apart, since a mocked provider makes up a filter's prefix
+  # where the module sets none.
+  assert {
+    condition = alltrue([for b in var.defs.buckets : alltrue([for e in b.expiry : (
+      [for r in aws_s3_bucket_lifecycle_configuration.this[b.name].rule : one(r.filter).prefix if r.id == e.id] == [e.prefix]
+    ) if try(e.prefix, null) != null])])
+    error_message = "A lifecycle rule that defs.json gives a prefix doesn't filter by it."
+  }
+
   assert {
     condition = (
       aws_kms_key.signing.customer_master_key_spec == "ECC_NIST_P256" &&
@@ -318,6 +327,45 @@ run "the_table_as_defs_declares_it" {
       [for b in aws_s3_bucket.this : b.tags], [for q in aws_sqs_queue.this : q.tags],
     ) : lookup(t, "thresh:deployment", "") == "deploy"])
     error_message = "A resource that takes tags lacks thresh:deployment."
+  }
+}
+
+run "an_artifact_retention" {
+  command = apply
+
+  module {
+    source = "./modules/data"
+  }
+
+  variables {
+    defs                = jsondecode(file("defs.json"))
+    name                = "deploy"
+    tags                = { "thresh:deployment" = "deploy" }
+    deletion_protection = false
+    expiry_days         = { artifact_retention_days = 7 }
+  }
+
+  assert {
+    condition     = [for r in aws_s3_bucket_lifecycle_configuration.this["thresh"].rule : [one(r.expiration).days, one(r.filter).prefix] if r.id == "artifacts"] == [[7, "artifacts/"]]
+    error_message = "The artifacts rule should expire objects under artifacts/ after the deployment's artifact_retention_days."
+  }
+
+  assert {
+    condition     = [for r in aws_s3_bucket_lifecycle_configuration.this["thresh"].rule : one(r.expiration).days if r.id == "log-chunks"] == [3]
+    error_message = "A rule that names no setting should keep the days defs gives it."
+  }
+}
+
+run "the_retention_reaches_the_functions" {
+  command = apply
+
+  variables {
+    artifact_retention_days = 7
+  }
+
+  assert {
+    condition     = local.function_environment["edge"].THRESH_ARTIFACT_RETENTION_DAYS == "7" && local.function_environment["api"].THRESH_ARTIFACT_RETENTION_DAYS == "7"
+    error_message = "The edge and the API should read the deployment's artifact_retention_days."
   }
 }
 

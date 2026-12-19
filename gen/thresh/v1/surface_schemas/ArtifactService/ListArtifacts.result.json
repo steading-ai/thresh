@@ -57,7 +57,8 @@
                 "unspecified",
                 "new",
                 "finished",
-                "error"
+                "error",
+                "expired"
               ]
             },
             {

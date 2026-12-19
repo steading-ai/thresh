@@ -84,7 +84,7 @@ The table below is every statement of every policy, and a unit spec (`contrib/te
 | `scheduler` | `iam:PassRole` | `<timers_role>` | Every schedule it arms runs as the Scheduler's role, passed only to Scheduler. |
 | `scheduler` | `logs:CreateLogStream`, `logs:PutLogEvents` | `<log_group>:*` | Its log group. |
 | `timers` | `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:UpdateItem`, `dynamodb:DeleteItem`, `dynamodb:ConditionCheckItem`, `dynamodb:Query`, `dynamodb:BatchGetItem` | `<table>` | `internal/store` calls on the table when a deadline expires a job, an environment or a build, and from the reconciler's sweep. |
-| `timers` | `dynamodb:Query` | `<table>/index/due`, `<table>/index/by_parent`, `<table>/index/limited` | Sweeps overdue deadlines on `due`, a deployment's concurrency groups on `by_parent`, and offers a group's next job on `limited`. |
+| `timers` | `dynamodb:Query` | `<table>/index/due`, `<table>/index/by_parent`, `<table>/index/limited`, `<table>/index/runnable_age` | Sweeps overdue deadlines on `due`, a deployment's concurrency groups and queues on `by_parent`, offers a group's next job on `limited`, and reads each queue's oldest runnable job on `runnable_age`. |
 | `timers` | `s3:GetObject` | `<store>/graphs/*` | Reads a build's graph when its lifetime ends it. |
 | `timers` | `s3:PutObject`, `s3:PutObjectTagging` | `<store>/graphs/*` | Writes the graph of a build a pipeline schedule submits when it is too large for its item, and tags one a failed submission left, as the API does (`items.Submissions`). |
 | `timers` | `sqs:SendMessage` | `<queue_thresh_scheduling_fifo>` | Enqueues scheduling passes for queue backoff and the spending month. |

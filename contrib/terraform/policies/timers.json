@@ -22,7 +22,8 @@
       "Resource": [
         "${table}/index/due",
         "${table}/index/by_parent",
-        "${table}/index/limited"
+        "${table}/index/limited",
+        "${table}/index/runnable_age"
       ]
     },
     {

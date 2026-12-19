@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -476,12 +477,12 @@ var _ = Describe("stopping jobs through the table's stream, by cancel and by tim
 				runnable[k] = state.JobRunnable
 			}
 			create(ctx, f, yaml, runnable)
-			var provisioning []string
+			var provisioning, reservedEnvs []string
 			Eventually(func() []string {
-				provisioning = nil
+				provisioning, reservedEnvs = nil, nil
 				for _, k := range []string{"c1", "c2", "c3", "c4", "c5", "c6"} {
-					if jobState(ctx, f, k)() == state.JobProvisioning {
-						provisioning = append(provisioning, k)
+					if j := jobOf(ctx, f, k); j.State == state.JobProvisioning {
+						provisioning, reservedEnvs = append(provisioning, k), append(reservedEnvs, j.EnvID)
 					}
 				}
 				return provisioning
@@ -508,6 +509,9 @@ var _ = Describe("stopping jobs through the table's stream, by cancel and by tim
 			for _, envID := range []string{finishEnv, abandonEnv} {
 				Eventually(envState(ctx, f, envID)).WithTimeout(30 * time.Second).Should(Equal(state.EnvTerminated))
 			}
+			for _, envID := range reservedEnvs {
+				Eventually(func() bool { return state.Env.Terminal(envState(ctx, f, envID)()) }).WithTimeout(30*time.Second).Should(BeTrue(), envID)
+			}
 
 			By("changing nothing more once the redelivered events have settled")
 			snapshot := func() map[string]state.Version {
@@ -525,8 +529,15 @@ var _ = Describe("stopping jobs through the table's stream, by cancel and by tim
 			settled := snapshot()
 			Consistently(snapshot).WithTimeout(5 * time.Second).Should(Equal(settled))
 			Expect(buildState(ctx, f)()).To(Equal(state.BuildCanceled))
+			// The two jobs the spec ran were launched before the cancel. The
+			// other two reserved ones may not have been: an environment
+			// whose build is already canceling is ended without asking the
+			// backend (provision.Provisioner.Launch).
 			provisions, _ := f.backend.counts()
-			Expect(provisions).To(HaveLen(4), "no job the cancel ended took a slot another's end released")
+			Expect(slices.Collect(maps.Keys(provisions))).To(SatisfyAll(
+				ContainElements(finishEnv, abandonEnv),
+				HaveEach(BeElementOf(reservedEnvs)),
+			), "no job the cancel ended took a slot another's end released")
 			Expect(provisions).To(HaveEach(Equal(1)))
 			g, err := items.GlobalCapacity(ctx, f.table)
 			Expect(err).NotTo(HaveOccurred())

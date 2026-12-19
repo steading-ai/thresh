@@ -39,3 +39,10 @@ func (g *BuildGraph) SetGraph(ctx context.Context, blobs Blobs, graph []byte, re
 // Created is the creation time j's deadlines counted from creation add
 // their duration to (created).
 func (j Job) Created() (map[state.TimerKind]time.Time, error) { return j.created() }
+
+// The backoff of transactions on the capacity counters.
+var (
+	CapacityWait    = capacityWait
+	CapacityDelay   = capacityDelay
+	CapacityRetries = capacityRetries
+)

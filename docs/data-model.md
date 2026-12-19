@@ -146,7 +146,7 @@ That is 9 items, far under the 100-item limit, and each is a few hundred bytes, 
 - A capacity or spending condition leaves the job `runnable` to wait (R14).
 - A share condition means a concurrent pass for the queue served the pipeline at a later round; the pass re-reads the round and retries.
 - A job condition means another pass or a cancel got there first.
-- A `TransactionConflict` is retried with jittered backoff.
+- A `TransactionConflict` is retried with jittered backoff, longer than other transactions' since every reservation and release meets at the global counter: about 2 s of waiting at most (`capacityRetries` in `internal/store/items/provision.go`). The release transaction retries the same way.
 
 ## Release transaction
 

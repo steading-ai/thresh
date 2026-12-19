@@ -77,12 +77,13 @@ func Activity(ctx context.Context, t *store.Table) (int, error) {
 
 // writeRetrying sends tx, up to attempts times while DynamoDB cancels it
 // for a reason a retry may get past, such as a conflict on a shard
-// another transaction writes, waiting a jittered backoff between sends.
-func writeRetrying(ctx context.Context, t *store.Table, tx *store.Tx, attempts int) error {
+// another transaction writes, calling wait between sends with the number
+// of the retry, from 1.
+func writeRetrying(ctx context.Context, t *store.Table, tx *store.Tx, attempts int, wait func(context.Context, int) error) error {
 	var err error
 	for attempt := range attempts {
 		if attempt > 0 {
-			if werr := backoff(ctx, attempt); werr != nil {
+			if werr := wait(ctx, attempt); werr != nil {
 				return errors.Join(err, werr)
 			}
 		}

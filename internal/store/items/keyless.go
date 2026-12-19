@@ -72,5 +72,5 @@ const writeAttempts = 3
 // get past, and reports a failure without the key of any action, which
 // may be a credential's.
 func write(ctx context.Context, t *store.Table, tx *store.Tx) error {
-	return keyless("writing a credential", writeRetrying(ctx, t, tx, writeAttempts))
+	return keyless("writing a credential", writeRetrying(ctx, t, tx, writeAttempts, backoff))
 }

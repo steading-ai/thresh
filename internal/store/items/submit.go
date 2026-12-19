@@ -102,7 +102,7 @@ func (s Submissions) write(ctx context.Context, b build.NewBuild, items func(n u
 		if !state.Build.Terminal(b.State.State) {
 			countActivity(&tx, b.ID, 1)
 		}
-		err = writeRetrying(ctx, s.Table, &tx, conflictRetries)
+		err = writeRetrying(ctx, s.Table, &tx, conflictRetries, backoff)
 		var txErr *store.TxError
 		if errors.As(err, &txErr) && txErr.Index == 0 {
 			continue

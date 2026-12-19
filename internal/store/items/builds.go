@@ -404,7 +404,7 @@ func (s Builds) Write(ctx context.Context, p build.Plan) error {
 			}
 			tx.Receipt(p.Receipt)
 		}
-		if err := writeRetrying(ctx, s.Table, tx, conflictRetries); err != nil {
+		if err := writeRetrying(ctx, s.Table, tx, conflictRetries, backoff); err != nil {
 			var txErr *store.TxError
 			if errors.As(err, &txErr) && last && txErr.Index == activityAt && txErr.Code == store.CodeConditionalCheckFailed {
 				// No retry changes a shard that doesn't count the build.

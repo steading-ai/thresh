@@ -221,8 +221,8 @@ func (s Provisioning) Env(ctx context.Context, id string) (provision.Env, error)
 // doesn't exist yet, because its configuration never created it, is
 // created with no limit and the reservation tried again, as the data
 // model's cancellation rules give it. A transaction another write
-// conflicted with is tried again, up to conflictRetries times, after a
-// jittered backoff (docs/data-model.md, "When a transaction is
+// conflicted with is tried again, up to capacityRetries times, after
+// capacityBackoff (docs/data-model.md, "When a transaction is
 // cancelled"), and then fails with ErrConflict. The same transaction
 // counts env in its pipeline's share item and, for a round, the queue's
 // rounds (reservation items 2 and 9), and adds env's spending estimate to
@@ -266,9 +266,9 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 		switch {
 		case err == nil:
 			return nil
-		case errors.As(err, &txErr) && txErr.Retryable() && conflicts < conflictRetries:
+		case errors.As(err, &txErr) && txErr.Retryable() && conflicts < capacityRetries:
 			conflicts++
-			if err := backoff(ctx, conflicts); err != nil {
+			if err := capacityBackoff(ctx, conflicts); err != nil {
 				return err
 			}
 			continue
@@ -305,9 +305,48 @@ func (s Provisioning) Reserve(ctx context.Context, j provision.Job, env provisio
 	}
 }
 
-// conflictRetries bounds how often Reserve tries a conflicted transaction
-// again.
+// conflictRetries bounds how often a conflicted transaction is tried
+// again, after backoff.
 const conflictRetries = 5
+
+// Transactions on the capacity counters, the reservation and the release,
+// and a write of the global counter meet every other reservation and
+// release at that one item, so they wait longer between tries than other
+// transactions do. The attempt'th wait is drawn uniformly from zero to
+// capacityWait(attempt), full jitter: 20 ms, doubling to at most 500 ms,
+// for capacityRetries tries again. That is at most 20 + 40 + 80 + 160 +
+// 320 + 500 + 500 + 500 = 2,120 ms of waiting in all, half that on
+// average, well inside the reactor's 30 s timeout and the scheduler's
+// 60 s (internal/infra/defs).
+const (
+	capacityRetries     = 8
+	capacityBackoffBase = 20 * time.Millisecond
+	capacityBackoffCap  = 500 * time.Millisecond
+)
+
+// capacityWait is the longest the attempt'th wait, counted from 1, of a
+// transaction on the capacity counters may last.
+func capacityWait(attempt int) time.Duration {
+	w := capacityBackoffBase
+	for range attempt - 1 {
+		if w >= capacityBackoffCap {
+			break
+		}
+		w *= 2
+	}
+	return min(w, capacityBackoffCap)
+}
+
+// capacityDelay draws the attempt'th wait of a transaction on the
+// capacity counters.
+func capacityDelay(attempt int) time.Duration {
+	return rand.N(capacityWait(attempt))
+}
+
+// capacityBackoff waits capacityDelay(attempt), or until ctx ends.
+func capacityBackoff(ctx context.Context, attempt int) error {
+	return sleep(ctx, capacityDelay(attempt))
+}
 
 // The reservation's actions after the counters it holds: the job, the
 // environment, the spending ledger, the spending reservation, then the
@@ -330,7 +369,12 @@ func (s Provisioning) createLedger(ctx context.Context, month string) error {
 // backoff waits a random time up to 10 ms doubled for each attempt, or
 // until ctx ends.
 func backoff(ctx context.Context, attempt int) error {
-	t := time.NewTimer(rand.N(10 * time.Millisecond << attempt))
+	return sleep(ctx, rand.N(10*time.Millisecond<<attempt))
+}
+
+// sleep waits d, or until ctx ends.
+func sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
@@ -505,7 +549,7 @@ func (s Provisioning) End(ctx context.Context, env provision.Env, to state.EnvSt
 	}
 	countActivity(&tx, env.ID, -1)
 	var txErr *store.TxError
-	err = writeRetrying(ctx, s.Table, &tx, conflictRetries)
+	err = writeRetrying(ctx, s.Table, &tx, capacityRetries+1, capacityBackoff)
 	switch {
 	case errors.As(err, &txErr) && txErr.Code == store.CodeConditionalCheckFailed && txErr.Index == 0:
 		return fmt.Errorf("%w: %w", provision.ErrStale, err)

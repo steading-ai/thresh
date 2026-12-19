@@ -132,6 +132,9 @@ func port(r *http.Request) string {
 
 // restEvent builds a REST API Lambda proxy event
 // (https://docs.aws.amazon.com/apigateway/latest/developerguide/set-up-lambda-proxy-integrations.html).
+// Its path keeps the custom domain's base path mapping, as the deployed
+// REST API's does (thresh#108); its resource and path parameters are
+// relative to the API.
 func (in inbound) restEvent() events.APIGatewayProxyRequest {
 	headers := map[string]string{}
 	for k, vs := range in.r.Header {
@@ -152,7 +155,7 @@ func (in inbound) restEvent() events.APIGatewayProxyRequest {
 	headers["X-Forwarded-Proto"] = "http"
 	return events.APIGatewayProxyRequest{
 		Resource:                        in.route.Path,
-		Path:                            decoded(in.path),
+		Path:                            in.r.URL.Path,
 		HTTPMethod:                      in.r.Method,
 		Headers:                         headers,
 		MultiValueHeaders:               map[string][]string(in.r.Header.Clone()),

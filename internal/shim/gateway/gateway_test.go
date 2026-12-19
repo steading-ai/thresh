@@ -189,7 +189,7 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 		Expect(second).To(Equal("two\n"))
 		Expect(time.Since(start)).To(BeNumerically(">=", 2*time.Second))
 		Expect(resp.Header.Get("Content-Type")).To(Equal("application/connect+json"))
-		Expect(event.Path).To(Equal("/thresh.v1.LogService/WatchLog"))
+		Expect(event.Path).To(Equal("/stream/thresh.v1.LogService/WatchLog"), "the base path stays, as the deployed REST API keeps it (thresh#108)")
 		Expect(event.RequestContext.Path).To(Equal("/stream/thresh.v1.LogService/WatchLog"))
 		Expect(event.Resource).To(Equal("/{proxy+}"))
 		Expect(event.PathParameters).To(HaveKeyWithValue("proxy", "thresh.v1.LogService/WatchLog"))

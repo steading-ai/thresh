@@ -198,6 +198,8 @@ github.com/steading-ai/workshop v0.11.4 h1:g2E/QA9bHYcXAI0qn6Fqm4TgkoK1wPr665lAs
 github.com/steading-ai/workshop v0.11.4/go.mod h1:QfKKih5vSM4ASKlfGPv7AKrYVm74x43FT7ehoVLSrRk=
 github.com/steading-ai/workshop v0.12.0 h1:MhzbgovSTW/GVeUYnEWMQdQRo18rViVqgH7sOMySMGo=
 github.com/steading-ai/workshop v0.12.0/go.mod h1:QfKKih5vSM4ASKlfGPv7AKrYVm74x43FT7ehoVLSrRk=
+github.com/steading-ai/workshop v0.12.1 h1:gwnxSyp3rk+LP/4HcJZUbHg7Dsr432mVNvqW73D8+yM=
+github.com/steading-ai/workshop v0.12.1/go.mod h1:QfKKih5vSM4ASKlfGPv7AKrYVm74x43FT7ehoVLSrRk=
 github.com/stretchr/testify v1.12.1 h1:EuwCh5fleGS7H32xRwO3wRGT7DxrDhLAT6FF8MpWDWE=
 github.com/stretchr/testify v1.12.1/go.mod h1:MDEgiDPPsNp5cuIrHPPCyornHKgEVbtFUmoNlxoYthg=
 github.com/tidwall/gjson v1.18.0 h1:FIDeeyB800efLX89e5a8Y0BNH+LOngJyGrIWxG2FKQY=

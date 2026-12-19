@@ -70,6 +70,31 @@ The steps run from the repository's root with the profile in `AWS_PROFILE`, here
 
 6. Load the operator configuration: clusters, queues, pipelines and limits, from a file in `config/dev.yaml`'s format, with `threshctl -aws seed -table thresh-sandbox <file>`, or create them through the native API with the operator token. `config/dev.yaml` itself names the local stack's backends and image; a deployment's file names the backend the deployment runs and its image, which thresh#112 and thresh#113 settle.
 
+## Schedule groups
+
+The reactor, the scheduler and the api keep every EventBridge Scheduler schedule they arm, deadlines, pipeline schedules and the reconciler's `thresh-reconciler`, in the group `THRESH_SCHEDULE_GROUP` names, and in the account's default group when it is unset. The module creates a group named after the deployment, its `scheduler.group` output. Every deployment sets its own group: the reconciler's schedule has the same name in every deployment, so two deployments in one account and Region that share a group retarget it at each other's timers queue and delete it under each other.
+
+The module doesn't set `THRESH_SCHEDULE_GROUP` yet, and its policies grant the Scheduler actions on `schedule/default/*` and `schedule/default/pipeline-schedule-*`. Wiring the group is one change to `contrib/terraform/main.tf`, applied at once: `THRESH_SCHEDULE_GROUP = module.data.scheduler.group` in the reactor's, the scheduler's and the api's environment, and the `schedules` and `pipeline_schedules` policy variables as `arn:aws:scheduler:<region>:<account>:schedule/<group>/*` and `arn:aws:scheduler:<region>:<account>:schedule/<group>/pipeline-schedule-*`.
+
+**Cutover.** A deployment whose schedules are in the default group moves to its own once that change is applied. (a) One-time deadlines already in `default` need nothing: each targets the deployment's own timers queue and deletes itself once it fires, and the timers function applies a fired deadline only while the item is still at the epoch the timer carries, so one the deployment has since re-armed in its group, or ended, is dropped; the last of them fire within the longest deadline configured, up to the 30-day job expiry. (b) Pipeline schedules in `default` keep firing their builds, but once a schedule's record is next written, its group copy takes over and the `default` copy's timers carry a stale epoch, which the timers function drops at every firing, and the api can no longer delete it. Move each after the apply, with credentials that may manage both groups: create it in the group as it stands, then delete it from `default`. Both copies carry the same epoch, and a pipeline schedule builds once per firing whatever the number of timers sent for it (ADR 0003, "One build per firing"), so the overlap builds nothing twice. Take only the schedules whose target is this deployment's timers queue, since another deployment's are in `default` too. (c) Once every deployment in the account and Region has moved, delete `thresh-reconciler` from `default`; until then a deployment still there uses it. (d) The grants on schedule ARNs move from `schedule/default/*` to `schedule/<group>/*` in the module's change above, owned with the module.
+
+```bash
+group=$(tofu -chdir=contrib/terraform/sandbox output -json thresh | jq -r .scheduler.group)  # or the deployment's name
+queue=<the deployment's thresh-timers queue ARN>
+for n in $(aws scheduler list-schedules --group-name default --name-prefix pipeline-schedule- \
+    --query "Schedules[?Target.Arn=='$queue'].Name" --output text); do
+  aws scheduler get-schedule --group-name default --name "$n" \
+    | jq --arg g "$group" '{Name, GroupName: $g, ScheduleExpression, ScheduleExpressionTimezone, Description, State, FlexibleTimeWindow, Target, ActionAfterCompletion} | with_entries(select(.value != null))' \
+    > schedule.json
+  aws scheduler create-schedule --cli-input-json file://schedule.json
+  aws scheduler delete-schedule --group-name default --name "$n"
+done
+# Once every deployment in the account and Region has moved:
+aws scheduler delete-schedule --group-name default --name thresh-reconciler
+```
+
+These commands are **unverified** against AWS; run them in the sandbox first.
+
 ## Artifact retention
 
 Artifacts a job uploads to the deployment's storage are kept for `artifact_retention_days`, 30 by default, counted from each artifact's creation, as Buildkite's artifact retention is ([Buildkite's documentation](https://buildkite.com/docs/pipelines/configure/artifact-retention)). One setting serves every pipeline. It sets the store bucket's `artifacts` lifecycle rule, which deletes the objects under `artifacts/`, and the edge's and the API's `THRESH_ARTIFACT_RETENTION_DAYS`, past which they read an artifact as expired: an agent's search for finished artifacts leaves it out, and the native API lists it `EXPIRED` and refuses its download. Its record and its build stay. Shortening the setting deletes every artifact older than the new value at the next lifecycle run, and that can't be undone. Lengthening it brings no deleted artifact back: one past the old value whose object is gone reads as finished again, and its download URL answers 404. An artifact the job sent to its own `BUILDKITE_ARTIFACT_UPLOAD_DESTINATION` is the job's to keep, and never expires here.

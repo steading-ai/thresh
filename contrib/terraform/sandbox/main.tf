@@ -47,8 +47,10 @@ module "thresh" {
   name                = "thresh-sandbox"
   deletion_protection = false
   package_dir         = "${path.root}/../../../.thresh/dist"
-  global_env_limit    = 2
-  backend             = "fake"
+  # Real Spot instances, as prod runs, for the acceptance specs; the smoke
+  # specs' synthetic agents need "fake" (docs/development.md, "AWS").
+  global_env_limit    = 4
+  backend             = "ec2"
   environment_network = true
   edge_endpoint       = var.edge_endpoint
   domain_name         = var.domain_name

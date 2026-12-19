@@ -4,11 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -16,7 +11,6 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
-	"github.com/steading-ai/thresh/internal/devroute"
 	"github.com/steading-ai/thresh/internal/domain/build"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/test/load/monitor"
@@ -70,20 +64,14 @@ func (sc *scenario) submit(ctx context.Context, pipeline string, steps []string)
 // build submits one build of pipeline whose steps are steps.
 func (sc *scenario) build(ctx context.Context, pipeline string, steps []string) []string {
 	GinkgoHelper()
-	var yaml strings.Builder
-	yaml.WriteString("steps:\n")
-	for _, s := range steps {
-		yaml.WriteString("  - " + s + "\n")
-	}
-	var res devroute.SubmitResponse
-	dev(ctx, http.MethodPost, "builds", devroute.SubmitRequest{Pipeline: pipeline, YAML: yaml.String()}, &res)
-	Expect(res.JobIDs).To(HaveLen(len(steps)))
-	sc.builds = append(sc.builds, res.BuildID)
+	id, jobs := tgt.submit(ctx, pipeline, steps)
+	Expect(jobs).To(HaveLen(len(steps)))
+	sc.builds = append(sc.builds, id)
 	if sc.pipeline == nil {
 		sc.pipeline = map[string]string{}
 	}
-	sc.pipeline[res.BuildID] = pipeline
-	return res.JobIDs
+	sc.pipeline[id] = pipeline
+	return jobs
 }
 
 // step is a step on queue running command, at priority.
@@ -100,13 +88,16 @@ func (sc *scenario) check() {
 	if err := sc.mon.Err(); err != nil {
 		StopTrying("an invariant failed").Wrap(err).Now()
 	}
+	if err := tgt.err(); err != nil {
+		StopTrying("the target stopped serving the run").Wrap(err).Now()
+	}
 }
 
 // await waits until every build of the scenario ended, reading every job
 // each progressEvery for the monitor, and fails at the first violation.
-func (sc *scenario) await(ctx context.Context, timeout time.Duration) map[string]devroute.BuildResponse {
+func (sc *scenario) await(ctx context.Context, timeout time.Duration) map[string]state.BuildState {
 	GinkgoHelper()
-	out := map[string]devroute.BuildResponse{}
+	out := map[string]state.BuildState{}
 	var read time.Time
 	Eventually(ctx, func(g Gomega) {
 		sc.check()
@@ -117,15 +108,14 @@ func (sc *scenario) await(ctx context.Context, timeout time.Duration) map[string
 			sc.check()
 		}
 		for _, id := range sc.builds {
-			if b, ok := out[id]; ok && state.Build.Terminal(state.BuildState(b.State)) {
+			if b, ok := out[id]; ok && state.Build.Terminal(b) {
 				continue
 			}
-			var b devroute.BuildResponse
-			dev(ctx, http.MethodGet, "builds/"+id, nil, &b)
+			b := tgt.buildState(ctx, id)
 			out[id] = b
-			g.Expect(state.Build.Terminal(state.BuildState(b.State))).To(BeTrue(), "build %s is %s", id, b.State)
+			g.Expect(state.Build.Terminal(b)).To(BeTrue(), "build %s is %s", id, b)
 		}
-	}).WithTimeout(timeout).WithPolling(2 * time.Second).Should(Succeed())
+	}).WithTimeout(timeout).WithPolling(tgt.pollEvery()).Should(Succeed())
 	return out
 }
 
@@ -197,9 +187,7 @@ func (sc *scenario) end(ctx context.Context) []item {
 // audit recounts the capacity counters and fails on drift, or on any
 // environment still counted.
 func audit(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, filepath.Join(bin, "threshctl"), "capacity", "-audit")
-	cmd.Dir, cmd.Env = root, append(os.Environ(), e.Env()...)
-	out, err := cmd.CombinedOutput()
+	out, err := threshctlCmd(ctx, "capacity", "-audit").CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("%w: %s", err, out)
 	}
@@ -207,61 +195,4 @@ func audit(ctx context.Context) error {
 		return errors.New("environments still counted: " + string(out))
 	}
 	return nil
-}
-
-// serviceLines reads the JSON lines every replica of service logged.
-func serviceLines(ctx context.Context, service string) []report.Line {
-	GinkgoHelper()
-	cmd := exec.CommandContext(ctx, "docker", "compose", "--project-name", project, "logs", "--no-color", "--no-log-prefix", service)
-	cmd.Dir = root
-	out, err := cmd.Output()
-	Expect(err).NotTo(HaveOccurred(), "docker compose logs %s", service)
-	lines, err := report.Parse(service, strings.NewReader(string(out)))
-	Expect(err).NotTo(HaveOccurred())
-	return lines
-}
-
-// measuredServices are the services whose lines the report reads.
-var measuredServices = []string{"edge", "reactor", "scheduler", "timers", "thresh-load", "shim-gateway", "shim-streams", "shim-sqs-scheduler", "shim-sqs-timers", "shim-timers", "compactor", "shim-sqs-compactor"}
-
-// writeReport measures every scenario that ran and writes
-// docs/load/report.md.
-func writeReport(ctx context.Context) {
-	GinkgoHelper()
-	var lines []report.Line
-	for _, svc := range measuredServices {
-		lines = append(lines, serviceLines(ctx, svc)...)
-	}
-	ms := make([]report.Measurements, len(measured))
-	for i, sc := range measured {
-		ms[i] = report.Measure(sc, lines)
-	}
-	commit, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--short", "HEAD").Output()
-	Expect(err).NotTo(HaveOccurred())
-	h := report.Header{Commit: strings.TrimSpace(string(commit)), Machine: machine(ctx), At: time.Now(), Command: "mise run test:load"}
-	f, err := os.Create(filepath.Join(root, "docs", "load", "report.md"))
-	Expect(err).NotTo(HaveOccurred())
-	defer func() { Expect(f.Close()).To(Succeed()) }()
-	Expect(report.Render(f, h, ms)).To(Succeed())
-}
-
-// machine describes the host and the container runtime the run had.
-func machine(ctx context.Context) string {
-	GinkgoHelper()
-	model := runtime.GOOS + "/" + runtime.GOARCH
-	if out, err := exec.CommandContext(ctx, "sysctl", "-n", "hw.model", "hw.memsize").Output(); err == nil {
-		f := strings.Fields(string(out))
-		if len(f) == 2 {
-			var mem int64
-			_, _ = fmt.Sscan(f[1], &mem)
-			model = fmt.Sprintf("%s (%s), %d GiB", f[0], model, mem>>30)
-		}
-	}
-	vm := docker(ctx, "info", "--format", "{{.NCPU}} CPUs and {{.MemTotal}} bytes")
-	var cpus int
-	var bytes int64
-	if _, err := fmt.Sscanf(vm, "%d CPUs and %d bytes", &cpus, &bytes); err == nil {
-		vm = fmt.Sprintf("%d CPUs and %.1f GiB", cpus, float64(bytes)/(1<<30))
-	}
-	return fmt.Sprintf("%s with %d CPUs; the container runtime has %s", model, runtime.NumCPU(), vm)
 }

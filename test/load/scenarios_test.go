@@ -9,6 +9,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/exec/synthetic"
 	"github.com/steading-ai/thresh/internal/scheduler"
 	"github.com/steading-ai/thresh/internal/testsupport"
@@ -32,7 +33,7 @@ func normal(d time.Duration) string {
 func expectWhole(ctx context.Context, jobs []string, d time.Duration) {
 	GinkgoHelper()
 	for _, id := range jobs {
-		Expect(monitor.Whole(id, storedLog(ctx, id), synthetic.Log(id, int64(d/time.Second)*normalRate))).To(Succeed())
+		Expect(monitor.Whole(id, tgt.log(ctx, id), synthetic.Log(id, int64(d/time.Second)*normalRate))).To(Succeed())
 	}
 }
 
@@ -65,7 +66,7 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 		}
 		builds := sc.await(ctx, 20*time.Minute)
 		for id, b := range builds {
-			Expect(b.State).To(Equal("passed"), "build %s", id)
+			Expect(b).To(Equal(state.BuildPassed), "build %s", id)
 		}
 		jobs := byID(sc.end(ctx))
 		Expect(jobs).To(HaveLen(600))
@@ -89,11 +90,15 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 			all = append(all, sc.submit(ctx, fmt.Sprintf("load-%d", p+1), steps)...)
 		}
 		for id, b := range sc.await(ctx, 15*time.Minute) {
-			Expect(b.State).To(Equal("passed"), "build %s", id)
+			Expect(b).To(Equal(state.BuildPassed), "build %s", id)
 		}
 		Expect(sc.end(ctx)).To(HaveLen(400))
 		expectWhole(ctx, all, burstFor)
 
+		if _, ok := tgt.lines(ctx, "scheduler"); !ok {
+			AddReportEntry("quiet once drained", "not checked: it needs the functions' logs in CloudWatch, which the suite doesn't read")
+			return
+		}
 		By("the streams and timers shims, and the scheduler, invoking nothing for 60 seconds once drained")
 		// The lines carry the containers' clock, which skewTolerance
 		// bounds against the host's.
@@ -104,7 +109,8 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 			g.Expect(now.Sub(drained)).To(BeNumerically(">=", quiet))
 			var busy []report.Line
 			for _, svc := range []string{"shim-streams", "shim-timers", "scheduler"} {
-				for _, l := range serviceLines(ctx, svc) {
+				lines, _ := tgt.lines(ctx, svc)
+				for _, l := range lines {
 					if l.Time.After(now.Add(-quiet)) && slices.Contains([]string{"delivered", "fired", "invocation"}, l.Msg) {
 						busy = append(busy, l)
 					}
@@ -117,8 +123,8 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 	It("resolves 250 jobs whose agents crash, stall or finish twice behind an edge answering 2% of requests 503", Label(testsupport.Req(21), testsupport.Req(8), testsupport.Req(9), testsupport.Req(20)), func(ctx SpecContext) {
 		seed := GinkgoRandomSeed()
 		AddReportEntry("fault seed", seed)
-		setFaults(ctx, fmt.Sprintf("seed: %d\nrules:\n  - {name: edge-503, path: '^/v3/', action: status, status: 503, probability: 0.02}\n", seed))
-		DeferCleanup(setFaults, context.WithoutCancel(ctx), "")
+		tgt.setFaults(ctx, fmt.Sprintf("seed: %d\nrules:\n  - {name: edge-503, path: '^/v3/', action: status, status: 503, probability: 0.02}\n", seed))
+		DeferCleanup(tgt.setFaults, context.WithoutCancel(ctx), "")
 
 		sc := begin("Chaos")
 		queues := []string{"a", "b", "c"}
@@ -180,8 +186,13 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 		Expect(versions).To(HaveLen(1), "every finished job's version: %v", versions)
 		expectWhole(ctx, kinds["normal"], normalFor)
 
+		edge, ok := tgt.lines(ctx, "edge")
+		if !ok {
+			AddReportEntry("one environment acting for each job (R9)", "not checked: it needs the edge's logs in CloudWatch, which the suite doesn't read")
+			return
+		}
 		By("one environment acting for each job: every job-token request the edge answered below 400 came from the job's own (R9)")
-		for _, l := range serviceLines(ctx, "edge") {
+		for _, l := range edge {
 			job, _ := l.Fields["job_id"].(string)
 			env, _ := l.Fields["env_id"].(string)
 			status, _ := l.Fields["status"].(float64)
@@ -217,7 +228,7 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 			small = append(small, sc.submit(ctx, fmt.Sprintf("load-%d", p), steps)[0])
 		}
 		for id, b := range sc.await(ctx, 20*time.Minute) {
-			Expect(b.State).To(Equal("passed"), "build %s", id)
+			Expect(b).To(Equal(state.BuildPassed), "build %s", id)
 		}
 		sc.end(ctx)
 

@@ -207,3 +207,79 @@ var _ = Describe("sweeping acquisition tokens left in SSM", Ordered, Label(tests
 		Expect(exists(ctx, unknown)).To(BeTrue(), "a token of an environment the table doesn't hold may be another deployment's")
 	})
 })
+
+// listing is an SSM client whose GetParametersByPath answers names, or
+// err, and records each request.
+type listing struct {
+	limited
+	names []string
+	next  string
+	err   error
+	ins   []*ssm.GetParametersByPathInput
+}
+
+func (l *listing) GetParametersByPath(_ context.Context, in *ssm.GetParametersByPathInput, _ ...func(*ssm.Options)) (*ssm.GetParametersByPathOutput, error) {
+	l.ins = append(l.ins, in)
+	if l.err != nil {
+		return nil, l.err
+	}
+	out := &ssm.GetParametersByPathOutput{}
+	for _, n := range l.names {
+		out.Parameters = append(out.Parameters, types.Parameter{Name: aws.String(n)})
+	}
+	if l.next != "" {
+		out.NextToken = aws.String(l.next)
+	}
+	return out, nil
+}
+
+var _ = Describe("the sweeper's listing", Label(testsupport.Unit, testsupport.Req(27)), func() {
+	DescribeTable("names the environment of an acquisition token, and no other parameter under the path",
+		func(name string, want []string) {
+			s := &acquisition.Sweeper{SSM: &listing{names: []string{name}}}
+			ids, _, err := s.Page(context.Background(), "", 10)
+			Expect(err).NotTo(HaveOccurred())
+			if want == nil {
+				Expect(ids).To(BeEmpty())
+			} else {
+				Expect(ids).To(Equal(want))
+			}
+		},
+		Entry("a token", "/thresh/env/01ENV/acquisition-token", []string{"01ENV"}),
+		Entry("a token of a nested path", "/thresh/env/a/b/acquisition-token", nil),
+		Entry("a token with no environment", "/thresh/env//acquisition-token", nil),
+		Entry("another parameter of an environment", "/thresh/env/01ENV/other", nil),
+		Entry("a parameter named like a token without its suffix", "/thresh/env/01ENV", nil),
+		Entry("a parameter whose name only starts with the path", "/thresh/environment/01ENV/acquisition-token", nil),
+		Entry("a parameter outside the path", "/thresh/secrets/cluster/c/acquisition-token", nil),
+	)
+
+	It("reads names only, a page of at most a batch, from the cursor, and returns the next", func(ctx SpecContext) {
+		api := &listing{names: []string{acquisition.Name("e1"), "/thresh/env/e2/other", acquisition.Name("e3")}, next: "T2"}
+		s := &acquisition.Sweeper{SSM: api}
+		ids, next, err := s.Page(ctx, "T1", 100)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ids).To(Equal([]string{"e1", "e3"}))
+		Expect(next).To(Equal("T2"))
+		in := api.ins[0]
+		Expect(aws.ToString(in.Path)).To(Equal(acquisition.Path))
+		Expect(aws.ToBool(in.Recursive)).To(BeTrue())
+		Expect(aws.ToBool(in.WithDecryption)).To(BeFalse(), "the sweep never reads a token's value")
+		Expect(aws.ToInt32(in.MaxResults)).To(Equal(int32(provision.WithdrawBatch)))
+		Expect(aws.ToString(in.NextToken)).To(Equal("T1"))
+	})
+
+	It("starts over, with no environments, from a cursor SSM no longer honours", func(ctx SpecContext) {
+		s := &acquisition.Sweeper{SSM: &listing{err: &types.InvalidNextToken{Message: aws.String("expired")}}}
+		ids, next, err := s.Page(ctx, "T1", 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ids).To(BeEmpty())
+		Expect(next).To(BeEmpty())
+	})
+
+	It("fails, naming the path, on any other error", func(ctx SpecContext) {
+		s := &acquisition.Sweeper{SSM: &listing{err: &smithy.GenericAPIError{Code: "AccessDeniedException"}}}
+		_, _, err := s.Page(ctx, "", 10)
+		Expect(err).To(MatchError(And(ContainSubstring(acquisition.Path), ContainSubstring("AccessDeniedException"))))
+	})
+})

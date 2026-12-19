@@ -2,15 +2,18 @@ package load_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -47,6 +50,10 @@ const (
 	endpointVar = "THRESH_AWS_ENDPOINT"
 	// tableVar is the deployment's table, its name.
 	tableVar = "THRESH_AWS_TABLE"
+	// holdVar is the least time, in seconds, a scenario's long jobs run
+	// for in AWS mode; holdDefault when unset (hold).
+	holdVar     = "THRESH_LOAD_AWS_JOB_SECONDS"
+	holdDefault = 150
 )
 
 // Polling a deployment: a build's state is read every buildPollMin at
@@ -74,11 +81,24 @@ type awsTarget struct {
 	capacity threshv1connect.CapacityServiceClient
 	ops      threshv1connect.OperatorServiceClient
 	builds   threshv1connect.BuildServiceClient
-	logs     threshv1connect.LogServiceClient
+	logSvc   threshv1connect.LogServiceClient
+
+	// least is the least time a scenario's long jobs run for (hold).
+	least time.Duration
+	// skew is the deployment's clock against the host's, read before
+	// anything is created.
+	skew time.Duration
+	// pipelines are the slugs of the pipelines the run seeded, and
+	// queues the keys of its queues by ID.
+	pipelines []string
+	queueIDs  map[string]string
+	// notes are what the report says about this run besides its
+	// measurements.
+	notes []string
 
 	retrier *agenthost.Retrier
 	// submitted are the builds of every scenario, which the teardown
-	// ends; polls the state each was last read in.
+	// ends with those it lists; polls the state each was last read in.
 	submitted []string
 	polls     map[string]*buildPoll
 	requests  int
@@ -91,6 +111,9 @@ type awsTarget struct {
 
 	mu        sync.Mutex
 	exchanges []report.Exchange
+	injected  []report.Injected
+	// rulesSet is when the fault proxy's rules were last set.
+	rulesSet time.Time
 	// hostErr is the first reason the agent host couldn't serve the run.
 	hostErr error
 }
@@ -139,6 +162,13 @@ func newAWS() *awsTarget {
 		Fail(fmt.Sprintf("%s=aws needs %s, %s and %s; %v unset (docs/development.md, \"Load\")", targetVar, profileVar, endpointVar, tableVar, missing))
 	}
 	Expect(a.endpoint).To(HavePrefix("https://"), "%s must be the deployment's native API URL, its endpoints.api output", endpointVar)
+	seconds := holdDefault
+	if v := os.Getenv(holdVar); v != "" {
+		n, err := strconv.Atoi(v)
+		Expect(err == nil && n > 0).To(BeTrue(), "%s must be a positive number of seconds, not %q", holdVar, v)
+		seconds = n
+	}
+	a.least = time.Duration(seconds) * time.Second
 	// The AWS SDK in this process (acquisition.Reader) and in threshctl
 	// reaches AWS with the profile alone.
 	for _, k := range overriding(os.Environ()) {
@@ -148,7 +178,7 @@ func newAWS() *awsTarget {
 
 	c := connect.NewClient(connecthttp.NewTransport(&http.Client{Timeout: time.Minute}, a.endpoint))
 	a.capacity = threshv1connect.NewCapacityServiceClient(c)
-	a.ops, a.builds, a.logs = threshv1connect.NewOperatorServiceClient(c), threshv1connect.NewBuildServiceClient(c), threshv1connect.NewLogServiceClient(c)
+	a.ops, a.builds, a.logSvc = threshv1connect.NewOperatorServiceClient(c), threshv1connect.NewBuildServiceClient(c), threshv1connect.NewLogServiceClient(c)
 	return a
 }
 
@@ -187,12 +217,18 @@ func (a *awsTarget) up(ctx context.Context) {
 	a.lambda = report.Concurrency{Total: c.Total, Unreserved: c.Unreserved}
 	AddReportEntry("Lambda concurrency", fmt.Sprintf("%d, %d unreserved", c.Total, c.Unreserved))
 
+	By("checking the deployment's answers carry a Date header, which the clock check reads")
+	a.skew = dateSkew(ctx, a.endpoint+"/")
+
 	By("bootstrapping an operator token")
 	DeferCleanup(a.revokeToken, NodeTimeout(2*time.Minute))
 	a.bearer = strings.TrimSpace(string(threshctl(ctx, "token", "-scopes", "operate", "-description", a.run)))
 	// Never matched against the bearer itself, so a failure can't print
 	// it.
 	Expect(strings.HasPrefix(a.bearer, apitoken.Prefix)).To(BeTrue(), "threshctl printed something other than a native API token")
+
+	By("checking the deployment holds no live environment and no counter in use, since the monitor reads the whole table")
+	a.preflight(ctx)
 
 	By("seeding the configuration under the run's names")
 	var global *int32
@@ -206,14 +242,22 @@ func (a *awsTarget) up(ctx context.Context) {
 		}
 		return err
 	})
+	if global == nil {
+		// A global limit can't be cleared once set (Limit's
+		// max_environments, proto/thresh/v1/operator_service.proto).
+		a.notes = append(a.notes, "The deployment had no global environment limit before the run, and none can be cleared once set, so the run left it at the 200 it seeded.")
+		AddReportEntry("global limit", "none before the run; left at 200")
+	}
 	a.call(ctx, "GetSpendingEstimate", func(ctx context.Context) error {
 		res, err := a.capacity.GetSpendingEstimate(ctx, &threshv1.GetSpendingEstimateRequest{})
-		spending = res.GetEstimate().LimitMicros
+		if err == nil {
+			spending = res.GetEstimate().LimitMicros
+		}
 		return err
 	})
 	DeferCleanup(a.unseed, global, NodeTimeout(10*time.Minute))
 	threshctl(ctx, "seed", a.config(spending))
-	queues := a.queues(ctx)
+	a.queueIDs = a.queues(ctx)
 
 	By("starting the fault proxy in front of the deployment's edge")
 	a.startFaultProxy(ctx)
@@ -234,13 +278,14 @@ func (a *awsTarget) up(ctx context.Context) {
 		Run: func(ctx context.Context, spec backend.EnvSpec, token string) synthetic.Result {
 			agent := &synthetic.Agent{
 				Endpoint: spec.Endpoint, Token: token, JobID: spec.JobID, Queue: spec.Queue, Name: "synthetic-" + spec.ID,
-				Client: client, Log: log.With("env_id", spec.ID, "job_id", spec.JobID), Observe: a.observe,
+				Client: client, Log: log.With("env_id", spec.ID, "job_id", spec.JobID),
+				Observe: func(x synthetic.Exchange) { a.observe(spec, x) },
 			}
 			return agent.Run(ctx)
 		},
 	})
 	h := &agenthost.Host{
-		Envs: agenthost.Native{Ops: a.ops, As: a.as}, Driver: driver, Queues: queues,
+		Envs: agenthost.Native{Ops: a.ops, As: a.as, Queues: slices.Collect(maps.Keys(a.queueIDs))}, Driver: driver, Queues: a.queueIDs,
 		Endpoint: "http://" + a.proxy + "/v3", Every: envPollEvery, Retrier: a.retrier, Log: log,
 		Failed: func(ev backend.Event) {
 			a.fail(fmt.Errorf("environment %s failed: %s", ev.EnvID, ev.Reason))
@@ -285,6 +330,7 @@ func (a *awsTarget) config(spending *int64) string {
 	for i, p := range f.Pipelines {
 		Expect(p.Cluster).To(Equal(cluster))
 		f.Pipelines[i].Slug, f.Pipelines[i].Cluster = a.slug(p.Slug), a.run
+		a.pipelines = append(a.pipelines, a.slug(p.Slug))
 	}
 	data, err := yaml.Marshal(f)
 	Expect(err).NotTo(HaveOccurred())
@@ -299,30 +345,76 @@ func (a *awsTarget) config(spending *int64) string {
 func (a *awsTarget) slug(pipeline string) string { return a.run + "-" + pipeline }
 
 // cluster finds the run's cluster, "" when it doesn't exist.
-func (a *awsTarget) cluster(ctx context.Context) string {
-	GinkgoHelper()
-	id, page := "", ""
+func (a *awsTarget) cluster(ctx context.Context) (string, error) {
+	page := ""
 	for {
 		var res *threshv1.ListClustersResponse
-		a.call(ctx, "ListClusters", func(ctx context.Context) (err error) {
-			res, err = a.ops.ListClusters(ctx, &threshv1.ListClustersRequest{PageSize: 100, PageToken: page})
+		err := a.retrier.Do(ctx, "ListClusters", func(ctx context.Context) (err error) {
+			res, err = a.ops.ListClusters(a.as(ctx), &threshv1.ListClustersRequest{PageSize: 100, PageToken: page})
 			return err
 		})
+		if err != nil {
+			return "", err
+		}
 		for _, c := range res.GetClusters() {
 			if c.GetName() == a.run {
-				id = c.GetClusterId()
+				return c.GetClusterId(), nil
 			}
 		}
-		if page = res.GetNextPageToken(); page == "" || id != "" {
-			return id
+		if page = res.GetNextPageToken(); page == "" {
+			return "", nil
 		}
 	}
+}
+
+// preflight fails the run before it creates anything if the deployment
+// holds a live environment or a counter in use: the audit, the watch and
+// dump read the whole table, so another's work would fail the run, or
+// count towards its peak.
+func (a *awsTarget) preflight(ctx context.Context) {
+	GinkgoHelper()
+	var live []string
+	page := ""
+	for {
+		var res *threshv1.ListEnvironmentsResponse
+		a.call(ctx, "ListEnvironments", func(ctx context.Context) (err error) {
+			res, err = a.ops.ListEnvironments(ctx, &threshv1.ListEnvironmentsRequest{Live: true, PageSize: 100, PageToken: page})
+			return err
+		})
+		for _, e := range res.GetEnvironments() {
+			live = append(live, e.GetEnvironmentId()+" ("+e.GetState().String()+")")
+		}
+		if page = res.GetNextPageToken(); page == "" {
+			break
+		}
+	}
+	Expect(live).To(BeEmpty(), "the deployment's live environments: the run needs the deployment to itself")
+	var counts struct {
+		Environments map[string]int `json:"environments"`
+		Executing    map[string]int `json:"executing"`
+	}
+	Expect(json.Unmarshal(threshctl(ctx, "capacity"), &counts)).To(Succeed())
+	inUse := map[string]int{}
+	for k, n := range counts.Environments {
+		if n != 0 {
+			inUse[k] = n
+		}
+	}
+	for k, n := range counts.Executing {
+		if n != 0 {
+			inUse["executing "+k] = n
+		}
+	}
+	Expect(inUse).To(BeEmpty(), "the deployment's counters in use: the run needs the deployment to itself")
 }
 
 // queues are the keys of the run's queues, by ID.
 func (a *awsTarget) queues(ctx context.Context) map[string]string {
 	GinkgoHelper()
-	cluster := a.cluster(ctx)
+	cluster, err := a.cluster(ctx)
+	if err != nil {
+		Fail("finding the seeded cluster: " + err.Error())
+	}
 	Expect(cluster).NotTo(BeEmpty(), "the seeded cluster %s", a.run)
 	out := map[string]string{}
 	page := ""
@@ -380,6 +472,9 @@ func (a *awsTarget) startFaultProxy(ctx context.Context) {
 
 func (a *awsTarget) setFaults(ctx context.Context, rules string) {
 	GinkgoHelper()
+	// Changing the rules forgets the hits, so the 503s the proxy answered
+	// itself are counted first, for the report.
+	a.countInjected(ctx)
 	method := http.MethodPut
 	if rules == "" {
 		method = http.MethodDelete
@@ -392,11 +487,58 @@ func (a *awsTarget) setFaults(ctx context.Context, rules string) {
 	Expect(res.StatusCode).To(Equal(http.StatusOK), "fault proxy rules")
 }
 
-func (a *awsTarget) observe(x synthetic.Exchange) {
+// countInjected records how many requests the fault proxy answered with
+// a status of its own under its current rules (test/faultproxy, GET
+// /hits).
+func (a *awsTarget) countInjected(ctx context.Context) {
+	GinkgoHelper()
+	r, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+a.control+"/hits", nil)
+	Expect(err).NotTo(HaveOccurred())
+	res, err := http.DefaultClient.Do(r)
+	Expect(err).NotTo(HaveOccurred())
+	defer func() { _ = res.Body.Close() }()
+	n := 0
+	dec := json.NewDecoder(res.Body)
+	for dec.More() {
+		var hit struct {
+			Action string `json:"action"`
+		}
+		Expect(dec.Decode(&hit)).To(Succeed())
+		if hit.Action == "status" {
+			n++
+		}
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	a.exchanges = append(a.exchanges, report.Exchange{Op: x.Op, Sent: x.Sent, Took: x.Took, Status: x.Status})
+	if n > 0 {
+		a.injected = append(a.injected, report.Injected{From: a.rulesSet, To: time.Now(), N: n})
+	}
+	a.rulesSet = time.Now()
 }
+
+// observe records an exchange of the agent of spec's environment.
+func (a *awsTarget) observe(spec backend.EnvSpec, x synthetic.Exchange) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.exchanges = append(a.exchanges, report.Exchange{
+		Op: x.Op, Sent: x.Sent, Took: x.Took, Status: x.Status, Env: spec.ID, Job: spec.JobID,
+		Canceled: errors.Is(x.Err, context.Canceled),
+	})
+}
+
+func (a *awsTarget) agentExchanges() []report.Exchange {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return slices.Clone(a.exchanges)
+}
+
+// hold is d, or the least time a long job runs for in AWS mode, if
+// longer. The deployment's fake backend admits about 2 environments a
+// second, so an environment must last 200 / 2 = 100 seconds and more for
+// 200 to be held at once (docs/development.md, "Load").
+func (a *awsTarget) hold(d time.Duration) time.Duration { return max(d, a.least) }
+
+func (a *awsTarget) logs() bool { return false }
 
 func (a *awsTarget) ctl(command string, args ...string) []string {
 	return append([]string{"-aws", command, "-table", a.table}, args...)
@@ -480,7 +622,7 @@ func (a *awsTarget) log(ctx context.Context, job string) []byte {
 	for {
 		var page []byte
 		a.call(ctx, "GetLog", func(ctx context.Context) error {
-			res, err := a.logs.GetLog(ctx, &threshv1.GetLogRequest{JobId: job, Offset: int64(len(out))})
+			res, err := a.logSvc.GetLog(ctx, &threshv1.GetLogRequest{JobId: job, Offset: int64(len(out))})
 			page = res.GetContent()
 			return err
 		})
@@ -491,14 +633,12 @@ func (a *awsTarget) log(ctx context.Context, job string) []byte {
 	}
 }
 
-func (a *awsTarget) lines(context.Context, string) ([]report.Line, bool) { return nil, false }
+func (a *awsTarget) lines(context.Context, string) []report.Line { return nil }
 
 // clockSkew is how far the deployment's clock is from the host's, by
-// the Date header of the custom domain's answer.
-func (a *awsTarget) clockSkew(ctx context.Context) time.Duration {
-	GinkgoHelper()
-	return dateSkew(ctx, a.endpoint+"/")
-}
+// the Date header of the custom domain's answer, read before the run
+// created anything.
+func (a *awsTarget) clockSkew(context.Context) time.Duration { return a.skew }
 
 func (a *awsTarget) err() error {
 	a.mu.Lock()
@@ -520,18 +660,28 @@ func (a *awsTarget) fail(err error) {
 func (a *awsTarget) writeReport(ctx context.Context, scenarios []report.Scenario) {
 	GinkgoHelper()
 	a.mu.Lock()
-	xs := append([]report.Exchange(nil), a.exchanges...)
+	c := report.Client{Exchanges: slices.Clone(a.exchanges), Injected: slices.Clone(a.injected)}
 	a.mu.Unlock()
-	retries := a.retrier.Retries()
+	c.Retries = a.retrier.Retries()
 	ms := make([]report.Measurements, len(scenarios))
 	for i, sc := range scenarios {
-		ms[i] = report.MeasureClient(sc, xs, retries)
+		ms[i] = report.MeasureClient(sc, c)
 	}
+	notes := append([]string{
+		fmt.Sprintf("Every job that runs for a duration ran for at least %s (`%s`), so the fake backend's admission rate can hold 200 environments at once.", a.least, holdVar),
+		"Quiet once drained, in Burst and drain, was checked from the items and the capacity counters, no environment of the deployment live or reserved and every counter at zero for 60 seconds, not from the shims' and the scheduler's invocation lines, which are the functions' logs in CloudWatch.",
+		"One environment acting for each job (R9), in Chaos, was checked from the agents' exchanges, each successful request about a job against the environment the job's item names, not from the edge's access lines.",
+		"The capacity audit, the counter watch and the item dumps read the whole table; before seeding, the deployment held no live environment and no counter in use.",
+	}, a.notes...)
+	// The table carries the deployment's name, the Terraform module's
+	// name variable (contrib/terraform/variables.tf); the report names
+	// nothing else of it, its domain included.
 	h := report.Header{
 		Commit: commit(ctx), At: time.Now(),
-		Machine: fmt.Sprintf("the deployment at %s, table `%s`, from %s", a.endpoint, a.table, host(ctx)),
+		Machine: fmt.Sprintf("the deployment `%s`, from %s", a.table, host(ctx)),
 		Command: targetVar + "=aws go tool ginkgo --label-filter=load ./test/load",
 		Lambda:  &a.lambda,
+		Notes:   notes,
 	}
 	f, err := os.Create(filepath.Join(root, "docs", "load", "report-aws.md"))
 	Expect(err).NotTo(HaveOccurred())
@@ -545,13 +695,14 @@ func (a *awsTarget) writeReport(ctx context.Context, scenarios []report.Scenario
 var endBuildsBudget = config.DefaultDeadlines[state.TerminationGraceTimer] + 3*time.Minute
 
 // endBuilds cancels every build of the run that hasn't ended, and waits
-// until each has.
+// until each has: those it submitted, and those its pipelines list, which
+// include a submission whose answer was lost.
 func (a *awsTarget) endBuilds(ctx SpecContext) {
 	if a.bearer == "" {
 		return
 	}
-	var errs []error
-	for _, id := range a.submitted {
+	ids, errs := a.runBuilds(ctx)
+	for _, id := range ids {
 		errs = append(errs, a.retrier.Do(ctx, "CancelBuild", func(ctx context.Context) error {
 			res, err := a.builds.GetBuild(a.as(ctx), &threshv1.GetBuildRequest{BuildId: id})
 			if err != nil || state.Build.Terminal(resource.BuildStateOf(res.GetBuild().GetState())) {
@@ -564,7 +715,7 @@ func (a *awsTarget) endBuilds(ctx SpecContext) {
 			return err
 		}))
 	}
-	for _, id := range a.submitted {
+	for _, id := range ids {
 		errs = append(errs, until(ctx, endBuildsBudget, func() error {
 			res, err := a.builds.GetBuild(a.as(ctx), &threshv1.GetBuildRequest{BuildId: id})
 			switch {
@@ -579,23 +730,63 @@ func (a *awsTarget) endBuilds(ctx SpecContext) {
 	Expect(errors.Join(errs...)).NotTo(HaveOccurred(), "ending the run's builds")
 }
 
-// unseed removes the pipelines, queues and cluster the run seeded, and
-// sets the global environment limit back to global, the deployment's
-// before the run.
+// runBuilds are the builds the run submitted, with every build its
+// pipelines list, and the errors listing them met.
+func (a *awsTarget) runBuilds(ctx context.Context) ([]string, []error) {
+	ids := slices.Clone(a.submitted)
+	var errs []error
+	for _, p := range a.pipelines {
+		page := ""
+		for {
+			var res *threshv1.ListBuildsResponse
+			err := a.retrier.Do(ctx, "ListBuilds", func(ctx context.Context) (err error) {
+				res, err = a.builds.ListBuilds(a.as(ctx), &threshv1.ListBuildsRequest{PipelineSlug: p, PageSize: 100, PageToken: page})
+				return err
+			})
+			if err != nil {
+				errs = append(errs, gone(err))
+				break
+			}
+			for _, b := range res.GetBuilds() {
+				if !slices.Contains(ids, b.GetBuildId()) {
+					ids = append(ids, b.GetBuildId())
+				}
+			}
+			if page = res.GetNextPageToken(); page == "" {
+				break
+			}
+		}
+	}
+	return ids, errs
+}
+
+// unseed sets the global environment limit back to global, the
+// deployment's before the run, and removes the pipelines, queues and
+// cluster the run seeded. Each step runs whatever the others did, and the
+// errors are reported together at the end.
 func (a *awsTarget) unseed(ctx SpecContext, global *int32) {
 	if a.bearer == "" {
 		return
 	}
 	var errs []error
-	for _, p := range []string{"load-1", "load-2", "load-3", "load-4", "load-5", "load-6"} {
+	if global != nil {
 		errs = append(errs, until(ctx, time.Minute, func() error {
-			_, err := a.ops.DeletePipeline(a.as(ctx), &threshv1.DeletePipelineRequest{Slug: a.slug(p)})
+			_, err := a.ops.SetLimits(a.as(ctx), &threshv1.SetLimitsRequest{Limits: []*threshv1.Limit{{Scope: threshv1.LimitScope_LIMIT_SCOPE_GLOBAL, MaxEnvironments: global}}})
+			return err
+		}))
+	}
+	for _, p := range a.pipelines {
+		errs = append(errs, until(ctx, time.Minute, func() error {
+			_, err := a.ops.DeletePipeline(a.as(ctx), &threshv1.DeletePipelineRequest{Slug: p})
 			return gone(err)
 		}))
 	}
-	if cluster := a.cluster(ctx); cluster != "" {
+	cluster, err := a.cluster(ctx)
+	errs = append(errs, err)
+	if cluster != "" {
 		var queues []string
 		errs = append(errs, until(ctx, time.Minute, func() error {
+			queues = nil
 			res, err := a.ops.ListQueues(a.as(ctx), &threshv1.ListQueuesRequest{ClusterId: cluster, PageSize: 100})
 			for _, q := range res.GetQueues() {
 				queues = append(queues, q.GetQueueId())
@@ -612,12 +803,6 @@ func (a *awsTarget) unseed(ctx SpecContext, global *int32) {
 		errs = append(errs, until(ctx, time.Minute, func() error {
 			_, err := a.ops.DeleteCluster(a.as(ctx), &threshv1.DeleteClusterRequest{ClusterId: cluster})
 			return gone(err)
-		}))
-	}
-	if global != nil {
-		errs = append(errs, until(ctx, time.Minute, func() error {
-			_, err := a.ops.SetLimits(a.as(ctx), &threshv1.SetLimitsRequest{Limits: []*threshv1.Limit{{Scope: threshv1.LimitScope_LIMIT_SCOPE_GLOBAL, MaxEnvironments: global}}})
-			return err
 		}))
 	}
 	Expect(errors.Join(errs...)).NotTo(HaveOccurred(), "removing what the run seeded")

@@ -27,7 +27,9 @@
 // docs/load/report-aws.md:
 //
 //   - each edge operation's latency and answers as the synthetic agents
-//     saw them, from their exchanges (Exchange);
+//     saw them, from their exchanges (Exchange), leaving out of the
+//     latencies the requests an agent's termination canceled, and
+//     counting the 503s the fault proxy answered itself apart (Injected);
 //   - the time from a job becoming runnable to its environment's
 //     reservation, from the items, as above;
 //   - the calls of the suite's own that AWS throttled or failed and that
@@ -153,6 +155,10 @@ type Measurements struct {
 	// and reason: only MeasureClient measures them.
 	Agents  map[string]AgentOp
 	Retries map[Retried]int
+	// Injected is the requests the fault proxy answered itself under the
+	// rules in force during the scenario, which Agents counts among the
+	// 5xx.
+	Injected int
 }
 
 // Exchange is one request a synthetic agent sent to the edge and the
@@ -163,6 +169,26 @@ type Exchange struct {
 	Took time.Duration
 	// Status is the answer's status, or 0 when none came.
 	Status int
+	// Canceled is whether the request was canceled, as stopping the
+	// agent once its environment ended cancels one in flight.
+	Canceled bool
+	// Env and Job are the environment the agent ran for and its job.
+	Env, Job string
+}
+
+// Injected is how many requests the fault proxy answered with an error
+// of its own, without forwarding them, while one set of its rules was in
+// force, From when it was set To when it was replaced.
+type Injected struct {
+	From, To time.Time
+	N        int
+}
+
+// Client is what a run against AWS measured in the suite's process.
+type Client struct {
+	Exchanges []Exchange
+	Retries   []Retry
+	Injected  []Injected
 }
 
 // Retry is one call of the suite's own, to the native API or Parameter
@@ -182,10 +208,13 @@ type Retried struct {
 // AgentOp is one edge operation as the agents saw it.
 type AgentOp struct {
 	// Latency is its requests' latency in milliseconds, whatever their
-	// answer.
+	// answer, but for those canceled.
 	Latency Stats
-	// Answers counts its answers by class (Class).
+	// Answers counts the answers of the requests Latency measures by
+	// class (Class).
 	Answers map[string]int
+	// Canceled is the requests canceled before an answer.
+	Canceled int
 }
 
 // Class is the class an answer's status is counted in: "429" alone,
@@ -311,20 +340,26 @@ func queued(sc Scenario) Stats {
 }
 
 // MeasureClient computes sc's measurements from what the suite's process
-// saw, keeping the exchanges sent and the retries made in its window.
-func MeasureClient(sc Scenario, xs []Exchange, retries []Retry) Measurements {
+// saw, keeping the exchanges sent, the retries made and the injections
+// counted in its window.
+func MeasureClient(sc Scenario, c Client) Measurements {
 	m := Measurements{Scenario: sc, Queued: queued(sc), Agents: map[string]AgentOp{}, Retries: map[Retried]int{}}
+	within := func(t time.Time) bool { return !t.Before(sc.From) && !t.After(sc.To) }
 	latency := map[string][]float64{}
-	for _, x := range xs {
-		if x.Sent.Before(sc.From) || x.Sent.After(sc.To) {
+	for _, x := range c.Exchanges {
+		if !within(x.Sent) {
 			continue
 		}
-		latency[x.Op] = append(latency[x.Op], float64(x.Took.Microseconds())/1000)
 		op := m.Agents[x.Op]
 		if op.Answers == nil {
 			op.Answers = map[string]int{}
 		}
-		op.Answers[Class(x.Status)]++
+		if x.Canceled {
+			op.Canceled++
+		} else {
+			latency[x.Op] = append(latency[x.Op], float64(x.Took.Microseconds())/1000)
+			op.Answers[Class(x.Status)]++
+		}
 		m.Agents[x.Op] = op
 	}
 	for name, vs := range latency {
@@ -332,9 +367,14 @@ func MeasureClient(sc Scenario, xs []Exchange, retries []Retry) Measurements {
 		op.Latency = stats(vs)
 		m.Agents[name] = op
 	}
-	for _, r := range retries {
-		if !r.At.Before(sc.From) && !r.At.After(sc.To) {
+	for _, r := range c.Retries {
+		if within(r.At) {
 			m.Retries[r.Retried]++
+		}
+	}
+	for _, in := range c.Injected {
+		if !in.To.Before(sc.From) && !in.From.After(sc.To) {
+			m.Injected += in.N
 		}
 	}
 	return m
@@ -357,6 +397,9 @@ type Header struct {
 	// Lambda is the account's Lambda concurrency when a run against AWS
 	// began; RenderAWS says it wasn't read when nil.
 	Lambda *Concurrency
+	// Notes are what RenderAWS lists about the run as a whole, such as
+	// the checks it made otherwise than the local run does, or skipped.
+	Notes []string
 }
 
 // Concurrency is an account's Lambda concurrency: the most executions it
@@ -413,6 +456,13 @@ func RenderAWS(w io.Writer, h Header, ms []Measurements) error {
 	} else {
 		fmt.Fprintf(&b, "The account's Lambda concurrency wasn't read.\n\n")
 	}
+	if len(h.Notes) > 0 {
+		fmt.Fprintf(&b, "About this run:\n\n")
+		for _, n := range h.Notes {
+			fmt.Fprintf(&b, "- %s\n", n)
+		}
+		fmt.Fprintf(&b, "\n")
+	}
 	fmt.Fprintf(&b, "| Scenario | Jobs | Peak environments | Samples | Duration |\n|---|---:|---:|---:|---:|\n")
 	for _, m := range ms {
 		sc := m.Scenario
@@ -422,11 +472,16 @@ func RenderAWS(w io.Writer, h Header, ms []Measurements) error {
 		fmt.Fprintf(&b, "\n## %s\n\n", m.Scenario.Name)
 		fmt.Fprintf(&b, "Runnable to reservation, the wait for capacity: %s ms over %d jobs.\n\n", pcts(m.Queued), m.Queued.N)
 		fmt.Fprintf(&b, "Needs CloudWatch, which the suite doesn't read: the reservation to the first provisioning request, the streams handler's lag, scheduling passes a minute, the edge's own latency and DynamoDB capacity per operation, and each function's invocations, duration and DynamoDB capacity. The functions' logs hold the lines the local report reads them from.\n\n")
-		fmt.Fprintf(&b, "### Edge operations, as the agents saw them\n\n| Operation | Requests | p50 ms | p95 ms | p99 ms | 2xx | 429 | 5xx | Other | No answer |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+		fmt.Fprintf(&b, "### Edge operations, as the agents saw them\n\n")
+		if m.Injected > 0 {
+			fmt.Fprintf(&b, "The 5xx column includes the %d requests the fault proxy answered 503 itself, without forwarding them, by its own record, which isn't kept by operation.\n\n", m.Injected)
+		}
+		fmt.Fprintf(&b, "Requests canceled because the agent was stopped once its environment ended are counted apart, and left out of the latencies and answers.\n\n")
+		fmt.Fprintf(&b, "| Operation | Requests | p50 ms | p95 ms | p99 ms | 2xx | 429 | 5xx | Other | No answer | Canceled |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
 		for _, op := range sorted(m.Agents) {
 			a := m.Agents[op]
 			other := a.Latency.N - a.Answers["2xx"] - a.Answers["429"] - a.Answers["5xx"] - a.Answers["none"]
-			fmt.Fprintf(&b, "| `%s` | %d | %.0f | %.0f | %.0f | %d | %d | %d | %d | %d |\n", op, a.Latency.N, a.Latency.P50, a.Latency.P95, a.Latency.P99, a.Answers["2xx"], a.Answers["429"], a.Answers["5xx"], other, a.Answers["none"])
+			fmt.Fprintf(&b, "| `%s` | %d | %.0f | %.0f | %.0f | %d | %d | %d | %d | %d | %d |\n", op, a.Latency.N, a.Latency.P50, a.Latency.P95, a.Latency.P99, a.Answers["2xx"], a.Answers["429"], a.Answers["5xx"], other, a.Answers["none"], a.Canceled)
 		}
 		fmt.Fprintf(&b, "\n### Calls the suite retried\n\n")
 		if len(m.Retries) == 0 {

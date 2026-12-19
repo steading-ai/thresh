@@ -55,12 +55,13 @@ func exit(j item) string {
 var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsupport.Load, testsupport.Req(36)), func() {
 	It("saturates a global limit of 200 with 600 jobs across 6 pipelines and 3 queues at mixed priorities, never oversubscribing", Label(testsupport.Req(11), testsupport.Req(12), testsupport.Req(14)), func(ctx SpecContext) {
 		sc := begin("Saturation")
+		d := tgt.hold(normalFor)
 		queues := []string{"a", "a", "b", "b", "c", "c"}
 		var all []string
 		for p := range 6 {
 			steps := make([]string, 100)
 			for i := range steps {
-				steps[i] = step(normal(normalFor), queues[p], i%3)
+				steps[i] = step(normal(d), queues[p], i%3)
 			}
 			all = append(all, sc.submit(ctx, fmt.Sprintf("load-%d", p+1), steps)...)
 		}
@@ -74,12 +75,12 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 			Expect(jobs[id].State).To(Equal("finished"), "job %s", id)
 			Expect(exit(jobs[id])).To(Equal("0"), "job %s", id)
 		}
-		expectWhole(ctx, all, normalFor)
+		expectWhole(ctx, all, d)
 	}, SpecTimeout(40*time.Minute))
 
 	It("takes a burst of 400 jobs and drains, leaving no environment and no invocation for 60 seconds", Label(testsupport.Req(17), testsupport.Req(1)), func(ctx SpecContext) {
 		sc := begin("Burst and drain")
-		const burstFor = 60 * time.Second
+		burstFor := tgt.hold(60 * time.Second)
 		queues := []string{"a", "b", "c", "a"}
 		var all []string
 		for p := range 4 {
@@ -95,8 +96,12 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 		Expect(sc.end(ctx)).To(HaveLen(400))
 		expectWhole(ctx, all, burstFor)
 
-		if _, ok := tgt.lines(ctx, "scheduler"); !ok {
-			AddReportEntry("quiet once drained", "not checked: it needs the functions' logs in CloudWatch, which the suite doesn't read")
+		if !tgt.logs() {
+			// The shims' and the scheduler's invocation lines are the
+			// functions' logs, in CloudWatch on a deployment, so what
+			// the drain leaves is read from the items and counters.
+			By("no environment live or reserved, and every counter at zero, for 60 seconds once drained")
+			quietByItems(ctx)
 			return
 		}
 		By("the streams and timers shims, and the scheduler, invoking nothing for 60 seconds once drained")
@@ -109,8 +114,7 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 			g.Expect(now.Sub(drained)).To(BeNumerically(">=", quiet))
 			var busy []report.Line
 			for _, svc := range []string{"shim-streams", "shim-timers", "scheduler"} {
-				lines, _ := tgt.lines(ctx, svc)
-				for _, l := range lines {
+				for _, l := range tgt.lines(ctx, svc) {
 					if l.Time.After(now.Add(-quiet)) && slices.Contains([]string{"delivered", "fired", "invocation"}, l.Msg) {
 						busy = append(busy, l)
 					}
@@ -127,6 +131,7 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 		DeferCleanup(tgt.setFaults, context.WithoutCancel(ctx), "")
 
 		sc := begin("Chaos")
+		d := tgt.hold(normalFor)
 		queues := []string{"a", "b", "c"}
 		const crash = "synthetic:crash_after:start:first"
 		kinds := map[string][]string{}
@@ -148,7 +153,7 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 					steps[i] = step("synthetic:duplicate_finish:30s", q, 0)
 				default:
 					cmds = append(cmds, "normal")
-					steps[i] = step(normal(normalFor), q, 0)
+					steps[i] = step(normal(d), q, 0)
 				}
 			}
 			for i, id := range sc.submit(ctx, fmt.Sprintf("load-%d", p+1), steps) {
@@ -184,15 +189,24 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 			versions[by[id].Version] = append(versions[by[id].Version], id)
 		}
 		Expect(versions).To(HaveLen(1), "every finished job's version: %v", versions)
-		expectWhole(ctx, kinds["normal"], normalFor)
+		expectWhole(ctx, kinds["normal"], d)
 
-		edge, ok := tgt.lines(ctx, "edge")
-		if !ok {
-			AddReportEntry("one environment acting for each job (R9)", "not checked: it needs the edge's logs in CloudWatch, which the suite doesn't read")
+		if !tgt.logs() {
+			By("one environment acting for each job: every request about a job an agent sent that was answered below 400 came from the job's own environment (R9)")
+			checked := 0
+			for _, x := range tgt.agentExchanges() {
+				j, ok := by[x.Job]
+				if !ok || !slices.Contains(jobRequests, x.Op) || x.Status == 0 || x.Status >= 400 {
+					continue
+				}
+				checked++
+				Expect(x.Env).To(Equal(j.EnvID), "a %s request for job %s from another environment", x.Op, x.Job)
+			}
+			Expect(checked).To(BeNumerically(">", 0), "the agents' requests about the scenario's jobs")
 			return
 		}
 		By("one environment acting for each job: every job-token request the edge answered below 400 came from the job's own (R9)")
-		for _, l := range edge {
+		for _, l := range tgt.lines(ctx, "edge") {
 			job, _ := l.Fields["job_id"].(string)
 			env, _ := l.Fields["env_id"].(string)
 			status, _ := l.Fields["status"].(float64)
@@ -204,7 +218,7 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 
 	It("reserves each of 5 small pipelines' first job within the fair-share bound while another floods 1,000 jobs", Label(testsupport.Req(16)), func(ctx SpecContext) {
 		sc := begin("Fairness")
-		const floodFor = 60 * time.Second
+		floodFor := tgt.hold(60 * time.Second)
 		for range 5 {
 			steps := make([]string, 200)
 			for i := range steps {
@@ -280,6 +294,10 @@ var _ = Describe("Load scenarios", Serial, Label(testsupport.Acceptance, testsup
 		}
 	}, SpecTimeout(40*time.Minute))
 })
+
+// jobRequests are the agent's operations about its job, each answered
+// only for the environment that holds it.
+var jobRequests = []string{"job.acquire", "job.start", "job.state", "job.finish", "logs.chunk.upload"}
 
 // reservedEnv is one reservation: the job, its pipeline and when.
 type reservedEnv struct {

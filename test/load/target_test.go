@@ -41,9 +41,19 @@ type target interface {
 	// setFaults gives the fault proxy rules, a test/faultproxy rules file;
 	// empty removes them.
 	setFaults(ctx context.Context, rules string)
-	// lines reads the JSON lines every replica of service logged; ok is
-	// false where they are in CloudWatch, which the suite doesn't read.
-	lines(ctx context.Context, service string) (lines []report.Line, ok bool)
+	// logs is whether lines can read the services' logs, which a
+	// deployment keeps in CloudWatch, which the suite doesn't read.
+	logs() bool
+	// lines reads the JSON lines every replica of service logged, where
+	// logs says it can.
+	lines(ctx context.Context, service string) []report.Line
+	// agentExchanges are the exchanges the synthetic agents reported, where
+	// the agents run in the suite's process; nil where they don't.
+	agentExchanges() []report.Exchange
+	// hold is how long a job the scenarios run for d runs for: longer
+	// than d where the target admits environments too slowly to hold
+	// 200 at once with jobs of d.
+	hold(d time.Duration) time.Duration
 	// clockSkew is how far the control plane's clock is from the host's.
 	clockSkew(ctx context.Context) time.Duration
 	// err is why the target can no longer serve the run, if it can't.

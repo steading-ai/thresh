@@ -101,30 +101,6 @@ func (l *local) clockSkew(ctx context.Context) time.Duration {
 	return dateSkew(ctx, l.e.Gateway+devroute.Prefix+"builds/none")
 }
 
-// dateSkew is how far the clock of the server that answers url is from
-// the host's, by its Date header, which has whole seconds, against the
-// middle of the request on the host, the most of several requests.
-func dateSkew(ctx context.Context, url string) time.Duration {
-	GinkgoHelper()
-	var most time.Duration
-	for range 5 {
-		r, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		Expect(err).NotTo(HaveOccurred())
-		before := time.Now()
-		res, err := http.DefaultClient.Do(r)
-		Expect(err).NotTo(HaveOccurred())
-		after := time.Now()
-		_ = res.Body.Close()
-		date, err := http.ParseTime(res.Header.Get("Date"))
-		Expect(err).NotTo(HaveOccurred(), "the Date header of %s", url)
-		// date truncates the server's time to the second.
-		mid := before.Add(after.Sub(before) / 2)
-		skew := date.Add(500 * time.Millisecond).Sub(mid)
-		most = max(most, skew.Abs())
-	}
-	return most.Round(time.Millisecond)
-}
-
 // docker runs docker with args and returns its trimmed output.
 func docker(ctx context.Context, args ...string) string {
 	GinkgoHelper()
@@ -191,16 +167,6 @@ func (l *local) submit(ctx context.Context, pipeline string, steps []string) (st
 	return res.BuildID, res.JobIDs
 }
 
-// stepsYAML is a pipeline of steps, each a YAML flow mapping.
-func stepsYAML(steps []string) string {
-	var yaml strings.Builder
-	yaml.WriteString("steps:\n")
-	for _, s := range steps {
-		yaml.WriteString("  - " + s + "\n")
-	}
-	return yaml.String()
-}
-
 func (l *local) buildState(ctx context.Context, id string) state.BuildState {
 	GinkgoHelper()
 	var b devroute.BuildResponse
@@ -223,7 +189,13 @@ func (l *local) log(ctx context.Context, id string) []byte {
 	}
 }
 
-func (l *local) lines(ctx context.Context, service string) ([]report.Line, bool) {
+func (l *local) logs() bool { return true }
+
+func (l *local) agentExchanges() []report.Exchange { return nil }
+
+func (l *local) hold(d time.Duration) time.Duration { return d }
+
+func (l *local) lines(ctx context.Context, service string) []report.Line {
 	GinkgoHelper()
 	cmd := exec.CommandContext(ctx, "docker", "compose", "--project-name", l.project, "logs", "--no-color", "--no-log-prefix", service)
 	cmd.Dir = root
@@ -231,7 +203,7 @@ func (l *local) lines(ctx context.Context, service string) ([]report.Line, bool)
 	Expect(err).NotTo(HaveOccurred(), "docker compose logs %s", service)
 	lines, err := report.Parse(service, strings.NewReader(string(out)))
 	Expect(err).NotTo(HaveOccurred())
-	return lines, true
+	return lines
 }
 
 func (l *local) err() error { return nil }
@@ -245,8 +217,7 @@ func (l *local) writeReport(ctx context.Context, scenarios []report.Scenario) {
 	GinkgoHelper()
 	var lines []report.Line
 	for _, svc := range measuredServices {
-		got, _ := l.lines(ctx, svc)
-		lines = append(lines, got...)
+		lines = append(lines, l.lines(ctx, svc)...)
 	}
 	ms := make([]report.Measurements, len(scenarios))
 	for i, sc := range scenarios {
@@ -257,14 +228,6 @@ func (l *local) writeReport(ctx context.Context, scenarios []report.Scenario) {
 	Expect(err).NotTo(HaveOccurred())
 	defer func() { Expect(f.Close()).To(Succeed()) }()
 	Expect(report.Render(f, h, ms)).To(Succeed())
-}
-
-// commit is the checkout's short commit.
-func commit(ctx context.Context) string {
-	GinkgoHelper()
-	out, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--short", "HEAD").Output()
-	Expect(err).NotTo(HaveOccurred())
-	return strings.TrimSpace(string(out))
 }
 
 // machine describes the host and the container runtime the run had.

@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"os/exec"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -195,4 +198,105 @@ func audit(ctx context.Context) error {
 		return errors.New("environments still counted: " + string(out))
 	}
 	return nil
+}
+
+// dateSkew is how far the clock of the server that answers url is from
+// the host's, by its Date header, which has whole seconds, against the
+// middle of the request on the host, the most of several requests.
+func dateSkew(ctx context.Context, url string) time.Duration {
+	GinkgoHelper()
+	var most time.Duration
+	for range 5 {
+		r, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		Expect(err).NotTo(HaveOccurred())
+		before := time.Now()
+		res, err := http.DefaultClient.Do(r)
+		Expect(err).NotTo(HaveOccurred())
+		after := time.Now()
+		_ = res.Body.Close()
+		date, err := http.ParseTime(res.Header.Get("Date"))
+		Expect(err).NotTo(HaveOccurred(), "the Date header of %s", url)
+		// date truncates the server's time to the second.
+		mid := before.Add(after.Sub(before) / 2)
+		skew := date.Add(500 * time.Millisecond).Sub(mid)
+		most = max(most, skew.Abs())
+	}
+	return most.Round(time.Millisecond)
+}
+
+// stepsYAML is a pipeline of steps, each a YAML flow mapping.
+func stepsYAML(steps []string) string {
+	var yaml strings.Builder
+	yaml.WriteString("steps:\n")
+	for _, s := range steps {
+		yaml.WriteString("  - " + s + "\n")
+	}
+	return yaml.String()
+}
+
+// commit is the checkout's short commit.
+func commit(ctx context.Context) string {
+	GinkgoHelper()
+	out, err := exec.CommandContext(ctx, "git", "-C", root, "rev-parse", "--short", "HEAD").Output()
+	Expect(err).NotTo(HaveOccurred())
+	return strings.TrimSpace(string(out))
+}
+
+// quiet records when the last sample it was given held any counter above
+// zero.
+type quiet struct {
+	mu   sync.Mutex
+	busy time.Time
+	what string
+}
+
+func (q *quiet) Sample(s monitor.Sample) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, c := range s.Counters {
+		if c.InUse > 0 && s.At.After(q.busy) {
+			q.busy, q.what = s.At, fmt.Sprintf("%s held %d", c.Name, c.InUse)
+		}
+	}
+}
+
+func (q *quiet) last() (time.Time, string) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return q.busy, q.what
+}
+
+// quietByItems waits until, for 60 seconds, no environment of the table
+// has been live or reserved and no counter has held one: what a drain
+// leaves, read from the items and the counters rather than from the
+// functions' invocations.
+func quietByItems(ctx context.Context) {
+	GinkgoHelper()
+	q := &quiet{}
+	watcher.watching(q)
+	defer watcher.watching(nil)
+	window := time.Minute + skewTolerance
+	since := time.Now()
+	Eventually(ctx, func(g Gomega) {
+		if err := watcher.Err(); err != nil {
+			StopTrying("the counter watch stopped").Wrap(err).Now()
+		}
+		_, envs := dump(ctx)
+		now := time.Now()
+		var live []string
+		for _, e := range envs {
+			if !slices.Contains([]state.EnvState{state.EnvTerminated, state.EnvFailed}, state.EnvState(e.State)) {
+				live = append(live, e.ID+" "+e.State)
+			}
+		}
+		if len(live) > 0 {
+			since = now
+		}
+		busy, what := q.last()
+		if busy.After(since) {
+			since = busy
+		}
+		g.Expect(live).To(BeEmpty(), "environments live or reserved")
+		g.Expect(now.Sub(since)).To(BeNumerically(">=", window), "quiet since %s (the last counter in use: %s)", since, what)
+	}).WithTimeout(8 * time.Minute).WithPolling(15 * time.Second).Should(Succeed())
 }

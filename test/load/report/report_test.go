@@ -79,6 +79,7 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 			{Op: "job.acquire", Sent: t0.Add(3 * time.Second), Took: ms(80), Status: 503},
 			{Op: "job.acquire", Sent: t0.Add(4 * time.Second), Took: ms(90), Status: 0},
 			{Op: "job.acquire", Sent: t0.Add(5 * time.Second), Took: ms(10), Status: 409},
+			{Op: "job.acquire", Sent: t0.Add(6 * time.Second), Took: ms(5000), Canceled: true},
 			{Op: "job.finish", Sent: t0.Add(100 * time.Second), Took: ms(999), Status: 200},
 		}
 		retries := []report.Retry{
@@ -87,20 +88,25 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 			{At: t0.Add(200 * time.Second), Retried: report.Retried{Call: "GetLog", Reason: "unavailable"}},
 		}
 		sc := report.Scenario{Name: "s", From: t0, To: t0.Add(60 * time.Second), Jobs: 1, Peak: 1, Samples: 3, Created: map[string]time.Time{"J": t0.Add(time.Second)}, Reserved: map[string]time.Time{"J": t0.Add(3 * time.Second)}}
-		m := report.MeasureClient(sc, xs, retries)
+		injected := []report.Injected{{From: t0.Add(-time.Minute), To: t0.Add(30 * time.Second), N: 4}, {From: t0.Add(300 * time.Second), To: t0.Add(400 * time.Second), N: 9}}
+		m := report.MeasureClient(sc, report.Client{Exchanges: xs, Retries: retries, Injected: injected})
 
 		Expect(m.Agents).To(HaveLen(1), "the exchange outside the window is left out")
 		Expect(m.Agents["job.acquire"].Latency).To(And(HaveField("N", 5), HaveField("P50", 60.0), HaveField("Max", 90.0)))
 		Expect(m.Agents["job.acquire"].Answers).To(Equal(map[string]int{"2xx": 1, "429": 1, "5xx": 1, "none": 1, "4xx": 1}))
+		Expect(m.Agents["job.acquire"].Canceled).To(Equal(1), "the canceled request is counted apart, out of the latencies")
+		Expect(m.Injected).To(Equal(4))
 		Expect(m.Retries).To(Equal(map[report.Retried]int{{Call: "GetBuild", Reason: "unavailable"}: 2}))
 		Expect(m.Queued).To(And(HaveField("N", 1), HaveField("P50", 2000.0)))
 
 		var out strings.Builder
-		Expect(report.RenderAWS(&out, report.Header{Commit: "abc123", Machine: "the sandbox", At: t0, Command: "go tool ginkgo", Lambda: &report.Concurrency{Total: 1000, Unreserved: 400}}, []report.Measurements{m})).To(Succeed())
+		Expect(report.RenderAWS(&out, report.Header{Commit: "abc123", Machine: "the sandbox", At: t0, Command: "go tool ginkgo", Lambda: &report.Concurrency{Total: 1000, Unreserved: 400}, Notes: []string{"a check made otherwise"}}, []report.Measurements{m})).To(Succeed())
 		Expect(out.String()).To(And(
 			ContainSubstring("# Load report on AWS"), ContainSubstring("against the sandbox"),
 			ContainSubstring("| s | 1 | 1 | 3 | 1m0s |"),
-			ContainSubstring("| `job.acquire` | 5 | 60 | 90 | 90 | 1 | 1 | 1 | 1 | 1 |"),
+			ContainSubstring("| `job.acquire` | 5 | 60 | 90 | 90 | 1 | 1 | 1 | 1 | 1 | 1 |"),
+			ContainSubstring("- a check made otherwise"),
+			ContainSubstring("includes the 4 requests the fault proxy answered 503 itself"),
 			ContainSubstring("| GetBuild | `unavailable` | 2 |"),
 			ContainSubstring("Needs CloudWatch"),
 			ContainSubstring("1000 concurrent executions, 400 of them unreserved"),

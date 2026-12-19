@@ -156,14 +156,20 @@ func host(ctx context.Context) string {
 }
 
 // watch runs threshctl capacity -watch for the whole suite and hands each
-// sample to the monitor of the scenario running, if any.
+// sample to the sampler watching, if any: the monitor of the scenario
+// running, or a check of its own.
 type watch struct {
 	cancel context.CancelFunc
 	done   chan struct{}
 
 	mu  sync.Mutex
-	mon *monitor.Monitor
+	mon sampler
 	err error
+}
+
+// sampler takes the counter samples.
+type sampler interface {
+	Sample(monitor.Sample)
 }
 
 // sampleInterval is how often the counters are sampled.
@@ -211,7 +217,7 @@ func (w *watch) fail(err error) {
 }
 
 // watching hands the samples to m until the next call; nil stops.
-func (w *watch) watching(m *monitor.Monitor) {
+func (w *watch) watching(m sampler) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	w.mon = m

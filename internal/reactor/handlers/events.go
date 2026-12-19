@@ -65,59 +65,72 @@ type EventLog struct {
 // whose append fails is reported whole, so its messages are delivered
 // again in order, and the other groups' are deleted. A message it can't
 // read, or that names another pipeline than its group, is logged and
-// dropped. A group not started Reserve before the invocation's deadline
-// is reported without being started.
+// reported with every later message of its group, which waits behind it,
+// so the queue moves it to its dead-letter queue once its receives run
+// out. A group not started Reserve before the invocation's deadline is
+// reported without being started.
 func (w *EventLog) Handle(ctx context.Context, ev events.SQSEvent) events.SQSEventResponse {
 	var resp events.SQSEventResponse
 	type group struct {
-		ids []string
-		es  []event.Event
+		// ids are the messages of es; held, those from the group's first
+		// unreadable message on, which wait for the next delivery.
+		ids, held []string
+		es        []event.Event
 	}
 	groups := map[string]*group{}
 	var order []string
 	for _, m := range ev.Records {
 		id := m.Attributes["MessageGroupId"]
-		e, err := event.Unmarshal([]byte(m.Body))
-		if err == nil && e.PipelineID != id {
-			err = errOtherPipeline
-		}
-		if err != nil {
-			w.Logger.ErrorContext(ctx, "event message dropped", "message_id", m.MessageId, "group", id, "error", err)
-			continue
-		}
 		g, ok := groups[id]
 		if !ok {
 			g = &group{}
 			groups[id] = g
 			order = append(order, id)
 		}
+		if len(g.held) > 0 {
+			g.held = append(g.held, m.MessageId)
+			continue
+		}
+		e, err := event.Unmarshal([]byte(m.Body))
+		if err == nil && e.PipelineID != id {
+			err = errOtherPipeline
+		}
+		if err != nil {
+			w.Logger.ErrorContext(ctx, "event message unreadable; it and its group's later messages are delivered again",
+				"message_id", m.MessageId, "group", id, "error", err)
+			g.held = append(g.held, m.MessageId)
+			continue
+		}
 		g.ids = append(g.ids, m.MessageId)
 		g.es = append(g.es, e)
 	}
-	fail := func(g *group) {
-		for _, id := range g.ids {
+	report := func(ids []string) {
+		for _, id := range ids {
 			resp.BatchItemFailures = append(resp.BatchItemFailures, events.SQSBatchItemFailure{ItemIdentifier: id})
 		}
 	}
 	for i, id := range order {
+		g := groups[id]
 		if reactor.Late(ctx, w.Now, w.Reserve) {
 			for _, rest := range order[i:] {
-				fail(groups[rest])
+				report(groups[rest].ids)
+				report(groups[rest].held)
 			}
 			w.Logger.WarnContext(ctx, "event groups left for the next invocation, near the deadline", "groups", len(order)-i)
 			break
 		}
-		g := groups[id]
-		_, stale, err := w.Log.Append(ctx, id, g.es)
-		if err != nil {
-			w.Logger.ErrorContext(ctx, "event log append failed", "pipeline_id", id, "events", len(g.es), "error", err)
-			fail(g)
-			continue
+		if len(g.es) > 0 {
+			_, stale, err := w.Log.Append(ctx, id, g.es)
+			if err != nil {
+				w.Logger.ErrorContext(ctx, "event log append failed", "pipeline_id", id, "events", len(g.es), "error", err)
+				report(g.ids)
+			}
+			for _, e := range stale {
+				w.Logger.WarnContext(ctx, "stale event dropped: a newer event of its subject is logged",
+					"pipeline_id", id, "kind", string(e.Kind), "subject_id", e.SubjectID, "version", e.Version)
+			}
 		}
-		for _, e := range stale {
-			w.Logger.WarnContext(ctx, "stale event dropped: a newer event of its subject is logged",
-				"pipeline_id", id, "kind", string(e.Kind), "subject_id", e.SubjectID, "version", e.Version)
-		}
+		report(g.held)
 	}
 	return resp
 }

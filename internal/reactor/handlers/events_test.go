@@ -109,7 +109,7 @@ var _ = Describe("The event handlers", Label(testsupport.Unit, testsupport.Req(3
 			return p.Events
 		}
 
-		It("appends each group's events in order, drops what it can't read, and reports only a failed group's messages", func(ctx SpecContext) {
+		It("appends each group's events in order, and reports a failed group's messages and an unreadable message with the rest of its group", func(ctx SpecContext) {
 			log.Store = failing{EventStore: st, pipeline: "Q"}
 			resp := w.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{
 				message("p1", "P", job("P", "J1", 1)),
@@ -120,11 +120,16 @@ var _ = Describe("The event handlers", Label(testsupport.Unit, testsupport.Req(3
 				message("misfiled", "P", job("R", "L1", 1)),
 				message("p3", "P", job("P", "J2", 1)),
 			}})
-			Expect(resp.BatchItemFailures).To(Equal([]events.SQSBatchItemFailure{{ItemIdentifier: "q1"}, {ItemIdentifier: "q2"}}))
+			Expect(resp.BatchItemFailures).To(Equal([]events.SQSBatchItemFailure{
+				{ItemIdentifier: "garbled"},
+				{ItemIdentifier: "misfiled"},
+				{ItemIdentifier: "p3"},
+				{ItemIdentifier: "q1"},
+				{ItemIdentifier: "q2"},
+			}), "the messages from P's first unreadable one on wait for it, in order")
 			Expect(read(ctx, "P")).To(HaveExactElements(
 				And(HaveField("Sequence", uint64(1)), HaveField("SubjectID", "J1"), HaveField("Version", state.Version(1))),
 				And(HaveField("Sequence", uint64(2)), HaveField("SubjectID", "J1"), HaveField("Version", state.Version(2))),
-				And(HaveField("Sequence", uint64(3)), HaveField("SubjectID", "J2"), HaveField("Version", state.Version(1))),
 			))
 			Expect(read(ctx, "Q")).To(BeEmpty())
 			Expect(read(ctx, "R")).To(BeEmpty())

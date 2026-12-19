@@ -75,6 +75,17 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 		Expect(err).To(MatchError(ContainSubstring("THRESH_DEADLINE_TERMINATION_GRACE_SECONDS")))
 	})
 
+	It("bounds a starved queue's wait at two scheduler timeouts unless the operator sets it, and refuses a bound that isn't positive", Label(testsupport.Req(16)), func() {
+		s, _, err := load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.StarvedAfter).To(Equal(2 * defs.SchedulerTimeout))
+		s, _, err = load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo", "THRESH_RECONCILE_STARVED_SECONDS", "30"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.StarvedAfter).To(Equal(30))
+		_, _, err = load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo", "THRESH_RECONCILE_STARVED_SECONDS", "0"))
+		Expect(err).To(MatchError(ContainSubstring("reconcile_starved_seconds")))
+	})
+
 	It("refuses to start without the scheduling queue, where a queue's ended backoff schedules a pass", Label(testsupport.Req(19)), func() {
 		_, _, err := load(nil, env())
 		Expect(err).To(MatchError(ContainSubstring("THRESH_SCHEDULING_QUEUE_URL is required")))

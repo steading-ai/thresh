@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/aws/aws-lambda-go/lambda"
@@ -45,6 +46,7 @@ type settings struct {
 	DynamoDBEndpoint string `config:"dynamodb_endpoint"`
 	ReconcilePage    int    `config:"reconcile_page_size"`
 	ReconcileLate    int    `config:"reconcile_tolerance_seconds"`
+	StarvedAfter     int    `config:"reconcile_starved_seconds"`
 	SchedulingQueue  string `config:"scheduling_queue_url"`
 	Bucket           string `config:"bucket"`
 	S3PathStyle      bool   `config:"s3_path_style"`
@@ -60,6 +62,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "dynamodb_endpoint", Usage: "the DynamoDB endpoint, when not AWS's"},
 	{Name: "reconcile_page_size", Default: "100", Usage: "how many items the due index lists one reconciler pass visits; positive"},
 	{Name: "reconcile_tolerance_seconds", Default: "60", Usage: "how late a deadline's timer may be before the reconciler fires it instead; positive"},
+	{Name: "reconcile_starved_seconds", Default: strconv.Itoa(int(scheduler.DefaultStarvedAfter / time.Second)), Usage: "how long a queue's oldest runnable job may wait before the reconciler schedules a pass for the queue; positive"},
 	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo, where a queue's ended backoff schedules a pass; required"},
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding the build graphs too large for their items, which a build's lifetime reads"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
@@ -144,8 +147,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, store.De
 	if s.SchedulingQueue == "" {
 		return settings{}, store.Deadlines{}, errors.New("timers: THRESH_SCHEDULING_QUEUE_URL is required")
 	}
-	if s.ReconcilePage < 1 || s.ReconcileLate < 1 {
-		return settings{}, store.Deadlines{}, fmt.Errorf("timers: reconcile_page_size and reconcile_tolerance_seconds must be positive, got %d and %d", s.ReconcilePage, s.ReconcileLate)
+	if s.ReconcilePage < 1 || s.ReconcileLate < 1 || s.StarvedAfter < 1 {
+		return settings{}, store.Deadlines{}, fmt.Errorf("timers: reconcile_page_size, reconcile_tolerance_seconds and reconcile_starved_seconds must be positive, got %d, %d and %d", s.ReconcilePage, s.ReconcileLate, s.StarvedAfter)
 	}
 	after, err := config.Deadlines(lookup)
 	if err != nil {
@@ -218,7 +221,8 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		return nil, fmt.Errorf("timers: %w", err)
 	}
 	tokens := provision.TokenSweep{Store: items.Provisioning{Table: t}, Published: published, Error: logger.ErrorContext}
-	steps := []timers.Step{sweep, groups, tokens}
+	starved := &scheduler.Starved{Store: items.Scheduling{Table: t}, Enqueuer: passes, After: time.Duration(s.StarvedAfter) * time.Second, Log: logger}
+	steps := []timers.Step{sweep, groups, tokens, starved}
 	d.Reconciler = &timers.Reconciler{Steps: steps, Cursors: timers.MemoryCursors{}, PageSize: s.ReconcilePage, Budget: reconcileBudget}
 	return d, nil
 }

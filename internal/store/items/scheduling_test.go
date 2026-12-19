@@ -376,6 +376,20 @@ var _ = Describe("scheduling passes against the table", Label(testsupport.Integr
 		Expect(shareOf(ctx, pipeA)).To(And(shareWith(pipeA, 1, 0), HaveField("Since", uint64(10))))
 	})
 
+	It("lists every queue, and reads when its oldest runnable job became runnable from the runnable_age index", func(ctx SpecContext) {
+		setup(ctx, 0)
+		Expect(shares.QueueIDs(ctx)).To(Equal([]string{queue}))
+		_, ok, err := shares.OldestRunnable(ctx, queue)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ok).To(BeFalse(), "a queue with no runnable job")
+
+		runnable(ctx, pipeA, 2)
+		Eventually(func(ctx context.Context) (time.Time, error) {
+			at, _, err := shares.OldestRunnable(ctx, queue)
+			return at, err
+		}).WithContext(ctx).Should(BeTemporally("==", time.Unix(0, 0)))
+	})
+
 	It("reads a queue's backoff_until, and refuses one that isn't a time", Label(testsupport.Req(19)), func(ctx SpecContext) {
 		setup(ctx, 0)
 		until := time.Date(2026, 3, 4, 5, 6, 7, 8e6, time.UTC)

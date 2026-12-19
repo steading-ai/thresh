@@ -25,6 +25,51 @@ type Scheduling struct {
 
 var _ scheduler.Store = Scheduling{}
 
+var _ scheduler.StarvedStore = Scheduling{}
+
+// runnableAgeIndex lists a queue's runnable jobs by when each became
+// runnable (docs/data-model.md, "runnable_age").
+const runnableAgeIndex = "runnable_age"
+
+// QueueIDs implements scheduler.StarvedStore: the queues of every cluster,
+// from the by_parent index.
+func (s Scheduling) QueueIDs(ctx context.Context) ([]string, error) {
+	c := Config{Table: s.Table}
+	clusters, err := c.Clusters(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, cl := range clusters {
+		qs, err := c.Queues(ctx, cl.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, q := range qs {
+			out = append(out, q.ID)
+		}
+	}
+	return out, nil
+}
+
+// OldestRunnable implements scheduler.StarvedStore with a one-item query
+// of the runnable_age index.
+func (s Scheduling) OldestRunnable(ctx context.Context, queue string) (time.Time, bool, error) {
+	its, err := s.Table.Index(ctx, runnableAgeIndex, "runnable_pk", RunnablePartition(queue), 1)
+	if err != nil || len(its) == 0 {
+		return time.Time{}, false, err
+	}
+	j, err := Decode[Job](its[0])
+	if err != nil {
+		return time.Time{}, false, err
+	}
+	at, err := parseTime(j.RunnableAt)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("items: job %s: runnable_at: %w", j.ID, err)
+	}
+	return at, true, nil
+}
+
 // capacityCounter is what a pass reads of a capacity counter: its in_use,
 // its limit, zero for none, its rounds, and when its backend stops
 // refusing new environments.

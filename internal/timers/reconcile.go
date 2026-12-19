@@ -35,12 +35,12 @@ func ArmReconciler(ctx context.Context, s Schedules, every time.Duration) error 
 // Reconcile deadline.
 const FinalPass = "final"
 
-// DisarmReconciler stops the reconciler, so an idle deployment runs
-// nothing (R17), after one final pass at final, through t. That pass
-// finds what the last work left that only a pass repairs, such as the
-// acquisition tokens of the last environments to end, whose withdrawals
-// the parameter store throttled. Disarming it again changes nothing but
-// when the final pass runs.
+// DisarmReconciler deletes the reconciler's schedule, so an idle
+// deployment runs nothing (R17), and arms one final pass through t, due
+// at final. That pass repairs what the last work left that only a pass
+// repairs, such as the acquisition tokens of the last environments to
+// end, whose withdrawals the parameter store throttled. Disarming it
+// again changes nothing but when the final pass runs.
 func DisarmReconciler(ctx context.Context, s Schedules, t Timers, final time.Time) error {
 	if err := s.Delete(ctx, ReconcilerSchedule); err != nil {
 		return err

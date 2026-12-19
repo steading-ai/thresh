@@ -6,7 +6,8 @@
 // targets.
 //
 // It serves CreateSchedule, UpdateSchedule, DeleteSchedule and
-// GetSchedule in the default schedule group, with at() and rate()
+// GetSchedule in the default schedule group and the groups it is
+// configured with, with at() and rate()
 // expressions, cron() expressions as a pipeline schedule writes them
 // (schedule.ParseExpression), and SQS targets only; anything else is
 // refused with
@@ -24,7 +25,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/schedule"
 )
 
-// DefaultGroup is the one schedule group the shim serves.
+// DefaultGroup is the schedule group a request naming none is in.
 const DefaultGroup = "default"
 
 // AccountID is the account in the ARNs the shim makes, ElasticMQ's.
@@ -74,6 +75,12 @@ type Target struct {
 type SqsParameters struct {
 	MessageGroupId string `json:",omitempty"` //nolint:revive // Scheduler's member name
 }
+
+// key identifies a schedule among the shim's: a name is unique only
+// within its group.
+func key(group, name string) string { return group + "/" + name }
+
+func (s *Schedule) key() string { return key(s.GroupName, s.Name) }
 
 // Arn returns the schedule's ARN in region.
 func (s *Schedule) Arn(region string) string {

@@ -353,12 +353,64 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		}),
 	)
 
-	It("answers a schedule group other than default as missing", func(ctx SpecContext) {
+	It("answers a schedule group neither default nor configured as missing, on every operation", func(ctx SpecContext) {
+		cfg.Groups = []string{"thresh-stead"}
 		start()
 		in := oneTime("grouped", queueArn, "x", time.Now().Add(time.Hour))
 		in.GroupName = aws.String("other")
 		_, err := api.CreateSchedule(ctx, in)
 		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		_, err = api.UpdateSchedule(ctx, &scheduler.UpdateScheduleInput{
+			Name: in.Name, GroupName: in.GroupName, ScheduleExpression: in.ScheduleExpression,
+			FlexibleTimeWindow: in.FlexibleTimeWindow, Target: in.Target,
+		})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: in.Name, GroupName: in.GroupName})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: in.Name, GroupName: in.GroupName})
+		Expect(errorCode(err)).To(Equal("ResourceNotFoundException"))
+	})
+
+	It("keeps a schedule of the same name apart in each group it serves, and fires each to its own target", func(ctx SpecContext) {
+		cfg.Groups = []string{"thresh-stead", "thresh-sandbox"}
+		cfg.StateFile = filepath.Join(GinkgoT().TempDir(), "schedules.json")
+		stop := start()
+		later := time.Now().Add(time.Hour)
+		for _, g := range []string{"thresh-stead", "thresh-sandbox"} {
+			in := oneTime("thresh-reconciler", "arn:aws:sqs:us-east-1:000000000000:"+g+"-timers", g, later)
+			in.GroupName = aws.String(g)
+			out, err := api.CreateSchedule(ctx, in)
+			Expect(err).NotTo(HaveOccurred(), "a name is unique only within its group")
+			Expect(aws.ToString(out.ScheduleArn)).To(Equal("arn:aws:scheduler:us-east-1:000000000000:schedule/" + g + "/thresh-reconciler"))
+		}
+		_, err := api.CreateSchedule(ctx, oneTime("thresh-reconciler", queueArn, "default", later))
+		Expect(err).NotTo(HaveOccurred(), "nor does the default group's collide")
+
+		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String("thresh-reconciler"), GroupName: aws.String("thresh-sandbox")})
+		Expect(err).NotTo(HaveOccurred())
+		got, err := api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("thresh-reconciler"), GroupName: aws.String("thresh-stead")})
+		Expect(err).NotTo(HaveOccurred(), "deleting one group's schedule leaves the other's")
+		Expect(aws.ToString(got.GroupName)).To(Equal("thresh-stead"))
+		Expect(aws.ToString(got.Target.Input)).To(Equal("thresh-stead"))
+		got, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("thresh-reconciler")})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(aws.ToString(got.GroupName)).To(Equal(timers.DefaultGroup))
+		Expect(aws.ToString(got.Target.Input)).To(Equal("default"))
+
+		// Each fires to its own target, after a restart from the state file
+		// too.
+		stop()
+		in := oneTime("thresh-reconciler", "arn:aws:sqs:us-east-1:000000000000:thresh-stead-timers", "thresh-stead", time.Now())
+		in.GroupName = aws.String("thresh-stead")
+		start()
+		_, err = api.UpdateSchedule(ctx, &scheduler.UpdateScheduleInput{
+			Name: in.Name, GroupName: in.GroupName, ScheduleExpression: in.ScheduleExpression,
+			FlexibleTimeWindow: in.FlexibleTimeWindow, Target: in.Target, ActionAfterCompletion: in.ActionAfterCompletion,
+		})
+		Expect(err).NotTo(HaveOccurred())
+		Eventually(fake.Sent).WithTimeout(3 * time.Second).Should(HaveLen(1))
+		Expect(fake.Sent()[0].queueURL).To(HaveSuffix("/thresh-stead-timers"))
+		Consistently(fake.Sent).WithTimeout(time.Second).Should(HaveLen(1), "the default group's, due in an hour, waits")
 	})
 })
 
@@ -376,5 +428,20 @@ var _ = Describe("FromEnv", Label(testsupport.Unit), func() {
 		env[timers.EnvFiringDelay] = "soon"
 		_, err = timers.FromEnv(func(k string) string { return env[k] })
 		Expect(err).To(MatchError(ContainSubstring("SHIM_FIRING_DELAY")))
+	})
+
+	It("serves the default group alone, or with the groups SHIM_SCHEDULE_GROUPS lists", func() {
+		cfg, err := timers.FromEnv(func(string) string { return "" })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Groups).To(BeEmpty())
+		env := map[string]string{timers.EnvGroups: "thresh,thresh-sandbox"}
+		cfg, err = timers.FromEnv(func(k string) string { return env[k] })
+		Expect(err).NotTo(HaveOccurred())
+		Expect(cfg.Groups).To(Equal([]string{"thresh", "thresh-sandbox"}))
+		for _, bad := range []string{"thresh/stead", "thresh,", "a b"} {
+			env[timers.EnvGroups] = bad
+			_, err = timers.FromEnv(func(k string) string { return env[k] })
+			Expect(err).To(MatchError(ContainSubstring("SHIM_SCHEDULE_GROUPS")), bad)
+		}
 	})
 })

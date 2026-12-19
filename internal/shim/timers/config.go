@@ -2,6 +2,7 @@ package timers
 
 import (
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -12,6 +13,7 @@ const (
 	EnvFiringDelay   = "SHIM_FIRING_DELAY"
 	EnvRetryInterval = "SHIM_RETRY_INTERVAL"
 	EnvMinute        = "SHIM_MINUTE"
+	EnvGroups        = "SHIM_SCHEDULE_GROUPS"
 	EnvRegion        = "AWS_REGION"
 )
 
@@ -36,6 +38,10 @@ type Config struct {
 	// minute when zero, so a spec can watch a recurring schedule fire
 	// without waiting for one.
 	Minute time.Duration
+	// Groups are the schedule groups the shim serves besides the default
+	// one, as a deployment creates its own; it answers any other as
+	// missing.
+	Groups []string
 }
 
 // FromEnv reads the configuration from getenv.
@@ -51,6 +57,14 @@ func FromEnv(getenv func(string) string) (Config, error) {
 	}
 	if c.Region == "" {
 		c.Region = "us-east-1"
+	}
+	if v := getenv(EnvGroups); v != "" {
+		for g := range strings.SplitSeq(v, ",") {
+			if !name.MatchString(g) {
+				return Config{}, fmt.Errorf("%s=%q is not a comma-separated list of schedule group names", EnvGroups, v)
+			}
+			c.Groups = append(c.Groups, g)
+		}
 	}
 	for _, d := range []struct {
 		env string

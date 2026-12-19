@@ -1,11 +1,13 @@
 package timers
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"time"
 )
 
@@ -89,11 +91,12 @@ func (s *Shim) write(w http.ResponseWriter, out any, err error) {
 	_ = json.NewEncoder(w).Encode(out)
 }
 
-// group returns the schedule group a request names, which must be the
-// default one.
-func group(g string) (string, error) {
-	if g == "" || g == DefaultGroup {
-		return DefaultGroup, nil
+// group returns the schedule group a request names, the default one when
+// it names none, which must be the default one or one of the configured
+// groups.
+func (s *Shim) group(g string) (string, error) {
+	if g == "" || g == DefaultGroup || slices.Contains(s.cfg.Groups, g) {
+		return cmp.Or(g, DefaultGroup), nil
 	}
 	return "", &apiError{http.StatusNotFound, "ResourceNotFoundException", fmt.Sprintf("Schedule group %s does not exist.", g)}
 }
@@ -109,7 +112,7 @@ func (s *Shim) parse(r *http.Request) (*Schedule, error) {
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
 		return nil, validation("malformed request body: %v", err)
 	}
-	g, err := group(in.GroupName)
+	g, err := s.group(in.GroupName)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +210,7 @@ func (s *Shim) create(r *http.Request) (any, error) {
 	now := time.Now()
 	sc.CreationDate, sc.LastModificationDate = now, now
 	err = s.change(func(m map[string]*Schedule) error {
-		if old, ok := m[sc.Name]; ok {
+		if old, ok := m[sc.key()]; ok {
 			// A retry the SDK sends with the same idempotency token and
 			// the same request succeeds, as it does on AWS.
 			if sc.ClientToken != "" && old.ClientToken == sc.ClientToken && same(old, sc) {
@@ -215,13 +218,13 @@ func (s *Shim) create(r *http.Request) (any, error) {
 			}
 			return conflict(sc.Name)
 		}
-		m[sc.Name] = sc
+		m[sc.key()] = sc
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.log.Info("created", "schedule", sc.Name, "due", sc.Due)
+	s.log.Info("created", "schedule", sc.key(), "due", sc.Due)
 	return arnOutput{sc.Arn(s.cfg.Region)}, nil
 }
 
@@ -231,39 +234,41 @@ func (s *Shim) update(r *http.Request) (any, error) {
 		return nil, err
 	}
 	err = s.change(func(m map[string]*Schedule) error {
-		old, ok := m[sc.Name]
+		old, ok := m[sc.key()]
 		if !ok {
 			return notFound(sc.Name)
 		}
 		sc.CreationDate, sc.LastModificationDate = old.CreationDate, time.Now()
-		m[sc.Name] = sc
-		delete(s.retry, sc.Name)
+		m[sc.key()] = sc
+		delete(s.retry, sc.key())
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.log.Info("updated", "schedule", sc.Name, "due", sc.Due)
+	s.log.Info("updated", "schedule", sc.key(), "due", sc.Due)
 	return arnOutput{sc.Arn(s.cfg.Region)}, nil
 }
 
 func (s *Shim) delete(r *http.Request) (any, error) {
 	n := r.PathValue("name")
-	if _, err := group(r.URL.Query().Get("groupName")); err != nil {
+	g, err := s.group(r.URL.Query().Get("groupName"))
+	if err != nil {
 		return nil, err
 	}
-	err := s.change(func(m map[string]*Schedule) error {
-		if _, ok := m[n]; !ok {
+	k := key(g, n)
+	err = s.change(func(m map[string]*Schedule) error {
+		if _, ok := m[k]; !ok {
 			return notFound(n)
 		}
-		delete(m, n)
-		delete(s.retry, n)
+		delete(m, k)
+		delete(s.retry, k)
 		return nil
 	})
 	if err != nil {
 		return nil, err
 	}
-	s.log.Info("deleted", "schedule", n)
+	s.log.Info("deleted", "schedule", k)
 	return nil, nil
 }
 
@@ -284,12 +289,13 @@ type getOutput struct {
 
 func (s *Shim) get(r *http.Request) (any, error) {
 	n := r.PathValue("name")
-	if _, err := group(r.URL.Query().Get("groupName")); err != nil {
+	g, err := s.group(r.URL.Query().Get("groupName"))
+	if err != nil {
 		return nil, err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	sc, ok := s.schedules[n]
+	sc, ok := s.schedules[key(g, n)]
 	if !ok {
 		return nil, notFound(n)
 	}

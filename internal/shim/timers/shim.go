@@ -29,10 +29,11 @@ type Shim struct {
 	log  *slog.Logger
 	wake chan struct{}
 
-	mu        sync.Mutex
+	mu sync.Mutex
+	// schedules holds the schedules by their key, group and name.
 	schedules map[string]*Schedule
 	// retry holds when a schedule whose send failed is next tried, and
-	// after how many failures.
+	// after how many failures, by its key.
 	retry map[string]retry
 }
 
@@ -75,7 +76,7 @@ func New(cfg Config, client SQS, log *slog.Logger) (*Shim, error) {
 		return nil, fmt.Errorf("timers: read %s: %w", cfg.StateFile, err)
 	}
 	for _, sc := range list {
-		s.schedules[sc.Name] = sc
+		s.schedules[sc.key()] = sc
 	}
 	log.Info("loaded schedules", "count", len(list), "file", cfg.StateFile)
 	return s, nil
@@ -153,7 +154,7 @@ func (s *Shim) save() error {
 // Run fires schedules as they come due until ctx ends.
 func (s *Shim) Run(ctx context.Context) error {
 	for {
-		name, at, ok := s.next()
+		k, at, ok := s.next()
 		var timer <-chan time.Time
 		var t *time.Timer
 		if ok {
@@ -165,7 +166,7 @@ func (s *Shim) Run(ctx context.Context) error {
 			return nil
 		case <-s.wake:
 		case <-timer:
-			s.fire(ctx, name)
+			s.fire(ctx, k)
 		}
 		if t != nil {
 			t.Stop()
@@ -173,29 +174,29 @@ func (s *Shim) Run(ctx context.Context) error {
 	}
 }
 
-// next returns the enabled schedule that fires first and when, with the
-// firing delay added, or false when none is waiting.
+// next returns the key of the enabled schedule that fires first and
+// when, with the firing delay added, or false when none is waiting.
 func (s *Shim) next() (string, time.Time, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	var name string
+	var k string
 	var first time.Time
 	for n, sc := range s.schedules {
 		if sc.State != "ENABLED" || sc.Fired {
 			continue
 		}
 		at := s.when(n, sc)
-		if name == "" || at.Before(first) {
-			name, first = n, at
+		if k == "" || at.Before(first) {
+			k, first = n, at
 		}
 	}
-	return name, first, name != ""
+	return k, first, k != ""
 }
 
-// when returns when a schedule fires: its due time plus the firing
-// delay, or the time of its next retry. The caller holds the lock.
-func (s *Shim) when(name string, sc *Schedule) time.Time {
-	if r, ok := s.retry[name]; ok {
+// when returns when the schedule with key k fires: its due time plus the
+// firing delay, or the time of its next retry. The caller holds the lock.
+func (s *Shim) when(k string, sc *Schedule) time.Time {
+	if r, ok := s.retry[k]; ok {
 		return r.at
 	}
 	return sc.Due.Add(s.cfg.FiringDelay)
@@ -206,10 +207,10 @@ func (s *Shim) when(name string, sc *Schedule) time.Time {
 // fired. A send that fails is tried again later,
 // backing off up to maxRetryInterval. A schedule changed since Run chose
 // it so that it isn't due is left for the next pass.
-func (s *Shim) fire(ctx context.Context, name string) {
+func (s *Shim) fire(ctx context.Context, k string) {
 	s.mu.Lock()
-	sc, ok := s.schedules[name]
-	if !ok || sc.State != "ENABLED" || sc.Fired || time.Now().Before(s.when(name, sc)) {
+	sc, ok := s.schedules[k]
+	if !ok || sc.State != "ENABLED" || sc.Fired || time.Now().Before(s.when(k, sc)) {
 		s.mu.Unlock()
 		return
 	}
@@ -223,21 +224,21 @@ func (s *Shim) fire(ctx context.Context, name string) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		// A schedule updated or deleted during the send isn't this one.
-		cur, ok := s.schedules[name]
+		cur, ok := s.schedules[k]
 		if !ok || cur.LastModificationDate != snapshot.LastModificationDate {
 			return
 		}
-		r := s.retry[name]
+		r := s.retry[k]
 		r.failures++
 		wait := min(s.cfg.RetryInterval<<min(r.failures-1, 16), maxRetryInterval)
 		r.at = time.Now().Add(wait)
-		s.retry[name] = r
-		s.log.Warn("send failed; retrying", "schedule", name, "failures", r.failures, "in", wait, "error", err)
+		s.retry[k] = r
+		s.log.Warn("send failed; retrying", "schedule", k, "failures", r.failures, "in", wait, "error", err)
 		return
 	}
 	err = s.change(func(m map[string]*Schedule) error {
-		delete(s.retry, name)
-		cur, ok := m[name]
+		delete(s.retry, k)
+		cur, ok := m[k]
 		// An update while the send was in flight made a new schedule,
 		// which keeps its own due time.
 		if !ok || cur.LastModificationDate != snapshot.LastModificationDate {
@@ -264,7 +265,7 @@ func (s *Shim) fire(ctx context.Context, name string) {
 				cur.Due = now.Add(cur.Every)
 			}
 		case cur.ActionAfterCompletion == "DELETE":
-			delete(m, name)
+			delete(m, k)
 		default:
 			cur.Fired = true
 		}
@@ -274,11 +275,11 @@ func (s *Shim) fire(ctx context.Context, name string) {
 		// The schedule is still due, as the state file has it; back off
 		// before sending it again rather than resending at once.
 		s.mu.Lock()
-		s.retry[name] = retry{failures: 1, at: time.Now().Add(s.cfg.RetryInterval)}
+		s.retry[k] = retry{failures: 1, at: time.Now().Add(s.cfg.RetryInterval)}
 		s.mu.Unlock()
-		s.log.Error("save after firing", "schedule", name, "error", err)
+		s.log.Error("save after firing", "schedule", k, "error", err)
 	}
-	s.log.Info("fired", "schedule", name, "target", snapshot.Target.Arn, "late", time.Since(snapshot.Due).Round(time.Millisecond))
+	s.log.Info("fired", "schedule", k, "target", snapshot.Target.Arn, "late", time.Since(snapshot.Due).Round(time.Millisecond))
 }
 
 func (s *Shim) send(ctx context.Context, sc *Schedule) error {

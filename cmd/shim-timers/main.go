@@ -68,7 +68,7 @@ func run(ctx context.Context, cfg timers.Config, log *slog.Logger) error {
 			errs <- err
 		}
 	}()
-	log.Info("serving", "listen", cfg.Listen, "state", cfg.StateFile, "firing_delay", cfg.FiringDelay)
+	log.Info("serving", "listen", cfg.Listen, "state", cfg.StateFile, "firing_delay", cfg.FiringDelay, "groups", cfg.Groups)
 	select {
 	case <-ctx.Done():
 	case err := <-errs:

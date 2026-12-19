@@ -151,6 +151,7 @@ services:
       THRESH_TIMERS_QUEUE_URL: http://sqs:9324/000000000000/thresh-timers
       THRESH_TIMERS_QUEUE_ARN: arn:aws:sqs:us-east-1:000000000000:thresh-timers
       THRESH_TIMERS_ROLE_ARN: arn:aws:iam::000000000000:role/thresh-timers
+      THRESH_SCHEDULE_GROUP: thresh
       # The load driver, for queues whose template names the synthetic
       # backend; the synthetic profile runs it.
       THRESH_SYNTHETIC_ENDPOINT: http://thresh-load:8090
@@ -224,6 +225,7 @@ services:
       THRESH_TIMERS_QUEUE_URL: http://sqs:9324/000000000000/thresh-timers
       THRESH_TIMERS_QUEUE_ARN: arn:aws:sqs:us-east-1:000000000000:thresh-timers
       THRESH_TIMERS_ROLE_ARN: arn:aws:iam::000000000000:role/thresh-timers
+      THRESH_SCHEDULE_GROUP: thresh
     depends_on:
       dynamodb: {condition: service_healthy}
       sqs: {condition: service_healthy}
@@ -353,6 +355,9 @@ services:
       SHIM_STATE_FILE: /data/schedules.json
       # 60s runs the stack at Scheduler's worst-case lateness.
       SHIM_FIRING_DELAY: ${THRESH_SCHEDULER_FIRING_DELAY:-0s}
+      # The stack's own group, defs.ScheduleGroup, which the functions'
+      # THRESH_SCHEDULE_GROUP names; the shim refuses any other but default.
+      SHIM_SCHEDULE_GROUPS: thresh
     ports: ["127.0.0.1::9090"]
     healthcheck:
       test: ["CMD", "/opt/thresh/bin/shim-timers", "-healthcheck"]
@@ -489,6 +494,7 @@ services:
       # Pipeline schedules send their timers here, through the Scheduler.
       THRESH_TIMERS_QUEUE_ARN: arn:aws:sqs:us-east-1:000000000000:thresh-timers
       THRESH_TIMERS_ROLE_ARN: arn:aws:iam::000000000000:role/thresh-timers
+      THRESH_SCHEDULE_GROUP: thresh
     depends_on:
       dynamodb: {condition: service_healthy}
       s3: {condition: service_healthy}

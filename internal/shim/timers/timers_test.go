@@ -157,6 +157,15 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 	})
 
 	It("takes the cron() expressions a pipeline schedule writes, in a time zone, and refuses others", func(ctx SpecContext) {
+		// Every expression fires on a minute boundary, so the spec starts
+		// well clear of one: its check that nothing fires at creation
+		// would otherwise see the every-minute schedule's due firing.
+		switch now := time.Now(); {
+		case now.Second() == 0:
+			time.Sleep(time.Until(now.Truncate(time.Minute).Add(time.Second)))
+		case now.Second() >= 58:
+			time.Sleep(time.Until(now.Truncate(time.Minute).Add(time.Minute + time.Second)))
+		}
 		start()
 		for i, expr := range []string{"cron(17 9 * * ? *)", "cron(0 6 ? * MON,TUE,WED,THU,FRI *)", "cron(* * * * ? *)"} {
 			in := oneTime(fmt.Sprintf("cron-%d", i), queueArn, "x", time.Now())

@@ -2,10 +2,6 @@
 
 What the local stack can't show about the deployed system. Each entry says what is untested locally, why, and what must prove it before a deployment relies on it.
 
-## Go response streaming on Lambda
-
-Lambda streams a custom runtime's response only when the runtime sets `Lambda-Runtime-Function-Response-Mode: streaming` on its Runtime API response (<https://docs.aws.amazon.com/lambda/latest/dg/runtimes-custom.html>). `aws-lambda-go` v1.55.1 sets no such header, so whether the native API's streaming procedures stream behind an API Gateway REST STREAM integration is unverified; if they don't, those procedures don't work on AWS. The local gateway shim serves the api function's stream entry point in process (`cmd/shim-gateway`), calling the same `lambdahttp.RESTStream` handler with the same REST proxy event but skipping the Runtime API (`docs/adr/0007-local-emulation.md`), so local specs can't detect the gap. The deployment epic verifies it and, if needed, chooses one of two fallbacks recorded in `docs/adr/0006-ingress-and-native-api.md`: (a) a streaming-aware Runtime API client in Workshop's `lambdahttp` adapter, or (b) a sidecar in the style of Lambda Web Adapter.
-
 ## Gzip request bodies through the HTTP API
 
 Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). Whether an API Gateway HTTP API passes such a body to Lambda intact, base64-encoded with `isBase64Encoded: true`, is unverified. The local gateway shim (`internal/shim/gateway`) assumes it does: it base64-encodes any body with a `Content-Encoding`, or that isn't UTF-8, unmodified and with its `Content-Encoding` header, so local specs can't detect a gateway that decodes or rejects it. The deployment epic proves log-chunk upload end to end before relying on it.

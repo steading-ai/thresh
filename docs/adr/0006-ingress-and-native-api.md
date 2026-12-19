@@ -57,16 +57,9 @@ The domain and API code see only `http.Handler`. Locally, the gateway shim invok
 
 Streaming procedures live within the REST STREAM limits. The server ends a `Watch` stream after at most 14 minutes, under the 15-minute stream limit and well under the Lambda's own 30-minute timeout, with its last `cursor`. It sends a heartbeat message (a response carrying only the current `cursor`) at least every 60 seconds, under the Regional 5-minute idle timeout. A client resumes with `after` (Workshop ADR 0002, decision 3).
 
-## The Go streaming risk
+## Go response streaming on Lambda
 
-Lambda streams a custom runtime's response only when the runtime sets `Lambda-Runtime-Function-Response-Mode: streaming` on its Runtime API response. `aws-lambda-go` v1.55.1, the latest release, provides `events.APIGatewayProxyStreamingResponse` for exactly this REST STREAM integration and documents its URI, but no code in it sets `Lambda-Runtime-Function-Response-Mode`. Whether Go on `provided.al2023` streams end to end behind REST STREAM is therefore **unverified**, and if it doesn't, the native API's streaming procedures don't work on AWS.
-
-Two fallbacks, to be verified and chosen in the deployment epic, not built now:
-
-- **(a)** a small streaming-aware Runtime API client inside Workshop's `lambdahttp` adapter, which sets the response-mode header itself;
-- **(b)** a sidecar adapter in the style of Lambda Web Adapter, which runs the handler as a local HTTP server and streams its responses.
-
-Either changes only the adapter or the packaging, never domain or API code. Unary procedures and the agent edge are unaffected.
+The Lambda custom runtime documentation lists `Lambda-Runtime-Function-Response-Mode: streaming` on the Runtime API response as how a runtime streams (<https://docs.aws.amazon.com/lambda/latest/dg/runtimes-custom.html>), and `aws-lambda-go` v1.55.1 sends no such header. Go on `provided.al2023` streams behind REST STREAM all the same. On 2026-12-19, `WatchEvents` through the deployed `stream` mapping answered `200` with its first frame in about 0.5 seconds, delivered events about one to two seconds after they occurred, spread over a 331-second stream rather than at its end, and sent cursor-only heartbeats 30 seconds apart on a quiet stream (`thresh#108`). The `aws && streaming` spec holds such a stream past the REST API's 5-minute idle timeout (`docs/development.md`). Neither fallback this ADR held in reserve, a streaming-aware Runtime API client or a sidecar in the style of Lambda Web Adapter, is needed.
 
 ## The native API
 

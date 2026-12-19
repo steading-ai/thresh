@@ -89,3 +89,9 @@ func blockNetwork() (restore func()) {
 		net.DefaultResolver = resolver
 	}
 }
+
+// Streaming marks an aws spec, besides its label, as the one that holds a
+// server-streaming procedure open through the deployment's REST API
+// stream mapping for longer than its idle timeout. It takes about seven
+// minutes and costs a few Lambda seconds.
+const Streaming = "streaming"

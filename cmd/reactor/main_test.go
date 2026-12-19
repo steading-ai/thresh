@@ -41,6 +41,17 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Expect(s.TriggerDepth).To(Equal(build.DefaultTriggerDepth))
 	})
 
+	It("keeps its schedules in the group THRESH_SCHEDULE_GROUP names, or the default group without one", func() {
+		s, _, err := load(nil, env(required()))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.ScheduleGroup).To(BeEmpty())
+		vars := required()
+		vars["THRESH_SCHEDULE_GROUP"] = "thresh-stead"
+		s, _, err = load(nil, env(vars))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.ScheduleGroup).To(Equal("thresh-stead"))
+	})
+
 	It("refuses to start without THRESH_GLOBAL_ENV_LIMIT, before reaching anything", func(ctx SpecContext) {
 		vars := required()
 		delete(vars, "THRESH_GLOBAL_ENV_LIMIT")
@@ -105,5 +116,7 @@ var _ = Describe("The reactor's configuration", Label(testsupport.Unit, testsupp
 		Entry("no timers queue", "THRESH_TIMERS_QUEUE_URL", "", "THRESH_TIMERS_QUEUE_URL"),
 		Entry("no timers queue ARN", "THRESH_TIMERS_QUEUE_ARN", "", "THRESH_TIMERS_QUEUE_ARN"),
 		Entry("no role for Scheduler", "THRESH_TIMERS_ROLE_ARN", "", "THRESH_TIMERS_ROLE_ARN"),
+		Entry("a schedule group Scheduler can't name", "THRESH_SCHEDULE_GROUP", "thresh stead", "THRESH_SCHEDULE_GROUP"),
+		Entry("a schedule group over 64 characters", "THRESH_SCHEDULE_GROUP", strings.Repeat("g", 65), "THRESH_SCHEDULE_GROUP"),
 	)
 })

@@ -35,6 +35,19 @@ var _ = Describe("the api function's configuration", Label(testsupport.Unit, tes
 		Expect(s.DevRoutes).To(BeFalse())
 	})
 
+	It("keeps pipeline schedules in the group THRESH_SCHEDULE_GROUP names, and refuses one Scheduler can't name", func() {
+		s, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_SCHEDULE_GROUP": "thresh-stead"}))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.ScheduleGroup).To(Equal("thresh-stead"))
+		s, err = apiserver.Load(nil, getenv(nil))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.ScheduleGroup).To(BeEmpty(), "the account's default group")
+		for _, bad := range []string{"thresh/stead", "thresh stead", strings.Repeat("g", 65)} {
+			_, err = apiserver.Load(nil, getenv(map[string]string{"THRESH_SCHEDULE_GROUP": bad}))
+			Expect(err).To(MatchError(ContainSubstring("THRESH_SCHEDULE_GROUP")), bad)
+		}
+	})
+
 	It("refuses to start in a deployment without a request-hash key, current first", Label(testsupport.Req(27)), func() {
 		_, err := apiserver.Load(nil, getenv(map[string]string{"THRESH_ENV": "aws"}))
 		Expect(err).To(MatchError(ContainSubstring("THRESH_KMS_HASH_KEYS is required")))

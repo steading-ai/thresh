@@ -44,6 +44,7 @@ type settings struct {
 	TimersQueue      string `config:"timers_queue_url"`
 	TimersQueueARN   string `config:"timers_queue_arn"`
 	TimersRole       string `config:"timers_role_arn"`
+	ScheduleGroup    string `config:"schedule_group"`
 	ReconcileEvery   int    `config:"reconcile_interval_seconds"`
 	DeadLetterQueue  string `config:"dead_letter_queue"`
 }
@@ -57,6 +58,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, where a pass arms the end of its queue's backoff; required"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which a backoff beyond an SQS delay's reach schedules a message to; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
+	{Name: "schedule_group", Usage: "the EventBridge Scheduler group every schedule goes in, the deployment's own; empty for the account's default group"},
 	{Name: "reconcile_interval_seconds", Default: "300", Usage: "how often the reconciler runs while any build or environment hasn't ended; at least 60, in whole minutes"},
 	{Name: "dead_letter_queue", Default: defs.SchedulingDLQ.Name, Usage: "the name of the scheduling queue's dead-letter queue, whose records the scheduler handles as dead letters"},
 }}
@@ -95,6 +97,9 @@ func load(args []string, getenv func(string) string) (settings, error) {
 		// The reconciler's schedule is a rate in whole minutes.
 		return settings{}, fmt.Errorf("scheduler: reconcile_interval_seconds must be a whole number of minutes, at least 60, got %d", s.ReconcileEvery)
 	}
+	if err := timeradapters.CheckGroup(s.ScheduleGroup); err != nil {
+		return settings{}, fmt.Errorf("scheduler: THRESH_SCHEDULE_GROUP: %w", err)
+	}
 	return s, nil
 }
 
@@ -122,7 +127,7 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 	if err != nil {
 		return nil, err
 	}
-	deadlines, schedules, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole})
+	deadlines, schedules, err := timeradapters.Open(ctx, timeradapters.Target{QueueURL: s.TimersQueue, QueueARN: s.TimersQueueARN, Role: s.TimersRole, Group: s.ScheduleGroup})
 	if err != nil {
 		return nil, fmt.Errorf("scheduler: %w", err)
 	}

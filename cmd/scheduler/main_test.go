@@ -45,6 +45,15 @@ var _ = Describe("the scheduler's configuration", Label(testsupport.Unit, testsu
 		}
 	})
 
+	It("keeps its schedules in the group THRESH_SCHEDULE_GROUP names, or the default group without one", func() {
+		s, err := load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "fake", "THRESH_SCHEDULE_GROUP", "thresh-stead"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.ScheduleGroup).To(Equal("thresh-stead"))
+		s, err = load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "fake"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.ScheduleGroup).To(BeEmpty())
+	})
+
 	DescribeTable("refuses to start",
 		func(getenv func(string) string, want string) {
 			_, err := load(nil, getenv)
@@ -54,5 +63,6 @@ var _ = Describe("the scheduler's configuration", Label(testsupport.Unit, testsu
 		Entry("with an aging threshold that isn't positive", env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "fake", "THRESH_AGING_ROUNDS", "0"), "aging_rounds must be positive"),
 		Entry("without a backend, whose Burst caps a pass", Label(testsupport.Req(19)), env("THRESH_SCHEDULING_QUEUE_URL", "q"), "THRESH_BACKEND must be ec2, local or fake"),
 		Entry("with an unknown backend", env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "ecs"), "THRESH_BACKEND must be ec2, local or fake"),
+		Entry("with a schedule group Scheduler can't name", env("THRESH_SCHEDULING_QUEUE_URL", "q", "THRESH_BACKEND", "fake", "THRESH_SCHEDULE_GROUP", "thresh/stead"), "THRESH_SCHEDULE_GROUP"),
 	)
 })

@@ -1,11 +1,14 @@
 package aws_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -26,8 +29,10 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/fleet"
 	"github.com/steading-ai/thresh/internal/adapters/idle"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
+	"github.com/steading-ai/thresh/internal/timers"
 )
 
 // Milestone 2's pipelines are test/e2e/testdata/m2's, which the e2e
@@ -46,7 +51,19 @@ const (
 	// idleMinutesVar names the idle window's length in minutes, 30 when
 	// unset.
 	idleMinutesVar = "THRESH_AWS_IDLE_MINUTES"
+	// scheduleGroupVar names the deployment's Scheduler schedule group,
+	// which holds the reconciler's schedule; THRESH_AWS_TABLE when unset.
+	scheduleGroupVar = "THRESH_AWS_SCHEDULE_GROUP"
+	// settle is how long the idle spec waits after the work drains before
+	// its window starts: the longest an SQS-delayed deadline armed before
+	// the teardown can still fire, and a margin for the stream records and
+	// EC2 events of the teardown itself.
+	settle = timers.MaxDelay + 2*time.Minute
 )
+
+// controlled are the functions the Milestone 2 run must have invoked, so
+// that zero invocations in the idle window means the probe could see them.
+var controlled = []string{"edge", "api", "reactor", "scheduler", "timers"}
 
 // m2Files are the scenarios in the order the spec submits them: first
 // those whose job runs until the spec acts on it, so they hold the
@@ -80,6 +97,13 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 		// envs are the environments the builds' jobs were seen with.
 		envs []string
 
+		// runStart and runEnd bound the Milestone 2 run: from just before
+		// the first submission to when every build has ended and what the
+		// run created is gone.
+		runStart, runEnd time.Time
+		// group is the deployment's Scheduler schedule group.
+		group string
+
 		// The teardown's steps, each of which does nothing once it has
 		// succeeded, so the idle spec runs them before its window and the
 		// cleanups after it find nothing left.
@@ -104,6 +128,9 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 			arch = a
 		}
 		Expect(unames).To(HaveKey(arch), "%s must be arm64 or amd64", ec2ArchVar)
+		if group = os.Getenv(scheduleGroupVar); group == "" {
+			group = suite.Table
+		}
 		cfg, err := awsconfig.LoadDefaultConfig(ctx)
 		Expect(err).NotTo(HaveOccurred())
 		ec = ec2.NewFromConfig(cfg)
@@ -227,6 +254,7 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 			pipelines = append(pipelines, created.GetPipeline().GetSlug())
 		}
 
+		runStart = time.Now()
 		for _, file := range m2Files {
 			data, err := os.ReadFile(filepath.Join(suite.Root, "test", "e2e", "testdata", "m2", file))
 			Expect(err).NotTo(HaveOccurred())
@@ -244,7 +272,8 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 		}
 
 		// ADR 0003: the reconciler's schedule exists while there is work.
-		Eventually(ctx, probe.ReconcilerScheduled).WithTimeout(3*time.Minute).WithPolling(5*time.Second).Should(BeTrue(), "the reconciler's schedule while builds run")
+		Eventually(ctx, func(ctx context.Context) (bool, error) { return probe.ReconcilerScheduled(ctx, group) }).
+			WithTimeout(3*time.Minute).WithPolling(5*time.Second).Should(BeTrue(), "the reconciler's schedule in group %s while builds run", group)
 	}, SpecTimeout(5*time.Minute))
 
 	It("cancels a running job by canceling its build, and terminates its environment", Label(testsupport.Req(22)), func(ctx SpecContext) {
@@ -292,17 +321,20 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 	}, SpecTimeout(2*m2Wait+5*time.Minute))
 
 	It("times out a job that outlives timeout_in_minutes, and terminates its environment", Label(testsupport.Req(2), testsupport.Req(23)), func(ctx SpecContext) {
+		// The job times out on its own, so it may have before this spec
+		// runs: its own timestamps show when.
 		b := build("timeout.yml")
-		job := awaitJob(ctx, api, b, "slow", threshv1.JobState_JOB_STATE_RUNNING, m2Wait)
+		job := awaitJob(ctx, api, b, "slow", threshv1.JobState_JOB_STATE_TIMED_OUT, m2Wait+5*time.Minute)
 		addEnv(job.GetEnvironmentId())
-		began := time.Now()
-		job = awaitJob(ctx, api, b, "slow", threshv1.JobState_JOB_STATE_TIMED_OUT, 5*time.Minute)
+		Expect(job.GetStartedAt().IsValid()).To(BeTrue(), "the timed-out job's started_at")
+		Expect(job.GetFinishedAt().IsValid()).To(BeTrue(), "the timed-out job's finished_at")
 		// A real minute here, and Scheduler fires within the minute after
-		// the deadline (docs/adr/0003-events-and-deadlines.md, "Timers").
-		Expect(time.Since(began)).To(BeNumerically("<", 3*time.Minute), "a one-minute timeout, fired within a minute of its deadline")
-		if job.GetStartedAt().IsValid() && job.GetFinishedAt().IsValid() {
-			Expect(job.GetFinishedAt().AsTime().Sub(job.GetStartedAt().AsTime())).To(BeNumerically(">=", time.Minute), "the job ran its minute")
-		}
+		// the deadline (docs/adr/0003-events-and-deadlines.md, "Timers"),
+		// then the agent stops the command.
+		ran := job.GetFinishedAt().AsTime().Sub(job.GetStartedAt().AsTime())
+		AddReportEntry("the timed-out job ran", ran.String())
+		Expect(ran).To(BeNumerically(">=", time.Minute), "the job ran its one-minute timeout")
+		Expect(ran).To(BeNumerically("<", 3*time.Minute), "the timeout fired within a minute of its deadline, and the agent stopped the job")
 		Expect(jobOutput(ctx, api, job.GetJobId())).To(MatchRegexp(startedLine.String()))
 		awaitTerminated(ctx, api, job.GetEnvironmentId())
 	}, SpecTimeout(m2Wait+15*time.Minute))
@@ -451,10 +483,36 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 		expectLines(jobOutput(ctx, api, j.GetJobId()), "BUILDKITE_TRIGGERED_FROM_BUILD_ID="+b)
 	}, SpecTimeout(m2Wait+10*time.Minute))
 
-	It("terminates every environment of the run, by the native API and by EC2", Label(testsupport.Req(5)), func(ctx SpecContext) {
+	It("ends every job of the run, each attempt on an environment of its own, and terminates every environment, by the native API and by EC2", Label(testsupport.Req(1), testsupport.Req(5)), func(ctx SpecContext) {
+		// m2_test.go's invariants, as far as the native API and EC2 show
+		// them: every job of the builds and of the builds their triggers
+		// started has ended, each command job attempt ran on one
+		// environment of its own, which names it, and on one instance; and
+		// the capacity counters match their items, by threshctl's audit.
+		var commandJobs []*threshv1.Job
 		for _, b := range slices.Concat(slices.Collect(maps.Values(builds)), triggered) {
 			jobs, _ := graphOf(ctx, api, b)
 			addEnvs(jobs, addEnv)
+			for _, j := range jobs {
+				Expect(state.Job.Terminal(domainState(j.GetState()))).To(BeTrue(), "job %s (%s) of build %s is %s", j.GetJobId(), j.GetLabel(), b, j.GetState())
+				if j.GetTriggeredBuildId() != "" && !slices.Contains(triggered, j.GetTriggeredBuildId()) {
+					triggered = append(triggered, j.GetTriggeredBuildId())
+				}
+				if j.GetType() == threshv1.JobType_JOB_TYPE_COMMAND {
+					commandJobs = append(commandJobs, j)
+				}
+			}
+		}
+		owners := map[string]string{}
+		for _, j := range commandJobs {
+			env := j.GetEnvironmentId()
+			Expect(env).NotTo(BeEmpty(), "job %s (%s) has an environment", j.GetJobId(), j.GetLabel())
+			Expect(owners).NotTo(HaveKey(env), "environment %s holds job %s and job %s", env, owners[env], j.GetJobId())
+			owners[env] = j.GetJobId()
+			e, err := api.ops.GetEnvironment(api.as(ctx), &threshv1.GetEnvironmentRequest{EnvironmentId: env})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(e.GetEnvironment().GetJobId()).To(Equal(j.GetJobId()), "the job environment %s names", env)
+			Expect(instancesOf(ctx, ec, env)).To(HaveLen(1), "the instances of environment %s, job %s's", env, j.GetJobId())
 		}
 		Expect(envs).NotTo(BeEmpty(), "the run's environments")
 		Expect(queueID).NotTo(BeEmpty(), "the run's queue")
@@ -468,58 +526,116 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 		}
 		GinkgoWriter.Printf("the run's %d environments have terminated\n", len(envs))
 		Expect(noInstanceOutlives(ctx, ec, envs)).To(Succeed())
+		Eventually(ctx, func(g Gomega) {
+			c, err := capacityAudit(ctx)
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(c.Drift).To(BeEmpty(), "capacity counters that drifted from their items")
+			g.Expect(c.ShareDrift).To(BeEmpty(), "share counters that drifted from their items")
+		}).WithTimeout(3 * time.Minute).WithPolling(10 * time.Second).Should(Succeed())
 	}, SpecTimeout(20*time.Minute))
 
-	It("stays idle once the work drains: no instance of the deployment runs, and the reconciler's schedule doesn't exist, through the idle window",
+	It("stays idle once the work drains: no function is invoked, no instance of the deployment runs, and the reconciler's schedule doesn't exist, through the idle window",
 		Label(testsupport.Idle, testsupport.Req(17)), func(ctx SpecContext) {
 			Expect(windowErr).NotTo(HaveOccurred())
+			Expect(runStart).NotTo(BeZero(), "the Milestone 2 run, whose invocations show the probe sees the functions: run this spec with the others labelled aws && acceptance")
 			// Everything the spec created goes first, since every call to
 			// the native API invokes a function.
 			Expect(removeAll(ctx)).To(Succeed())
 			Expect(instancesGone(ctx)).To(Succeed())
 			Expect(revokeToken(ctx)).To(Succeed())
+			runEnd = time.Now()
 
 			quiet := func(g Gomega) {
 				running, err := deploymentInstances(ctx, ec, suite.Table)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(running).To(BeEmpty(), "instances tagged %s=%s", fleet.TagDeployment, suite.Table)
-				scheduled, err := probe.ReconcilerScheduled(ctx)
+				scheduled, err := probe.ReconcilerScheduled(ctx, group)
 				g.Expect(err).NotTo(HaveOccurred())
-				g.Expect(scheduled).To(BeFalse(), "the reconciler's schedule")
+				g.Expect(scheduled).To(BeFalse(), "the reconciler's schedule in group %s", group)
 			}
 			Eventually(ctx, quiet).WithTimeout(15 * time.Minute).WithPolling(30 * time.Second).Should(Succeed())
+			GinkgoWriter.Printf("drained at %s; settling for %s\n", time.Now().UTC().Format(time.RFC3339), settle)
+			pause(ctx, settle, "the settle before the idle window")
 
-			start := time.Now().UTC()
+			// Whole minutes, as CloudWatch's one-minute periods are, so the
+			// count covers the window and nothing outside it.
+			start := time.Now().UTC().Truncate(time.Minute).Add(time.Minute)
+			end := start.Add(window)
+			pause(ctx, time.Until(start), "the wait for the idle window's first minute")
 			GinkgoWriter.Printf("idle window of %s from %s\n", window, start.Format(time.RFC3339))
-			for time.Since(start) < window {
-				select {
-				case <-ctx.Done():
-					Fail("the idle window was cut short: " + ctx.Err().Error())
-				case <-time.After(min(time.Minute, window-time.Since(start))):
-				}
+			for time.Now().Before(end) {
+				pause(ctx, min(time.Minute, time.Until(end)), "the idle window")
 				quiet(Default)
 			}
-			end := time.Now().UTC()
 			GinkgoWriter.Printf("idle window of %s from %s to %s\n", window, start.Format(time.RFC3339), end.Format(time.RFC3339))
 
 			// Lambda publishes a minute's metrics a few minutes after it.
-			select {
-			case <-ctx.Done():
-				Fail("the wait for the window's metrics was cut short: " + ctx.Err().Error())
-			case <-time.After(metricsDelay):
-			}
+			pause(ctx, metricsDelay, "the wait for the window's metrics")
 			var functions []string
 			for _, f := range defs.Functions {
 				functions = append(functions, suite.Table+"-"+f.Name)
 			}
+
+			// The control: the run invoked the functions, and the probe sees
+			// it, so a zero below isn't a name, Region or metric it can't see.
+			ran, err := probe.Invocations(ctx, functions, runStart.UTC().Truncate(time.Minute), runEnd.UTC().Truncate(time.Minute).Add(time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			for _, fn := range functions {
+				AddReportEntry("invocations of "+fn+" in the Milestone 2 run", ran[fn])
+			}
+			for _, name := range controlled {
+				Expect(ran[suite.Table+"-"+name]).To(BeNumerically(">", 0), "invocations of %s-%s in the Milestone 2 run, from %s to %s", suite.Table, name, runStart.UTC().Format(time.RFC3339), runEnd.UTC().Format(time.RFC3339))
+			}
+
 			counts, err := probe.Invocations(ctx, functions, start, end)
 			Expect(err).NotTo(HaveOccurred())
 			for _, fn := range functions {
 				AddReportEntry("invocations of "+fn+" in the idle window", counts[fn])
 			}
 			Expect(counts).To(HaveEach(BeZero()), "every function's invocations through the idle window")
-		}, SpecTimeout(window+metricsDelay+30*time.Minute))
+		}, SpecTimeout(15*time.Minute+settle+time.Minute+window+metricsDelay+20*time.Minute))
 })
+
+// domainState is the job state machine's name for s: JOB_STATE_TIMED_OUT
+// is timed_out.
+func domainState(s threshv1.JobState) state.JobState {
+	return state.JobState(strings.ToLower(strings.TrimPrefix(s.String(), "JOB_STATE_")))
+}
+
+// pause waits d, failing the spec with what if ctx ends first.
+func pause(ctx context.Context, d time.Duration, what string) {
+	GinkgoHelper()
+	select {
+	case <-ctx.Done():
+		Fail(what + " was cut short: " + ctx.Err().Error())
+	case <-time.After(d):
+	}
+}
+
+// capacityAudit runs threshctl capacity -audit against the deployment's
+// table and returns what it printed. A drifted audit is a result, not an
+// error.
+func capacityAudit(ctx context.Context) (capacityCounts, error) {
+	cmd := exec.CommandContext(ctx, filepath.Join(suite.Bin, "threshctl"), "-aws", "capacity", "-audit", "-table", suite.Table)
+	var stdout, stderr bytes.Buffer
+	cmd.Dir, cmd.Stdout, cmd.Stderr = suite.Root, &stdout, &stderr
+	err := cmd.Run()
+	if exit := (*exec.ExitError)(nil); errors.As(err, &exit) && exit.ExitCode() == 1 && stdout.Len() > 0 {
+		err = nil
+	}
+	if err != nil {
+		return capacityCounts{}, fmt.Errorf("threshctl -aws capacity -audit: %w: %s", err, stderr.String())
+	}
+	var c capacityCounts
+	return c, json.Unmarshal(stdout.Bytes(), &c)
+}
+
+// capacityCounts is what threshctl capacity -audit prints, as far as the
+// spec reads it.
+type capacityCounts struct {
+	Drift      []string `json:"drift"`
+	ShareDrift []string `json:"share_drift"`
+}
 
 // idleWindow is how long the idle spec watches: THRESH_AWS_IDLE_MINUTES,
 // 30 when unset.
@@ -725,12 +841,16 @@ func expectLines(log string, lines ...string) {
 	Expect(strings.Contains(log, want)).To(BeTrue(), "the log holds the lines %q:\n%s", lines, log)
 }
 
-// instancesOf returns every instance, in any state, tagged with
-// environment env.
+// instancesOf returns every instance of the deployment, in any state,
+// tagged with environment env.
 func instancesOf(ctx context.Context, ec *ec2.Client, env string) []ec2types.Instance {
 	GinkgoHelper()
+	Expect(env).NotTo(BeEmpty(), "an environment to find the instances of")
 	var out []ec2types.Instance
-	pages := ec2.NewDescribeInstancesPaginator(ec, &ec2.DescribeInstancesInput{Filters: []ec2types.Filter{{Name: aws.String("tag:" + fleet.TagEnvID), Values: []string{env}}}})
+	pages := ec2.NewDescribeInstancesPaginator(ec, &ec2.DescribeInstancesInput{Filters: []ec2types.Filter{
+		{Name: aws.String("tag:" + fleet.TagDeployment), Values: []string{suite.Table}},
+		{Name: aws.String("tag:" + fleet.TagEnvID), Values: []string{env}},
+	}})
 	for pages.HasMorePages() {
 		page, err := pages.NextPage(ctx)
 		if err != nil {

@@ -1,5 +1,6 @@
 // Package idle reads, and never changes, what shows whether a deployment
-// is idle: whether the reconciler's rate schedule exists, which it does
+// is idle: whether the reconciler's rate schedule exists in the
+// deployment's schedule group, which it does
 // only while a build or an environment hasn't ended
 // (docs/adr/0003-events-and-deadlines.md, "Reconciler"), and how often
 // the deployment's functions were invoked.
@@ -47,15 +48,18 @@ func Open(ctx context.Context) (Probe, error) {
 }
 
 // ReconcilerScheduled reports whether the reconciler's rate schedule,
-// timers.ReconcilerSchedule, exists.
-func (p Probe) ReconcilerScheduled(ctx context.Context) (bool, error) {
-	_, err := p.Schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(timers.ReconcilerSchedule)})
+// timers.ReconcilerSchedule, exists in the Scheduler schedule group group.
+func (p Probe) ReconcilerScheduled(ctx context.Context, group string) (bool, error) {
+	if group == "" {
+		return false, errors.New("idle: the reconciler's schedule group is required")
+	}
+	_, err := p.Schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(timers.ReconcilerSchedule), GroupName: aws.String(group)})
 	var missing *types.ResourceNotFoundException
 	switch {
 	case errors.As(err, &missing):
 		return false, nil
 	case err != nil:
-		return false, fmt.Errorf("idle: read schedule %s: %w", timers.ReconcilerSchedule, err)
+		return false, fmt.Errorf("idle: read schedule %s in group %s: %w", timers.ReconcilerSchedule, group, err)
 	}
 	return true, nil
 }

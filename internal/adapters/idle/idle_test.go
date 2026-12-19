@@ -18,42 +18,58 @@ import (
 	"github.com/steading-ai/thresh/internal/timers"
 )
 
-// fakeSchedules answers GetSchedule from the names it holds, or with err.
+// fakeSchedules answers GetSchedule from the group/name pairs it holds,
+// or with err.
 type fakeSchedules struct {
-	names map[string]bool
+	held  map[string]bool
 	err   error
 	asked []string
 }
 
 func (f *fakeSchedules) GetSchedule(_ context.Context, in *scheduler.GetScheduleInput, _ ...func(*scheduler.Options)) (*scheduler.GetScheduleOutput, error) {
-	f.asked = append(f.asked, aws.ToString(in.Name))
+	key := aws.ToString(in.GroupName) + "/" + aws.ToString(in.Name)
+	f.asked = append(f.asked, key)
 	switch {
 	case f.err != nil:
 		return nil, f.err
-	case !f.names[aws.ToString(in.Name)]:
+	case !f.held[key]:
 		return nil, &types.ResourceNotFoundException{Message: aws.String("missing")}
 	}
-	return &scheduler.GetScheduleOutput{Name: in.Name}, nil
+	return &scheduler.GetScheduleOutput{Name: in.Name, GroupName: in.GroupName}, nil
 }
 
 var _ = Describe("The idle probe", Label(testsupport.Unit, testsupport.Req(17)), func() {
-	It("sees the reconciler's schedule while it exists", func(ctx SpecContext) {
-		f := &fakeSchedules{names: map[string]bool{timers.ReconcilerSchedule: true}}
-		got, err := idle.Probe{Schedules: f}.ReconcilerScheduled(ctx)
+	It("sees the reconciler's schedule while it exists in the deployment's group", func(ctx SpecContext) {
+		f := &fakeSchedules{held: map[string]bool{"thresh-a/" + timers.ReconcilerSchedule: true}}
+		got, err := idle.Probe{Schedules: f}.ReconcilerScheduled(ctx, "thresh-a")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(BeTrue())
-		Expect(f.asked).To(Equal([]string{timers.ReconcilerSchedule}))
+		Expect(f.asked).To(Equal([]string{"thresh-a/" + timers.ReconcilerSchedule}))
+	})
+
+	It("doesn't see another group's reconciler schedule", func(ctx SpecContext) {
+		f := &fakeSchedules{held: map[string]bool{"thresh-b/" + timers.ReconcilerSchedule: true, "default/" + timers.ReconcilerSchedule: true}}
+		got, err := idle.Probe{Schedules: f}.ReconcilerScheduled(ctx, "thresh-a")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(got).To(BeFalse())
+	})
+
+	It("refuses an empty group, which Scheduler would read as the default one", func(ctx SpecContext) {
+		f := &fakeSchedules{}
+		_, err := idle.Probe{Schedules: f}.ReconcilerScheduled(ctx, "")
+		Expect(err).To(MatchError(ContainSubstring("group is required")))
+		Expect(f.asked).To(BeEmpty())
 	})
 
 	It("reads a schedule Scheduler doesn't find as none", func(ctx SpecContext) {
-		got, err := idle.Probe{Schedules: &fakeSchedules{}}.ReconcilerScheduled(ctx)
+		got, err := idle.Probe{Schedules: &fakeSchedules{}}.ReconcilerScheduled(ctx, "thresh-a")
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got).To(BeFalse())
 	})
 
 	It("returns any other error, rather than reading it as no schedule", func(ctx SpecContext) {
 		denied := errors.New("AccessDeniedException")
-		_, err := idle.Probe{Schedules: &fakeSchedules{err: denied}}.ReconcilerScheduled(ctx)
+		_, err := idle.Probe{Schedules: &fakeSchedules{err: denied}}.ReconcilerScheduled(ctx, "thresh-a")
 		Expect(err).To(MatchError(denied))
 	})
 })
@@ -61,12 +77,16 @@ var _ = Describe("The idle probe", Label(testsupport.Unit, testsupport.Req(17)),
 // fakeMetrics answers GetMetricData with pages, in order.
 type fakeMetrics struct {
 	pages []*cloudwatch.GetMetricDataOutput
+	err   error
 	asked []*cloudwatch.GetMetricDataInput
 }
 
 func (f *fakeMetrics) GetMetricData(_ context.Context, in *cloudwatch.GetMetricDataInput, _ ...func(*cloudwatch.Options)) (*cloudwatch.GetMetricDataOutput, error) {
 	cp := *in
 	f.asked = append(f.asked, &cp)
+	if f.err != nil {
+		return nil, f.err
+	}
 	page := f.pages[0]
 	f.pages = f.pages[1:]
 	return page, nil
@@ -101,5 +121,27 @@ var _ = Describe("The idle probe's invocation count", Label(testsupport.Unit, te
 		}}
 		_, err := idle.Probe{Metrics: f}.Invocations(ctx, []string{"d-edge"}, start, end)
 		Expect(err).To(MatchError(ContainSubstring("status Forbidden")))
+	})
+
+	It("refuses a result CloudWatch failed to compute", func(ctx SpecContext) {
+		f := &fakeMetrics{pages: []*cloudwatch.GetMetricDataOutput{
+			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("f0"), StatusCode: cwtypes.StatusCodeInternalError, Values: []float64{0}}}},
+		}}
+		_, err := idle.Probe{Metrics: f}.Invocations(ctx, []string{"d-edge"}, start, end)
+		Expect(err).To(MatchError(ContainSubstring("status InternalError")))
+	})
+
+	It("refuses an answer to a query it didn't send", func(ctx SpecContext) {
+		f := &fakeMetrics{pages: []*cloudwatch.GetMetricDataOutput{
+			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("f9"), Values: []float64{1}}}},
+		}}
+		_, err := idle.Probe{Metrics: f}.Invocations(ctx, []string{"d-edge"}, start, end)
+		Expect(err).To(MatchError(ContainSubstring(`unknown query "f9"`)))
+	})
+
+	It("returns GetMetricData's error, rather than counting zero", func(ctx SpecContext) {
+		denied := errors.New("AccessDenied")
+		_, err := idle.Probe{Metrics: &fakeMetrics{err: denied}}.Invocations(ctx, []string{"d-edge"}, start, end)
+		Expect(err).To(MatchError(denied))
 	})
 })

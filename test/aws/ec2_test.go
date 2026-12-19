@@ -20,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
+	"github.com/steading-ai/thresh/internal/adapters/fleet"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -267,11 +268,14 @@ func since(at, from time.Time) string {
 	return at.Sub(from).Round(time.Second).String()
 }
 
-// noInstanceOutlives waits until every instance tagged with one of envIDs
-// has terminated, and terminates any still running after five minutes,
-// which fails the spec.
+// noInstanceOutlives waits until every instance of the deployment tagged
+// with one of envIDs has terminated, and terminates any still running
+// after five minutes, which fails the spec.
 func noInstanceOutlives(ctx context.Context, ec *ec2.Client, envIDs []string) error {
-	filter := []ec2types.Filter{{Name: aws.String("tag:thresh:env-id"), Values: envIDs}}
+	filter := []ec2types.Filter{
+		{Name: aws.String("tag:" + fleet.TagDeployment), Values: []string{suite.Table}},
+		{Name: aws.String("tag:" + fleet.TagEnvID), Values: envIDs},
+	}
 	deadline := time.Now().Add(5 * time.Minute)
 	for {
 		out, err := ec.DescribeInstances(ctx, &ec2.DescribeInstancesInput{Filters: filter})

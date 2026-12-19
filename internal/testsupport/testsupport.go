@@ -110,7 +110,8 @@ const Dataplane = "dataplane"
 
 // Idle marks an aws acceptance spec, besides its labels, as the one that
 // waits out an idle window once the work drains and checks that no
-// instance of the deployment runs and the reconciler's schedule doesn't
-// exist through it (R17). It takes the window, 30 minutes unless
-// THRESH_AWS_IDLE_MINUTES says otherwise.
+// function is invoked, no instance of the deployment runs and the
+// reconciler's schedule doesn't exist through it (R17). It takes about 25
+// minutes and the window, 30 minutes unless THRESH_AWS_IDLE_MINUTES says
+// otherwise.
 const Idle = "idle"

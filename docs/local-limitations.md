@@ -142,6 +142,10 @@ The SQS shim (`cmd/shim-sqs` over `internal/shim/sqs`) stands in for Lambda's ma
 
 On 2026-12-19 the `aws && dataplane` spec (`test/aws/dataplane_test.go`) found every queue's mapping enabled, with the batch size and batch-item failures `defs.QueueMappings` gives, on both deployments, for the deployment epic. How Lambda scales its pollers is for the load run (`thresh#114`).
 
+## One event-log writer per pipeline
+
+On AWS, Lambda invokes the reactor with one batch of a FIFO message group at a time, so each pipeline's event log has one writer (`docs/adr/0003-events-and-deadlines.md` "Event history", <https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html>). Locally the SQS shim's pollers receive from `thresh-events.fifo` side by side, and which group's messages ElasticMQ hands each while another's are in flight is ElasticMQ's FIFO behaviour, not proven to match Lambda's. Correctness doesn't depend on it: the writer moves the log's counter only from the value it read, and appends an event only above its subject's logged version, so two writers of one pipeline can't leave a gap or a repeat. A second writer can make an event arrive after a newer one of its subject, which the log then drops. Locally the writer runs in its own replicas, `reactor-events` in `compose.yaml`, since a replica that the Streams shim also invoked could be sent two invocations at once. That the deployed mapping keeps one writer per group under load, with no dropped events, is for the deployment epic's load run (`thresh#114`).
+
 ## Concurrent invocations of one Lambda container
 
 The Runtime Interface Emulator dies on a second concurrent invocation (`docs/adr/0007-local-emulation.md`), where Lambda would run it in another execution environment or throttle it. Locally a shim queues invocations per replica, so a function's local concurrency is its replica count in `internal/infra/defs`, a cap chosen for local runs, and local runs can't show Lambda's scaling or throttling; "Lambda concurrency, scaling and cold starts" above covers what the deployment epic measures.

@@ -20,6 +20,18 @@
 //   - Lambda invocations per function, from the gateway shim's and the
 //     SQS shims' "invoked" lines, the streams shim's "delivered" lines and
 //     the timers shim's "fired" lines.
+//
+// A run against a deployment in AWS has no such lines: they are in
+// CloudWatch, which the suite doesn't read. MeasureClient measures it
+// from what the suite's own process saw instead, and RenderAWS writes
+// docs/load/report-aws.md:
+//
+//   - each edge operation's latency and answers as the synthetic agents
+//     saw them, from their exchanges (Exchange);
+//   - the time from a job becoming runnable to its environment's
+//     reservation, from the items, as above;
+//   - the calls of the suite's own that AWS throttled or failed and that
+//     it retried (Retry).
 package report
 
 import (
@@ -136,6 +148,57 @@ type Measurements struct {
 	// Invocations is each function's invocations, by the shim that made
 	// them: "gateway", "streams", "sqs" or "timers".
 	Invocations map[string]map[string]int
+	// Agents is each edge operation as the synthetic agents saw it, by
+	// operation, and Retries the suite's own calls it retried, by call
+	// and reason: only MeasureClient measures them.
+	Agents  map[string]AgentOp
+	Retries map[Retried]int
+}
+
+// Exchange is one request a synthetic agent sent to the edge and the
+// answer it got, as the agent timed it.
+type Exchange struct {
+	Op   string
+	Sent time.Time
+	Took time.Duration
+	// Status is the answer's status, or 0 when none came.
+	Status int
+}
+
+// Retry is one call of the suite's own, to the native API or Parameter
+// Store, that was throttled or failed in a way a retry can change, and
+// was retried.
+type Retry struct {
+	At time.Time
+	Retried
+}
+
+// Retried names a retried call and why it was retried, such as a
+// Connect code or an AWS error code.
+type Retried struct {
+	Call, Reason string
+}
+
+// AgentOp is one edge operation as the agents saw it.
+type AgentOp struct {
+	// Latency is its requests' latency in milliseconds, whatever their
+	// answer.
+	Latency Stats
+	// Answers counts its answers by class (Class).
+	Answers map[string]int
+}
+
+// Class is the class an answer's status is counted in: "429" alone,
+// since it is the edge's throttling, "none" for no answer, and "2xx" to
+// "5xx" for the rest.
+func Class(status int) string {
+	switch status {
+	case 0:
+		return "none"
+	case 429:
+		return "429"
+	}
+	return fmt.Sprintf("%dxx", status/100)
 }
 
 func num(f map[string]any, k string) (float64, bool) {
@@ -219,24 +282,60 @@ func Measure(sc Scenario, lines []Line) Measurements {
 			}
 		}
 	}
-	var queued []float64
-	for job, r := range sc.Reserved {
-		if c, ok := sc.Created[job]; ok {
-			queued = append(queued, float64(r.Sub(c).Milliseconds()))
-		}
-	}
 	for job, t := range requested {
 		if r, ok := sc.Reserved[job]; ok {
 			wait = append(wait, float64(t.Sub(r).Milliseconds()))
 		}
 	}
-	m.Queued = stats(queued)
+	m.Queued = queued(sc)
 	m.Edge, m.EdgeUnits, m.FunctionUnits = summarise(edge), summarise(edgeUnits), summarise(fnUnits)
 	m.EdgeRead, m.EdgeWrite = summarise(edgeRead), summarise(edgeWrite)
 	m.FunctionRead, m.FunctionWrite, m.FunctionDuration = summarise(fnRead), summarise(fnWrite), summarise(fnDuration)
 	m.StreamLag, m.Provision = stats(lag), stats(wait)
 	if minutes := sc.To.Sub(sc.From).Minutes(); minutes > 0 {
 		m.PassesPerMinute = float64(passes) / minutes
+	}
+	return m
+}
+
+// queued is the time from each of sc's jobs becoming runnable to its
+// environment's reservation.
+func queued(sc Scenario) Stats {
+	var vs []float64
+	for job, r := range sc.Reserved {
+		if c, ok := sc.Created[job]; ok {
+			vs = append(vs, float64(r.Sub(c).Milliseconds()))
+		}
+	}
+	return stats(vs)
+}
+
+// MeasureClient computes sc's measurements from what the suite's process
+// saw, keeping the exchanges sent and the retries made in its window.
+func MeasureClient(sc Scenario, xs []Exchange, retries []Retry) Measurements {
+	m := Measurements{Scenario: sc, Queued: queued(sc), Agents: map[string]AgentOp{}, Retries: map[Retried]int{}}
+	latency := map[string][]float64{}
+	for _, x := range xs {
+		if x.Sent.Before(sc.From) || x.Sent.After(sc.To) {
+			continue
+		}
+		latency[x.Op] = append(latency[x.Op], float64(x.Took.Microseconds())/1000)
+		op := m.Agents[x.Op]
+		if op.Answers == nil {
+			op.Answers = map[string]int{}
+		}
+		op.Answers[Class(x.Status)]++
+		m.Agents[x.Op] = op
+	}
+	for name, vs := range latency {
+		op := m.Agents[name]
+		op.Latency = stats(vs)
+		m.Agents[name] = op
+	}
+	for _, r := range retries {
+		if !r.At.Before(sc.From) && !r.At.After(sc.To) {
+			m.Retries[r.Retried]++
+		}
 	}
 	return m
 }
@@ -286,6 +385,48 @@ func Render(w io.Writer, h Header, ms []Measurements) error {
 		for _, fn := range sorted(m.FunctionUnits) {
 			s, d := m.FunctionUnits[fn], m.FunctionDuration[fn]
 			fmt.Fprintf(&b, "| `%s` | %d | %.2f | %.2f | %.2f | %.2f | %.0f | %.0f |\n", fn, s.N, s.Mean, s.P99, m.FunctionRead[fn].Mean, m.FunctionWrite[fn].Mean, d.Mean, d.P95)
+		}
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// RenderAWS writes the report of a run against a deployment in AWS, from
+// MeasureClient's measurements. The figures that need the functions' logs
+// are named as needing CloudWatch, not given.
+func RenderAWS(w io.Writer, h Header, ms []Measurements) error {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# Load report on AWS\n\n")
+	fmt.Fprintf(&b, "Generated by `%s` at %s from commit `%s`, against %s. The run regenerates this file; `docs/load/README.md` says what each figure is measured from. The synthetic agents ran on the machine that ran the suite, so each latency below includes its network path to the deployment.\n\n", h.Command, h.At.UTC().Format(time.RFC3339), h.Commit, h.Machine)
+	fmt.Fprintf(&b, "| Scenario | Jobs | Peak environments | Samples | Duration |\n|---|---:|---:|---:|---:|\n")
+	for _, m := range ms {
+		sc := m.Scenario
+		fmt.Fprintf(&b, "| %s | %d | %d | %d | %s |\n", sc.Name, sc.Jobs, sc.Peak, sc.Samples, sc.To.Sub(sc.From).Round(time.Second))
+	}
+	for _, m := range ms {
+		fmt.Fprintf(&b, "\n## %s\n\n", m.Scenario.Name)
+		fmt.Fprintf(&b, "Runnable to reservation, the wait for capacity: %s ms over %d jobs.\n\n", pcts(m.Queued), m.Queued.N)
+		fmt.Fprintf(&b, "Needs CloudWatch, which the suite doesn't read: the reservation to the first provisioning request, the streams handler's lag, scheduling passes a minute, the edge's own latency and DynamoDB capacity per operation, and each function's invocations, duration and DynamoDB capacity. The functions' logs hold the lines the local report reads them from.\n\n")
+		fmt.Fprintf(&b, "### Edge operations, as the agents saw them\n\n| Operation | Requests | p50 ms | p95 ms | p99 ms | 2xx | 429 | 5xx | Other | No answer |\n|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|\n")
+		for _, op := range sorted(m.Agents) {
+			a := m.Agents[op]
+			other := a.Latency.N - a.Answers["2xx"] - a.Answers["429"] - a.Answers["5xx"] - a.Answers["none"]
+			fmt.Fprintf(&b, "| `%s` | %d | %.0f | %.0f | %.0f | %d | %d | %d | %d | %d |\n", op, a.Latency.N, a.Latency.P50, a.Latency.P95, a.Latency.P99, a.Answers["2xx"], a.Answers["429"], a.Answers["5xx"], other, a.Answers["none"])
+		}
+		fmt.Fprintf(&b, "\n### Calls the suite retried\n\n")
+		if len(m.Retries) == 0 {
+			fmt.Fprintf(&b, "None.\n")
+			continue
+		}
+		fmt.Fprintf(&b, "| Call | Reason | Retries |\n|---|---|---:|\n")
+		keys := slices.SortedFunc(maps.Keys(m.Retries), func(a, b Retried) int {
+			if c := strings.Compare(a.Call, b.Call); c != 0 {
+				return c
+			}
+			return strings.Compare(a.Reason, b.Reason)
+		})
+		for _, k := range keys {
+			fmt.Fprintf(&b, "| %s | `%s` | %d |\n", k.Call, k.Reason, m.Retries[k])
 		}
 	}
 	_, err := io.WriteString(w, b.String())

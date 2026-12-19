@@ -70,4 +70,39 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 		Expect(out.String()).To(And(ContainSubstring("from commit `abc123`, on a test machine"), ContainSubstring("| s | 1 | 1 | 3 | 1m0s |"),
 			ContainSubstring("| `job.acquire` | 2 | 10 | 30 | 30 | 5.00 |"), ContainSubstring("| gateway | `edge` | 2 |")))
 	})
+
+	It("measures a run against AWS from the agents' exchanges and the suite's retries in its window, and names what needs CloudWatch", func() {
+		ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
+		xs := []report.Exchange{
+			{Op: "job.acquire", Sent: t0.Add(time.Second), Took: ms(40), Status: 200},
+			{Op: "job.acquire", Sent: t0.Add(2 * time.Second), Took: ms(60), Status: 429},
+			{Op: "job.acquire", Sent: t0.Add(3 * time.Second), Took: ms(80), Status: 503},
+			{Op: "job.acquire", Sent: t0.Add(4 * time.Second), Took: ms(90), Status: 0},
+			{Op: "job.acquire", Sent: t0.Add(5 * time.Second), Took: ms(10), Status: 409},
+			{Op: "job.finish", Sent: t0.Add(100 * time.Second), Took: ms(999), Status: 200},
+		}
+		retries := []report.Retry{
+			{At: t0.Add(time.Second), Retried: report.Retried{Call: "GetBuild", Reason: "unavailable"}},
+			{At: t0.Add(2 * time.Second), Retried: report.Retried{Call: "GetBuild", Reason: "unavailable"}},
+			{At: t0.Add(200 * time.Second), Retried: report.Retried{Call: "GetLog", Reason: "unavailable"}},
+		}
+		sc := report.Scenario{Name: "s", From: t0, To: t0.Add(60 * time.Second), Jobs: 1, Peak: 1, Samples: 3, Created: map[string]time.Time{"J": t0.Add(time.Second)}, Reserved: map[string]time.Time{"J": t0.Add(3 * time.Second)}}
+		m := report.MeasureClient(sc, xs, retries)
+
+		Expect(m.Agents).To(HaveLen(1), "the exchange outside the window is left out")
+		Expect(m.Agents["job.acquire"].Latency).To(And(HaveField("N", 5), HaveField("P50", 60.0), HaveField("Max", 90.0)))
+		Expect(m.Agents["job.acquire"].Answers).To(Equal(map[string]int{"2xx": 1, "429": 1, "5xx": 1, "none": 1, "4xx": 1}))
+		Expect(m.Retries).To(Equal(map[report.Retried]int{{Call: "GetBuild", Reason: "unavailable"}: 2}))
+		Expect(m.Queued).To(And(HaveField("N", 1), HaveField("P50", 2000.0)))
+
+		var out strings.Builder
+		Expect(report.RenderAWS(&out, report.Header{Commit: "abc123", Machine: "the sandbox", At: t0, Command: "go tool ginkgo"}, []report.Measurements{m})).To(Succeed())
+		Expect(out.String()).To(And(
+			ContainSubstring("# Load report on AWS"), ContainSubstring("against the sandbox"),
+			ContainSubstring("| s | 1 | 1 | 3 | 1m0s |"),
+			ContainSubstring("| `job.acquire` | 5 | 60 | 90 | 90 | 1 | 1 | 1 | 1 | 1 |"),
+			ContainSubstring("| GetBuild | `unavailable` | 2 |"),
+			ContainSubstring("Needs CloudWatch"),
+		))
+	})
 })

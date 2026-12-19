@@ -113,3 +113,25 @@ var _ = Describe("Ensuring the global capacity counter", Label(testsupport.Unit,
 		Expect(db.updates).To(HaveLen(items.CapacityRetries + 1))
 	})
 })
+
+var _ = Describe("Marking a queue waiting on the global capacity counter", Label(testsupport.Unit, testsupport.Req(12)), func() {
+	BeforeEach(func() { testsupport.ForbidNetwork() })
+
+	It("adds and removes the queue, trying again while transactions on the counter conflict", func(ctx SpecContext) {
+		db := &hotCounter{counter: globalCounter("4", false), conflicts: 2}
+		p := items.Provisioning{Table: store.New(db, "thresh")}
+		Expect(p.Wait(ctx, "q")).To(Succeed())
+		Expect(db.updates).To(HaveLen(3))
+		db.conflicts = 2
+		Expect(p.Settle(ctx, "q")).To(Succeed())
+		Expect(db.updates).To(HaveLen(6))
+	})
+
+	It("gives up with the conflict once its retries run out", func(ctx SpecContext) {
+		db := &hotCounter{counter: globalCounter("4", false), conflicts: 1 << 10}
+		err := items.Provisioning{Table: store.New(db, "thresh")}.Settle(ctx, "q")
+		var conflict *types.TransactionConflictException
+		Expect(errors.As(err, &conflict)).To(BeTrue(), "%v", err)
+		Expect(db.updates).To(HaveLen(items.CapacityRetries + 1))
+	})
+})

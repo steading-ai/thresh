@@ -50,6 +50,13 @@ const operatorSet = "operator_set"
 // that is already right alone; a write that conflicts anyway is tried
 // again after capacityBackoff.
 func EnsureGlobalCapacity(ctx context.Context, t *store.Table, limit int) error {
+	return retryCapacityWrite(ctx, func() error { return ensureGlobalCapacity(ctx, t, limit) })
+}
+
+// retryCapacityWrite runs write, a plain write to a capacity counter, and
+// runs it again after capacityBackoff while it meets a transaction holding
+// the counter.
+func retryCapacityWrite(ctx context.Context, write func() error) error {
 	var err error
 	for attempt := range capacityRetries + 1 {
 		if attempt > 0 {
@@ -57,7 +64,7 @@ func EnsureGlobalCapacity(ctx context.Context, t *store.Table, limit int) error 
 				return errors.Join(err, werr)
 			}
 		}
-		if err = ensureGlobalCapacity(ctx, t, limit); !writeConflicted(err) {
+		if err = write(); !writeConflicted(err) {
 			return err
 		}
 	}
@@ -690,10 +697,12 @@ func waitingMember(queue string) string { return "Q#" + queue }
 
 // Wait implements provision.Store.
 func (s Provisioning) Wait(ctx context.Context, queue string) error {
-	_, err := s.Table.Update(ctx, GlobalCapacityKey,
-		expression.Add(expression.Name(waitingQueues), expression.Value(&types.AttributeValueMemberSS{Value: []string{waitingMember(queue)}})),
-		expression.ConditionBuilder{})
-	return err
+	return retryCapacityWrite(ctx, func() error {
+		_, err := s.Table.Update(ctx, GlobalCapacityKey,
+			expression.Add(expression.Name(waitingQueues), expression.Value(&types.AttributeValueMemberSS{Value: []string{waitingMember(queue)}})),
+			expression.ConditionBuilder{})
+		return err
+	})
 }
 
 // backoffFormat is backoff_until's format: whole seconds in UTC, so the
@@ -720,10 +729,12 @@ func (s Provisioning) Backoff(ctx context.Context, queue string, until, now time
 
 // Settle forgets queue as waiting: scheduler.Waiting.
 func (s Provisioning) Settle(ctx context.Context, queue string) error {
-	_, err := s.Table.Update(ctx, GlobalCapacityKey,
-		expression.Delete(expression.Name(waitingQueues), expression.Value(&types.AttributeValueMemberSS{Value: []string{waitingMember(queue)}})),
-		expression.ConditionBuilder{})
-	return err
+	return retryCapacityWrite(ctx, func() error {
+		_, err := s.Table.Update(ctx, GlobalCapacityKey,
+			expression.Delete(expression.Name(waitingQueues), expression.Value(&types.AttributeValueMemberSS{Value: []string{waitingMember(queue)}})),
+			expression.ConditionBuilder{})
+		return err
+	})
 }
 
 // Waiting lists the waiting queues: handlers.WaitingQueues.

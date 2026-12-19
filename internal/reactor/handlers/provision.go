@@ -38,8 +38,8 @@ func envs(c reactor.Change) (old provision.Env, hadOld bool, cur provision.Env, 
 //     terminated;
 //   - an environment whose agent registered withdraws its acquisition
 //     token;
-//   - an environment ending withdraws its acquisition token and revokes
-//     every token it holds.
+//   - an environment ending revokes every token it holds, and withdraws
+//     its acquisition token unless its agent registered.
 func Provision(reg *reactor.Registry, p *provision.Provisioner) {
 	reg.Register(reactor.EntityJob, func(c reactor.Change) bool {
 		old, hadOld, cur, ok := jobs(c)
@@ -75,6 +75,6 @@ func Provision(reg *reactor.Registry, p *provision.Provisioner) {
 		old, hadOld, cur, ok := envs(c)
 		return ok && state.Env.Terminal(cur.State) && (!hadOld || !state.Env.Terminal(old.State))
 	}, func(ctx context.Context, c reactor.Change) error {
-		return p.Gone(ctx, c.New.(provision.Env).ID)
+		return p.Gone(ctx, c.New.(provision.Env))
 	})
 }

@@ -198,8 +198,8 @@ var _ = Describe("acquisition tokens published through SSM", Ordered, Label(test
 		Expect(p.Registered(ctx, env)).To(Succeed())
 		gone(ctx, name)
 		Expect(p.Registered(ctx, env)).To(Succeed(), "a redelivered registration")
-		Expect(p.Gone(ctx, env)).To(Succeed())
-		Expect(p.Gone(ctx, env)).To(Succeed(), "a redelivered end")
+		Expect(p.Gone(ctx, provision.Env{ID: env, Registered: true})).To(Succeed())
+		Expect(p.Gone(ctx, provision.Env{ID: env, Registered: true})).To(Succeed(), "a redelivered end")
 		gone(ctx, name)
 	})
 
@@ -212,7 +212,7 @@ var _ = Describe("acquisition tokens published through SSM", Ordered, Label(test
 		param, err := read(ctx, name)
 		Expect(err).NotTo(HaveOccurred())
 
-		Expect(p.Gone(ctx, env)).To(Succeed())
+		Expect(p.Gone(ctx, provision.Env{ID: env})).To(Succeed())
 		gone(ctx, name)
 		_, err = f.svc.VerifyAcquisition(ctx, aws.ToString(param.Value))
 		Expect(err).To(HaveOccurred(), "the token of a gone environment is refused")

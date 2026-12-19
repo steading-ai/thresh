@@ -74,6 +74,10 @@ type Env struct {
 	// replaces with its actual cost; zero for an environment reserved
 	// with no price.
 	Spend spending.Reservation
+	// Registered is set once an agent has registered with it, in the
+	// same write that bound it, so Registered has withdrawn its
+	// acquisition token.
+	Registered bool
 }
 
 // Store keeps jobs and environments.
@@ -140,7 +144,9 @@ type Store interface {
 // Credentials publishes an environment's acquisition token where only the
 // environment can read it, and returns the reference the backend passes
 // on (docs/security.md, "Acquisition token"). Withdraw deletes what
-// Bootstrap published; withdrawing a token already gone succeeds.
+// Bootstrap published; withdrawing a token already gone succeeds, and a
+// withdrawal the parameter store refused for its rate fails with an error
+// wrapping ErrThrottled.
 type Credentials interface {
 	Bootstrap(ctx context.Context, envID, jobID string) (ref string, err error)
 	Withdraw(ctx context.Context, envID string) error
@@ -179,6 +185,10 @@ var (
 	ErrLimit    = errors.New("provision: an environment limit is reached")
 	ErrRound    = errors.New("provision: a later round served the pipeline")
 	ErrConflict = errors.New("provision: other writes kept conflicting with the reservation")
+	// ErrThrottled is a withdrawal the parameter store refused for its
+	// rate. The token's revocation doesn't depend on it, so the use cases
+	// leave the parameter to TokenSweep rather than fail.
+	ErrThrottled = errors.New("provision: the parameter store throttled the withdrawal")
 )
 
 // Provisioner runs the use cases.
@@ -359,7 +369,7 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 		return err
 	}
 	if state.Env.Terminal(env.State) {
-		return p.Gone(ctx, env.ID)
+		return p.Gone(ctx, env)
 	}
 	if env.State != state.EnvRequested {
 		// Drained before the backend was asked: Teardown ends it.
@@ -424,17 +434,33 @@ func (p *Provisioner) recordRef(ctx context.Context, env Env) error {
 }
 
 // Registered withdraws the acquisition token of environment id, whose
-// agent has registered with it, so nothing can read it again.
+// agent has registered with it, so nothing can read it again. A throttled
+// withdrawal is left to TokenSweep.
 func (p *Provisioner) Registered(ctx context.Context, id string) error {
-	return p.Credentials.Withdraw(ctx, id)
+	return withdrawn(p.Credentials.Withdraw(ctx, id))
 }
 
-// Gone revokes every token environment id holds, which has terminated or
+// Gone revokes every token environment env holds, which has terminated or
 // failed (the environment's RevokeAgentToken effect), and withdraws its
-// acquisition token. Each runs whether or not the other failed, so an
-// unreachable parameter store doesn't hold up the revocation.
-func (p *Provisioner) Gone(ctx context.Context, id string) error {
-	return errors.Join(p.Tokens.RevokeAgentToken(ctx, id), p.Credentials.Withdraw(ctx, id))
+// acquisition token unless Registered already did. Each runs whether or
+// not the other failed, so an unreachable parameter store doesn't hold up
+// the revocation; a throttled withdrawal is left to TokenSweep.
+func (p *Provisioner) Gone(ctx context.Context, env Env) error {
+	err := p.Tokens.RevokeAgentToken(ctx, env.ID)
+	if env.Registered {
+		return err
+	}
+	return errors.Join(err, withdrawn(p.Credentials.Withdraw(ctx, env.ID)))
+}
+
+// withdrawn is the outcome of a withdrawal: nil for one the parameter
+// store throttled, whose parameter TokenSweep deletes once the
+// environment has ended, and err otherwise.
+func withdrawn(err error) error {
+	if errors.Is(err, ErrThrottled) {
+		return nil
+	}
+	return err
 }
 
 // Reclaim terminates environment id, which failed after the backend

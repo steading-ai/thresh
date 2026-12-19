@@ -243,7 +243,8 @@ func ProvisionEnv(e Environment) (provision.Env, error) {
 	}
 	return provision.Env{
 		ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, PipelineID: e.PipelineID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds),
-		Spend: spending.Reservation{Month: e.SpendMonth, EstimateMicros: e.SpendEstimate, HourlyMicros: e.HourlyPrice, At: at},
+		Spend:      spending.Reservation{Month: e.SpendMonth, EstimateMicros: e.SpendEstimate, HourlyMicros: e.HourlyPrice, At: at},
+		Registered: e.AgentID != "",
 	}, nil
 }
 

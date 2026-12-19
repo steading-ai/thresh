@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	"github.com/aws/aws-sdk-go-v2/config"
 	"github.com/aws/aws-sdk-go-v2/service/ssm"
 	"github.com/aws/aws-sdk-go-v2/service/ssm/types"
@@ -20,8 +21,21 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/provision"
 )
 
+// Path is the hierarchy every environment's parameters are under, in
+// every deployment of the account.
+const Path = "/thresh/env"
+
+// tokenSuffix ends the name of an environment's acquisition token.
+const tokenSuffix = "/acquisition-token"
+
 // Name returns the parameter that holds envID's acquisition token.
-func Name(envID string) string { return "/thresh/env/" + envID + "/acquisition-token" }
+func Name(envID string) string { return Path + "/" + envID + tokenSuffix }
+
+// throttled reports an error SSM returned for its rate, after the SDK's
+// own retries.
+func throttled(err error) bool {
+	return retry.IsErrorThrottles(retry.DefaultThrottles).IsErrorThrottle(err) == aws.TrueTernary
+}
 
 // API is the part of the SSM client the publisher calls.
 type API interface {
@@ -114,13 +128,19 @@ func redact(err error, token string) error {
 }
 
 // Withdraw deletes envID's acquisition-token parameter. A parameter
-// already gone counts as deleted.
+// already gone counts as deleted. A delete SSM throttled fails wrapping
+// provision.ErrThrottled, and leaves the parameter to the reconciler's
+// provision.TokenSweep.
 func (p *Publisher) Withdraw(ctx context.Context, envID string) error {
 	name := Name(envID)
 	_, err := p.SSM.DeleteParameter(ctx, &ssm.DeleteParameterInput{Name: aws.String(name)})
 	var missing *types.ParameterNotFound
 	if errors.As(err, &missing) {
 		return nil
+	}
+	if throttled(err) {
+		p.log().Warn(ctx, "left an acquisition token for the sweep, as SSM throttled its delete", "env_id", envID, "parameter", name, "error", err.Error())
+		return fmt.Errorf("acquisition: deleting %s: %w", name, errors.Join(provision.ErrThrottled, err))
 	}
 	if err != nil {
 		return fmt.Errorf("acquisition: deleting %s: %w", name, err)

@@ -589,6 +589,15 @@ func (failingWithdraw) Withdraw(context.Context, string) error {
 	return errors.New("parameter store unreachable")
 }
 
+// throttledWithdraw is credentials whose Withdraw the parameter store
+// throttles.
+type throttledWithdraw struct{ credentials }
+
+func (t throttledWithdraw) Withdraw(ctx context.Context, envID string) error {
+	_ = t.credentials.Withdraw(ctx, envID)
+	return fmt.Errorf("deleting %s: %w", envID, provision.ErrThrottled)
+}
+
 var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsupport.Req(1), testsupport.Req(27), testsupport.Op("agent.register")), func() {
 	var (
 		c *calls
@@ -619,9 +628,16 @@ var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsup
 		Expect(c.revoked).To(BeEmpty(), "the agent's token lasts until the environment is gone")
 	})
 
-	It("withdraws the acquisition token and revokes every token once the environment is gone", func(ctx SpecContext) {
-		Expect(p.Gone(ctx, "e1")).To(Succeed())
+	It("withdraws the acquisition token and revokes every token once an environment gone before registering is gone", func(ctx SpecContext) {
+		Expect(p.Gone(ctx, provision.Env{ID: "e1"})).To(Succeed())
 		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}))
+		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
+	})
+
+	It("makes no second withdrawal once an environment that registered is gone, and revokes every token", func(ctx SpecContext) {
+		Expect(p.Registered(ctx, "e1")).To(Succeed())
+		Expect(p.Gone(ctx, provision.Env{ID: "e1", Registered: true})).To(Succeed())
+		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}), "only Registered deletes the parameter")
 		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
 	})
 
@@ -649,7 +665,15 @@ var _ = Describe("An environment's credentials", Label(testsupport.Unit, testsup
 
 	It("still revokes when withdrawing fails, and reports the failure", func(ctx SpecContext) {
 		p.Credentials = failingWithdraw{credentials{calls: c}}
-		Expect(p.Gone(ctx, "e1")).To(MatchError(ContainSubstring("parameter store unreachable")))
+		Expect(p.Gone(ctx, provision.Env{ID: "e1"})).To(MatchError(ContainSubstring("parameter store unreachable")))
 		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
+	})
+
+	It("succeeds and still revokes when the parameter store throttles the withdrawal, leaving the parameter to the sweep", func(ctx SpecContext) {
+		p.Credentials = throttledWithdraw{credentials{calls: c}}
+		Expect(p.Gone(ctx, provision.Env{ID: "e1"})).To(Succeed())
+		Expect(c.withdrawn).To(Equal(map[string]int{"e1": 1}))
+		Expect(c.revoked).To(Equal(map[string]int{"e1": 1}))
+		Expect(p.Registered(ctx, "e2")).To(Succeed(), "a throttled withdrawal on registration")
 	})
 })

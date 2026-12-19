@@ -54,3 +54,16 @@ var _ = Describe("reading an environment's spending reservation", Label(testsupp
 		})
 	}
 })
+
+var _ = Describe("reading whether an environment's agent registered", Label(testsupport.Unit, testsupport.Req(27), testsupport.Op("agent.register")), func() {
+	It("reports an environment registered once its first registration recorded the agent, which Gone reads to skip a second withdrawal", func() {
+		e := items.Environment{ID: "e1", State: state.EnvTerminated, Version: 5}
+		v, err := items.View(e)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(v.(provision.Env).Registered).To(BeFalse(), "ended before registering")
+		e.AgentID = "a1"
+		v, err = items.View(e)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(v.(provision.Env).Registered).To(BeTrue())
+	})
+})

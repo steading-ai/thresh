@@ -366,6 +366,21 @@ var _ = Describe("Synthetic agent", Label(testsupport.Unit, testsupport.Req(36))
 		Expect(ops[len(ops)-4:]).To(Equal([]string{"dispatch.ping", "dispatch.ping", "dispatch.ping", "agent.disconnect"}))
 	})
 
+	It("still disconnects when its environment is terminated as it pings after its job", Label(testsupport.Op("agent.disconnect")), func(ctx SpecContext) {
+		terminated, terminate := context.WithCancel(ctx)
+		defer terminate()
+		inner := srv.Config.Handler
+		srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			inner.ServeHTTP(w, r)
+			if r.URL.Path == "/v3/ping" {
+				terminate()
+			}
+		})
+		run(terminated, "synthetic:normal:0s")
+		ops := e.seen()
+		Expect(ops[len(ops)-3:]).To(Equal([]string{"job.finish", "dispatch.ping", "agent.disconnect"}))
+	})
+
 	It("falls silent after start for stall_heartbeat, until its environment ends", func(ctx SpecContext) {
 		ctx2, cancel := context.WithCancel(ctx)
 		done := make(chan synthetic.Result)

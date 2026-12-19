@@ -193,7 +193,10 @@ func (a *Agent) Run(ctx context.Context) Result {
 	if b.Kind == CrashAfter && b.Phase == AfterFinish {
 		return crashed(AfterFinish)
 	}
-	if err := a.pingUntilReleased(ctx); err != nil {
+	// Stopped while it pings, as an environment terminated on its job's
+	// finish stops it, the agent still disconnects, as a real agent's
+	// graceful stop does.
+	if err := a.pingUntilReleased(ctx); err != nil && ctx.Err() == nil {
 		return a.ended(err)
 	}
 	stopBeats()
@@ -453,8 +456,13 @@ func (a *Agent) pingUntilReleased(ctx context.Context) error {
 	}
 }
 
+// disconnect is the agent's last call. A real agent stopped gracefully,
+// as its instance's shutdown stops it, still disconnects
+// (docs/specs/003-agent-lifecycle.md "Graceful shutdown"), so the call
+// outlives ctx, within disconnectPolicy's deadline: an environment
+// terminated as its job finishes doesn't cut it off.
 func (a *Agent) disconnect(ctx context.Context) {
-	_, _ = a.call(ctx, "agent.disconnect", disconnectPolicy, a.request(http.MethodPost, "/disconnect", a.accessToken, nil))
+	_, _ = a.call(context.WithoutCancel(ctx), "agent.disconnect", disconnectPolicy, a.request(http.MethodPost, "/disconnect", a.accessToken, nil))
 }
 
 // streamer uploads a job's log in chunks of at most chunks_max_size_bytes,
@@ -701,7 +709,7 @@ var (
 	}}
 	connectPolicy    = policy{attempts: 10, delay: constant(5 * time.Second), retry: all}
 	heartbeatPolicy  = policy{attempts: 10, delay: constant(5 * time.Second), retry: general}
-	disconnectPolicy = policy{attempts: 4, delay: constant(time.Second), retry: all}
+	disconnectPolicy = policy{attempts: 4, deadline: 10 * time.Second, delay: constant(time.Second), retry: all}
 	acquirePolicy    = policy{
 		attempts: 7, deadline: 330 * time.Second,
 		retry:      func(s int) bool { return s == http.StatusLocked || general(s) },

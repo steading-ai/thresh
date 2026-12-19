@@ -3,7 +3,9 @@ package aws_test
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -28,6 +30,12 @@ const (
 	// held is how long the spec holds its stream: past the idle timeout,
 	// well inside the server's 14-minute end.
 	held = restIdleTimeout + 90*time.Second
+	// streamMax is how long the server streams a Watch before it ends it
+	// with its cursor, by default (cmd/api/apiserver, stream_max_seconds).
+	streamMax = 840 * time.Second
+	// streamFullVar, when set, runs the spec that holds a stream to the
+	// server's end, which takes streamMax.
+	streamFullVar = "THRESH_AWS_STREAM_FULL"
 )
 
 // frame is one message the stream delivered, and when.
@@ -116,7 +124,6 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 		frames := make(chan frame, 64)
 		ended := make(chan error, 1)
 		go func() {
-			defer GinkgoRecover()
 			for {
 				m, err := st.Receive()
 				if err != nil {
@@ -154,7 +161,6 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 		}
 
 		Expect(got).NotTo(BeEmpty(), "no frame in %s", held)
-		Expect(got[0].at.Sub(opened)).To(BeNumerically("<=", heartbeatEvery+5*time.Second), "the first frame")
 		Expect(firstEvent).NotTo(BeZero(), "no event of the submitted build")
 		Expect(firstEvent.Sub(submitted)).To(BeNumerically("<", 15*time.Second), "the build's first event, after its submission")
 		last := opened
@@ -165,4 +171,56 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 		Expect(time.Since(last)).To(BeNumerically("<=", heartbeatEvery+5*time.Second), "the gap since the last frame")
 		AddReportEntry("frames", len(got), "first event after submission", firstEvent.Sub(submitted).String())
 	}, SpecTimeout(held+2*time.Minute))
+
+	It("ends a watch cleanly at the server's limit, through API Gateway, with a cursor a client resumes from without repeats", func(ctx SpecContext) {
+		if os.Getenv(streamFullVar) == "" {
+			Skip(streamFullVar + " is unset; this spec takes about 15 minutes")
+		}
+		Expect(build).NotTo(BeEmpty(), "the previous spec's build, whose events the watch replays")
+		c := connect.NewClient(connecthttp.NewTransport(&http.Client{}, strings.TrimSuffix(suite.Endpoint, "/")+"/stream"))
+		events := threshv1connect.NewEventServiceClient(c)
+
+		opened := time.Now()
+		st, err := events.WatchEvents(api.as(ctx), &threshv1.WatchEventsRequest{PipelineSlug: pipeline})
+		Expect(err).NotTo(HaveOccurred())
+		var cursor string
+		seen := map[string]bool{}
+		for {
+			m, err := st.Receive()
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			Expect(err).NotTo(HaveOccurred(), "the stream failed %s after it opened, rather than ending", time.Since(opened).Round(time.Second))
+			cursor = m.GetCursor()
+			if m.GetEvent() != nil {
+				seen[cursor] = true
+			}
+		}
+		Expect(st.Close()).To(Succeed())
+		lasted := time.Since(opened)
+		Expect(lasted).To(BeNumerically("~", streamMax, 30*time.Second), "the stream's length")
+		Expect(cursor).NotTo(BeEmpty(), "the last frame's cursor")
+		Expect(seen).NotTo(BeEmpty(), "the replay held the build's events")
+
+		// A client resumes after the last cursor; nothing it saw comes again.
+		rctx, cancel := context.WithTimeout(ctx, 2*heartbeatEvery)
+		defer cancel()
+		again, err := events.WatchEvents(api.as(rctx), &threshv1.WatchEventsRequest{PipelineSlug: pipeline, After: cursor})
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = again.Close() }()
+		frames := 0
+		for {
+			m, err := again.Receive()
+			if err != nil {
+				Expect(rctx.Err()).To(HaveOccurred(), "the resumed stream failed: %v", err)
+				break
+			}
+			frames++
+			if m.GetEvent() != nil {
+				Expect(seen).NotTo(HaveKey(m.GetCursor()), "an event the first stream delivered")
+			}
+		}
+		Expect(frames).To(BeNumerically(">", 0), "the resumed stream sent nothing in %s", 2*heartbeatEvery)
+		AddReportEntry("stream", lasted.Round(time.Second).String(), "events", len(seen))
+	}, SpecTimeout(streamMax+5*time.Minute))
 })

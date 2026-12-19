@@ -37,7 +37,7 @@ The module takes the archives from a local directory, `.thresh/dist` by default,
 
 **One binary per function, not a multicall binary.** A multicall binary would link all six functions' code into each, about the size of the largest plus the others' own packages, and every function would carry the dependencies of the rest, such as the edge's and the API's HTTP stacks in the reactor. Separate binaries keep each package to its function's code, keep a dependency of one function out of the others' attack surface, and match `cmd/<name>` and Compose one for one.
 
-**Streaming.** ADR 0006 leaves open whether the Go runtime client streams a response behind the REST API's STREAM mode, with two fallbacks: (a) a streaming-aware Runtime API client inside Workshop's `lambdahttp` adapter, and (b) a sidecar adapter in the style of Lambda Web Adapter. Lambda streams responses natively only on its Node.js runtimes; other languages need a custom Runtime API integration or Lambda Web Adapter (<https://docs.aws.amazon.com/lambda/latest/dg/configuration-response-streaming.html>). The streaming spike of this epic (thresh#108) chooses between the fallbacks, not this ADR. Fallback (a) changes nothing here. Fallback (b) would change the `api` function's packaging: the adapter runs beside the handler, so the function would no longer be one `bootstrap` alone, and the reproducibility and size checks below would cover the adapter too. Whether it ships as a layer or inside the archive is **unverified**, and the spike (thresh#108) settles it.
+**Streaming.** The `api` function streams its Watch procedures behind the REST API's STREAM mode as one `bootstrap`, with no adapter beside it: Lambda streams the Go runtime client's chunked response, as ADR 0006 records under "Go response streaming on Lambda" (`thresh#108`).
 
 ### 2. Reproducible builds
 
@@ -173,7 +173,6 @@ The pipeline's AMI ID is a module output; no SSM parameter records it, since the
 - A queue setting, timeout or route changed in `defs` reaches Compose and Terraform from one edit, and a stale `defs.json` fails `hk check --all`.
 - `tf:check` adds OpenTofu, `tflint` and a provider mirror to `mise run fetch`'s download, a few hundred megabytes, so that the deployment code is checked offline like the rest.
 - Deploying needs only OpenTofu, AWS credentials and `mise run package`; no container registry, Docker daemon or image push.
-- The streaming spike may change the `api` function's package, as section 1 says.
 
 ## Alternatives rejected
 

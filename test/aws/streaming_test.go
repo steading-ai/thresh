@@ -110,10 +110,7 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 	}, SpecTimeout(2*time.Minute))
 
 	It("streams an event as it happens, and heartbeats a quiet stream past the REST API's idle timeout", func(ctx SpecContext) {
-		// The stream mapping serves the streaming procedures under the
-		// custom domain's /stream; the client must not time the stream out.
-		c := connect.NewClient(connecthttp.NewTransport(&http.Client{}, strings.TrimSuffix(suite.Endpoint, "/")+"/stream"))
-		events := threshv1connect.NewEventServiceClient(c)
+		events := streamClient()
 		sctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		opened := time.Now()
@@ -178,8 +175,7 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 			Skip(streamFullVar + " is unset; this spec takes about 15 minutes")
 		}
 		Expect(build).NotTo(BeEmpty(), "the previous spec's build, whose events the watch replays")
-		c := connect.NewClient(connecthttp.NewTransport(&http.Client{}, strings.TrimSuffix(suite.Endpoint, "/")+"/stream"))
-		events := threshv1connect.NewEventServiceClient(c)
+		events := streamClient()
 
 		opened := time.Now()
 		st, err := events.WatchEvents(api.as(ctx), &threshv1.WatchEventsRequest{PipelineSlug: pipeline})
@@ -226,3 +222,11 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 		AddReportEntry("events", len(seen))
 	}, SpecTimeout(streamMax+5*time.Minute))
 })
+
+// streamClient is the event service's client through the stream mapping,
+// which serves the streaming procedures under the custom domain's /stream.
+// It sets no timeout, so it never ends a stream itself.
+func streamClient() threshv1connect.EventServiceClient {
+	c := connect.NewClient(connecthttp.NewTransport(&http.Client{}, suite.Endpoint+"/stream"))
+	return threshv1connect.NewEventServiceClient(c)
+}

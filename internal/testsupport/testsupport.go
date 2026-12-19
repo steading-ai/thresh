@@ -95,3 +95,9 @@ func blockNetwork() (restore func()) {
 // stream mapping for longer than its idle timeout. It takes about seven
 // minutes and costs a few Lambda seconds.
 const Streaming = "streaming"
+
+// Ingress marks an aws spec, besides its label, as one that proves how the
+// deployment's API Gateway delivers requests to its functions: encoded
+// bodies, escaped paths and payload limits (docs/local-limitations.md).
+// It runs one synthetic job and costs a few Lambda seconds.
+const Ingress = "ingress"

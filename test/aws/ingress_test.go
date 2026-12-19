@@ -153,7 +153,7 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 		Expect(bytes.Equal(stored, synthetic.Log(job.GetJobId(), ingressLog))).To(BeTrue(), "the stored log differs from what the agent wrote")
 	}, SpecTimeout(5*time.Minute))
 
-	It("passes an escaped slash in a path parameter to the edge still escaped, so the route matches", Label(testsupport.Req(29)), func(ctx SpecContext) {
+	It("passes an escaped slash in a path parameter to the edge still escaped, so the route matches", Label(testsupport.Req(35)), func(ctx SpecContext) {
 		// The edge authenticates a request whose path matches a route
 		// and answers 404 to one that doesn't, before authenticating. A
 		// gateway that decoded %2F would send /jobs/x/y/chunks: 404.
@@ -163,12 +163,12 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 		}
 	}, SpecTimeout(time.Minute))
 
-	It("refuses a body over the HTTP API's limit at the gateway with 413", Label(testsupport.Req(29)), func(ctx SpecContext) {
+	It("refuses a body over the HTTP API's limit at the gateway with 413", Label(testsupport.Req(35)), func(ctx SpecContext) {
 		status, _ := post(ctx, suite.Endpoint+"/v3/jobs/x/chunks?sequence=1&offset=0&size=1", bytes.NewReader(make([]byte, routes.MaxPayload+1)))
 		Expect(status).To(Equal(http.StatusRequestEntityTooLarge))
 	}, SpecTimeout(2*time.Minute))
 
-	It("answers a body between Lambda's invocation limit and the HTTP API's without reaching the function", Label(testsupport.Req(29)), func(ctx SpecContext) {
+	It("answers a body between Lambda's invocation limit and the HTTP API's without reaching the function", Label(testsupport.Req(35)), func(ctx SpecContext) {
 		// Unencoded, so the gateway passes it as text; past Lambda's
 		// 6 MB, so no invocation can carry it.
 		body := bytes.Repeat([]byte("a"), lambdaPayload+(1<<20))

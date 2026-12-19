@@ -232,6 +232,13 @@ THRESH_AWS_PROFILE=<admin profile> THRESH_AWS_ENDPOINT=https://<domain> THRESH_A
   go tool ginkgo -v -label-filter='aws && ingress' ./test/aws/...
 ```
 
+The `dataplane` specs, labelled `dataplane` as well, read a deployment and change nothing. They simulate every role of the deployment with IAM's policy simulator (`test/aws/iam_test.go`): each is implicitly denied actions no role holds and actions outside its purpose, and each function is allowed to read its table; a role the deployment lacks, other than a function's, is skipped. They compare the table's stream, indexes and TTL, the reactor's stream mapping and filter, every queue mapping and the high-throughput queues' attributes with `internal/infra/defs`, sign 20 digests with the deployment's signing key and report the latency, and read OIDC discovery and its keys, skipping when the deployment issues no OIDC tokens (`test/aws/dataplane_test.go`). `THRESH_AWS_TABLE` names the deployment, whose resources are named after it. They cost a few API calls:
+
+```bash
+THRESH_AWS_PROFILE=<admin profile> THRESH_AWS_ENDPOINT=https://<domain> THRESH_AWS_TABLE=<name> \
+  go tool ginkgo -v -label-filter='aws && dataplane' ./test/aws/...
+```
+
 The `streaming` spec, labelled `streaming` as well, holds `WatchEvents` open through the deployment's `stream` mapping for six and a half minutes, past the REST API's 5-minute idle timeout. It bootstraps an operator token and creates a cluster and a pipeline that nothing else builds, so the stream stays quiet, then submits one build of a single block step, which needs no agent. The stream must deliver a frame at least every 65 seconds, the build's first event within 15 seconds of its submission, and stay open throughout. With `THRESH_AWS_STREAM_FULL` set, a second spec watches the same pipeline until the server ends the stream, 14 minutes on, and must see it end cleanly with a cursor, and a watch resumed from that cursor repeat none of its events. It then cancels the build and removes what it created; it needs no backend and costs a few Lambda seconds:
 
 ```bash

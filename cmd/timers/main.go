@@ -15,7 +15,9 @@ import (
 	"github.com/aws/aws-lambda-go/lambda"
 	"github.com/spf13/pflag"
 	wsconfig "github.com/steading-ai/workshop/config"
+	wslog "github.com/steading-ai/workshop/log"
 
+	"github.com/steading-ai/thresh/internal/adapters/acquisition"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/scheduling"
 	adtimers "github.com/steading-ai/thresh/internal/adapters/timers"
@@ -46,6 +48,7 @@ type settings struct {
 	SchedulingQueue  string `config:"scheduling_queue_url"`
 	Bucket           string `config:"bucket"`
 	S3PathStyle      bool   `config:"s3_path_style"`
+	SweepTokens      bool   `config:"sweep_acquisition_tokens"`
 }
 
 // reconcileBudget bounds one reconciler pass, well inside the timers
@@ -61,6 +64,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo, where a queue's ended backoff schedules a pass; required"},
 	{Name: "bucket", Default: defs.Store.Name, Usage: "the S3 bucket holding the build graphs too large for their items, which a build's lifetime reads"},
 	{Name: "s3_path_style", Default: "false", Usage: "address the bucket by path, as an S3 emulator on a plain host name needs"},
+	{Name: "sweep_acquisition_tokens", Default: "false", Usage: "delete ended environments' acquisition tokens from Parameter Store in each reconciler pass, which needs ssm:GetParametersByPath and ssm:DeleteParameters on /thresh/env"},
 }}
 
 // services are the use cases the consequences apply.
@@ -211,6 +215,17 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		Tolerance: time.Duration(s.ReconcileLate) * time.Second,
 	}
 	groups := &concurrency.Sweep{Service: &concurrency.Service{Store: items.Concurrency{Table: t}}}
-	d.Reconciler = &timers.Reconciler{Steps: []timers.Step{sweep, groups}, Cursors: timers.MemoryCursors{}, PageSize: s.ReconcilePage, Budget: reconcileBudget}
+	steps := []timers.Step{sweep, groups}
+	// A step that fails fails the pass, and the timers queue delivers a
+	// failed pass again, so the token sweep runs only where the role may
+	// make its calls.
+	if s.SweepTokens {
+		published, err := acquisition.OpenSweeper(ctx, wslog.New("acquisition"))
+		if err != nil {
+			return nil, fmt.Errorf("timers: %w", err)
+		}
+		steps = append(steps, provision.TokenSweep{Store: items.Provisioning{Table: t}, Published: published})
+	}
+	d.Reconciler = &timers.Reconciler{Steps: steps, Cursors: timers.MemoryCursors{}, PageSize: s.ReconcilePage, Budget: reconcileBudget}
 	return d, nil
 }

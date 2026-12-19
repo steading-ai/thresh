@@ -70,6 +70,15 @@ var _ = Describe("the timers function's configuration", Label(testsupport.Unit, 
 		Expect(s.Bucket).To(Equal(defs.Store.Name), "a build's lifetime reads its graph, which may be in the bucket")
 	})
 
+	It("sweeps acquisition tokens only when told to, since its role needs Parameter Store permissions for it", Label(testsupport.Req(27)), func() {
+		s, _, err := load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.SweepTokens).To(BeFalse())
+		s, _, err = load(nil, env("THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo", "THRESH_SWEEP_ACQUISITION_TOKENS", "true"))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(s.SweepTokens).To(BeTrue())
+	})
+
 	It("refuses a deadline it can't read, before reaching anything", func() {
 		_, _, err := load(nil, env(config.DeadlineVar(state.TerminationGraceTimer), "soon", "THRESH_SCHEDULING_QUEUE_URL", "http://sqs/q.fifo"))
 		Expect(err).To(MatchError(ContainSubstring("THRESH_DEADLINE_TERMINATION_GRACE_SECONDS")))

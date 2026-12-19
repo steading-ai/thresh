@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -30,6 +31,20 @@ const tokenSuffix = "/acquisition-token"
 
 // Name returns the parameter that holds envID's acquisition token.
 func Name(envID string) string { return Path + "/" + envID + tokenSuffix }
+
+// envOf returns the environment whose acquisition token name is, or false
+// for any other parameter under Path.
+func envOf(name string) (string, bool) {
+	id, ok := strings.CutPrefix(name, Path+"/")
+	if !ok {
+		return "", false
+	}
+	id, ok = strings.CutSuffix(id, tokenSuffix)
+	if !ok || id == "" || strings.Contains(id, "/") {
+		return "", false
+	}
+	return id, true
+}
 
 // throttled reports an error SSM returned for its rate, after the SDK's
 // own retries.
@@ -181,4 +196,162 @@ func (r *Reader) Resolve(ctx context.Context, name string) (string, error) {
 		return "", fmt.Errorf("acquisition: %s holds no token", name)
 	}
 	return aws.ToString(out.Parameter.Value), nil
+}
+
+// SweepAPI is the part of the SSM client a Sweeper calls.
+type SweepAPI interface {
+	GetParametersByPath(ctx context.Context, in *ssm.GetParametersByPathInput, opts ...func(*ssm.Options)) (*ssm.GetParametersByPathOutput, error)
+	DeleteParameters(ctx context.Context, in *ssm.DeleteParametersInput, opts ...func(*ssm.Options)) (*ssm.DeleteParametersOutput, error)
+}
+
+// DeleteEvery is how long a Sweeper waits between DeleteParameters calls
+// by default: two a second, under the 3 a second SSM allows the account
+// and Region for DeleteParameter and DeleteParameters together
+// (https://docs.aws.amazon.com/general/latest/gr/ssm.html), which the
+// reactor's own withdrawals share.
+const DeleteEvery = 500 * time.Millisecond
+
+// Sweeper lists the acquisition tokens under Path and deletes them in
+// batches, at most one DeleteParameters call each Every. It implements
+// provision.Published.
+type Sweeper struct {
+	SSM SweepAPI
+	// Every is the least time between DeleteParameters calls; DeleteEvery
+	// when zero.
+	Every time.Duration
+	// Backoff is the first wait after a throttled DeleteParameters call,
+	// doubled at each throttle after; a second when zero.
+	Backoff time.Duration
+	Log     *log.Logger
+	// Now is the clock; time.Now when nil.
+	Now func() time.Time
+
+	mu   sync.Mutex
+	next time.Time
+}
+
+var _ provision.Published = (*Sweeper)(nil)
+
+// OpenSweeper returns a sweeper using the AWS SDK's default
+// configuration, which honours AWS_ENDPOINT_URL_SSM.
+func OpenSweeper(ctx context.Context, l *log.Logger) (*Sweeper, error) {
+	cfg, err := config.LoadDefaultConfig(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("acquisition: AWS configuration: %w", err)
+	}
+	return &Sweeper{SSM: ssm.NewFromConfig(cfg), Log: l}, nil
+}
+
+func (s *Sweeper) now() time.Time {
+	if s.Now != nil {
+		return s.Now()
+	}
+	return time.Now()
+}
+
+func (s *Sweeper) log() *log.Logger {
+	if s.Log != nil {
+		return s.Log
+	}
+	return log.Discard()
+}
+
+// Page implements provision.Published, with one GetParametersByPath call
+// that reads names only, never a token's value. It skips any parameter
+// under Path that isn't an acquisition token.
+func (s *Sweeper) Page(ctx context.Context, cursor string, limit int) ([]string, string, error) {
+	in := &ssm.GetParametersByPathInput{
+		Path: aws.String(Path), Recursive: aws.Bool(true), WithDecryption: aws.Bool(false),
+		MaxResults: aws.Int32(int32(min(max(limit, 1), provision.WithdrawBatch))),
+	}
+	if cursor != "" {
+		in.NextToken = aws.String(cursor)
+	}
+	out, err := s.SSM.GetParametersByPath(ctx, in)
+	var stale *types.InvalidNextToken
+	if errors.As(err, &stale) {
+		return nil, "", nil
+	}
+	if err != nil {
+		return nil, "", fmt.Errorf("acquisition: listing %s: %w", Path, err)
+	}
+	var ids []string
+	for _, p := range out.Parameters {
+		if id, ok := envOf(aws.ToString(p.Name)); ok {
+			ids = append(ids, id)
+		}
+	}
+	return ids, aws.ToString(out.NextToken), nil
+}
+
+// Delete implements provision.Published with one DeleteParameters call,
+// made no sooner than Every after the last. A throttled call is retried,
+// after a wait that doubles each time, until it succeeds or ctx ends.
+func (s *Sweeper) Delete(ctx context.Context, envIDs []string) error {
+	if len(envIDs) == 0 {
+		return nil
+	}
+	if len(envIDs) > provision.WithdrawBatch {
+		return fmt.Errorf("acquisition: %d tokens to delete, more than one call's %d", len(envIDs), provision.WithdrawBatch)
+	}
+	names := make([]string, len(envIDs))
+	for i, id := range envIDs {
+		names[i] = Name(id)
+	}
+	backoff := s.Backoff
+	if backoff <= 0 {
+		backoff = time.Second
+	}
+	for {
+		if err := s.wait(ctx); err != nil {
+			return err
+		}
+		out, err := s.SSM.DeleteParameters(ctx, &ssm.DeleteParametersInput{Names: names})
+		if throttled(err) {
+			s.log().Warn(ctx, "SSM throttled deleting acquisition tokens", "parameters", len(names), "retry_in", backoff.String())
+			if err := sleep(ctx, backoff); err != nil {
+				return err
+			}
+			backoff *= 2
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("acquisition: deleting %d acquisition tokens: %w", len(names), err)
+		}
+		s.log().Info(ctx, "swept the acquisition tokens of ended environments", "deleted", out.DeletedParameters, "already_gone", out.InvalidParameters)
+		return nil
+	}
+}
+
+// wait returns once Every has passed since the last call it let through,
+// or with ctx's error if ctx ends first.
+func (s *Sweeper) wait(ctx context.Context) error {
+	every := s.Every
+	if every <= 0 {
+		every = DeleteEvery
+	}
+	s.mu.Lock()
+	now := s.now()
+	at := s.next
+	if at.Before(now) {
+		at = now
+	}
+	s.next = at.Add(every)
+	s.mu.Unlock()
+	return sleep(ctx, at.Sub(now))
+}
+
+// sleep waits for d, or returns ctx's error if ctx ends first.
+func sleep(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }

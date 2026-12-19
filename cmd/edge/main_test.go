@@ -10,9 +10,9 @@ import (
 	wsconfig "github.com/steading-ai/workshop/config"
 
 	"github.com/steading-ai/thresh/internal/domain/job"
-	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/state"
 	"github.com/steading-ai/thresh/internal/infra/defs"
+	"github.com/steading-ai/thresh/internal/infra/defs/routes"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -38,12 +38,16 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 		return s
 	}
 
-	It("refuses to start when the agent's chunk size is over the largest chunk the edge takes", func() {
+	It("refuses to start when the agent's chunk size is over what fits through API Gateway and Lambda", func() {
 		testsupport.ForbidNetwork()
-		over := load(map[string]string{"THRESH_CHUNKS_MAX_SIZE_BYTES": fmt.Sprint(logs.DefaultMaxChunkSize + 1)})
-		Expect(check(over)).To(MatchError(ContainSubstring("chunks_max_size_bytes 8388609 is over the largest chunk the edge takes, 8388608")))
-		at := load(map[string]string{"THRESH_CHUNKS_MAX_SIZE_BYTES": fmt.Sprint(logs.DefaultMaxChunkSize)})
+		over := load(map[string]string{"THRESH_CHUNKS_MAX_SIZE_BYTES": fmt.Sprint(4<<20 + 1)})
+		Expect(check(over)).To(MatchError(ContainSubstring("chunks_max_size_bytes 4194305 is over the largest chunk the edge takes through API Gateway, 4194304")))
+		at := load(map[string]string{"THRESH_CHUNKS_MAX_SIZE_BYTES": fmt.Sprint(4 << 20)})
 		Expect(check(at)).To(Succeed())
+	})
+
+	It("keeps a chunk of incompressible output, gzipped and base64-encoded, under Lambda's invocation payload", func() {
+		Expect(int(maxChunk)*4/3 + 64<<10).To(BeNumerically("<", routes.MaxInvokePayload))
 	})
 
 	It("refuses a heartbeat interval over half the heartbeat-loss deadline, which would lose healthy environments' jobs", Label(testsupport.Req(21)), func() {

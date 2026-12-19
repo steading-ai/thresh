@@ -60,6 +60,13 @@ import (
 )
 
 // settings is the edge's configuration.
+// maxChunk is the largest chunk an agent may cut. A chunk reaches the edge
+// gzipped and base64-encoded in an HTTP API event, which Lambda refuses
+// past routes.MaxInvokePayload; incompressible output gzips to about its
+// own size, so a chunk is at most three quarters of that, less room for
+// the event's other fields, and within the edge's own limit.
+const maxChunk = min(logs.DefaultMaxChunkSize, 4<<20)
+
 type settings struct {
 	Addr              string   `config:"addr"`
 	Table             string   `config:"table"`
@@ -107,7 +114,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "heartbeat_interval", Default: "60", Usage: "seconds between an agent's heartbeats; positive"},
 	{Name: "job_status_interval", Default: "5", Usage: "seconds between an agent's job-state polls; positive"},
 	{Name: "chunks_interval_seconds", Default: "1", Usage: "seconds between an agent's log chunk uploads; positive"},
-	{Name: "chunks_max_size_bytes", Default: fmt.Sprint(job.ChunksMaxSizeBytes), Usage: "the largest log chunk an agent cuts, uncompressed, in bytes; positive and at most the edge's largest chunk"},
+	{Name: "chunks_max_size_bytes", Default: fmt.Sprint(job.ChunksMaxSizeBytes), Usage: "the largest log chunk an agent cuts, uncompressed, in bytes; positive and at most 4 MiB, which a chunk of incompressible output fits through API Gateway and Lambda in"},
 	{Name: "log_max_size_bytes", Default: "1073741824", Usage: "the job log size past which the agent warns and the edge takes no more chunks, in bytes"},
 	{Name: "job_timeout_default_minutes", Default: "0", Usage: "the timeout, in minutes, of a command step that neither it nor its pipeline sets; 0 for none"},
 	{Name: "job_timeout_maximum_minutes", Default: "0", Usage: "the longest timeout, in minutes, any command step takes, whatever it or its pipeline sets; 0 for none, and at most the longest job timeout an environment's lifetime leaves room for"},
@@ -182,10 +189,10 @@ func check(s settings) error {
 		return fmt.Errorf("edge: job_timeout_maximum_minutes must be from 0 to %d, got %d", defs.MaxJobTimeout, s.TimeoutMaximum)
 	case s.ChunksMaxSize <= 0:
 		return fmt.Errorf("edge: chunks_max_size_bytes must be positive, got %d", s.ChunksMaxSize)
-	case s.ChunksMaxSize > logs.DefaultMaxChunkSize:
-		// The agent would cut chunks the edge refuses with 413, and drop
-		// them.
-		return fmt.Errorf("edge: chunks_max_size_bytes %d is over the largest chunk the edge takes, %d", s.ChunksMaxSize, logs.DefaultMaxChunkSize)
+	case s.ChunksMaxSize > maxChunk:
+		// The agent would cut chunks the edge, or the gateway before it,
+		// refuses with 413, and drop them.
+		return fmt.Errorf("edge: chunks_max_size_bytes %d is over the largest chunk the edge takes through API Gateway, %d", s.ChunksMaxSize, maxChunk)
 	case s.ArtifactRetention < 1:
 		return fmt.Errorf("edge: artifact_retention_days must be at least 1, got %d", s.ArtifactRetention)
 	case s.ArtifactExpiry <= 0 || time.Duration(s.ArtifactExpiry)*time.Second > artifacts.MaxExpiry:

@@ -42,6 +42,8 @@ A record that maps to no event (a receipt, a log offset) is acknowledged and dro
 
 **Stream recovery.** A batch that still fails after its retries lands in the stream recovery queue as a shard and sequence-number range. A recovery Lambda reads that range back from the stream and re-runs the reactor's handlers on each record, which are idempotent, so the consequences a transient failure skipped (dependents becoming runnable, a build becoming terminal) are applied late rather than lost. For a record whose handler still fails, it does the coarse repairs that restore liveness: it enqueues a scheduling pass for every queue the records touch, re-arms every deadline the records carry from the item's current state, and enqueues an activity check. A CloudWatch alarm fires on the recovery queue's depth, and a range the recovery Lambda can't read before the stream drops it after 24 hours is lost to everything except the reconciler's sweep.
 
+The recovery Lambda doesn't exist yet, and that is a gap: nothing reads the recovery queue on its own. An operator replays its ranges with `threshctl stream replay` (`docs/deployment.md`, "Recovering discarded stream batches"), which re-runs the reactor on a range's records but does none of the coarse repairs, so a range nobody replays within 24 hours is left to the reconciler.
+
 ## Event history
 
 `WatchEvents` follows a build's or a pipeline's changes and resumes from a cursor (R33). The stream keeps a record for only 24 hours ([streams](https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html)), and a shard's records are ordered only within the shard, so the stream can't be the history a cursor points into. The reactor writes one instead.

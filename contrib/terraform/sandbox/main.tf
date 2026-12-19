@@ -53,7 +53,10 @@ module "thresh" {
   edge_endpoint       = var.edge_endpoint
   domain_name         = var.domain_name
   zone_id             = var.zone_id
-  tags                = { "thresh:environment" = "sandbox" }
+  # The sandbox issues OIDC tokens so the aws suite can read its discovery
+  # and keys; prod leaves OIDC off.
+  oidc_issuer = "https://${var.domain_name}"
+  tags        = { "thresh:environment" = "sandbox" }
 }
 
 output "thresh" {

@@ -78,6 +78,7 @@ var _ = Describe("Assuming the job-runner role through Moto's STS", Label(testsu
 		for i := 1; sent.Has("Tags.member." + strconv.Itoa(i) + ".Key"); i++ {
 			tags[sent.Get("Tags.member."+strconv.Itoa(i)+".Key")] = sent.Get("Tags.member." + strconv.Itoa(i) + ".Value")
 		}
-		Expect(tags).To(Equal(map[string]string{"thresh:job": job.ID, "thresh:pipeline": "hello", "thresh:queue": "deploy"}))
+		// No branch: the job names none, so it carries no thresh:branch.
+		Expect(tags).To(Equal(map[string]string{"thresh:job": job.ID, "thresh:pipeline": "hello", "thresh:queue": "deploy", "thresh:pull_request": "false"}))
 	})
 })

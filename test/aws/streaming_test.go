@@ -169,7 +169,8 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 			last = f.at
 		}
 		Expect(time.Since(last)).To(BeNumerically("<=", heartbeatEvery+5*time.Second), "the gap since the last frame")
-		AddReportEntry("frames", len(got), "first event after submission", firstEvent.Sub(submitted).String())
+		AddReportEntry("frames", len(got))
+		AddReportEntry("first event after submission", firstEvent.Sub(submitted).String())
 	}, SpecTimeout(held+2*time.Minute))
 
 	It("ends a watch cleanly at the server's limit, through API Gateway, with a cursor a client resumes from without repeats", func(ctx SpecContext) {
@@ -221,6 +222,7 @@ var _ = Describe("Watching events through the stream mapping", Ordered, Label(te
 			}
 		}
 		Expect(frames).To(BeNumerically(">", 0), "the resumed stream sent nothing in %s", 2*heartbeatEvery)
-		AddReportEntry("stream", lasted.Round(time.Second).String(), "events", len(seen))
+		AddReportEntry("stream", lasted.Round(time.Second).String())
+		AddReportEntry("events", len(seen))
 	}, SpecTimeout(streamMax+5*time.Minute))
 })

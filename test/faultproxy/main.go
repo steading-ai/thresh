@@ -10,15 +10,16 @@
 //   - DELETE /rules removes every rule, and forgets the hits;
 //   - GET /hits answers the hits, one JSON object per line.
 //
-// RULES names a rules file to start with; without it there are none, and
-// the proxy forwards everything unchanged. When DEV_TOKEN is set, a hit on
+// It serves the proxied requests on LISTEN, :8080 when unset. RULES names
+// a rules file to start with; without it there are none, and the proxy
+// forwards everything unchanged. When DEV_TOKEN is set, a hit on
 // a request about a job records the job's version through UPSTREAM's
 // development route once the request was forwarded, so a spec can tell
 // whether a later retry moved the job again.
 //
 //	UPSTREAM=http://recorder:8080 CONTROL_ADDR=:8081 DEV_TOKEN=thresh-dev faultproxy
 //
-// It is no part of Thresh: nothing but the e2e suite starts it.
+// It is no part of Thresh: nothing but the e2e and load suites start it.
 package main
 
 import (
@@ -77,7 +78,11 @@ func main() {
 	go func() {
 		log.Fatal((&http.Server{Addr: control, Handler: p.controls(), ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 	}()
-	log.Fatal((&http.Server{Addr: ":8080", Handler: p, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
+	listen := os.Getenv("LISTEN")
+	if listen == "" {
+		listen = ":8080"
+	}
+	log.Fatal((&http.Server{Addr: listen, Handler: p, ReadHeaderTimeout: 10 * time.Second}).ListenAndServe())
 }
 
 type proxy struct {
@@ -129,9 +134,15 @@ func (p *proxy) current() *faults {
 }
 
 // newClient is the client the proxy forwards with, which hands back a
-// redirect as the upstream answered it.
+// redirect as the upstream answered it. It keeps a connection for each
+// of the load suite's agents, so a TLS upstream isn't handshaken with
+// for most requests.
 func newClient() *http.Client {
-	return &http.Client{Timeout: 60 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{
+		Timeout:       60 * time.Second,
+		Transport:     &http.Transport{Proxy: http.ProxyFromEnvironment, MaxIdleConnsPerHost: 256, IdleConnTimeout: 90 * time.Second, ForceAttemptHTTP2: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }
 
 // record keeps h, unless the rules that acted, f, were replaced since, so

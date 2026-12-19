@@ -34,15 +34,20 @@ type roleCase struct {
 }
 
 var roleCases = []roleCase{
-	{suffix: "edge", function: true, omits: []string{"ec2:RunInstances", "ssm:PutParameter", "sqs:SendMessage", "scheduler:CreateSchedule", "dynamodb:Scan"}},
+	{suffix: "edge", function: true, omits: []string{"kms:GenerateMac", "ec2:RunInstances", "ssm:PutParameter", "sqs:SendMessage", "scheduler:CreateSchedule", "dynamodb:Scan"}},
 	{suffix: "api", function: true, omits: []string{"ec2:RunInstances", "kms:Sign", "sqs:SendMessage", "s3:DeleteObject"}},
 	{suffix: "reactor", function: true, omits: []string{"kms:GenerateMac", "s3:DeleteObject", "iam:CreateRole", "dynamodb:Scan"}},
-	{suffix: "scheduler", function: true, omits: []string{"ec2:RunInstances", "kms:Sign", "s3:GetObject", "ssm:GetParameter"}},
-	{suffix: "timers", function: true, omits: []string{"ec2:RunInstances", "kms:Sign", "scheduler:CreateSchedule", "ssm:GetParameter"}},
-	{suffix: "compactor", function: true, omits: []string{"dynamodb:DeleteItem", "sqs:SendMessage", "kms:Sign", "ssm:GetParameter"}},
+	{suffix: "scheduler", function: true, omits: []string{"kms:GenerateMac", "ec2:RunInstances", "kms:Sign", "s3:GetObject", "ssm:GetParameter"}},
+	{suffix: "timers", function: true, omits: []string{"kms:GenerateMac", "ec2:RunInstances", "kms:Sign", "scheduler:CreateSchedule", "ssm:GetParameter"}},
+	{suffix: "compactor", function: true, omits: []string{"kms:GenerateMac", "dynamodb:DeleteItem", "sqs:SendMessage", "kms:Sign", "ssm:GetParameter"}},
 	{suffix: "environment", omits: []string{"dynamodb:GetItem", "s3:GetObject", "kms:Sign", "sqs:SendMessage", "ec2:RunInstances"}},
 	{suffix: "environment-build", omits: []string{"dynamodb:GetItem", "kms:Sign", "ssm:PutParameter"}},
 	{suffix: "timers-scheduler", omits: []string{"dynamodb:GetItem", "s3:GetObject", "kms:Sign", "ec2:RunInstances"}},
+	// The workload-identity role whose sessions the edge narrows to one
+	// job: what it may sign depends on session tags a simulation can't
+	// supply, which the signing spec proves live, but nothing makes it a
+	// reader of the deployment's own state.
+	{suffix: "jobs", omits: []string{"dynamodb:GetItem", "ssm:GetParameter", "s3:GetObject", "sqs:SendMessage"}},
 }
 
 var _ = Describe("The deployment's IAM roles", Label(testsupport.AWS, testsupport.Dataplane, testsupport.Req(35)), func() {

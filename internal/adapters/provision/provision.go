@@ -136,6 +136,31 @@ func EnsureTable(ctx context.Context, db *dynamodb.Client, t defs.Table) (change
 	return table(ctx, db, t)
 }
 
+// CheckTable reports, changing nothing, how the table named name differs
+// from t: its stream, indexes and TTL. The aws suite checks a deployed
+// table with it, whose name is the deployment's.
+func CheckTable(ctx context.Context, cfg aws.Config, name string, t defs.Table) error {
+	return checkTable(ctx, dynamodb.NewFromConfig(cfg), name, t)
+}
+
+func checkTable(ctx context.Context, db *dynamodb.Client, name string, t defs.Table) error {
+	out, err := db.DescribeTable(ctx, &dynamodb.DescribeTableInput{TableName: &name})
+	if err != nil {
+		return err
+	}
+	if err := matches(out.Table, t); err != nil {
+		return err
+	}
+	ttl, err := db.DescribeTimeToLive(ctx, &dynamodb.DescribeTimeToLiveInput{TableName: &name})
+	if err != nil {
+		return err
+	}
+	if d := ttl.TimeToLiveDescription; d == nil || d.TimeToLiveStatus != ddbtypes.TimeToLiveStatusEnabled || aws.ToString(d.AttributeName) != t.TTLAttribute {
+		return fmt.Errorf("the table %s doesn't expire items by %s", name, t.TTLAttribute)
+	}
+	return nil
+}
+
 // table creates t if it doesn't exist, then makes sure it matches t: an
 // existing table gets TTL enabled if it lacks it, and a missing stream or
 // index is an error, because only recreating the table can fix it. It

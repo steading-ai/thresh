@@ -17,6 +17,8 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/workshop/testkit"
+
 	"github.com/steading-ai/thresh/internal/adapters/provision"
 	"github.com/steading-ai/thresh/internal/devstack"
 	"github.com/steading-ai/thresh/internal/infra/defs"
@@ -61,6 +63,23 @@ var _ = Describe("provisioning the local stack", Ordered, Label(testsupport.Inte
 		Expect(err).NotTo(HaveOccurred())
 		Expect(ttl.TimeToLiveDescription.TimeToLiveStatus).To(Equal(ddbtypes.TimeToLiveStatusEnabled))
 		Expect(*ttl.TimeToLiveDescription.AttributeName).To(Equal(t.TTLAttribute))
+	})
+
+	It("finds the table it made as defs describes it, and reports a table without TTL, changing nothing", func(ctx SpecContext) {
+		Expect(provision.CheckTableWith(ctx, c.DynamoDB, defs.Thresh.Name, defs.Thresh)).To(Succeed())
+		bare := defs.Table{Name: testkit.RunName("thresh-check"), PartitionKey: "pk", SortKey: "sk", StreamView: defs.Thresh.StreamView, TTLAttribute: "ttl"}
+		_, err := c.DynamoDB.CreateTable(ctx, &dynamodb.CreateTableInput{
+			TableName: &bare.Name, BillingMode: ddbtypes.BillingModePayPerRequest,
+			AttributeDefinitions: []ddbtypes.AttributeDefinition{{AttributeName: aws.String("pk"), AttributeType: ddbtypes.ScalarAttributeTypeS}, {AttributeName: aws.String("sk"), AttributeType: ddbtypes.ScalarAttributeTypeS}},
+			KeySchema:            []ddbtypes.KeySchemaElement{{AttributeName: aws.String("pk"), KeyType: ddbtypes.KeyTypeHash}, {AttributeName: aws.String("sk"), KeyType: ddbtypes.KeyTypeRange}},
+			StreamSpecification:  &ddbtypes.StreamSpecification{StreamEnabled: aws.Bool(true), StreamViewType: ddbtypes.StreamViewType(bare.StreamView)},
+		})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func(ctx SpecContext) { Expect(provision.DropTable(ctx, c.DynamoDB, bare.Name)).To(Succeed()) })
+		Expect(provision.CheckTableWith(ctx, c.DynamoDB, bare.Name, bare)).To(MatchError(ContainSubstring("doesn't expire items by ttl")))
+		ttl, err := c.DynamoDB.DescribeTimeToLive(ctx, &dynamodb.DescribeTimeToLiveInput{TableName: &bare.Name})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(ttl.TimeToLiveDescription.TimeToLiveStatus).NotTo(Equal(ddbtypes.TimeToLiveStatusEnabled), "the check changed nothing")
 	})
 
 	It("makes each key, under its alias, with its spec and usage", func(ctx SpecContext) {

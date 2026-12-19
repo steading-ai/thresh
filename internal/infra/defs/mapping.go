@@ -175,7 +175,9 @@ var EventLogQueue = QueueMapping{
 	Queue:                   Events.Name,
 	BatchSize:               10,
 	ReportBatchItemFailures: true,
-	MaximumConcurrency:      10,
+	// Few, since the writers share the reactor's reserved concurrency
+	// with its stream mapping (docs/capacity.md, "Bottlenecks").
+	MaximumConcurrency: 5,
 }
 
 // StreamMappings are every event-source mapping that reads the table's

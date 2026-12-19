@@ -159,7 +159,7 @@
     {
       "batch_size": 10,
       "function": "reactor",
-      "maximum_concurrency": 10,
+      "maximum_concurrency": 5,
       "queue": "thresh-events.fifo",
       "report_batch_item_failures": true
     }

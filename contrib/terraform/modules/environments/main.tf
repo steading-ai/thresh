@@ -27,13 +27,17 @@ locals {
     environment_hook = file("${var.image_dir}/../hooks/environment")
   })
 
+  # Where the rendered component is kept, for Image Builder to read.
+  component_key = "images/environment/component.yaml"
+  component_uri = "s3://${var.bucket}/${local.component_key}"
+
   # Image Builder versions are major.minor.patch, and a version's content
   # can't change. Each version here is the agent's major and minor with a
-  # patch derived from what the resource holds, so any change makes a new
-  # version beside the old one, which Terraform creates before the
-  # pipeline moves to it (https://docs.aws.amazon.com/imagebuilder/latest/userguide/ibhow-semantic-versioning.html).
+  # patch derived from what the resource holds, the component's uri and
+  # content, so any change makes a new version beside the old one, which
+  # Terraform creates before the pipeline moves to it (https://docs.aws.amazon.com/imagebuilder/latest/userguide/ibhow-semantic-versioning.html).
   agent_minor       = join(".", slice(split(".", local.pins.AGENT_VERSION), 0, 2))
-  component_version = "${local.agent_minor}.${parseint(substr(sha256(local.component), 0, 7), 16)}"
+  component_version = "${local.agent_minor}.${parseint(substr(sha256("${local.component_uri}\n${local.component}"), 0, 7), 16)}"
   recipe_version = { for arch in local.arches :
     arch => "${local.agent_minor}.${parseint(substr(sha256("${local.component_version} ${data.aws_ami.base[arch].id}"), 0, 7), 16)}"
   }
@@ -65,7 +69,7 @@ data "aws_ami" "base" {
 # (https://docs.aws.amazon.com/imagebuilder/latest/APIReference/API_CreateComponent.html).
 resource "aws_s3_object" "component" {
   bucket       = var.bucket
-  key          = "images/environment/component.yaml"
+  key          = local.component_key
   content      = local.component
   content_type = "application/yaml"
 }
@@ -74,7 +78,9 @@ resource "aws_imagebuilder_component" "environment" {
   name     = "${var.name}-environment"
   platform = "Linux"
   version  = local.component_version
-  uri      = "s3://${aws_s3_object.component.bucket}/${aws_s3_object.component.key}"
+  uri      = local.component_uri
+  # The object must hold this content before Image Builder reads it.
+  depends_on = [aws_s3_object.component]
   # Earlier versions stay, since a recipe that built an image may still
   # name them; they cost nothing.
   skip_destroy = true

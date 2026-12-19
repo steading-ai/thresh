@@ -136,6 +136,7 @@ func wire(ctx context.Context, args []string, getenv func(string) string, logger
 	return &scheduler.Handler{
 		Scheduler: &scheduler.Scheduler{Store: items.Scheduling{Table: t}, Reserver: p, Aging: uint64(s.Aging), Burst: limits[s.Backend].Burst},
 		Enqueuer:  q,
+		Retrier:   q,
 		Waiting:   prov,
 		Timers:    deadlines,
 		Activity:  func(ctx context.Context) (int, error) { return items.Activity(ctx, t) },

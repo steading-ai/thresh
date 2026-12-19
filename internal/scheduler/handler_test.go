@@ -3,6 +3,7 @@ package scheduler_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"maps"
@@ -97,6 +98,45 @@ func (e *enqueued) Enqueue(_ context.Context, q, dedup string) error {
 	return nil
 }
 
+// retried records each Retry, and fails it while err is set.
+type retried struct {
+	mu   sync.Mutex
+	sent []scheduler.Message
+	ids  []string
+	err  error
+}
+
+func (r *retried) Retry(_ context.Context, m scheduler.Message, dedup string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.err != nil {
+		return r.err
+	}
+	r.sent = append(r.sent, m)
+	r.ids = append(r.ids, dedup)
+	return nil
+}
+
+// delivered is the message the scheduling queue would deliver for m, as
+// message id.
+func delivered(id string, m scheduler.Message) events.SQSMessage {
+	return events.SQSMessage{MessageId: id, Body: m.Encode()}
+}
+
+// failing fails the reads of the queues in fail with err.
+type failing struct {
+	queues
+	fail map[string]bool
+	err  error
+}
+
+func (f failing) Queue(ctx context.Context, q string) (scheduler.Queue, error) {
+	if f.fail[q] {
+		return scheduler.Queue{}, f.err
+	}
+	return f.queues.Queue(ctx, q)
+}
+
 // armed records each Arm.
 type armed struct {
 	mu   sync.Mutex
@@ -134,6 +174,7 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		qs   queues
 		w    *waitingSet
 		enq  *enqueued
+		rt   *retried
 		tm   *armed
 		h    *scheduler.Handler
 		qa   *queue
@@ -148,10 +189,11 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		qs = queues{"a": qa, "b": qb, "c": qc}
 		w = &waitingSet{waiting: map[string]bool{}}
 		enq = &enqueued{}
+		rt = &retried{}
 		tm = &armed{}
 		h = &scheduler.Handler{
 			Scheduler: &scheduler.Scheduler{Store: qs, Reserver: qs, Sleep: noop},
-			Enqueuer:  enq, Waiting: w, Timers: tm, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Enqueuer:  enq, Retrier: rt, Waiting: w, Timers: tm, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 		}
 	})
 
@@ -353,23 +395,79 @@ var _ = Describe("the scheduler function", Label(testsupport.Unit, testsupport.R
 		Expect(w.waiting).To(HaveKey("a"))
 	})
 
-	It("reports a queue whose pass can't see a pipeline's jobs as failed, and every message after it, so the FIFO order holds", func(ctx SpecContext) {
-		qa.add("p", 1, 0)
-		qb.add("p", 1, 0)
-		qb.hidden["p"] = 1
-		qc.add("p", 1, 0)
-		resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{
-			message("m1", "a"), message("m2", "b"), message("m3", "c"), message("m4", "b"),
-		}})
-		Expect(err).NotTo(HaveOccurred())
-		var failed []string
-		for _, f := range resp.BatchItemFailures {
-			failed = append(failed, f.ItemIdentifier)
-		}
-		Expect(failed).To(ConsistOf("m2", "m4", "m3"))
-		Expect(qa.served).To(HaveLen(1))
-		Expect(qc.served).To(BeEmpty(), "a queue after a failure isn't passed")
-		Expect(w.waiting).To(HaveKey("b"))
+	Describe("a pass that ends lagging or fails", Label(testsupport.Req(16)), func() {
+		It("isn't reported as a batch item failure, holds back no later queue, and is retried with a message the queue delivers next", func(ctx SpecContext) {
+			qa.add("p", 1, 0)
+			qb.add("p", 1, 0)
+			qb.hidden["p"] = 1
+			qc.add("p", 1, 0)
+			resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{
+				message("m1", "a"), message("m2", "b"), message("m3", "c"), message("m4", "b"),
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(BeEmpty())
+			Expect(qa.served).To(HaveLen(1))
+			Expect(qc.served).To(HaveLen(1), "a queue after a lagging one is passed")
+			Expect(w.waiting).To(HaveKey("b"))
+			Expect(rt.sent).To(Equal([]scheduler.Message{{QueueID: "b", Retry: 1}}))
+			Expect(rt.ids).To(Equal([]string{scheduler.Dedup("m2", "retry")}), "a deduplication ID no event's message uses")
+
+			By("delivering the retry once the index shows the job")
+			qb.hidden["p"] = 0
+			resp, err = h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{delivered("r1", rt.sent[0])}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(resp.BatchItemFailures).To(BeEmpty())
+			Expect(qb.served).To(HaveLen(1))
+			Expect(rt.sent).To(HaveLen(1))
+		})
+
+		It("retries a pass whose store fails, each retry with its own deduplication ID, and drops it after MaxRetries", func(ctx SpecContext) {
+			qa.add("p", 1, 0)
+			h.Scheduler.Store = failing{queues: qs, fail: map[string]bool{"a": true}, err: errors.New("throttled")}
+			m := events.SQSMessage{MessageId: "m0", Body: scheduler.Encode("a")}
+			for i := range scheduler.MaxRetries + 1 {
+				resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{m}})
+				Expect(err).NotTo(HaveOccurred())
+				Expect(resp.BatchItemFailures).To(BeEmpty())
+				if i < scheduler.MaxRetries {
+					Expect(rt.sent).To(HaveLen(i + 1))
+					Expect(rt.sent[i]).To(Equal(scheduler.Message{QueueID: "a", Retry: i + 1}))
+					m = delivered(fmt.Sprintf("r%d", i+1), rt.sent[i])
+				}
+			}
+			Expect(rt.sent).To(HaveLen(scheduler.MaxRetries), "the last retry's failure is dropped, for the reconciler's sweep")
+			Expect(slices.Compact(slices.Sorted(slices.Values(rt.ids)))).To(HaveLen(scheduler.MaxRetries))
+			Expect(qa.served).To(BeEmpty())
+		})
+
+		It("counts retries again from an event's own message in the same batch", func(ctx SpecContext) {
+			qa.add("p", 1, 0)
+			qa.hidden["p"] = 1
+			_, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{
+				delivered("r1", scheduler.Message{QueueID: "a", Retry: scheduler.MaxRetries}), message("m1", "a"),
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(rt.sent).To(Equal([]scheduler.Message{{QueueID: "a", Retry: 1}}))
+		})
+
+		It("is reported as failed, with every message after it, so the FIFO order holds, when its retry can't be sent", func(ctx SpecContext) {
+			qa.add("p", 1, 0)
+			qb.add("p", 1, 0)
+			qb.hidden["p"] = 1
+			qc.add("p", 1, 0)
+			rt.err = errors.New("unavailable")
+			resp, err := h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{
+				message("m1", "a"), message("m2", "b"), message("m3", "c"), message("m4", "b"),
+			}})
+			Expect(err).NotTo(HaveOccurred())
+			var failed []string
+			for _, f := range resp.BatchItemFailures {
+				failed = append(failed, f.ItemIdentifier)
+			}
+			Expect(failed).To(ConsistOf("m2", "m4", "m3"))
+			Expect(qa.served).To(HaveLen(1))
+			Expect(qc.served).To(BeEmpty(), "a queue after a failure isn't passed")
+		})
 	})
 
 	It("drops a message that names no queue", func(ctx SpecContext) {

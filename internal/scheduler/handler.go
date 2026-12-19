@@ -30,7 +30,9 @@ type Handler struct {
 	// Enqueuer schedules another pass for a queue whose pass stopped at
 	// the Burst cap.
 	Enqueuer Enqueuer
-	Waiting  Waiting
+	// Retrier sends the retry of a pass that failed or ended lagging.
+	Retrier Retrier
+	Waiting Waiting
 	// Timers arms BackoffTimer for a queue whose pass its backend's
 	// backoff stopped, and MonthTimer for the next month when the
 	// spending limit stopped one.
@@ -48,19 +50,40 @@ type Handler struct {
 	// there is sent to the scheduling queue again with a new
 	// deduplication ID, since one lost could leave the reconciler
 	// disarmed with nothing to arm it, and a scheduling pass is dropped,
-	// since the queue's next event or the reconciler's sweep schedules it
-	// again (docs/adr/0003-events-and-deadlines.md, "Scheduling
+	// since the queue's next event, or the reconciler's sweep of starved
+	// queues (Starved), schedules it again
+	// (docs/adr/0003-events-and-deadlines.md, "Scheduling
 	// serialization").
 	DeadLetterQueue string
 	Log             *slog.Logger
 }
 
+// MaxRetries bounds the retries in a row of a queue's pass that fails or
+// ends lagging: with the first, a pass runs as many times as the
+// scheduling queue's redrive policy receives a message,
+// defs.Scheduling.MaxReceives.
+const MaxRetries = 4
+
 // Handle runs one pass for each queue the batch names, in the order the
-// batch first names it, however many of its messages name that queue. A
-// queue whose pass fails, or ends with pipelines the runnable index still
-// didn't show, reports its messages as batch item failures, and so does
-// every message after them: a FIFO queue's messages must be retried in
-// order (https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html).
+// batch first names it, however many of its messages name that queue.
+//
+// A pass that fails, or ends with pipelines the runnable index still
+// didn't show, is acknowledged and retried with a new message for its
+// queue, deduplicated by its first message's ID, which no other send
+// uses, so the queue's deduplication interval doesn't drop it. Reporting
+// it as a batch item failure instead would hold the queue's message
+// group, and every later pass for the queue, for the queue's visibility
+// timeout (docs/adr/0003-events-and-deadlines.md, "Scheduling
+// serialization"). The retry carries how many passes in a row it
+// retries, from the fewest any of the queue's messages carry, so an
+// event's own message starts the count again; past MaxRetries it is
+// dropped, and the reconciler's sweep of starved queues schedules the
+// queue again.
+//
+// An activity check that fails, or a retry that can't be sent, reports
+// its messages as batch item failures, and so does every message after
+// them: a FIFO queue's messages must be retried in order
+// (https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-errorhandling.html).
 // A message that names no queue is logged and dropped, since retrying it
 // can't succeed.
 func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEventResponse, error) {
@@ -70,12 +93,16 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 	var (
 		order []string
 		ids   = map[string][]string{}
+		retry = map[string]int{}
 	)
 	for _, r := range ev.Records {
 		m, err := Decode(r.Body)
 		if err != nil {
 			h.log().ErrorContext(ctx, "dropping a scheduling message", "message", r.MessageId, "error", err.Error())
 			continue
+		}
+		if n, ok := retry[m.QueueID]; !ok || m.Retry < n {
+			retry[m.QueueID] = m.Retry
 		}
 		if _, ok := ids[m.QueueID]; !ok {
 			order = append(order, m.QueueID)
@@ -87,8 +114,7 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 	for _, q := range order {
 		if !failed {
 			if err := h.run(ctx, q, ids[q][0]); err != nil {
-				h.log().WarnContext(ctx, "scheduling pass to be retried", "queue", q, "error", err.Error())
-				failed = true
+				failed = h.fail(ctx, Message{QueueID: q, Retry: retry[q]}, ids[q][0], err)
 			}
 		}
 		if failed {
@@ -98,6 +124,32 @@ func (h *Handler) Handle(ctx context.Context, ev events.SQSEvent) (events.SQSEve
 		}
 	}
 	return resp, nil
+}
+
+// fail handles m's pass, run for message id, ending with err. It reports
+// whether m's messages must be reported as batch item failures: those of
+// an activity check, and those of a pass whose retry can't be sent or, with
+// no Retrier, isn't.
+func (h *Handler) fail(ctx context.Context, m Message, id string, err error) bool {
+	if m.QueueID == ActivityGroup {
+		h.log().WarnContext(ctx, "activity check to be retried", "error", err.Error())
+		return true
+	}
+	if h.Retrier == nil {
+		return true
+	}
+	if m.Retry >= MaxRetries {
+		h.log().WarnContext(ctx, "scheduling pass dropped after its retries; the reconciler's sweep schedules the queue again",
+			"queue", m.QueueID, "retries", m.Retry, "error", err.Error())
+		return false
+	}
+	h.log().WarnContext(ctx, "scheduling pass to be retried", "queue", m.QueueID, "retry", m.Retry+1, "error", err.Error())
+	next := Message{QueueID: m.QueueID, Retry: m.Retry + 1}
+	if err := h.Retrier.Retry(ctx, next, Dedup(id, "retry")); err != nil {
+		h.log().WarnContext(ctx, "scheduling pass retry not sent; its messages return to the queue", "queue", m.QueueID, "error", err.Error())
+		return true
+	}
+	return false
 }
 
 // run runs one pass for queue, as message id asked. It marks queue

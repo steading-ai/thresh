@@ -17,6 +17,12 @@ type Enqueuer interface {
 	Enqueue(ctx context.Context, queue, dedup string) error
 }
 
+// Retrier sends m, a retry of a pass, to the scheduling FIFO queue, in
+// m's queue's message group, deduplicated by dedup.
+type Retrier interface {
+	Retry(ctx context.Context, m Message, dedup string) error
+}
+
 // ActivityGroup is the message group, and the queue a message names, of
 // an activity check: it reads the activity shards and keeps the
 // reconciler's schedule while any build or environment hasn't ended
@@ -27,11 +33,18 @@ const ActivityGroup = "_activity"
 // Message is the body of a "schedule queue Q" message.
 type Message struct {
 	QueueID string `json:"queue_id"`
+	// Retry counts the passes before this one, each run for the message
+	// this one retries, that failed or ended lagging; zero for a pass an
+	// event asked for.
+	Retry int `json:"retry,omitempty"`
 }
 
 // Encode returns the message body for queue.
-func Encode(queue string) string {
-	b, _ := json.Marshal(Message{QueueID: queue})
+func Encode(queue string) string { return Message{QueueID: queue}.Encode() }
+
+// Encode returns m's message body.
+func (m Message) Encode() string {
+	b, _ := json.Marshal(m)
 	return string(b)
 }
 

@@ -136,6 +136,7 @@ func (h *Handler) fail(ctx context.Context, m Message, id string, err error) boo
 		return true
 	}
 	if h.Retrier == nil {
+		h.log().WarnContext(ctx, "scheduling pass to be retried", "queue", m.QueueID, "error", err.Error())
 		return true
 	}
 	if m.Retry >= MaxRetries {

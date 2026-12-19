@@ -163,6 +163,22 @@ var _ = Describe("The load suite's agent host", Label(testsupport.Unit, testsupp
 		Eventually(func() bool { return isStopped("E1") }).Should(BeTrue())
 	})
 
+	It("reports an environment whose token it can't read as failed", func(ctx SpecContext) {
+		driver := synthetic.NewDriver(synthetic.DriverOptions{
+			Resolver: synthetic.ResolverFunc(func(context.Context, string) (string, error) { return "", errors.New("AccessDeniedException") }),
+			Run:      ag.run,
+		})
+		DeferCleanup(driver.Close)
+		failed := make(chan exec.Event, 1)
+		host.Driver, host.Failed = driver, func(ev exec.Event) { failed <- ev }
+		deployment.set(agenthost.Env{ID: "E1", JobID: "J1", QueueID: "Q1", State: booting})
+		runCtx, stop := context.WithCancel(ctx)
+		DeferCleanup(stop)
+		go func() { _ = host.Run(runCtx) }()
+		Eventually(ctx, failed).Should(Receive(And(HaveField("EnvID", "E1"), HaveField("Reason", ContainSubstring("AccessDeniedException")))))
+		Expect(runs("E1")).To(BeEmpty())
+	})
+
 	It("retries a throttled list and records each retry, and returns at once on an error no retry changes", func(ctx SpecContext) {
 		deployment.set(agenthost.Env{ID: "E1", JobID: "J1", QueueID: "Q1", State: booting})
 		deployment.fail = []error{connect.NewError(connect.CodeUnavailable, "429"), connect.NewError(connect.CodeResourceExhausted, "throttled")}

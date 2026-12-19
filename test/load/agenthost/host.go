@@ -65,6 +65,10 @@ type Host struct {
 	Every   time.Duration
 	Retrier *Retrier
 	Log     *slog.Logger
+	// Failed, when set, is called with each environment the driver
+	// couldn't start an agent in, such as one whose token it couldn't
+	// read.
+	Failed func(exec.Event)
 
 	// started are the environments it started an agent for, and stopped
 	// those it has seen end.
@@ -150,13 +154,20 @@ func (h *Host) Tick(ctx context.Context) error {
 	return nil
 }
 
-// drain logs the driver's reports of environments that failed or whose
-// agent exited other than 0, which nothing else reads in AWS mode.
+// drain reads the driver's reports, which no backend reads here: it
+// logs an agent that exited other than 0, and hands Failed an
+// environment that failed.
 func (h *Host) drain(ctx context.Context) {
 	for ctx.Err() == nil {
 		for _, ev := range h.Driver.Next(ctx, 100) {
-			if ev.Kind == exec.Failed || (ev.Kind == exec.Exited && ev.Code != 0) {
-				h.Log.Info("environment ended", "env_id", ev.EnvID, "kind", string(ev.Kind), "code", ev.Code, "reason", ev.Reason)
+			switch {
+			case ev.Kind == exec.Failed:
+				h.Log.Warn("environment failed", "env_id", ev.EnvID, "reason", ev.Reason)
+				if h.Failed != nil {
+					h.Failed(ev)
+				}
+			case ev.Kind == exec.Exited && ev.Code != 0:
+				h.Log.Info("agent exited", "env_id", ev.EnvID, "code", ev.Code, "reason", ev.Reason)
 			}
 		}
 	}

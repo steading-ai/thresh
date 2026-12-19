@@ -67,6 +67,18 @@
       ]
     },
     {
+      "Sid": "AcquisitionTokenSweep",
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetParametersByPath",
+        "ssm:DeleteParameters"
+      ],
+      "Resource": [
+        "${parameters}/thresh/env",
+        "${parameters}/thresh/env/*"
+      ]
+    },
+    {
       "Sid": "Logs",
       "Effect": "Allow",
       "Action": [

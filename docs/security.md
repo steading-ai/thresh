@@ -88,6 +88,7 @@ The table below is every statement of every policy, and a unit spec (`contrib/te
 | `timers` | `s3:PutObject`, `s3:PutObjectTagging` | `<store>/graphs/*` | Writes the graph of a build a pipeline schedule submits when it is too large for its item, and tags one a failed submission left, as the API does (`items.Submissions`). |
 | `timers` | `sqs:SendMessage` | `<queue_thresh_scheduling_fifo>` | Enqueues scheduling passes for queue backoff and the spending month. |
 | `timers` | `sqs:ReceiveMessage`, `sqs:DeleteMessage`, `sqs:GetQueueAttributes` | `<queue_thresh_timers>` | Its event-source mapping reads the timers queue. |
+| `timers` | `ssm:GetParametersByPath`, `ssm:DeleteParameters` | `<parameters>/thresh/env`, `<parameters>/thresh/env/*` | The reconciler's sweep lists the acquisition tokens and deletes those of ended environments (`provision.TokenSweep`). |
 | `timers` | `logs:CreateLogStream`, `logs:PutLogEvents` | `<log_group>:*` | Its log group. |
 | `compactor` | `dynamodb:GetItem`, `dynamodb:PutItem`, `dynamodb:Query` | `<table>` | Reads a log's chunk items and claims and records the compacted log; nothing else. |
 | `compactor` | `s3:GetObject`, `s3:PutObject`, `s3:AbortMultipartUpload` | `<store>/logs/*` | Reads chunks and writes the compacted log and its offset table, a multipart upload's create, part and complete calls among them, and aborts an upload it abandons (<https://docs.aws.amazon.com/AmazonS3/latest/userguide/mpuoverview.html>). |

@@ -96,13 +96,14 @@ var _ = Describe("The load report", Label(testsupport.Unit, testsupport.Req(36))
 		Expect(m.Queued).To(And(HaveField("N", 1), HaveField("P50", 2000.0)))
 
 		var out strings.Builder
-		Expect(report.RenderAWS(&out, report.Header{Commit: "abc123", Machine: "the sandbox", At: t0, Command: "go tool ginkgo"}, []report.Measurements{m})).To(Succeed())
+		Expect(report.RenderAWS(&out, report.Header{Commit: "abc123", Machine: "the sandbox", At: t0, Command: "go tool ginkgo", Lambda: &report.Concurrency{Total: 1000, Unreserved: 400}}, []report.Measurements{m})).To(Succeed())
 		Expect(out.String()).To(And(
 			ContainSubstring("# Load report on AWS"), ContainSubstring("against the sandbox"),
 			ContainSubstring("| s | 1 | 1 | 3 | 1m0s |"),
 			ContainSubstring("| `job.acquire` | 5 | 60 | 90 | 90 | 1 | 1 | 1 | 1 | 1 |"),
 			ContainSubstring("| GetBuild | `unavailable` | 2 |"),
 			ContainSubstring("Needs CloudWatch"),
+			ContainSubstring("1000 concurrent executions, 400 of them unreserved"),
 		))
 	})
 })

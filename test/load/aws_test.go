@@ -25,6 +25,7 @@ import (
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 	"github.com/steading-ai/thresh/internal/adapters/acquisition"
+	"github.com/steading-ai/thresh/internal/adapters/lambdaquota"
 	"github.com/steading-ai/thresh/internal/api/resource"
 	"github.com/steading-ai/thresh/internal/creds/apitoken"
 	"github.com/steading-ai/thresh/internal/domain/config"
@@ -84,6 +85,9 @@ type awsTarget struct {
 
 	// proxy is the fault proxy's address, and control its control API's.
 	proxy, control string
+
+	// lambda is the account's Lambda concurrency when the run began.
+	lambda report.Concurrency
 
 	mu        sync.Mutex
 	exchanges []report.Exchange
@@ -168,6 +172,21 @@ func (a *awsTarget) call(ctx context.Context, name string, f func(ctx context.Co
 
 func (a *awsTarget) up(ctx context.Context) {
 	GinkgoHelper()
+	By("reading the account's Lambda concurrency, which the run shares")
+	lambda, err := lambdaquota.Open(ctx)
+	if err != nil {
+		Fail(err.Error())
+	}
+	var c lambdaquota.Concurrency
+	if err := a.retrier.Do(ctx, "lambda:GetAccountSettings", func(ctx context.Context) (err error) {
+		c, err = lambdaquota.Read(ctx, lambda)
+		return err
+	}); err != nil {
+		Fail(err.Error())
+	}
+	a.lambda = report.Concurrency{Total: c.Total, Unreserved: c.Unreserved}
+	AddReportEntry("Lambda concurrency", fmt.Sprintf("%d, %d unreserved", c.Total, c.Unreserved))
+
 	By("bootstrapping an operator token")
 	DeferCleanup(a.revokeToken, NodeTimeout(2*time.Minute))
 	a.bearer = strings.TrimSpace(string(threshctl(ctx, "token", "-scopes", "operate", "-description", a.run)))
@@ -512,6 +531,7 @@ func (a *awsTarget) writeReport(ctx context.Context, scenarios []report.Scenario
 		Commit: commit(ctx), At: time.Now(),
 		Machine: fmt.Sprintf("the deployment at %s, table `%s`, from %s", a.endpoint, a.table, host(ctx)),
 		Command: targetVar + "=aws go tool ginkgo --label-filter=load ./test/load",
+		Lambda:  &a.lambda,
 	}
 	f, err := os.Create(filepath.Join(root, "docs", "load", "report-aws.md"))
 	Expect(err).NotTo(HaveOccurred())

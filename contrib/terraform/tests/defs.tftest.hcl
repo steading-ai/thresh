@@ -137,8 +137,18 @@ run "every_function_and_mapping" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(local.policies["api"]).Statement : s.Resource if s.Sid == "Schedules"]) == "arn:aws:scheduler:us-east-1:123456789012:schedule/default/pipeline-schedule-*"
-    error_message = "The API should keep only pipeline schedules, not the deadlines' or the reconciler's."
+    condition     = one([for s in jsondecode(local.policies["api"]).Statement : s.Resource if s.Sid == "Schedules"]) == "arn:aws:scheduler:us-east-1:123456789012:schedule/${output.scheduler.group}/pipeline-schedule-*"
+    error_message = "The API should keep only its deployment's pipeline schedules, not the deadlines' or the reconciler's, nor another deployment's."
+  }
+
+  assert {
+    # Two deployments in one account keep their schedules apart, the
+    # reconciler's above all, since its name is the same in each.
+    condition = alltrue(concat(
+      [for f in ["api", "reactor", "scheduler"] : local.function_environment[f].THRESH_SCHEDULE_GROUP == output.scheduler.group],
+      [for f in ["reactor", "scheduler"] : one([for s in jsondecode(local.policies[f]).Statement : s.Resource if s.Sid == "Schedules"]) == "arn:aws:scheduler:us-east-1:123456789012:schedule/${output.scheduler.group}/*"],
+    ))
+    error_message = "The functions that keep schedules should keep them in the deployment's own group, and be allowed no other."
   }
 
   assert {

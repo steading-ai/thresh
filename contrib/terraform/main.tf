@@ -31,9 +31,9 @@ locals {
     request_hash  = module.data.keys["thresh-request-hash"].arn
     previous_hash = coalesce(var.previous_request_hash_key, "unused")
     parameters    = "arn:aws:ssm:${local.region}:${local.account}:parameter"
-    schedules     = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/*"
+    schedules     = "arn:aws:scheduler:${local.region}:${local.account}:schedule/${module.data.scheduler.group}/*"
     # internal/adapters/timers.SchedulePrefix names every pipeline schedule's.
-    pipeline_schedules = "arn:aws:scheduler:${local.region}:${local.account}:schedule/default/pipeline-schedule-*"
+    pipeline_schedules = "arn:aws:scheduler:${local.region}:${local.account}:schedule/${module.data.scheduler.group}/pipeline-schedule-*"
     timers_role        = module.data.scheduler.role_arn
     job_runner_role    = try(var.workload_identity.role_arn, "")
     ec2                = "arn:aws:ec2:${local.region}:${local.account}"
@@ -77,6 +77,7 @@ locals {
     THRESH_TIMERS_QUEUE_URL = module.data.queues["thresh-timers"].url
     THRESH_TIMERS_QUEUE_ARN = module.data.queues["thresh-timers"].arn
     THRESH_TIMERS_ROLE_ARN  = module.data.scheduler.role_arn
+    THRESH_SCHEDULE_GROUP   = module.data.scheduler.group
   }
   environment = {
     edge = merge(
@@ -103,6 +104,7 @@ locals {
       # Pipeline schedules send their timers to the timers queue.
       THRESH_TIMERS_QUEUE_ARN = local.timers_environment.THRESH_TIMERS_QUEUE_ARN
       THRESH_TIMERS_ROLE_ARN  = local.timers_environment.THRESH_TIMERS_ROLE_ARN
+      THRESH_SCHEDULE_GROUP   = local.timers_environment.THRESH_SCHEDULE_GROUP
     }
     reactor = merge(local.timers_environment, {
       THRESH_BACKEND              = var.backend

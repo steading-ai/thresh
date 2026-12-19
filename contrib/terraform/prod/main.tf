@@ -67,6 +67,10 @@ module "thresh" {
   github_app_id       = "6282608" # thresh-stead, installed on ivy/containerfiles
   tags                = { "thresh:environment" = "prod" }
 
+  # The sandbox shares this account's Lambda concurrency; prod's request
+  # path keeps these however much of it the sandbox takes.
+  reserved_concurrency = { edge = 25, api = 25, reactor = 25 }
+
   # The job-runner role is declared in signing.tf; its ARN is built from its
   # name, since the role trusts the edge role this module makes.
   workload_identity = {

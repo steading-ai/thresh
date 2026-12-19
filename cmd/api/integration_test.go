@@ -192,6 +192,15 @@ var _ = Describe("The native API through the gateway", Ordered, Label(testsuppor
 			Slug: "hook-" + suffix, ClusterId: cl.GetCluster().GetClusterId(), Repository: "git@github.com:" + repo + ".git", DefaultBranch: "main",
 		}})
 		Expect(err).NotTo(HaveOccurred())
+		// The webhook finds a repository's pipelines through the table's
+		// parent index, which a new pipeline reaches eventually; until it
+		// does a delivery builds nothing, so the spec waits as a sender
+		// would have to.
+		Eventually(ctx, func(g Gomega) {
+			listed, err := operator.ListPipelines(as(ctx, operate), &threshv1.ListPipelinesRequest{ClusterId: cl.GetCluster().GetClusterId()})
+			g.Expect(err).NotTo(HaveOccurred())
+			g.Expect(listed.GetPipelines()).To(HaveLen(1))
+		}).WithTimeout(30 * time.Second).WithPolling(200 * time.Millisecond).Should(Succeed())
 
 		body := fmt.Appendf(nil, `{"ref":"refs/heads/main","after":"0123456789abcdef0123456789abcdef01234567","deleted":false,
 			"head_commit":{"message":"from a webhook"},"repository":{"full_name":%q,"clone_url":"https://github.com/%s.git"}}`, repo, repo)

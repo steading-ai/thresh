@@ -1,6 +1,7 @@
 // Package testsupport holds what every Thresh spec shares: the label
-// vocabulary from AGENTS.md and the guard that keeps unit specs off the
-// network.
+// vocabulary from AGENTS.md, the guard that keeps unit specs off the
+// network, and the wrapping that has a job upload a pipeline, which the
+// e2e and aws suites' Milestone 2 specs both submit.
 package testsupport
 
 import (

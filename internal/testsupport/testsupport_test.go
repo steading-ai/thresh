@@ -41,3 +41,15 @@ var _ = Describe("ForbidNetwork", Label(testsupport.Unit), func() {
 		Expect(net.DefaultResolver).To(BeIdenticalTo(resolver))
 	})
 })
+
+var _ = Describe("Uploaded", Label(testsupport.Unit), func() {
+	It("wraps a pipeline in an upload step whose heredoc holds it unchanged", func() {
+		Expect(testsupport.Uploaded("steps:\n  - command: echo $HOME\n")).To(Equal("steps:\n" +
+			"  - label: upload\n" +
+			"    command: |\n" +
+			"      buildkite-agent pipeline upload --no-interpolation <<'THRESH_M2'\n" +
+			"      steps:\n" +
+			"        - command: echo $HOME\n" +
+			"      THRESH_M2\n"))
+	})
+})

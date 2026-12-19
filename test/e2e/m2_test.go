@@ -77,19 +77,6 @@ func attempts(ctx SpecContext, build string, n int) []jobItem {
 	return out
 }
 
-// uploaded wraps the pipeline yaml in a step that uploads it with
-// buildkite-agent pipeline upload, which takes the step attributes a
-// submission refuses (internal/domain/build/submit.go, supported).
-func uploaded(yaml string) string {
-	var b strings.Builder
-	b.WriteString("steps:\n  - label: upload\n    command: |\n      buildkite-agent pipeline upload --no-interpolation <<'THRESH_M2'\n")
-	for line := range strings.Lines(yaml) {
-		b.WriteString("      " + line)
-	}
-	b.WriteString("      THRESH_M2\n")
-	return b.String()
-}
-
 // m2 submits testdata/m2/file to the hello pipeline on main, through an
 // upload step when upload is set, and returns the build's ID, which the
 // spec's invariants then cover.
@@ -99,7 +86,7 @@ func (u *submitter) m2(ctx SpecContext, file string, upload bool) string {
 	Expect(err).NotTo(HaveOccurred())
 	yaml := string(data)
 	if upload {
-		yaml = uploaded(yaml)
+		yaml = testsupport.Uploaded(yaml)
 	}
 	got, err := u.builds.SubmitBuild(u.as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: "hello", Branch: "main", Message: "m2_test.go: " + file, PipelineYaml: yaml})
 	Expect(err).NotTo(HaveOccurred())

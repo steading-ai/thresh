@@ -86,8 +86,13 @@ for n in $(aws scheduler list-schedules --group-name default --name-prefix pipel
   aws scheduler get-schedule --group-name default --name "$n" \
     | jq --arg g "$group" '{Name, GroupName: $g, ScheduleExpression, ScheduleExpressionTimezone, Description, State, FlexibleTimeWindow, Target, ActionAfterCompletion} | with_entries(select(.value != null))' \
     > schedule.json
-  aws scheduler create-schedule --cli-input-json file://schedule.json
-  aws scheduler delete-schedule --group-name default --name "$n"
+  # Delete the default copy only once the group holds the schedule: a
+  # ConflictException means the api already rewrote it there.
+  if out=$(aws scheduler create-schedule --cli-input-json file://schedule.json 2>&1) || grep -q ConflictException <<<"$out"; then
+    aws scheduler delete-schedule --group-name default --name "$n"
+  else
+    echo "$n: kept in default: $out" >&2
+  fi
 done
 # Once every deployment in the account and Region has moved:
 aws scheduler delete-schedule --group-name default --name thresh-reconciler

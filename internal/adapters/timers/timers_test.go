@@ -142,9 +142,9 @@ var _ = Describe("The Scheduler adapter", Label(testsupport.Unit, testsupport.Re
 		Expect(s.Arm(ctx, "job_timeout", "01J0JOB", 2, t0)).To(Succeed())
 		Expect(s.Disarm(ctx, "job_timeout", "01J0JOB")).To(Succeed())
 		Expect(timers.ArmReconciler(ctx, s, 5*time.Minute)).To(Succeed())
-		Expect(timers.DisarmReconciler(ctx, s)).To(Succeed())
+		Expect(timers.DisarmReconciler(ctx, s, s, t0)).To(Succeed())
 		Expect(api.calls).To(ConsistOf(HavePrefix("create"), HavePrefix("create"), HavePrefix("update"), HavePrefix("delete"),
-			HavePrefix("get"), HavePrefix("create"), HavePrefix("delete")))
+			HavePrefix("get"), HavePrefix("create"), HavePrefix("delete"), HavePrefix("create")))
 	}
 
 	It("names its group on every call, so deployments sharing an account keep their own schedules", func(ctx SpecContext) {

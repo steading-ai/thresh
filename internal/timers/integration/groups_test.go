@@ -92,7 +92,9 @@ var _ = Describe("Two deployments' reconciler schedules", Ordered, Label(testsup
 
 	It("keeps each deployment's thresh-reconciler targeting its own queue however often either arms it", func(ctx SpecContext) {
 		for _, g := range []string{stead, sandbox} {
-			DeferCleanup(func(ctx context.Context) { _ = timers.DisarmReconciler(ctx, deployment[g]) })
+			DeferCleanup(func(ctx context.Context) {
+				_ = timers.DisarmReconciler(ctx, deployment[g], deployment[g], time.Now().Add(time.Hour))
+			})
 			Expect(timers.ArmReconciler(ctx, deployment[g], time.Minute)).To(Succeed())
 		}
 		steadFirst := reconciler(ctx, stead)
@@ -115,10 +117,12 @@ var _ = Describe("Two deployments' reconciler schedules", Ordered, Label(testsup
 
 	It("keeps one deployment's thresh-reconciler firing after the other disarms its own", func(ctx SpecContext) {
 		for _, g := range []string{stead, sandbox} {
-			DeferCleanup(func(ctx context.Context) { _ = timers.DisarmReconciler(ctx, deployment[g]) })
+			DeferCleanup(func(ctx context.Context) {
+				_ = timers.DisarmReconciler(ctx, deployment[g], deployment[g], time.Now().Add(time.Hour))
+			})
 			Expect(timers.ArmReconciler(ctx, deployment[g], time.Minute)).To(Succeed())
 		}
-		Expect(timers.DisarmReconciler(ctx, deployment[sandbox])).To(Succeed())
+		Expect(timers.DisarmReconciler(ctx, deployment[sandbox], deployment[sandbox], time.Now().Add(time.Hour))).To(Succeed())
 		_, err := schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(timers.ReconcilerSchedule), GroupName: aws.String(sandbox)})
 		Expect(err).To(HaveOccurred(), "the sandbox's is gone")
 		Expect(aws.ToString(reconciler(ctx, stead).Target.Arn)).To(Equal(deployment[stead].Queue), "production's stays")

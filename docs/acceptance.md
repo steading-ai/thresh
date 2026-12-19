@@ -50,7 +50,6 @@ At Saturation, `job.acquire` answered at p95 507 ms and `logs.chunk.upload` at p
 
 What only AWS can retire: each entry of `docs/local-limitations.md`. The deployment epic proves these:
 
-- [Go response streaming on Lambda](local-limitations.md#go-response-streaming-on-lambda)
 - [Gzip request bodies through the HTTP API](local-limitations.md#gzip-request-bodies-through-the-http-api)
 - [Delivery of a stream's messages](local-limitations.md#delivery-of-a-streams-messages)
 - [Binary bodies through the REST STREAM integration](local-limitations.md#binary-bodies-through-the-rest-stream-integration)

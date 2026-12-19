@@ -126,7 +126,7 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 		}).WithTimeout(3 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
 	}, SpecTimeout(5*time.Minute))
 
-	It("delivers gzip log chunks through the HTTP API intact, so the stored log reads back byte for byte", Label(testsupport.Req(9), testsupport.Op("logs.chunk.upload")), func(ctx SpecContext) {
+	It("delivers gzip log chunks through the HTTP API intact, so the stored log reads back byte for byte", Label(testsupport.Req(10), testsupport.Op("logs.chunk.upload")), func(ctx SpecContext) {
 		Expect(job).NotTo(BeNil(), "the reactor provisioned the job's environment")
 		agent, seen := newAgent(ctx, run+"-"+ingressStep, job)
 		agent.Queue = ingressQueue

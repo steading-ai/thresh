@@ -4,7 +4,7 @@ What the local stack can't show about the deployed system. Each entry says what 
 
 ## Gzip request bodies through the HTTP API
 
-Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). Whether an API Gateway HTTP API passes such a body to Lambda intact, base64-encoded with `isBase64Encoded: true`, is unverified. The local gateway shim (`internal/shim/gateway`) assumes it does: it base64-encodes any body with a `Content-Encoding`, or that isn't UTF-8, unmodified and with its `Content-Encoding` header, so local specs can't detect a gateway that decodes or rejects it. The deployment epic proves log-chunk upload end to end before relying on it.
+Agents upload log chunks with `Content-Encoding: gzip` (`docs/specs/008-job-logs.md`). The local gateway shim (`internal/shim/gateway`) base64-encodes any body with a `Content-Encoding`, or that isn't UTF-8, unmodified and with its `Content-Encoding` header, as the deployed HTTP API does. On 2026-12-19 the `aws && ingress` spec (`test/aws/ingress_test.go`) uploaded a 1.2 MB synthetic log as four gzip chunks through the sandbox's `/v3`, each answered 201, and read it back through the native API byte for byte, as the deployment epic required (`thresh#109`).
 
 ## Delivery of a stream's messages
 
@@ -12,11 +12,21 @@ A `Watch` stream sends a heartbeat at least every 30 seconds (`internal/api/obse
 
 ## Binary bodies through the REST STREAM integration
 
-The native API's streaming procedures carry protobuf request bodies (`application/proto`, `application/connect+proto`). The REST API lists both as binary media types (`docs/adr/0006-ingress-and-native-api.md`), but whether a binary request body reaches a Lambda behind a STREAM-mode integration unaltered is unverified (<https://docs.aws.amazon.com/apigateway/latest/developerguide/api-gateway-payload-encodings.html>). The local gateway shim passes bodies through by construction. The deployment epic proves a `Watch` call end to end with protobuf encoding; Connect's JSON encoding is the fallback for streaming calls.
+The native API's streaming procedures carry protobuf request bodies (`application/proto`, `application/connect+proto`), which the REST API lists as binary media types (`docs/adr/0006-ingress-and-native-api.md`). The local gateway shim passes bodies through by construction. On 2026-12-19 `WatchEvents` with `application/connect+proto`, the Connect client's default, streamed through the deployed `stream` mapping: the `aws && streaming` and `aws && ingress` specs send it so (`test/aws/streaming_test.go`, `test/aws/ingress_test.go`), proving it for the deployment epic (`thresh#108`, `thresh#109`).
 
 ## API Gateway quotas and timeouts
 
-The local gateway shim routes and builds events as API Gateway does, and enforces the HTTP API's 30-second integration timeout (`504`) and 10 MB payload limit (`413`) and the REST STREAM 15-minute stream and 5-minute idle timeouts, but not throttling, the REST STREAM bandwidth limit, Lambda's 6 MB limit on a synchronous invocation's payload, which a base64-encoded body near the 10 MB limit passes, or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). Handlers are written to those limits (`docs/adr/0006-ingress-and-native-api.md`); the deployment epic exercises a request near each.
+The local gateway shim routes and builds events as API Gateway does, and enforces the HTTP API's 30-second integration timeout (`504`) and 10 MB payload limit (`413`) and the REST STREAM 15-minute stream and 5-minute idle timeouts, and answers `413`, as the deployed HTTP API does, for an event past Lambda's 6 MB limit on a synchronous invocation's payload, but not throttling, the REST STREAM bandwidth limit or custom-domain TLS (<https://docs.aws.amazon.com/apigateway/latest/developerguide/http-api-quotas.html>, <https://docs.aws.amazon.com/apigateway/latest/developerguide/response-transfer-mode.html>). On 2026-12-19 the deployed limits behaved as follows:
+
+- **10 MB payload limit:** a body one byte over it was answered `413` by the gateway, as the shim answers it.
+- **Lambda's 6 MB invocation payload:** a 7 MB body under the HTTP API's limit was answered `413` too, with `Content-Type: application/json`, without invoking the edge, as the shim answers it.
+- **REST STREAM limits:** a quiet watch stayed open past the 5-minute idle timeout on heartbeats, and one held to the server's 14 minutes ended cleanly.
+
+The `aws && ingress` and `aws && streaming` specs prove these for the deployment epic (`test/aws/ingress_test.go`, `test/aws/streaming_test.go`). The 30-second integration timeout is unexercised on AWS: no handler runs that long, and none is made to for a test.
+
+## Path escapes through the HTTP API's custom domain
+
+The custom domain's front end undoes a request path's escapes once, refusing an invalid one with an HTML `400`, and the HTTP API undoes the result's once more, refusing an invalid one with `400` `{"message":"Bad Request"}`, before the function's `rawPath`. So `%2F` and `%252F` reach the edge as a real slash, `%25252F` as `%2F`, and `%25` is refused before any invocation. The gateway shim decodes twice in the same way (`internal/shim/gateway`); net/http's server stands in for the front end's refusal with a `400` of its own. The `aws && ingress` spec proves the deployed behaviour for the deployment epic (`test/aws/ingress_test.go`, `thresh#109`). The HTTP API's own `execute-api` URL, which no client uses, was not measured.
 
 ## Lambda concurrency, scaling and cold starts
 

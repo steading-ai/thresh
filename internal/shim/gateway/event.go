@@ -100,9 +100,8 @@ func (in inbound) httpAPIEvent() events.APIGatewayV2HTTPRequest {
 			TimeEpoch:    in.now.UnixMilli(),
 			HTTP: events.APIGatewayV2HTTPRequestContextHTTPDescription{
 				Method: in.r.Method,
-				// Decoded, as rawPath is not; AWS's examples use plain
-				// paths, so which it sends is unverified.
-				Path:      decoded(in.path),
+				// The same decoded path as rawPath.
+				Path:      in.path,
 				Protocol:  in.r.Proto,
 				SourceIP:  sourceIP(in.r),
 				UserAgent: in.r.UserAgent(),

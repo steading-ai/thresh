@@ -40,6 +40,10 @@ const (
 	HTTPAPITimeout = 30 * time.Second
 	// MaxPayload is the largest request body an HTTP API takes.
 	MaxPayload = 10 << 20
+	// MaxInvokePayload is the largest event Lambda takes in a synchronous
+	// invocation; the HTTP API answers a larger one 413
+	// (https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html).
+	MaxInvokePayload = 6 << 20
 	// StreamIdle is how long a Regional REST STREAM response may send
 	// nothing before API Gateway ends it.
 	StreamIdle = 5 * time.Minute

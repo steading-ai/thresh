@@ -153,15 +153,22 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 		Expect(bytes.Equal(stored, synthetic.Log(job.GetJobId(), ingressLog))).To(BeTrue(), "the stored log differs from what the agent wrote")
 	}, SpecTimeout(5*time.Minute))
 
-	It("passes an escaped slash in a path parameter to the edge still escaped, so the route matches", Label(testsupport.Req(35)), func(ctx SpecContext) {
-		// The edge authenticates a request whose path matches a route
-		// and answers 404 to one that doesn't, before authenticating. A
-		// gateway that decoded %2F would send /jobs/x/y/chunks: 404.
-		for _, id := range []string{"x", "x%2Fy"} {
-			status, _ := post(ctx, suite.Endpoint+"/v3/jobs/"+id+"/chunks?sequence=1&offset=0&size=1", strings.NewReader("x"))
-			Expect(status).To(Equal(http.StatusUnauthorized), "the job id %q", id)
-		}
-	}, SpecTimeout(time.Minute))
+	DescribeTable("undoes a path's escapes twice before the edge, as the gateway shim does", Label(testsupport.Req(35)),
+		// The edge authenticates a request whose path matches a route,
+		// 401 without a credential, and answers 404 to one that doesn't
+		// before authenticating. The custom domain's front end decodes
+		// the path once and the HTTP API once more, each refusing an
+		// invalid escape with 400 before invoking anything.
+		func(ctx SpecContext, id string, want int) {
+			status, text := post(ctx, suite.Endpoint+"/v3/jobs/"+id+"/chunks?sequence=1&offset=0&size=1", strings.NewReader("x"))
+			Expect(status).To(Equal(want), "the job id %q: %s", id, text)
+		},
+		Entry("a plain id matches", "x", http.StatusUnauthorized),
+		Entry("an escaped slash arrives as a real one", "x%2Fy", http.StatusNotFound),
+		Entry("a twice-escaped slash arrives as a real one", "x%252Fy", http.StatusNotFound),
+		Entry("a thrice-escaped slash arrives escaped, one segment", "x%25252Fy", http.StatusUnauthorized),
+		Entry("a lone percent after one decode is refused", "x%25y", http.StatusBadRequest),
+	)
 
 	It("refuses a body over the HTTP API's limit at the gateway with 413", Label(testsupport.Req(35)), func(ctx SpecContext) {
 		status, _ := post(ctx, suite.Endpoint+"/v3/jobs/x/chunks?sequence=1&offset=0&size=1", bytes.NewReader(make([]byte, routes.MaxPayload+1)))
@@ -173,10 +180,9 @@ var _ = Describe("Requests through the deployment's API Gateway", Ordered, Label
 		// 6 MB, so no invocation can carry it.
 		body := bytes.Repeat([]byte("a"), lambdaPayload+(1<<20))
 		status, text := post(ctx, suite.Endpoint+"/v3/jobs/x/chunks?sequence=1&offset=0&size=1", bytes.NewReader(body))
-		AddReportEntry("status", status)
-		AddReportEntry("body", text)
-		Expect(status).To(BeNumerically(">=", 400), "a body no invocation can carry")
-		Expect(status).NotTo(Equal(http.StatusUnauthorized), "the edge authenticated it, so the function was invoked")
+		// Lambda refuses the invocation, and the gateway answers 413 as
+		// for a body over its own limit; 401 would mean the edge ran.
+		Expect(status).To(Equal(http.StatusRequestEntityTooLarge), "a body no invocation can carry: %s", text)
 	}, SpecTimeout(2*time.Minute))
 
 	It("carries a protobuf-encoded streaming call through the REST API", Label(testsupport.Req(33)), func(ctx SpecContext) {

@@ -14,6 +14,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
@@ -52,15 +53,15 @@ type Gateway struct {
 
 // The bodies API Gateway answers its own errors with.
 const (
-	msgNotFound = `{"message":"Not Found"}`
-	msgTooLarge = `{"message":"Request Entity Too Large"}`
-	msgInternal = `{"message":"Internal Server Error"}`
-	msgTimeout  = `{"message":"Endpoint request timed out"}`
+	msgNotFound   = `{"message":"Not Found"}`
+	msgTooLarge   = `{"message":"Request Entity Too Large"}`
+	msgInternal   = `{"message":"Internal Server Error"}`
+	msgTimeout    = `{"message":"Endpoint request timed out"}`
+	msgBadRequest = `{"message":"Bad Request"}`
 )
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	// Routes match the path as sent, still escaped, which is the rawPath
-	// a payload 2.0 event carries.
+	// Routes match the path as sent, still escaped.
 	route, path, ok := routes.Match(g.Routes, r.Method, r.URL.EscapedPath())
 	if !ok {
 		reply(w, http.StatusNotFound, msgNotFound)
@@ -82,6 +83,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	in := inbound{r: r, route: route, path: path, body: body, id: newRequestID(), now: g.now()}
 	switch route.Integration {
 	case routes.HTTPAPI:
+		raw, ok := httpAPIPath(path)
+		if !ok {
+			reply(w, http.StatusBadRequest, msgBadRequest)
+			return
+		}
+		in.path = raw
 		g.buffered(w, r, route, in.httpAPIEvent(), decodeHTTPAPI)
 	case routes.RESTBuffered:
 		g.buffered(w, r, route, in.restEvent(), decodeREST)
@@ -121,6 +128,10 @@ func (g *Gateway) buffered(w http.ResponseWriter, r *http.Request, route routes.
 	payload, err := json.Marshal(event)
 	if err != nil {
 		g.fail(r.Context(), w, route, err)
+		return
+	}
+	if len(payload) > routes.MaxInvokePayload {
+		reply(w, http.StatusRequestEntityTooLarge, msgTooLarge)
 		return
 	}
 	timeout := g.Timeout
@@ -380,4 +391,24 @@ func decodeBody(body string, b64 bool) ([]byte, error) {
 		return []byte(body), nil
 	}
 	return base64.StdEncoding.DecodeString(body)
+}
+
+// httpAPIPath is the rawPath a function behind the HTTP API's custom domain
+// receives for the path as sent. The domain's front end undoes the path's
+// escapes, refusing an invalid one, and the HTTP API undoes the result's
+// again, refusing an invalid one with its own 400; a % the second leaves
+// is delivered. So %2F reaches the function as a real slash, %252F as
+// one too, and %25252F as %2F. Measured on the deployed custom domain in
+// thresh#109. net/http's server refuses an invalid escape in the path as
+// sent before the shim sees it, as the front end does.
+func httpAPIPath(escaped string) (string, bool) {
+	once, err := url.PathUnescape(escaped)
+	if err != nil {
+		return "", false
+	}
+	twice, err := url.PathUnescape(once)
+	if err != nil {
+		return "", false
+	}
+	return twice, true
 }

@@ -271,7 +271,7 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 		Expect(io.ReadAll(resp.Body)).To(MatchJSON(`{"hello":"world"}`))
 	})
 
-	It("gives the function the path as sent, still escaped, with the host and forwarding headers", Label(testsupport.Op("logs.chunk.upload")), func(ctx SpecContext) {
+	It("gives the function the path with its escapes undone twice, as the HTTP API's custom domain does, with the host and forwarding headers", Label(testsupport.Op("logs.chunk.upload")), func(ctx SpecContext) {
 		var path string
 		var host string
 		rec := &recorded[events.APIGatewayV2HTTPRequest]{}
@@ -279,17 +279,46 @@ var _ = Describe("The gateway shim", Label(testsupport.Integration, testsupport.
 			path, host = r.URL.Path, r.Host
 			w.WriteHeader(http.StatusNoContent)
 		}), rec)
-		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v3/jobs/a%20b%3Fc/chunks", nil)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v3/jobs/a%20b%2Fc%25252Fd/chunks", nil)
 		resp, err := http.DefaultClient.Do(req)
 		Expect(err).NotTo(HaveOccurred())
 		_ = resp.Body.Close()
 		Expect(resp.StatusCode).To(Equal(http.StatusNoContent))
-		Expect(rec.last.RawPath).To(Equal("/v3/jobs/a%20b%3Fc/chunks"))
-		Expect(rec.last.RequestContext.HTTP.Path).To(Equal("/v3/jobs/a b?c/chunks"))
-		Expect(path).To(Equal("/v3/jobs/a b?c/chunks"))
+		Expect(rec.last.RawPath).To(Equal("/v3/jobs/a b/c%2Fd/chunks"))
+		Expect(rec.last.RequestContext.HTTP.Path).To(Equal("/v3/jobs/a b/c%2Fd/chunks"))
+		Expect(path).To(Equal("/v3/jobs/a b/c/d/chunks"))
 		Expect(host).To(Equal(strings.TrimPrefix(server.URL, "http://")))
 		Expect(rec.last.Headers).To(HaveKeyWithValue("x-forwarded-for", "127.0.0.1"))
 		Expect(rec.last.Headers).To(HaveKeyWithValue("x-forwarded-proto", "http"))
+	})
+
+	It("answers 413, invoking nothing, a body under the HTTP API's limit whose event is past Lambda's invocation payload", Label(testsupport.Req(35)), func(ctx SpecContext) {
+		rec := &recorded[events.APIGatewayV2HTTPRequest]{}
+		gw.Functions["edge"] = httpAPI(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), rec)
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v3/jobs/x/chunks", bytes.NewReader(bytes.Repeat([]byte("a"), routes.MaxInvokePayload+1)))
+		req.Header.Set("Content-Type", "text/plain")
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		Expect(resp.StatusCode).To(Equal(http.StatusRequestEntityTooLarge))
+		Expect(body).To(MatchJSON(`{"message":"Request Entity Too Large"}`))
+		Expect(rec.last.RawPath).To(BeEmpty(), "no invocation")
+	})
+
+	It("refuses with 400, invoking nothing, a path whose escapes undone once leave an invalid one", Label(testsupport.Req(35)), func(ctx SpecContext) {
+		rec := &recorded[events.APIGatewayV2HTTPRequest]{}
+		gw.Functions["edge"] = httpAPI(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }), rec)
+		// %25 decodes to a lone %. A path with an invalid escape of its
+		// own never reaches the shim: net/http's server refuses it.
+		req, _ := http.NewRequestWithContext(ctx, http.MethodPost, server.URL+"/v3/jobs/a%25b/chunks", nil)
+		resp, err := http.DefaultClient.Do(req)
+		Expect(err).NotTo(HaveOccurred())
+		body, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		Expect(resp.StatusCode).To(Equal(http.StatusBadRequest))
+		Expect(body).To(MatchJSON(`{"message":"Bad Request"}`))
+		Expect(rec.last.RawPath).To(BeEmpty(), "no invocation")
 	})
 
 	It("answers 500 for a stream that sends nothing before the idle timeout, and cancels it", Label(testsupport.Req(33)), func(ctx SpecContext) {

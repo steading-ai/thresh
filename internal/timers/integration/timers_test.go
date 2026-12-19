@@ -153,8 +153,12 @@ var _ = Describe("Timers against the stack", Ordered, Label(testsupport.Integrat
 		Expect(e.Applied()).To(Equal([]int64{epoch}))
 	})
 
-	It("keeps one reconciler schedule however often it is armed, and none once disarmed", Label(testsupport.Req(17)), func(ctx SpecContext) {
-		DeferCleanup(func(ctx context.Context) { _ = timers.DisarmReconciler(ctx, sched) })
+	It("keeps one reconciler schedule however often it is armed, and none once disarmed but one final pass", Label(testsupport.Req(17)), func(ctx SpecContext) {
+		final := time.Now().Add(time.Hour)
+		DeferCleanup(func(ctx context.Context) {
+			_ = sched.Delete(ctx, timers.ReconcilerSchedule)
+			_ = sched.Disarm(ctx, timers.Reconcile, timers.FinalPass)
+		})
 		Expect(timers.ArmReconciler(ctx, sched, 5*time.Minute)).To(Succeed())
 		first, err := schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(timers.ReconcilerSchedule)})
 		Expect(err).NotTo(HaveOccurred())
@@ -165,9 +169,12 @@ var _ = Describe("Timers against the stack", Ordered, Label(testsupport.Integrat
 		Expect(aws.ToString(got.ScheduleExpression)).To(Equal("rate(5 minutes)"))
 		Expect(aws.ToString(got.Target.Input)).To(MatchJSON(`{"kind":"reconcile"}`))
 
-		Expect(timers.DisarmReconciler(ctx, sched)).To(Succeed())
-		Expect(timers.DisarmReconciler(ctx, sched)).To(Succeed())
+		Expect(timers.DisarmReconciler(ctx, sched, router, final)).To(Succeed())
+		Expect(timers.DisarmReconciler(ctx, sched, router, final)).To(Succeed())
 		Expect(exists(ctx, timers.ReconcilerSchedule)).To(BeFalse(), "an idle deployment has no reconciler schedule")
+		pass, err := schedules.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("reconcile-" + timers.FinalPass)})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(aws.ToString(pass.Target.Input)).To(MatchJSON(`{"kind":"reconcile","entity":"final"}`))
 	})
 })
 

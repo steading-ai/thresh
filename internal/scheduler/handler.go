@@ -38,7 +38,8 @@ type Handler struct {
 	// Activity sums the activity shards, strongly consistent, for an
 	// activity check, which arms the reconciler's schedule, every
 	// ReconcileEvery, through Schedules while it is positive, and deletes
-	// the schedule once it is zero.
+	// the schedule once it is zero, arming one final pass ReconcileEvery
+	// later through Timers.
 	Activity       func(context.Context) (int, error)
 	Schedules      timers.Schedules
 	ReconcileEvery time.Duration
@@ -150,11 +151,12 @@ func (h *Handler) run(ctx context.Context, queue, id string) error {
 }
 
 // check is an activity check: it arms the reconciler while any build or
-// environment hasn't ended, and disarms it once none is left. Both are
-// idempotent, so a check repeated changes nothing.
+// environment hasn't ended, and disarms it once none is left, after one
+// final pass. Both are idempotent, so a check repeated changes nothing
+// but when the final pass runs.
 func (h *Handler) check(ctx context.Context) error {
-	if h.Activity == nil || h.Schedules == nil {
-		return fmt.Errorf("scheduler: an activity check needs the activity shards and the schedules")
+	if h.Activity == nil || h.Schedules == nil || h.Timers == nil {
+		return fmt.Errorf("scheduler: an activity check needs the activity shards, the schedules and the timers")
 	}
 	n, err := h.Activity(ctx)
 	if err != nil {
@@ -164,7 +166,7 @@ func (h *Handler) check(ctx context.Context) error {
 	if n > 0 {
 		return timers.ArmReconciler(ctx, h.Schedules, h.ReconcileEvery)
 	}
-	return timers.DisarmReconciler(ctx, h.Schedules)
+	return timers.DisarmReconciler(ctx, h.Schedules, h.Timers, h.now().Add(h.ReconcileEvery))
 }
 
 // deadLetter reports whether r came from the dead-letter queue: an
@@ -199,4 +201,12 @@ func (h *Handler) log() *slog.Logger {
 		return slog.New(slog.DiscardHandler)
 	}
 	return h.Log
+}
+
+// now is the scheduler's clock, or time.Now without a scheduler.
+func (h *Handler) now() time.Time {
+	if h.Scheduler == nil {
+		return time.Now()
+	}
+	return h.Scheduler.now()
 }

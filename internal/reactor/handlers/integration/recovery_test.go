@@ -207,7 +207,7 @@ var _ = Describe("recovering abandoned jobs and lost environments through the ta
 				Scheduler: &sched.Scheduler{Store: items.Scheduling{Table: f.table}, Reserver: &provision.Provisioner{Store: prov, NewID: newID}},
 				Waiting:   prov, Log: log,
 				Activity:  func(ctx context.Context) (int, error) { return items.Activity(ctx, f.table) },
-				Schedules: prefixed{sa, prefix}, ReconcileEvery: time.Minute,
+				Schedules: prefixed{sa, prefix}, ReconcileEvery: time.Minute, Timers: &armedTimers{},
 			}}
 			passes.h.Enqueuer = passes
 			f.jobs = &job.Service{Store: items.Jobs{Table: f.table}}

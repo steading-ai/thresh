@@ -57,6 +57,8 @@ var _ = Describe("the reconciler's schedule kept by the activity shards", Ordere
 			table    *store.Table
 			reg      *reactor.Registry
 			schedule string
+			// final records the final pass each disarming check arms.
+			final *armedTimers
 		}
 
 		newFixture := func(ctx context.Context) *fixture {
@@ -81,10 +83,11 @@ var _ = Describe("the reconciler's schedule kept by the activity shards", Ordere
 			f.schedule = prefix + timers.ReconcilerSchedule
 			DeferCleanup(func(ctx context.Context) { _ = sa.Delete(ctx, f.schedule) })
 			log := slog.New(slog.NewTextHandler(GinkgoWriter, nil))
+			f.final = &armedTimers{}
 			checks := &inline{h: &sched.Handler{
 				Log:       log,
 				Activity:  func(ctx context.Context) (int, error) { return items.Activity(ctx, f.table) },
-				Schedules: prefixed{sa, prefix}, ReconcileEvery: time.Minute,
+				Schedules: prefixed{sa, prefix}, ReconcileEvery: time.Minute, Timers: f.final,
 			}}
 			handlers.Activity(f.reg, checks)
 			cfg := streams.FromMapping(defs.ReactorStream)
@@ -140,6 +143,8 @@ var _ = Describe("the reconciler's schedule kept by the activity shards", Ordere
 			end(ctx, f, id)
 			Expect(items.Activity(ctx, f.table)).To(BeZero())
 			Eventually(exists(ctx, f)).WithTimeout(30 * time.Second).Should(BeFalse())
+			fired, _ := f.final.armed()
+			Expect(fired).To(ContainElement(timers.Fired{Kind: timers.Reconcile, Entity: timers.FinalPass}), "one final pass follows the schedule")
 		})
 
 		It("leaves the schedule as the shards are when an older shard record is replayed after a newer one", func(ctx SpecContext) {

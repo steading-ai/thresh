@@ -131,15 +131,19 @@ var _ = Describe("Dispatcher", Label(testsupport.Unit, testsupport.Req(23), test
 })
 
 var _ = Describe("The reconciler", Label(testsupport.Unit, testsupport.Req(23), testsupport.Req(17)), func() {
-	It("keeps one schedule however often it is armed, and none once disarmed", func(ctx SpecContext) {
+	It("keeps one schedule however often it is armed, and none once disarmed but one final pass", func(ctx SpecContext) {
 		s := &schedules{byName: map[string]string{}}
 		Expect(timers.ArmReconciler(ctx, s, 5*time.Minute)).To(Succeed())
 		Expect(timers.ArmReconciler(ctx, s, 5*time.Minute)).To(Succeed())
 		Expect(s.byName).To(Equal(map[string]string{timers.ReconcilerSchedule: `rate 5m0s {"kind":"reconcile"}`}))
 		Expect(s.created).To(Equal(1))
-		Expect(timers.DisarmReconciler(ctx, s)).To(Succeed())
-		Expect(timers.DisarmReconciler(ctx, s)).To(Succeed())
+		a := &armed{}
+		final := t0.Add(5 * time.Minute)
+		Expect(timers.DisarmReconciler(ctx, s, a, final)).To(Succeed())
+		Expect(timers.DisarmReconciler(ctx, s, a, final)).To(Succeed())
 		Expect(s.byName).To(BeEmpty())
+		Expect(a.calls).To(Equal([]string{"arm reconcile final 0 12:05:00", "arm reconcile final 0 12:05:00"}), "each disarm arms the final pass again, as one schedule")
+		Expect(timers.IsSchedulerKind(timers.Reconcile)).To(BeTrue(), "so the final pass is one schedule, however many checks arm it")
 	})
 
 	var (

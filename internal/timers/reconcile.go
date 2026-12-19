@@ -31,10 +31,21 @@ func ArmReconciler(ctx context.Context, s Schedules, every time.Duration) error 
 	return s.EnsureRate(ctx, ReconcilerSchedule, every, string(input))
 }
 
+// FinalPass is the entity of the reconciler's final pass, a one-time
+// Reconcile deadline.
+const FinalPass = "final"
+
 // DisarmReconciler stops the reconciler, so an idle deployment runs
-// nothing (R17). Disarming it again changes nothing.
-func DisarmReconciler(ctx context.Context, s Schedules) error {
-	return s.Delete(ctx, ReconcilerSchedule)
+// nothing (R17), after one final pass at final, through t. That pass
+// finds what the last work left that only a pass repairs, such as the
+// acquisition tokens of the last environments to end, whose withdrawals
+// the parameter store throttled. Disarming it again changes nothing but
+// when the final pass runs.
+func DisarmReconciler(ctx context.Context, s Schedules, t Timers, final time.Time) error {
+	if err := s.Delete(ctx, ReconcilerSchedule); err != nil {
+		return err
+	}
+	return t.Arm(ctx, Reconcile, FinalPass, 0, final)
 }
 
 // Step is one part of a reconciler pass, such as firing overdue

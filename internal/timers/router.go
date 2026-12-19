@@ -21,8 +21,13 @@ const MaxDelay = 15 * time.Minute
 // IsSchedulerKind reports whether kind uses Scheduler at any distance:
 // those kinds are long and usually end disarmed, so Disarm must be able
 // to cancel them (docs/adr/0003-events-and-deadlines.md, the table of
-// deadlines).
+// deadlines). Reconcile, the reconciler's final pass, does too, since a
+// one-time schedule armed again replaces itself, so however many checks
+// disarm the reconciler, one final pass runs.
 func IsSchedulerKind(kind Kind) bool {
+	if kind == Reconcile {
+		return true
+	}
 	switch state.TimerKind(kind) {
 	case state.JobTimeoutTimer, state.JobExpiryTimer, state.EnvLifetimeTimer, state.BuildLifetimeTimer:
 		return true

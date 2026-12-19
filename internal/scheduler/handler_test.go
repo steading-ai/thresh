@@ -410,13 +410,16 @@ var _ = Describe("an activity check", Label(testsupport.Unit, testsupport.Req(17
 		sched    *schedules
 		enq      *enqueued
 		w        *waitingSet
+		tm       *armed
 		h        *scheduler.Handler
 	)
+	t0 := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
 
 	BeforeEach(func() {
-		activity, sched, enq, w = 0, &schedules{every: map[string]time.Duration{}}, &enqueued{}, &waitingSet{waiting: map[string]bool{}}
+		activity, sched, enq, w, tm = 0, &schedules{every: map[string]time.Duration{}}, &enqueued{}, &waitingSet{waiting: map[string]bool{}}, &armed{}
 		h = &scheduler.Handler{
-			Enqueuer: enq, Waiting: w, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Scheduler: &scheduler.Scheduler{Now: func() time.Time { return t0 }},
+			Enqueuer:  enq, Waiting: w, Timers: tm, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Activity:  func(context.Context) (int, error) { return activity, nil },
 			Schedules: sched, ReconcileEvery: 5 * time.Minute, DeadLetterQueue: "thresh-scheduling-dlq.fifo",
 		}
@@ -431,10 +434,14 @@ var _ = Describe("an activity check", Label(testsupport.Unit, testsupport.Req(17
 		Expect(sched.calls).To(Equal(1), "a batch's checks run one")
 		Expect(w.waiting).To(BeEmpty(), "a check is no queue")
 
+		Expect(tm.arms).To(BeEmpty(), "no final pass while there is work")
+
 		activity = 0
 		_, err = h.Handle(ctx, events.SQSEvent{Records: []events.SQSMessage{message("m3", scheduler.ActivityGroup)}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(sched.every).To(BeEmpty())
+		Expect(tm.arms).To(Equal([]timers.Fired{{Kind: timers.Reconcile, Entity: timers.FinalPass}}), "one final pass, for what the last work left")
+		Expect(tm.at).To(Equal([]time.Time{t0.Add(5 * time.Minute)}))
 	})
 
 	It("fails its message, to be retried, when the shards can't be read", func(ctx SpecContext) {

@@ -256,6 +256,32 @@ var _ = Describe("Synthetic agent", Label(testsupport.Unit, testsupport.Req(36))
 		}
 	})
 
+	It("reports each answer it receives with when it sent the request and how long the answer took", Label(testsupport.Op("agent.register")), func(ctx SpecContext) {
+		var (
+			mu   sync.Mutex
+			seen []synthetic.Exchange
+		)
+		before := time.Now()
+		a := &synthetic.Agent{
+			Endpoint: srv.URL + "/v3", Token: "acquisition", JobID: "J", Queue: "synthetic", Name: "agent",
+			Observe: func(x synthetic.Exchange) {
+				mu.Lock()
+				defer mu.Unlock()
+				seen = append(seen, x)
+			},
+		}
+		e.command = "synthetic:normal:0s"
+		Expect(a.Run(ctx)).To(Equal(synthetic.Result{}))
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(seen).NotTo(BeEmpty())
+		Expect(seen[0]).To(And(HaveField("Op", "agent.register"), HaveField("Status", http.StatusOK)))
+		for _, x := range seen {
+			Expect(x.Sent).To(BeTemporally(">=", before), x.Op)
+			Expect(x.Took).To(BeNumerically(">", 0), x.Op)
+		}
+	})
+
 	It("waits out 423 answers as Retry-After says, then acquires", Label(testsupport.Op("job.acquire")), func(ctx SpecContext) {
 		e.locked = 3
 		Expect(run(ctx, "synthetic:normal:0s")).To(Equal(synthetic.Result{}))

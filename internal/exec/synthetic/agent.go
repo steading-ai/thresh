@@ -70,6 +70,11 @@ type Exchange struct {
 	// without one.
 	Status int
 	Err    error
+	// Sent is when the request was sent, and Took how long its answer
+	// took, on the wall clock whatever Now is, since a request takes
+	// real time.
+	Sent time.Time
+	Took time.Duration
 }
 
 // Result is how the agent's run ended: the exit status of the
@@ -572,8 +577,9 @@ func (a *Agent) once(ctx context.Context, op string, build func(int) (*http.Requ
 	if err != nil {
 		return response{}, err
 	}
+	sent := time.Now()
 	resp, err := a.send(ctx, r)
-	a.observe(Exchange{Op: op, Attempt: 1, Status: resp.status, Err: err})
+	a.observe(Exchange{Op: op, Attempt: 1, Status: resp.status, Err: err, Sent: sent, Took: time.Since(sent)})
 	return resp, err
 }
 
@@ -608,8 +614,9 @@ func (a *Agent) call(ctx context.Context, op string, p policy, build func(int) (
 		if err != nil {
 			return response{}, err
 		}
+		sent := time.Now()
 		resp, err := a.send(ctx, r)
-		a.observe(Exchange{Op: op, Attempt: attempt, Status: resp.status, Err: err})
+		a.observe(Exchange{Op: op, Attempt: attempt, Status: resp.status, Err: err, Sent: sent, Took: time.Since(sent)})
 		switch {
 		case ctx.Err() != nil:
 			return response{}, fmt.Errorf("synthetic: %s: %w", op, ctx.Err())

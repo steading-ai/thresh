@@ -23,6 +23,7 @@ var _ = Describe("The reactor's cold start", Label(testsupport.Unit, testsupport
 			"THRESH_EDGE_ENDPOINT":        "http://edge/v3",
 			"THRESH_COMPACTION_QUEUE_URL": "http://sqs/q",
 			"THRESH_SCHEDULING_QUEUE_URL": "http://sqs/s.fifo",
+			"THRESH_EVENTS_QUEUE_URL":     "http://sqs/000000000000/thresh-events.fifo",
 			"THRESH_TIMERS_QUEUE_URL":     "http://sqs/000000000000/thresh-timers",
 			"THRESH_TIMERS_QUEUE_ARN":     "arn:aws:sqs:us-east-1:000000000000:thresh-timers",
 			"THRESH_TIMERS_ROLE_ARN":      "arn:aws:iam::000000000000:role/thresh-timers",

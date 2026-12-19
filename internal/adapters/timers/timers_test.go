@@ -3,6 +3,7 @@ package timers_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -18,15 +19,18 @@ import (
 	"github.com/steading-ai/thresh/internal/timers"
 )
 
-// fakeScheduler keeps schedules by name and answers as Scheduler does.
+// fakeScheduler keeps schedules by name and answers as Scheduler does. It
+// records the GroupName of every call in groups.
 type fakeScheduler struct {
 	byName map[string]*scheduler.CreateScheduleInput
 	calls  []string
+	groups []*string
 	fail   error
 }
 
 func (f *fakeScheduler) CreateSchedule(_ context.Context, in *scheduler.CreateScheduleInput, _ ...func(*scheduler.Options)) (*scheduler.CreateScheduleOutput, error) {
 	f.calls = append(f.calls, "create "+aws.ToString(in.Name))
+	f.groups = append(f.groups, in.GroupName)
 	if f.fail != nil {
 		return nil, f.fail
 	}
@@ -39,6 +43,7 @@ func (f *fakeScheduler) CreateSchedule(_ context.Context, in *scheduler.CreateSc
 
 func (f *fakeScheduler) GetSchedule(_ context.Context, in *scheduler.GetScheduleInput, _ ...func(*scheduler.Options)) (*scheduler.GetScheduleOutput, error) {
 	f.calls = append(f.calls, "get "+aws.ToString(in.Name))
+	f.groups = append(f.groups, in.GroupName)
 	c, ok := f.byName[aws.ToString(in.Name)]
 	if !ok {
 		return nil, &types.ResourceNotFoundException{Message: aws.String("missing")}
@@ -48,6 +53,7 @@ func (f *fakeScheduler) GetSchedule(_ context.Context, in *scheduler.GetSchedule
 
 func (f *fakeScheduler) UpdateSchedule(_ context.Context, in *scheduler.UpdateScheduleInput, _ ...func(*scheduler.Options)) (*scheduler.UpdateScheduleOutput, error) {
 	f.calls = append(f.calls, "update "+aws.ToString(in.Name))
+	f.groups = append(f.groups, in.GroupName)
 	f.byName[aws.ToString(in.Name)] = &scheduler.CreateScheduleInput{
 		Name: in.Name, ScheduleExpression: in.ScheduleExpression, Target: in.Target,
 		FlexibleTimeWindow: in.FlexibleTimeWindow, ActionAfterCompletion: in.ActionAfterCompletion,
@@ -58,6 +64,7 @@ func (f *fakeScheduler) UpdateSchedule(_ context.Context, in *scheduler.UpdateSc
 
 func (f *fakeScheduler) DeleteSchedule(_ context.Context, in *scheduler.DeleteScheduleInput, _ ...func(*scheduler.Options)) (*scheduler.DeleteScheduleOutput, error) {
 	f.calls = append(f.calls, "delete "+aws.ToString(in.Name))
+	f.groups = append(f.groups, in.GroupName)
 	if _, ok := f.byName[aws.ToString(in.Name)]; !ok {
 		return nil, &types.ResourceNotFoundException{Message: aws.String("missing")}
 	}
@@ -127,6 +134,47 @@ var _ = Describe("The Scheduler adapter", Label(testsupport.Unit, testsupport.Re
 		Expect(api.calls[3:]).To(Equal([]string{"get thresh-reconciler", "create thresh-reconciler", "update thresh-reconciler"}))
 		Expect(aws.ToString(api.byName[timers.ReconcilerSchedule].ScheduleExpression)).To(Equal("rate(10 minutes)"))
 	})
+
+	// every makes each call the adapter has: create, update, get and delete.
+	every := func(ctx SpecContext, s adapter.Scheduler) {
+		GinkgoHelper()
+		Expect(s.Arm(ctx, "job_timeout", "01J0JOB", 1, t0)).To(Succeed())
+		Expect(s.Arm(ctx, "job_timeout", "01J0JOB", 2, t0)).To(Succeed())
+		Expect(s.Disarm(ctx, "job_timeout", "01J0JOB")).To(Succeed())
+		Expect(timers.ArmReconciler(ctx, s, 5*time.Minute)).To(Succeed())
+		Expect(timers.DisarmReconciler(ctx, s)).To(Succeed())
+		Expect(api.calls).To(ConsistOf(HavePrefix("create"), HavePrefix("create"), HavePrefix("update"), HavePrefix("delete"),
+			HavePrefix("get"), HavePrefix("create"), HavePrefix("delete")))
+	}
+
+	It("names its group on every call, so deployments sharing an account keep their own schedules", func(ctx SpecContext) {
+		s.Group = "thresh-stead"
+		every(ctx, s)
+		Expect(api.groups).To(HaveEach(HaveValue(Equal("thresh-stead"))))
+	})
+
+	It("names no group with an empty one, for the account's default group", func(ctx SpecContext) {
+		every(ctx, s)
+		Expect(api.groups).To(HaveEach(BeNil()))
+	})
+
+	DescribeTable("checks a group name as Scheduler does",
+		func(group string, ok bool) {
+			err := adapter.CheckGroup(group)
+			if ok {
+				Expect(err).NotTo(HaveOccurred())
+			} else {
+				Expect(err).To(MatchError(ContainSubstring("not a schedule group name")))
+			}
+		},
+		Entry("empty, for the default group", "", true),
+		Entry("a deployment's name", "thresh-stead", true),
+		Entry("letters, digits, -, _ and .", "Thresh_1.sandbox-2", true),
+		Entry("64 characters", strings.Repeat("g", 64), true),
+		Entry("65 characters", strings.Repeat("g", 65), false),
+		Entry("a slash", "thresh/stead", false),
+		Entry("a space", "thresh stead", false),
+	)
 
 	It("refuses an entity that would make a name Scheduler refuses", func(ctx SpecContext) {
 		Expect(s.Arm(ctx, "job_timeout", "has space", 1, t0)).To(MatchError(ContainSubstring("not a schedule name")))
@@ -227,6 +275,25 @@ var _ = Describe("The pipeline schedules adapter", Label(testsupport.Unit, tests
 		Expect(ps.Delete(ctx, "S1")).To(Succeed())
 		Expect(ps.Delete(ctx, "S1")).To(Succeed(), "one already gone")
 		Expect(api.byName).To(BeEmpty())
+	})
+
+	It("names its group on every call, and none with an empty one", func(ctx SpecContext) {
+		c, err := schedule.ParseCron("@daily")
+		Expect(err).NotTo(HaveOccurred())
+		sc := schedule.Schedule{ID: "S1", PipelineID: "P1", Cronline: "@daily", Enabled: true}
+		for _, group := range []string{"thresh-stead", ""} {
+			api.groups = nil
+			ps.Group = group
+			Expect(ps.Put(ctx, sc, c)).To(Succeed())
+			Expect(ps.Put(ctx, sc, c)).To(Succeed())
+			Expect(ps.Delete(ctx, "S1")).To(Succeed())
+			Expect(api.groups).To(HaveLen(4), "create, create, update and delete")
+			if group == "" {
+				Expect(api.groups).To(HaveEach(BeNil()))
+			} else {
+				Expect(api.groups).To(HaveEach(HaveValue(Equal(group))))
+			}
+		}
 	})
 
 	It("refuses an ID Scheduler can't name", func(ctx SpecContext) {

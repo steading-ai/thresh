@@ -30,11 +30,16 @@ type SchedulerAPI interface {
 
 // Scheduler arms deadlines as one-time schedules named <kind>-<entity>, so
 // arming one again updates it, and keeps the reconciler's rate schedule.
+// Every schedule it reads or writes is in Group.
 type Scheduler struct {
 	API SchedulerAPI
 	// Queue is the timers queue's ARN, and Role the role Scheduler
 	// assumes to send to it.
 	Queue, Role string
+	// Group is the schedule group, the deployment's own, so deployments
+	// sharing an account and Region keep apart schedules of the same
+	// name; empty for the account's default group.
+	Group string
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
 }
@@ -52,6 +57,27 @@ var (
 // scheduleName is what Scheduler accepts as a schedule's name
 // (https://docs.aws.amazon.com/scheduler/latest/APIReference/API_CreateSchedule.html).
 var scheduleNamePattern = regexp.MustCompile(`^[0-9a-zA-Z_.-]{1,64}$`)
+
+// groupNamePattern is what Scheduler accepts as a schedule group's name
+// (https://docs.aws.amazon.com/scheduler/latest/APIReference/API_CreateScheduleGroup.html).
+var groupNamePattern = regexp.MustCompile(`^[0-9a-zA-Z_.-]{1,64}$`)
+
+// CheckGroup returns an error unless group is empty, for the default
+// group, or a schedule group's name.
+func CheckGroup(group string) error {
+	if group != "" && !groupNamePattern.MatchString(group) {
+		return fmt.Errorf("timers: %q is not a schedule group name", group)
+	}
+	return nil
+}
+
+// groupName is a request's GroupName: none for the default group.
+func groupName(group string) *string {
+	if group == "" {
+		return nil
+	}
+	return aws.String(group)
+}
 
 // Name returns the schedule name of a deadline.
 func Name(kind timers.Kind, entityID string) (string, error) {
@@ -107,7 +133,7 @@ func (s Scheduler) EnsureRate(ctx context.Context, name string, every time.Durat
 		unit = "minute"
 	}
 	expr := fmt.Sprintf("rate(%d %s)", minutes, unit)
-	cur, err := s.API.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name)})
+	cur, err := s.API.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String(name), GroupName: groupName(s.Group)})
 	var missing *types.ResourceNotFoundException
 	switch {
 	case errors.As(err, &missing):
@@ -122,7 +148,7 @@ func (s Scheduler) EnsureRate(ctx context.Context, name string, every time.Durat
 
 // Delete implements timers.Schedules.
 func (s Scheduler) Delete(ctx context.Context, name string) error {
-	_, err := s.API.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String(name)})
+	_, err := s.API.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String(name), GroupName: groupName(s.Group)})
 	var missing *types.ResourceNotFoundException
 	if errors.As(err, &missing) {
 		return nil
@@ -138,13 +164,13 @@ func (s Scheduler) put(ctx context.Context, name, expr, input string, after type
 	target := &types.Target{Arn: aws.String(s.Queue), RoleArn: aws.String(s.Role), Input: aws.String(input)}
 	window := &types.FlexibleTimeWindow{Mode: types.FlexibleTimeWindowModeOff}
 	_, err := s.API.CreateSchedule(ctx, &scheduler.CreateScheduleInput{
-		Name: aws.String(name), ScheduleExpression: aws.String(expr), FlexibleTimeWindow: window,
+		Name: aws.String(name), GroupName: groupName(s.Group), ScheduleExpression: aws.String(expr), FlexibleTimeWindow: window,
 		Target: target, ActionAfterCompletion: after,
 	})
 	var conflict *types.ConflictException
 	if errors.As(err, &conflict) {
 		_, err = s.API.UpdateSchedule(ctx, &scheduler.UpdateScheduleInput{
-			Name: aws.String(name), ScheduleExpression: aws.String(expr), FlexibleTimeWindow: window,
+			Name: aws.String(name), GroupName: groupName(s.Group), ScheduleExpression: aws.String(expr), FlexibleTimeWindow: window,
 			Target: target, ActionAfterCompletion: after,
 		})
 	}

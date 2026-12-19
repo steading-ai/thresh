@@ -22,13 +22,15 @@ const PipelineSchedule timers.Kind = "pipeline_schedule"
 const SchedulePrefix = "pipeline-schedule-"
 
 // PipelineSchedules keeps pipelines' schedules as recurring cron
-// schedules in Scheduler's default group, each sending its timer to the
-// timers queue: schedule.Timers.
+// schedules in Group, each sending its timer to the timers queue:
+// schedule.Timers.
 type PipelineSchedules struct {
 	API SchedulerAPI
 	// Queue is the timers queue's ARN, and Role the role Scheduler
 	// assumes to send to it.
 	Queue, Role string
+	// Group is the schedule group, as Scheduler's.
+	Group string
 }
 
 var _ schedule.Timers = PipelineSchedules{}
@@ -67,14 +69,14 @@ func (p PipelineSchedules) Put(ctx context.Context, s schedule.Schedule, c sched
 	}
 	description := aws.String("Thresh pipeline " + s.PipelineID + "'s schedule " + s.ID)
 	_, err = p.API.CreateSchedule(ctx, &scheduler.CreateScheduleInput{
-		Name: aws.String(name), ScheduleExpression: aws.String(expr), ScheduleExpressionTimezone: zone,
+		Name: aws.String(name), GroupName: groupName(p.Group), ScheduleExpression: aws.String(expr), ScheduleExpressionTimezone: zone,
 		FlexibleTimeWindow: window, Target: target, State: state, Description: description,
 		ActionAfterCompletion: types.ActionAfterCompletionNone,
 	})
 	var conflict *types.ConflictException
 	if errors.As(err, &conflict) {
 		_, err = p.API.UpdateSchedule(ctx, &scheduler.UpdateScheduleInput{
-			Name: aws.String(name), ScheduleExpression: aws.String(expr), ScheduleExpressionTimezone: zone,
+			Name: aws.String(name), GroupName: groupName(p.Group), ScheduleExpression: aws.String(expr), ScheduleExpressionTimezone: zone,
 			FlexibleTimeWindow: window, Target: target, State: state, Description: description,
 			ActionAfterCompletion: types.ActionAfterCompletionNone,
 		})
@@ -91,7 +93,7 @@ func (p PipelineSchedules) Delete(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	return Scheduler{API: p.API}.Delete(ctx, name)
+	return Scheduler{API: p.API, Group: p.Group}.Delete(ctx, name)
 }
 
 // OpenSchedules returns PipelineSchedules sending to the timers queue t
@@ -100,9 +102,12 @@ func OpenSchedules(ctx context.Context, t Target) (PipelineSchedules, error) {
 	if t.QueueARN == "" || t.Role == "" {
 		return PipelineSchedules{}, fmt.Errorf("timers: the timers queue's ARN and Scheduler's role are required, got %+v", t)
 	}
+	if err := CheckGroup(t.Group); err != nil {
+		return PipelineSchedules{}, err
+	}
 	cfg, err := awsConfig(ctx)
 	if err != nil {
 		return PipelineSchedules{}, err
 	}
-	return PipelineSchedules{API: scheduler.NewFromConfig(cfg), Queue: t.QueueARN, Role: t.Role}, nil
+	return PipelineSchedules{API: scheduler.NewFromConfig(cfg), Queue: t.QueueARN, Role: t.Role, Group: t.Group}, nil
 }

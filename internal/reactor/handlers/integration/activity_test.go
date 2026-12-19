@@ -143,8 +143,9 @@ var _ = Describe("the reconciler's schedule kept by the activity shards", Ordere
 			end(ctx, f, id)
 			Expect(items.Activity(ctx, f.table)).To(BeZero())
 			Eventually(exists(ctx, f)).WithTimeout(30 * time.Second).Should(BeFalse())
-			fired, _ := f.final.armed()
-			Expect(fired).To(ContainElement(timers.Fired{Kind: timers.Reconcile, Entity: timers.FinalPass}), "one final pass follows the schedule")
+			// The check deletes the schedule before it arms the final pass.
+			Eventually(func() []timers.Fired { fired, _ := f.final.armed(); return fired }).WithTimeout(10*time.Second).
+				Should(ContainElement(timers.Fired{Kind: timers.Reconcile, Entity: timers.FinalPass}), "one final pass follows the schedule")
 		})
 
 		It("leaves the schedule as the shards are when an older shard record is replayed after a newer one", func(ctx SpecContext) {

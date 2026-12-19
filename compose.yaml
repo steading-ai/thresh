@@ -116,7 +116,7 @@ services:
   # defs.ReactorStream and defs.SchedulingQueue, and the image is
   # devstack.RIEImage; unit specs in internal/shim/streams and
   # internal/shim/sqs hold this file to them.
-  reactor:
+  reactor: &reactor
     # public.ecr.aws/lambda/provided al2023, as devstack.RIEImage.
     image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
     profiles: [reactor]
@@ -145,6 +145,9 @@ services:
       # Where the reactor sends "schedule queue Q"; the scheduler consumes
       # it.
       THRESH_SCHEDULING_QUEUE_URL: http://sqs:9324/000000000000/thresh-scheduling.fifo
+      # Where the reactor publishes build and job changes; its event-log
+      # writer, reactor-events, consumes it.
+      THRESH_EVENTS_QUEUE_URL: http://sqs:9324/000000000000/thresh-events.fifo
       # Where the reactor arms deadlines: delayed messages to the timers
       # queue, and schedules on the scheduler shim that send to it. The
       # timers profile consumes it.
@@ -203,6 +206,42 @@ services:
     depends_on:
       reactor: {condition: service_started}
       dynamodb: {condition: service_healthy}
+      sqs: {condition: service_healthy}
+
+  # The reactor again, as the event-log writer: shim-sqs-events invokes
+  # these replicas alone, since a replica shim-streams also invoked could
+  # be sent two invocations at once, which kills the emulator
+  # (docs/adr/0007-local-emulation.md). On AWS one function serves both
+  # mappings.
+  reactor-events:
+    <<: *reactor
+    deploy:
+      replicas: 4
+
+  shim-sqs-events:
+    # The same al2023 image, for its base system; the shim is not a Lambda.
+    image: public.ecr.aws/lambda/provided@sha256:21e332637522825aa8f59dbb5a357f99c5238d5ffeb1e2e0db1fe903e9d608f6
+    profiles: [reactor]
+    entrypoint: ["/opt/thresh/bin/shim-sqs"]
+    restart: on-failure
+    volumes:
+      - ./.thresh/bin:/opt/thresh/bin:ro
+    environment:
+      <<: *aws
+      EVENT_SOURCE_QUEUE: thresh-events.fifo
+      SHIM_WAIT_TIME_SECONDS: "5"
+      FUNCTION_NAME: reactor
+      FUNCTION_URL: http://${COMPOSE_PROJECT_NAME}-reactor-events-{n}:8080/2015-03-31/functions/function/invocations
+      FUNCTION_REPLICAS: "4"
+      BATCH_SIZE: "10"
+      FUNCTION_RESPONSE_TYPES: ReportBatchItemFailures
+    healthcheck:
+      test: ["CMD", "/opt/thresh/bin/shim-sqs", "-healthcheck"]
+      interval: 1s
+      timeout: 5s
+      retries: 60
+    depends_on:
+      reactor-events: {condition: service_started}
       sqs: {condition: service_healthy}
 
   scheduler:

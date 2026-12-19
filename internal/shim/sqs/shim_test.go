@@ -205,7 +205,10 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 		)
 
 		DescribeTable("compose.yaml gives each shim its mapping's settings, one URL per function replica, on the emulator image",
-			func(function, service string, m defs.QueueMapping) {
+			// pool is the service running the function's replicas the shim
+			// invokes, and replicas their count: the function's LocalReplicas
+			// when pool is the function's own service.
+			func(function, pool, service string, replicas int, m defs.QueueMapping) {
 				data, err := os.ReadFile("../../../compose.yaml")
 				Expect(err).NotTo(HaveOccurred())
 				var doc struct {
@@ -218,18 +221,22 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 					} `yaml:"services"`
 				}
 				Expect(yaml.Unmarshal(data, &doc)).To(Succeed())
-				Expect(doc.Services).To(HaveKey(function))
+				Expect(doc.Services).To(HaveKey(pool))
 				Expect(doc.Services).To(HaveKey(service))
-				Expect(doc.Services[function].Image).To(Equal(devstack.RIEImage))
+				Expect(doc.Services[pool].Image).To(Equal(devstack.RIEImage))
 				Expect(doc.Services[service].Image).To(Equal(devstack.RIEImage))
 				Expect(m.Function).To(Equal(function))
-				var replicas int
-				for _, f := range defs.Functions {
-					if f.Name == function {
-						replicas = f.LocalReplicas
+				if pool == function {
+					for _, f := range defs.Functions {
+						if f.Name == function {
+							replicas = f.LocalReplicas
+						}
 					}
 				}
-				Expect(max(doc.Services[function].Deploy.Replicas, 1)).To(Equal(replicas))
+				Expect(max(doc.Services[pool].Deploy.Replicas, 1)).To(Equal(replicas))
+				if m.MaximumConcurrency > 0 {
+					Expect(replicas).To(BeNumerically("<=", m.MaximumConcurrency))
+				}
 
 				env := doc.Services[service].Environment
 				got, err := shim.FromEnv(func(k string) string {
@@ -240,17 +247,18 @@ var _ = Describe("the SQS event-source shim", Label(testsupport.Unit, testsuppor
 				})
 				Expect(err).NotTo(HaveOccurred())
 				Expect(got.FunctionURLs).To(HaveLen(replicas))
-				Expect(got.FunctionURLs[0]).To(HavePrefix("http://p-" + function + "-1:8080/"))
+				Expect(got.FunctionURLs[0]).To(HavePrefix("http://p-" + pool + "-1:8080/"))
 				want := shim.FromMapping(m)
 				Expect(got.WaitTime).To(Equal(5*time.Second), "a long poll that finishes within Compose's stop grace")
 				want.WaitTime = got.WaitTime
 				got.FunctionURLs = nil
 				Expect(got).To(Equal(want))
 			},
-			Entry("the compactor's", "compactor", "shim-sqs-compactor", defs.LogCompactionQueue),
-			Entry("the scheduler's", "scheduler", "shim-sqs-scheduler", defs.SchedulingQueue),
-			Entry("the scheduler's dead letters'", "scheduler", "shim-sqs-scheduler-dlq", defs.SchedulingDeadLetters),
-			Entry("the timers function's", "timers", "shim-sqs-timers", defs.TimersQueue),
+			Entry("the compactor's", "compactor", "compactor", "shim-sqs-compactor", 0, defs.LogCompactionQueue),
+			Entry("the scheduler's", "scheduler", "scheduler", "shim-sqs-scheduler", 0, defs.SchedulingQueue),
+			Entry("the scheduler's dead letters'", "scheduler", "scheduler", "shim-sqs-scheduler-dlq", 0, defs.SchedulingDeadLetters),
+			Entry("the timers function's", "timers", "timers", "shim-sqs-timers", 0, defs.TimersQueue),
+			Entry("the reactor's event-log writer's", "reactor", "reactor-events", "shim-sqs-events", 4, defs.EventLogQueue),
 		)
 	})
 })

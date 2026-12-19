@@ -61,6 +61,20 @@ var (
 		Name: "thresh-ec2-events", VisibilityTimeout: 6 * DefaultFunctionTimeout,
 		DeadLetter: EC2EventsDLQ.Name, MaxReceives: 5,
 	}
+	// EventsDLQ holds build and job changes the event-log writer failed
+	// to append ten times; its depth alarms, since WatchEvents never sees
+	// them.
+	EventsDLQ = Queue{Name: "thresh-events-dlq.fifo", FIFO: true, VisibilityTimeout: 180}
+	// Events carries each build and job change the reactor publishes to
+	// its pipeline's event log, one message group per pipeline, so each
+	// pipeline has one writer (docs/adr/0003-events-and-deadlines.md
+	// "Event history"). Its visibility timeout is six times the reactor's
+	// timeout, as Lambda recommends for an SQS source.
+	Events = Queue{
+		Name: "thresh-events.fifo", FIFO: true, HighThroughput: true,
+		VisibilityTimeout: 6 * DefaultFunctionTimeout,
+		DeadLetter:        EventsDLQ.Name, MaxReceives: 10,
+	}
 )
 
 // DefaultVisibilityTimeout is SQS's visibility timeout, in seconds, for a
@@ -70,7 +84,7 @@ const DefaultVisibilityTimeout = 30
 
 // Queues lists every queue, each dead-letter queue before the queues that
 // use it, so they can be created in order.
-var Queues = []Queue{SchedulingDLQ, Scheduling, Timers, StreamRecovery, LogCompactionDLQ, LogCompaction, EC2EventsDLQ, EC2Events}
+var Queues = []Queue{SchedulingDLQ, Scheduling, Timers, StreamRecovery, LogCompactionDLQ, LogCompaction, EC2EventsDLQ, EC2Events, EventsDLQ, Events}
 
 // SchedulerTimeout is the scheduler function's timeout, in seconds.
 const SchedulerTimeout = 60

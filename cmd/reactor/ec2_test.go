@@ -3,6 +3,7 @@ package main
 import (
 	"bufio"
 	"context"
+	"log/slog"
 	"os"
 	"strconv"
 	"strings"
@@ -13,8 +14,10 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	"github.com/steading-ai/thresh/internal/domain/observe/observetest"
 	"github.com/steading-ai/thresh/internal/exec"
 	"github.com/steading-ai/thresh/internal/exec/ec2"
+	"github.com/steading-ai/thresh/internal/reactor/handlers"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -42,6 +45,19 @@ var _ = Describe("EC2's events, as the reactor receives them", Label(testsupport
 		f := &function{}
 		_, err := f.Invoke(ctx, []byte(`{"Records":[{"eventSource":"aws:sqs","messageId":"m1","body":"{}"}]}`))
 		Expect(err).NotTo(HaveOccurred(), "an SQS batch with no EC2 backend drops its messages")
+	})
+
+	It("hands the events queue's messages to the event-log writer, by their source's ARN", func(ctx SpecContext) {
+		evs := observetest.NewEvents()
+		f := &function{eventLog: &handlers.EventLog{Log: evs.Log, Logger: slog.New(slog.DiscardHandler)}}
+		body := strconv.Quote(`{"pipeline_id":"P","build_id":"B","kind":"build","subject_id":"B","state":"running","version":2}`)
+		out, err := f.Invoke(ctx, []byte(`{"Records":[{"eventSource":"aws:sqs","eventSourceARN":"arn:aws:sqs:us-east-1:000000000000:thresh-events.fifo",`+
+			`"messageId":"m1","attributes":{"MessageGroupId":"P"},"body":`+body+`}]}`))
+		Expect(err).NotTo(HaveOccurred())
+		Expect(out).To(Equal(events.SQSEventResponse{}))
+		p, err := evs.Read(ctx, "P", "", 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(p.Events).To(HaveExactElements(And(HaveField("Sequence", uint64(1)), HaveField("SubjectID", "B"))))
 	})
 
 	It("asks for again only the messages whose event it couldn't report", func(ctx SpecContext) {

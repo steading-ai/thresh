@@ -87,6 +87,7 @@ type queueMapping struct {
 	Queue                   string `json:"queue"`
 	BatchSize               int    `json:"batch_size"`
 	ReportBatchItemFailures bool   `json:"report_batch_item_failures"`
+	MaximumConcurrency      int    `json:"maximum_concurrency"`
 }
 
 type key struct {

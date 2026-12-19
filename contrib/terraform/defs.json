@@ -124,31 +124,43 @@
     {
       "batch_size": 10,
       "function": "scheduler",
+      "maximum_concurrency": 0,
       "queue": "thresh-scheduling.fifo",
       "report_batch_item_failures": true
     },
     {
       "batch_size": 10,
       "function": "scheduler",
+      "maximum_concurrency": 0,
       "queue": "thresh-scheduling-dlq.fifo",
       "report_batch_item_failures": true
     },
     {
       "batch_size": 10,
       "function": "timers",
+      "maximum_concurrency": 0,
       "queue": "thresh-timers",
       "report_batch_item_failures": true
     },
     {
       "batch_size": 1,
       "function": "compactor",
+      "maximum_concurrency": 0,
       "queue": "thresh-log-compaction",
       "report_batch_item_failures": true
     },
     {
       "batch_size": 10,
       "function": "reactor",
+      "maximum_concurrency": 0,
       "queue": "thresh-ec2-events",
+      "report_batch_item_failures": true
+    },
+    {
+      "batch_size": 10,
+      "function": "reactor",
+      "maximum_concurrency": 10,
+      "queue": "thresh-events.fifo",
       "report_batch_item_failures": true
     }
   ],
@@ -205,6 +217,20 @@
       "high_throughput": false,
       "max_receives": 5,
       "name": "thresh-ec2-events",
+      "visibility_timeout_seconds": 180
+    },
+    {
+      "fifo": true,
+      "high_throughput": false,
+      "name": "thresh-events-dlq.fifo",
+      "visibility_timeout_seconds": 180
+    },
+    {
+      "dead_letter": "thresh-events-dlq.fifo",
+      "fifo": true,
+      "high_throughput": true,
+      "max_receives": 10,
+      "name": "thresh-events.fifo",
       "visibility_timeout_seconds": 180
     }
   ],
@@ -422,9 +448,9 @@
         "sort_key": "EVENT#<n10 sequence>"
       },
       {
-        "item": "event key",
+        "item": "event subject",
         "partition_key": "EVENTS#<pipelineID>",
-        "sort_key": "KEY#<kind>#<subjectID>#<version>"
+        "sort_key": "SUBJECT#<kind>#<subjectID>"
       },
       {
         "item": "artifact",

@@ -4,23 +4,27 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-lambda-go/events"
 
 	"github.com/steading-ai/thresh/internal/exec/ec2"
+	"github.com/steading-ai/thresh/internal/infra/defs"
 )
 
 // AgentVersion is the agent images/agent/VERSIONS pins, which the
 // environment images carry.
 const AgentVersion = "4.15.0"
 
-// Invoke is the reactor's Lambda handler: a batch of stream records, or of
-// EC2's events from the EC2 events queue.
+// Invoke is the reactor's Lambda handler: a batch of stream records, of
+// build and job changes from the events queue, or of EC2's events from
+// the EC2 events queue.
 func (f *function) Invoke(ctx context.Context, raw json.RawMessage) (any, error) {
 	var peek struct {
 		Records []struct {
-			EventSource string `json:"eventSource"`
+			EventSource    string `json:"eventSource"`
+			EventSourceARN string `json:"eventSourceARN"`
 		} `json:"Records"`
 	}
 	if err := json.Unmarshal(raw, &peek); err != nil {
@@ -30,6 +34,9 @@ func (f *function) Invoke(ctx context.Context, raw json.RawMessage) (any, error)
 		var ev events.SQSEvent
 		if err := json.Unmarshal(raw, &ev); err != nil {
 			return nil, fmt.Errorf("reactor: an SQS batch it can't read: %w", err)
+		}
+		if strings.HasSuffix(peek.Records[0].EventSourceARN, ":"+defs.Events.Name) {
+			return f.eventLog.Handle(ctx, ev), nil
 		}
 		return f.HandleEC2(ctx, ev), nil
 	}

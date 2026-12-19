@@ -1,18 +1,19 @@
 // Package event keeps the history of build and job state changes that
 // WatchEvents follows (docs/requirements.md R33). Each pipeline has one
-// log, numbered without gaps: an event and the log's counter are written
-// in one transaction, so a reader that has seen event n has seen every
-// event before it (docs/adr/0003-events-and-deadlines.md "Event
-// history").
+// log, numbered without gaps: its events and the log's counter are
+// written in one transaction, so a reader that has seen event n has seen
+// every event before it. The reactor publishes each change, and one
+// writer per pipeline appends them (docs/adr/0003-events-and-deadlines.md
+// "Event history").
 package event
 
 import (
 	"context"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"time"
 
 	"github.com/steading-ai/thresh/internal/domain/state"
@@ -25,8 +26,8 @@ var (
 	// ErrExpired means the events after a cursor have expired, so a watch
 	// resumed from it would miss some.
 	ErrExpired = errors.New("event: the events after this cursor have expired")
-	// ErrBusy means the log's counter kept changing under the write; the
-	// write may be tried again.
+	// ErrBusy means the log kept changing under the write; the write may
+	// be tried again.
 	ErrBusy = errors.New("event: the log changed under the write")
 )
 
@@ -62,9 +63,24 @@ type Event struct {
 }
 
 // Key names the change an event records, the same for every delivery of
-// one stream record, so a repeat is recorded once.
+// one stream record.
 func (e Event) Key() string {
 	return fmt.Sprintf("%s#%s#%d", e.Kind, e.SubjectID, e.Version)
+}
+
+// Subject names what an event is a change to.
+type Subject struct {
+	Kind Kind
+	ID   string
+}
+
+// Subject is the event's subject.
+func (e Event) Subject() Subject { return Subject{Kind: e.Kind, ID: e.SubjectID} }
+
+// Publisher hands an event to its pipeline's one writer, which appends it
+// to the log (docs/adr/0003-events-and-deadlines.md "Event history").
+type Publisher interface {
+	Publish(ctx context.Context, e Event) error
 }
 
 // Store keeps the logs: items.Events.
@@ -72,17 +88,25 @@ type Store interface {
 	// Last returns the sequence of the pipeline's last event, 0 for
 	// none, read consistently.
 	Last(ctx context.Context, pipelineID string) (uint64, error)
-	// Append writes e as event last+1 of its pipeline's log, on the
-	// condition that the log's last event is still last and that no event
-	// has e's key. It returns an error wrapping ErrBusy when the log has
-	// moved on, and one wrapping ErrExists when e's key is recorded.
-	Append(ctx context.Context, last uint64, e Event, expires time.Time) error
+	// Latest returns the version of the latest event logged for each
+	// subject of es that the pipeline's log has one for, read
+	// consistently.
+	Latest(ctx context.Context, pipelineID string, es []Event) (map[Subject]state.Version, error)
+	// AppendBatch writes es, numbered last+1 on, as the pipeline's next
+	// events, on the condition that the log's last event is still last
+	// and that each subject's latest logged version is below its events'.
+	// The events of one subject are in ascending version order. It returns
+	// an error wrapping ErrBusy when the log has moved on, and one
+	// wrapping ErrExists when a subject has an event at or above one of
+	// es.
+	AppendBatch(ctx context.Context, last uint64, es []Event, expires time.Time) error
 	// After returns at most limit events of the pipeline's log with a
 	// sequence above after, in order, read consistently.
 	After(ctx context.Context, pipelineID string, after uint64, limit int) ([]Event, error)
 }
 
-// ErrExists means an event with the key is recorded.
+// ErrExists means an event at or above one being appended is logged for
+// its subject.
 var ErrExists = errors.New("event: already recorded")
 
 // Log records and reads pipelines' event logs.
@@ -90,65 +114,104 @@ type Log struct {
 	Store Store
 	// Now is the clock; time.Now when nil.
 	Now func() time.Time
-	// Sleep waits between attempts; a timer on ctx when nil.
-	Sleep func(ctx context.Context, d time.Duration) error
 }
 
-// Record tries an append that the log moves past attempts times, waiting
-// between tries a random time up to a ceiling that starts at firstWait
-// and doubles up to maxWait, so writers of one log spread out.
-const (
-	attempts  = 12
-	firstWait = 10 * time.Millisecond
-	maxWait   = 640 * time.Millisecond
-)
+// appendAttempts is how many times Append writes before giving up on a
+// log another writer keeps moving. A pipeline has one writer, so a
+// second is rare and brief: one whose message's visibility timeout ran
+// out while it still ran.
+const appendAttempts = 3
 
-// Record appends e to its pipeline's log, once: a repeat of a recorded
-// change succeeds without writing.
-func (l *Log) Record(ctx context.Context, e Event) error {
-	if e.PipelineID == "" {
-		return fmt.Errorf("event: %s %s has no pipeline", e.Kind, e.SubjectID)
+// Append writes es, events of pipelineID's log in the order they were
+// published, as the log's next events, numbered without a gap. It drops
+// an event whose subject has an event at or above its version logged, or
+// earlier in es: a repeat silently, and one older than its subject's
+// latest, which arrived after it, into stale. It returns the events it
+// appended, numbered.
+func (l *Log) Append(ctx context.Context, pipelineID string, es []Event) (appended, stale []Event, err error) {
+	for _, e := range es {
+		if e.PipelineID != pipelineID {
+			return nil, nil, fmt.Errorf("event: %s %s is not of %s's log", e.Kind, e.SubjectID, pipelineID)
+		}
 	}
 	now := time.Now
 	if l.Now != nil {
 		now = l.Now
 	}
-	ceiling := firstWait
-	for i := range attempts {
-		if i > 0 {
-			if err := l.sleep(ctx, rand.N(ceiling)); err != nil {
-				return err
-			}
-			ceiling = min(2*ceiling, maxWait)
-		}
-		last, err := l.Store.Last(ctx, e.PipelineID)
+	for range appendAttempts {
+		latest, err := l.Store.Latest(ctx, pipelineID, es)
 		if err != nil {
-			return err
+			return nil, nil, err
 		}
-		e.Sequence = last + 1
-		err = l.Store.Append(ctx, last, e, now().Add(Retention))
+		if latest == nil {
+			latest = map[Subject]state.Version{}
+		}
+		appended, stale = nil, nil
+		for _, e := range es {
+			v, ok := latest[e.Subject()]
+			switch {
+			case ok && e.Version < v:
+				stale = append(stale, e)
+				continue
+			case ok && e.Version == v:
+				continue
+			}
+			latest[e.Subject()] = e.Version
+			appended = append(appended, e)
+		}
+		if len(appended) == 0 {
+			return nil, stale, nil
+		}
+		last, err := l.Store.Last(ctx, pipelineID)
+		if err != nil {
+			return nil, nil, err
+		}
+		for i := range appended {
+			appended[i].Sequence = last + uint64(i) + 1
+		}
+		err = l.Store.AppendBatch(ctx, last, appended, now().Add(Retention))
 		switch {
-		case errors.Is(err, ErrExists):
-			return nil
-		case !errors.Is(err, ErrBusy):
-			return err
+		case err == nil:
+			return appended, stale, nil
+		case !errors.Is(err, ErrBusy) && !errors.Is(err, ErrExists):
+			return nil, nil, err
 		}
 	}
-	return fmt.Errorf("event: %s %s: %w", e.Kind, e.SubjectID, ErrBusy)
+	return nil, nil, fmt.Errorf("event: %d events of %s: %w", len(es), pipelineID, ErrBusy)
 }
 
-func (l *Log) sleep(ctx context.Context, d time.Duration) error {
-	if l.Sleep != nil {
-		return l.Sleep(ctx, d)
+// message is an event as a Publisher sends it to the writer.
+type message struct {
+	PipelineID string        `json:"pipeline_id"`
+	BuildID    string        `json:"build_id"`
+	Kind       Kind          `json:"kind"`
+	SubjectID  string        `json:"subject_id"`
+	State      string        `json:"state"`
+	Version    state.Version `json:"version"`
+	OccurredAt time.Time     `json:"occurred_at"`
+}
+
+// Marshal encodes e, without its sequence, for a Publisher to send.
+func Marshal(e Event) ([]byte, error) {
+	return json.Marshal(message{
+		PipelineID: e.PipelineID, BuildID: e.BuildID, Kind: e.Kind, SubjectID: e.SubjectID,
+		State: e.State, Version: e.Version, OccurredAt: e.OccurredAt,
+	})
+}
+
+// Unmarshal decodes an event Marshal encoded.
+func Unmarshal(b []byte) (Event, error) {
+	var m message
+	if err := json.Unmarshal(b, &m); err != nil {
+		return Event{}, fmt.Errorf("event: %w", err)
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-t.C:
-		return nil
+	if m.PipelineID == "" || m.SubjectID == "" || (m.Kind != KindBuild && m.Kind != KindJob) {
+		return Event{}, fmt.Errorf("event: a message with no pipeline, subject or kind: %s", b)
 	}
+	return Event{
+		PipelineID: m.PipelineID, BuildID: m.BuildID, Kind: m.Kind, SubjectID: m.SubjectID,
+		State: m.State, Version: m.Version, OccurredAt: m.OccurredAt,
+	}, nil
 }
 
 // Page is a read of a log: the events after a cursor, and the cursor

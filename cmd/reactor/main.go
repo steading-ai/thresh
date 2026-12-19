@@ -1,7 +1,9 @@
 // Command reactor is the Lambda consuming the table's DynamoDB stream
 // (docs/adr/0003-events-and-deadlines.md "Reactor"). It registers the
 // provisioner's handlers, the step graph's re-evaluation and the log
-// compaction's enqueue.
+// compaction's enqueue. It also writes the pipelines' event logs, from
+// the events FIFO queue, and reports EC2's events, from the EC2 events
+// queue.
 package main
 
 import (
@@ -20,6 +22,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/acquisition"
 	"github.com/steading-ai/thresh/internal/adapters/blobs"
 	"github.com/steading-ai/thresh/internal/adapters/compaction"
+	"github.com/steading-ai/thresh/internal/adapters/eventlog"
 	"github.com/steading-ai/thresh/internal/adapters/fleet"
 	"github.com/steading-ai/thresh/internal/adapters/github"
 	"github.com/steading-ai/thresh/internal/adapters/kms"
@@ -72,6 +75,7 @@ type settings struct {
 	EnvTrustVolume   string   `config:"env_trust_volume"`
 	CompactionQueue  string   `config:"compaction_queue_url"`
 	SchedulingQueue  string   `config:"scheduling_queue_url"`
+	EventsQueue      string   `config:"events_queue_url"`
 	TimersQueue      string   `config:"timers_queue_url"`
 	TimersQueueARN   string   `config:"timers_queue_arn"`
 	TimersRole       string   `config:"timers_role_arn"`
@@ -105,6 +109,7 @@ var table = wsconfig.Table{Prefix: "THRESH", Keys: []wsconfig.Key{
 	{Name: "env_trust_volume", Usage: "the volume whose trust directory holds a CA the local backend's environments trust, such as the gateway shim's"},
 	{Name: "compaction_queue_url", Usage: "the URL of the log compaction queue, thresh-log-compaction; required"},
 	{Name: "scheduling_queue_url", Usage: "the URL of the scheduling FIFO queue, thresh-scheduling.fifo; required"},
+	{Name: "events_queue_url", Usage: "the URL of the events FIFO queue, thresh-events.fifo, which build and job changes are published to for the event log; required"},
 	{Name: "timers_queue_url", Usage: "the URL of the timers queue, thresh-timers, which deadlines are delayed messages to; required"},
 	{Name: "timers_queue_arn", Usage: "the ARN of the timers queue, which deadline schedules target; required"},
 	{Name: "timers_role_arn", Usage: "the role EventBridge Scheduler assumes to send to the timers queue; required"},
@@ -172,6 +177,8 @@ func load(args []string, lookup func(string) (string, bool)) (settings, int, err
 		return settings{}, 0, errors.New("reactor: THRESH_COMPACTION_QUEUE_URL is required")
 	case s.SchedulingQueue == "":
 		return settings{}, 0, errors.New("reactor: THRESH_SCHEDULING_QUEUE_URL is required")
+	case s.EventsQueue == "":
+		return settings{}, 0, errors.New("reactor: THRESH_EVENTS_QUEUE_URL is required")
 	case s.TimersQueue == "" || s.TimersQueueARN == "" || s.TimersRole == "":
 		return settings{}, 0, errors.New("reactor: THRESH_TIMERS_QUEUE_URL, THRESH_TIMERS_QUEUE_ARN and THRESH_TIMERS_ROLE_ARN are required")
 	case s.TokenTTL <= 0:
@@ -303,7 +310,12 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 	handlers.Targeting(reg, &targeting.Service{Store: items.Targeting{Table: t}})
 	handlers.Concurrency(reg, &concurrency.Service{Store: items.Concurrency{Table: t}})
 	handlers.Logs(reg, compactions)
-	handlers.Events(reg, &event.Log{Store: items.Events{Table: t}})
+	published, err := eventlog.Open(ctx, s.EventsQueue)
+	if err != nil {
+		return nil, fmt.Errorf("reactor: %w", err)
+	}
+	handlers.Events(reg, published)
+	fn.eventLog = &handlers.EventLog{Log: &event.Log{Store: items.Events{Table: t}}, Logger: logger}
 	if s.GitHubAppID != "" {
 		// Without its key the reactor reports nothing, and does the rest
 		// of its work.

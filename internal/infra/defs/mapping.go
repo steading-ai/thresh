@@ -106,6 +106,10 @@ type QueueMapping struct {
 	Queue                   string
 	BatchSize               int
 	ReportBatchItemFailures bool
+	// MaximumConcurrency caps the function's concurrent invocations from
+	// the queue, 2 to 1000; zero for no cap
+	// (https://docs.aws.amazon.com/lambda/latest/dg/services-sqs-scaling.html).
+	MaximumConcurrency int
 }
 
 // LogCompactionQueue feeds ended jobs' log compactions to the compactor,
@@ -160,9 +164,23 @@ var EC2EventsQueue = QueueMapping{
 	ReportBatchItemFailures: true,
 }
 
+// EventLogQueue feeds published build and job changes to the reactor's
+// event-log writer, up to 10 at a time, which one transaction appends.
+// Lambda invokes the function with one batch of a message group at a
+// time, so each pipeline has one writer, and at most MaximumConcurrency
+// pipelines are written at once (docs/adr/0003-events-and-deadlines.md
+// "Event history").
+var EventLogQueue = QueueMapping{
+	Function:                "reactor",
+	Queue:                   Events.Name,
+	BatchSize:               10,
+	ReportBatchItemFailures: true,
+	MaximumConcurrency:      10,
+}
+
 // StreamMappings are every event-source mapping that reads the table's
 // stream.
 var StreamMappings = []EventSourceMapping{ReactorStream}
 
 // QueueMappings are every event-source mapping that reads a queue.
-var QueueMappings = []QueueMapping{SchedulingQueue, SchedulingDeadLetters, TimersQueue, LogCompactionQueue, EC2EventsQueue}
+var QueueMappings = []QueueMapping{SchedulingQueue, SchedulingDeadLetters, TimersQueue, LogCompactionQueue, EC2EventsQueue, EventLogQueue}

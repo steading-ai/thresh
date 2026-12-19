@@ -81,7 +81,7 @@ var Items = []ItemKey{
 	{"log order marker", "LOG#<jobID>", "UNORDERED"},
 	{"event log", "EVENTS#<pipelineID>", "LAST"},
 	{"event", "EVENTS#<pipelineID>", "EVENT#<n10 sequence>"},
-	{"event key", "EVENTS#<pipelineID>", "KEY#<kind>#<subjectID>#<version>"},
+	{"event subject", "EVENTS#<pipelineID>", "SUBJECT#<kind>#<subjectID>"},
 	{"artifact", "BUILD#<buildID>", "ARTIFACT#<artifactID>"},
 	{"artifact batch", "BUILD#<buildID>", "ARTIFACTBATCH#<batchID>"},
 	{"meta-data entry", "BUILD#<buildID>", "META#<key>"},

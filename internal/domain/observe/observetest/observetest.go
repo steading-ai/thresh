@@ -15,6 +15,7 @@ import (
 	"github.com/steading-ai/thresh/internal/domain/event"
 	"github.com/steading-ai/thresh/internal/domain/logs"
 	"github.com/steading-ai/thresh/internal/domain/observe"
+	"github.com/steading-ai/thresh/internal/domain/state"
 )
 
 // Store is an observe.Store over maps.
@@ -257,6 +258,12 @@ func NewEvents() *Events {
 	return &Events{Log: &event.Log{Store: st}, Store: st}
 }
 
+// Record appends e to its pipeline's log, as the log's writer would.
+func (e *Events) Record(ctx context.Context, ev event.Event) error {
+	_, _, err := e.Append(ctx, ev.PipelineID, []event.Event{ev})
+	return err
+}
+
 // EventStore is an event.Store over slices.
 type EventStore struct {
 	mu   sync.Mutex
@@ -272,20 +279,33 @@ func (s *EventStore) Last(_ context.Context, pipelineID string) (uint64, error) 
 	return uint64(len(s.logs[pipelineID])), nil
 }
 
-// Append implements event.Store.
-func (s *EventStore) Append(_ context.Context, last uint64, e event.Event, _ time.Time) error {
+// Latest implements event.Store.
+func (s *EventStore) Latest(_ context.Context, pipelineID string, _ []event.Event) (map[event.Subject]state.Version, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	l := s.logs[e.PipelineID]
+	out := map[event.Subject]state.Version{}
+	for _, e := range s.logs[pipelineID] {
+		out[e.Subject()] = max(out[e.Subject()], e.Version)
+	}
+	return out, nil
+}
+
+// AppendBatch implements event.Store.
+func (s *EventStore) AppendBatch(_ context.Context, last uint64, es []event.Event, _ time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l := s.logs[es[0].PipelineID]
 	if uint64(len(l)) != last {
 		return event.ErrBusy
 	}
 	for _, o := range l {
-		if o.Key() == e.Key() {
-			return event.ErrExists
+		for _, e := range es {
+			if o.Subject() == e.Subject() && o.Version >= e.Version {
+				return event.ErrExists
+			}
 		}
 	}
-	s.logs[e.PipelineID] = append(l, e)
+	s.logs[es[0].PipelineID] = append(l, es...)
 	return nil
 }
 

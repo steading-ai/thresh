@@ -8,12 +8,13 @@
 // local stack's load driver runs. It stops an agent once its environment
 // has ended, as the synthetic backend's terminate does locally.
 //
-// It polls ListEnvironments rather than following WatchEvents: one list
-// of the live environments covers every build, retries included, with
-// no stream to hold or resume, and an environment is listed once it is
-// booting, which is when its acquisition token is published. A stream
-// held through the run would hold one of the deployment's few Lambda
-// executions for its whole length.
+// It polls ListEnvironments, one list for each of the run's queues,
+// rather than following WatchEvents: the live environments cover every
+// build, retries included, with no stream to hold or resume, and an
+// environment is listed once it is booting, which is when its
+// acquisition token is published. A stream held through the run would
+// hold one of the deployment's few Lambda executions for its whole
+// length.
 package agenthost
 
 import (
@@ -179,24 +180,32 @@ type Native struct {
 	Ops threshv1connect.OperatorServiceClient
 	// As returns ctx carrying the token.
 	As func(ctx context.Context) context.Context
+	// Queues are the IDs of the queues whose environments Live lists, so
+	// it reads the run's environments alone, however many others the
+	// deployment holds.
+	Queues []string
 }
 
-// Live implements Environments, reading every page.
+// Live implements Environments, reading every page of each queue's live
+// environments.
 func (n Native) Live(ctx context.Context) ([]Env, error) {
 	var out []Env
-	page := ""
-	for {
-		res, err := n.Ops.ListEnvironments(n.As(ctx), &threshv1.ListEnvironmentsRequest{Live: true, PageSize: 100, PageToken: page})
-		if err != nil {
-			return nil, err
-		}
-		for _, e := range res.GetEnvironments() {
-			out = append(out, Env{ID: e.GetEnvironmentId(), JobID: e.GetJobId(), QueueID: e.GetQueueId(), State: e.GetState()})
-		}
-		if page = res.GetNextPageToken(); page == "" {
-			return out, nil
+	for _, q := range n.Queues {
+		page := ""
+		for {
+			res, err := n.Ops.ListEnvironments(n.As(ctx), &threshv1.ListEnvironmentsRequest{QueueId: q, Live: true, PageSize: 100, PageToken: page})
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range res.GetEnvironments() {
+				out = append(out, Env{ID: e.GetEnvironmentId(), JobID: e.GetJobId(), QueueID: e.GetQueueId(), State: e.GetState()})
+			}
+			if page = res.GetNextPageToken(); page == "" {
+				break
+			}
 		}
 	}
+	return out, nil
 }
 
 // Ended implements Environments: an environment terminated, failed or

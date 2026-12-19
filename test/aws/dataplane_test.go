@@ -46,7 +46,7 @@ var _ = Describe("The deployment's data plane", Label(testsupport.AWS, testsuppo
 
 	It("filters the reactor's stream to the entities it handles, so log chunks never invoke it", Label(testsupport.Req(10)), func(ctx SpecContext) {
 		m := defs.ReactorStream
-		got := mapping(ctx, lambda.NewFromConfig(cfg), deployed("thresh")+"-"+m.Function, "dynamodb")
+		got := mapping(ctx, lambda.NewFromConfig(cfg), deployed("thresh")+"-"+m.Function, ":table/"+suite.Table+"/stream/")
 		Expect(aws.ToString(got.State)).To(Equal("Enabled"))
 		Expect(aws.ToInt32(got.BatchSize)).To(BeEquivalentTo(m.BatchSize))
 		Expect(aws.ToInt32(got.ParallelizationFactor)).To(BeEquivalentTo(m.ParallelizationFactor))
@@ -68,7 +68,7 @@ var _ = Describe("The deployment's data plane", Label(testsupport.AWS, testsuppo
 	It("feeds each queue to its function as defs describes", func(ctx SpecContext) {
 		client := lambda.NewFromConfig(cfg)
 		for _, m := range defs.QueueMappings {
-			got := mapping(ctx, client, deployed("thresh")+"-"+m.Function, deployed(m.Queue))
+			got := mapping(ctx, client, deployed("thresh")+"-"+m.Function, ":"+deployed(m.Queue))
 			Expect(aws.ToString(got.State)).To(Equal("Enabled"), m.Queue)
 			Expect(aws.ToInt32(got.BatchSize)).To(BeEquivalentTo(m.BatchSize), m.Queue)
 			if m.ReportBatchItemFailures {
@@ -153,7 +153,7 @@ var _ = Describe("The deployment's data plane", Label(testsupport.AWS, testsuppo
 })
 
 // mapping is the function's event-source mapping whose source ARN contains
-// source.
+// source, such as a queue's ":name" or a table's ":table/name/stream/".
 func mapping(ctx SpecContext, client *lambda.Client, function, source string) lambdatypes.EventSourceMappingConfiguration {
 	GinkgoHelper()
 	var found []lambdatypes.EventSourceMappingConfiguration

@@ -1,6 +1,10 @@
 package main
 
 import (
+	"bytes"
+	"compress/gzip"
+	"crypto/rand"
+	"encoding/base64"
 	"fmt"
 	"time"
 
@@ -47,7 +51,15 @@ var _ = Describe("The edge's configuration", Label(testsupport.Unit, testsupport
 	})
 
 	It("keeps a chunk of incompressible output, gzipped and base64-encoded, under Lambda's invocation payload", func() {
-		Expect(int(maxChunk)*4/3 + 64<<10).To(BeNumerically("<", routes.MaxInvokePayload))
+		raw := make([]byte, maxChunk)
+		_, _ = rand.Read(raw)
+		var gz bytes.Buffer
+		w := gzip.NewWriter(&gz)
+		_, err := w.Write(raw)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(w.Close()).To(Succeed())
+		// 64 KiB for the event's other fields: headers, path and context.
+		Expect(base64.StdEncoding.EncodedLen(gz.Len()) + 64<<10).To(BeNumerically("<", routes.MaxInvokePayload))
 	})
 
 	It("refuses a heartbeat interval over half the heartbeat-loss deadline, which would lose healthy environments' jobs", Label(testsupport.Req(21)), func() {

@@ -59,7 +59,6 @@ import (
 	"github.com/steading-ai/thresh/internal/store/items"
 )
 
-// settings is the edge's configuration.
 // maxChunk is the largest chunk an agent may cut. A chunk reaches the edge
 // gzipped and base64-encoded in an HTTP API event, which Lambda refuses
 // past routes.MaxInvokePayload; incompressible output gzips to about its
@@ -67,6 +66,7 @@ import (
 // the event's other fields, and within the edge's own limit.
 const maxChunk = min(logs.DefaultMaxChunkSize, 4<<20)
 
+// settings is the edge's configuration.
 type settings struct {
 	Addr              string   `config:"addr"`
 	Table             string   `config:"table"`

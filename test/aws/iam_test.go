@@ -44,7 +44,8 @@ var roleCases = []roleCase{
 	{suffix: "environment-build", omits: []string{"dynamodb:GetItem", "kms:Sign", "ssm:PutParameter"}},
 	{suffix: "timers-scheduler", omits: []string{"dynamodb:GetItem", "s3:GetObject", "kms:Sign", "ec2:RunInstances"}},
 	// The workload-identity role whose sessions the edge narrows to one
-	// job: what it may sign depends on session tags a simulation can't
+	// job; prod's names it thresh-stead-jobs (contrib/terraform/prod), which
+	// is <name>-jobs. What it may sign depends on session tags a simulation can't
 	// supply, which the signing spec proves live, but nothing makes it a
 	// reader of the deployment's own state.
 	{suffix: "jobs", omits: []string{"dynamodb:GetItem", "ssm:GetParameter", "s3:GetObject", "sqs:SendMessage"}},

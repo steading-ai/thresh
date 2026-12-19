@@ -26,6 +26,7 @@ import (
 	"github.com/steading-ai/thresh/internal/adapters/fleet"
 	"github.com/steading-ai/thresh/internal/adapters/idle"
 	"github.com/steading-ai/thresh/internal/domain/config"
+	"github.com/steading-ai/thresh/internal/infra/defs"
 	"github.com/steading-ai/thresh/internal/testsupport"
 )
 
@@ -498,8 +499,26 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 				}
 				quiet(Default)
 			}
-			GinkgoWriter.Printf("idle window of %s from %s to %s\n", window, start.Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339))
-		}, SpecTimeout(window+30*time.Minute))
+			end := time.Now().UTC()
+			GinkgoWriter.Printf("idle window of %s from %s to %s\n", window, start.Format(time.RFC3339), end.Format(time.RFC3339))
+
+			// Lambda publishes a minute's metrics a few minutes after it.
+			select {
+			case <-ctx.Done():
+				Fail("the wait for the window's metrics was cut short: " + ctx.Err().Error())
+			case <-time.After(metricsDelay):
+			}
+			var functions []string
+			for _, f := range defs.Functions {
+				functions = append(functions, suite.Table+"-"+f.Name)
+			}
+			counts, err := probe.Invocations(ctx, functions, start, end)
+			Expect(err).NotTo(HaveOccurred())
+			for _, fn := range functions {
+				AddReportEntry("invocations of "+fn+" in the idle window", counts[fn])
+			}
+			Expect(counts).To(HaveEach(BeZero()), "every function's invocations through the idle window")
+		}, SpecTimeout(window+metricsDelay+30*time.Minute))
 })
 
 // idleWindow is how long the idle spec watches: THRESH_AWS_IDLE_MINUTES,
@@ -746,3 +765,8 @@ func deploymentInstances(ctx context.Context, ec *ec2.Client, deployment string)
 	}
 	return out, nil
 }
+
+// metricsDelay is how long the idle spec waits after its window before it
+// reads the window's invocations, which Lambda publishes to CloudWatch
+// some minutes late.
+const metricsDelay = 5 * time.Minute

@@ -1,12 +1,12 @@
 # Load run on AWS: CloudWatch
 
-What CloudWatch recorded of the load run that [`report-aws.md`](report-aws.md) reports: the four scenarios, run with `THRESH_LOAD_TARGET=aws` from commit `b364150` against the deployment `thresh-sandbox` in `us-east-1`, which ran `main` at `691f478` with the fake backend. The operator read these figures from CloudWatch's metrics and the functions' logs over 2026-12-19 20:35:32Z to 21:40:00Z, the window of the four scenarios together. The suite reads no CloudWatch, so no run regenerates this page. Each figure is a total or a maximum over the whole window, not a scenario's. The prod deployment, which shares the account, recorded no Lambda error and no throttle in the window.
+What CloudWatch recorded of the load run that [`report-aws.md`](report-aws.md) reports: the four scenarios, run with `THRESH_LOAD_TARGET=aws` from commit `a4ed23b` against the deployment `thresh-sandbox` in `us-east-1`, which ran `main` at `691f478` with the fake backend. The operator read these figures from CloudWatch's metrics and the functions' logs over 2026-12-19 20:35:32Z to 21:40:00Z, the window of the four scenarios together. The suite reads no CloudWatch, so no run regenerates this page. Each figure is a total or a maximum over the whole window, not a scenario's. The prod deployment, which shares the account, recorded no Lambda error and no throttle in the window.
 
 ## Scenarios
 
-All four passed, each holding 200 environments at its peak ([`report-aws.md`](report-aws.md)): 2,325 jobs in all.
+All four passed, each holding 200 environments at its peak ([`report-aws.md`](report-aws.md)): 2,325 jobs in all. The spec time is the whole spec's as the run printed it, its setup and teardown included, so it is longer than the scenario's duration in [`report-aws.md`](report-aws.md).
 
-| Scenario | Jobs | Run time |
+| Scenario | Jobs | Spec time |
 |---|---:|---:|
 | Saturation | 600 | 1045 s |
 | Burst and drain | 400 | 765 s |
@@ -45,7 +45,7 @@ The consumed units are the table's, so they include the suite's own reads: its m
 
 ## SQS
 
-The events queue, the FIFO queue that feeds the pipelines' event logs (`defs.Events` in [`internal/infra/defs`](../../internal/infra/defs/queue.go)), was sent 14,242 messages, and its oldest message was at most 6 seconds old. No dead-letter queue received a message.
+The events queue, the FIFO queue that feeds the pipelines' event logs (`defs.Events` in [`internal/infra/defs`](../../internal/infra/defs/queue.go)), was sent 14,242 messages, and its oldest message was at most 6 seconds old. No dead-letter queue received a message, and the stream-recovery queue, the reactor's stream mapping's on-failure destination, received no new record.
 
 ## The functions' logs
 
@@ -54,7 +54,7 @@ The reactor logged:
 - no `log changed under the write` and no `stale event dropped`, so each pipeline's event log had one writer and dropped nothing;
 - no `reactor stopped`;
 - 132 lines of Parameter Store's `ThrottlingException`, about 20 stream records whose `acquisition: writing /thresh/env/<id>/acquisition-token: SSM PutParameter, exceeded maximum number of attempts` failed their batch, each of which succeeded on a later attempt;
-- 34 lines of `TransactionConflict`: 28 on the global counter, `CAPACITY#GLOBAL` / `COUNTER`, 3 on the month's spending ledger, `SPEND#…` / `LEDGER`, and 2 on a queue's counter.
+- 34 lines of `TransactionConflict`, among them 28 on the global counter, `CAPACITY#GLOBAL` / `COUNTER`, 3 on the month's spending ledger, `SPEND#…` / `LEDGER`, and 2 on a queue's counter.
 
 The timers function logged `scheduling a pass for a starved queue` 3 times and swept acquisition tokens 13 times.
 
@@ -82,6 +82,6 @@ The run's cost from the consumed units and the invocations above, at ADR 0008's 
 
 API Gateway's HTTP API requests, one for each `edge` invocation at $1.00 a million, add `361779 × 1.00 / 10⁶ = $0.362`, for `$2.003`, or `$0.00086` a job.
 
-The local load report predicts less. Its mean units per request and per invocation ([`report.md`](report.md)), applied to this run's own counts, each edge operation's 2xx answers in each scenario ([`report-aws.md`](report-aws.md)) at that scenario's local means and each function's invocations above at its mean over the four local scenarios, give 609,859 write units and 1,646,252 read units: 262 and 708 a job, and `$0.672` with the Lambda requests, `$0.00029` a job. The measured writes are 1.13 times that, within the 20% `docs/capacity.md`'s measurement plan allows; the reads are 5.5 times, and include the suite's scans above. [`docs/capacity.md`](../capacity.md)'s workload model, 795 write and 2,876 read units a job, is for jobs of 600 seconds writing 600 chunks; this run's wrote `298861 / 2325 = 128.5` chunks a job.
+The local load report predicts less. Its mean units per request and per invocation ([`report.md`](report.md)), applied to this run's own counts, each edge operation's 2xx answers in each scenario ([`report-aws.md`](report-aws.md)) at that scenario's local means and each function's invocations above at its mean over the four local scenarios, give 609,859 write units and 1,646,252 read units: 262 and 708 a job, and `$0.672` with the Lambda requests, `$0.00029` a job. The measured writes are 1.13 times that, within the 20% `docs/capacity.md`'s measurement plan allows; the reads are 5.5 times, and include the suite's scans above. [`docs/capacity.md`](../capacity.md)'s workload model, 795 write and 2,876 read units a job, is for jobs of 600 seconds writing 600 chunks; this run's agents made `298861 / 2325 = 128.5` chunk upload requests a job, 587 of them answered 5xx, 544 of those by Chaos's fault proxy without reaching the table.
 
 Not measured: Lambda's duration in GB-seconds, since only each function's p99 was read and not its total; SQS requests other than the events queue's sends; KMS, S3, Parameter Store and CloudWatch Logs; and the bill itself, from Cost Explorer.

@@ -21,7 +21,7 @@ AWS limits the provisioner meets:
 - Spot and On-Demand vCPU quotas default to 5, adjustable ([instance quotas](https://docs.aws.amazon.com/ec2/latest/instancetypes/ec2-instance-quotas.html)).
 - Lambda adds up to 1,000 execution environments per 10 seconds per function ([Lambda scaling](https://docs.aws.amazon.com/lambda/latest/dg/scaling-behavior.html)).
 
-On AWS, the load suite's run against the sandbox in `us-east-1` on 2026-12-19 held 200 environments under one global limit through four scenarios and 2,325 jobs. The global counter was the hottest item: the reactor logged 28 transaction conflicts on it, each retried, and every scenario's audit found the counters back at zero with no drift. Fairness and the drain held as they do locally, and no function was throttled (`docs/load/report-aws.md`, `docs/load/cloudwatch-aws.md`, `docs/capacity.md` "Measured on AWS").
+On AWS, the load suite's run against the sandbox in `us-east-1` on 2026-12-19 held 200 environments under one global limit through four scenarios and 2,325 jobs. The global counter was the hottest item: the reactor logged 28 transaction conflicts on it, and every scenario's audit found the counters back at zero with no drift. Fairness and the drain held as they do locally, and no function was throttled (`docs/load/report-aws.md`, `docs/load/cloudwatch-aws.md`, `docs/capacity.md` "Measured on AWS").
 
 ## Accounting
 

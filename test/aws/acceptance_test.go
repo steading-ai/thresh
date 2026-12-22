@@ -733,11 +733,22 @@ func commands(jobs []*threshv1.Job) []*threshv1.Job {
 	return out
 }
 
-// attempts returns the attempts of the step labelled label, in order.
+// attempts returns every attempt of the step labelled label, oldest
+// first. GetBuildGraph holds only each step's latest attempt, so this
+// lists all of the build's jobs.
 func attempts(ctx context.Context, api *native, build, label string) []*threshv1.Job {
 	GinkgoHelper()
-	jobs, _ := graphOf(ctx, api, build)
-	js := labelled(jobs, label)
+	var all []*threshv1.Job
+	token := ""
+	for {
+		got, err := api.jobs.ListJobs(api.as(ctx), &threshv1.ListJobsRequest{BuildId: build, PageSize: 100, PageToken: token})
+		Expect(err).NotTo(HaveOccurred(), "listing build %s's jobs", build)
+		all = append(all, got.GetJobs()...)
+		if token = got.GetNextPageToken(); token == "" {
+			break
+		}
+	}
+	js := labelled(all, label)
 	slices.SortFunc(js, func(a, b *threshv1.Job) int { return int(a.GetAttempt() - b.GetAttempt()) })
 	return js
 }

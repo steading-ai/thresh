@@ -217,6 +217,19 @@ func (a *awsTarget) up(ctx context.Context) {
 	a.lambda = report.Concurrency{Total: c.Total, Unreserved: c.Unreserved}
 	AddReportEntry("Lambda concurrency", fmt.Sprintf("%d, %d unreserved", c.Total, c.Unreserved))
 
+	By("checking the deployment provisions with the fake backend, since the suite runs every environment's agent itself")
+	reactor := a.table + "-reactor"
+	var running string
+	if err := a.retrier.Do(ctx, "lambda:GetFunctionConfiguration", func(ctx context.Context) (err error) {
+		running, err = lambdaquota.Backend(ctx, lambda, reactor)
+		return err
+	}); err != nil {
+		Fail(err.Error())
+	}
+	if running != "fake" {
+		Fail(fmt.Sprintf("%s provisions with the %q backend; the load suite runs against a deployment whose backend is fake (docs/development.md, \"Load\")", reactor, running))
+	}
+
 	By("checking the deployment's answers carry a Date header, which the clock check reads")
 	a.skew = dateSkew(ctx, a.endpoint+"/")
 

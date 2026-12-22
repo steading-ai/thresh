@@ -1,6 +1,7 @@
 // Package lambdaquota reads an account's Lambda concurrency, which the
 // load suite records with a run against a deployment, so its result says
-// what capacity it ran against. It only reads.
+// what capacity it ran against, and the backend a deployment's reactor
+// provisions with, which the suite checks before it starts. It only reads.
 package lambdaquota
 
 import (
@@ -13,9 +14,10 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/lambda"
 )
 
-// API is the part of the Lambda client Read calls.
+// API is the part of the Lambda client Read and Backend call.
 type API interface {
 	GetAccountSettings(ctx context.Context, in *lambda.GetAccountSettingsInput, opts ...func(*lambda.Options)) (*lambda.GetAccountSettingsOutput, error)
+	GetFunctionConfiguration(ctx context.Context, in *lambda.GetFunctionConfigurationInput, opts ...func(*lambda.Options)) (*lambda.GetFunctionConfigurationOutput, error)
 }
 
 // Concurrency is the account's Lambda concurrency in the client's Region
@@ -48,4 +50,18 @@ func Read(ctx context.Context, api API) (Concurrency, error) {
 	}
 	l := out.AccountLimit
 	return Concurrency{Total: int(l.ConcurrentExecutions), Unreserved: int(aws.ToInt32(l.UnreservedConcurrentExecutions))}, nil
+}
+
+// Backend returns the THRESH_BACKEND the function named function runs
+// with, the backend a deployment's reactor provisions with, or "" when
+// it has none.
+func Backend(ctx context.Context, api API, function string) (string, error) {
+	out, err := api.GetFunctionConfiguration(ctx, &lambda.GetFunctionConfigurationInput{FunctionName: aws.String(function)})
+	if err != nil {
+		return "", fmt.Errorf("lambdaquota: GetFunctionConfiguration %s: %w", function, err)
+	}
+	if out.Environment == nil {
+		return "", nil
+	}
+	return out.Environment.Variables["THRESH_BACKEND"], nil
 }

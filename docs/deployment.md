@@ -128,7 +128,7 @@ An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and bac
 
 ### Verifying the deployment
 
-The epic's AWS work is small in volume. Each row estimates its node's spend at the prices above and below, with the assumption it rests on. The estimates assume `t4g.small` environments and `c7g.large` image builds. Thresh#113 chose `c7g.large` and up for environments (`ec2.InstanceTypes`), launched as Spot; what those hours cost at Spot prices is **unverified** until the sandbox's bill shows it.
+The epic's AWS work is small in volume. Each row estimates its node's spend at the prices above and below, with the assumption it rests on. The rows before thresh#115 assume `t4g.small` environments and `c7g.large` image builds; thresh#115's prices its environments as `c7g.large`, the smallest that thresh#113 chose for environments (`ec2.InstanceTypes`), at the on-demand rate. They launch as Spot, so each estimate is at most what those hours cost.
 
 | Node | What runs | Estimate |
 |---|---|---:|

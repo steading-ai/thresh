@@ -688,7 +688,8 @@ func liveEnvironments(ctx context.Context, api *native, queue string) ([]*thresh
 	}
 }
 
-// graphOf returns build's jobs, every attempt included, and its edges.
+// graphOf returns build's jobs, the latest attempt of each step's, and
+// its edges.
 func graphOf(ctx context.Context, api *native, build string) ([]*threshv1.Job, []*threshv1.JobEdge) {
 	GinkgoHelper()
 	got, err := api.builds.GetBuildGraph(api.as(ctx), &threshv1.GetBuildGraphRequest{BuildId: build})

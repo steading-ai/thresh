@@ -608,13 +608,18 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 			}
 			writes, err := probe.Writes(ctx, table, start, end)
 			Expect(err).NotTo(HaveOccurred())
-			received, err := probe.Received(ctx, ec2Events, start, end)
+			// A message received in the minute before the window may invoke
+			// the reactor in its first minute.
+			received, err := probe.Received(ctx, ec2Events, start.Add(-time.Minute), end)
 			Expect(err).NotTo(HaveOccurred())
 			AddReportEntry("write units of "+suite.Table+" in the idle window", writes[suite.Table])
 			AddReportEntry("messages "+ec2Events[0]+" received in the idle window", received[ec2Events[0]])
 
 			// Nothing wrote to the table, so no stream record and no event
-			// of a pipeline reached the reactor. Each deployment's EC2 rule
+			// of a pipeline reached the reactor: TTL deletions consume no
+			// write capacity, but the reactor's filter passes no removal
+			// (defs.ReactorStream), so a deployment without that filter
+			// fails here when TTL runs in the window. Each deployment's EC2 rule
 			// matches every instance of the account, whose state-change
 			// events carry no tags (docs/deployment.md), so another
 			// deployment's instances reach this reactor through its EC2

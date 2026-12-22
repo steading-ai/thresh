@@ -122,9 +122,9 @@ With no work, a deployment runs no compute: no function is invoked on a schedule
 | DynamoDB point-in-time recovery, which the module turns on | $0.20 a GB-month of the table's size[^ddb-pitr] | by the table's size |
 | S3 storage of logs and artifacts | $0.023 a GB-month[^s3-price] | by what is kept |
 | CloudWatch Logs storage | $0.03 a GB-month[^cwl-price] | by what is kept |
-| The Lambda event-source mappings' polling of the SQS queues | SQS requests, the first million a month free[^sqs-price] | measured by thresh#115 |
+| The Lambda event-source mappings' polling of the SQS queues | SQS requests, the first million a month free[^sqs-price] | `$0` within the free tier for two deployments, December 2026 |
 
-An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and backups, plus any SQS polling past the free tier. Through 2026-12-22, with prod and the sandbox's 12 event-source mappings polling in one account, Cost Explorer showed the account's SQS cost for December at $0.
+An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and backups, plus any SQS polling past the free tier. Through 2026-12-22, with the 12 SQS event-source mappings of prod and the sandbox polling in one account, Cost Explorer's estimate of the account's SQS cost for December was $0, the requests within the free tier.
 
 Each deployment's EventBridge rule for EC2 matches every instance of the account, since an instance state-change event carries the instance's ID and no tags. With more than one deployment in an account, each deployment's reactor is invoked for the other deployments' instances and ignores them: an idle deployment's reactor runs about once for each state change of another deployment's instance, and does no work. A deployment alone in its account has none of these invocations.
 

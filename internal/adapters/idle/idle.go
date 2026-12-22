@@ -86,8 +86,8 @@ func (p Probe) Received(ctx context.Context, queues []string, start, end time.Ti
 // consumed from start to end: the sum of its AWS/DynamoDB
 // ConsumedWriteCapacityUnits metric
 // (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/metrics-dimensions.html).
-// A table nothing wrote to has no stream records from the writes of the
-// deployment.
+// A table that consumed none was written by nothing but TTL, whose
+// deletions consume no write capacity.
 func (p Probe) Writes(ctx context.Context, tables []string, start, end time.Time) (map[string]float64, error) {
 	return p.sums(ctx, "AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", tables, start, end)
 }

@@ -47,7 +47,8 @@ type Config struct {
 	ReportBatchItemFailures bool
 	// FilterSortKeys, when set, are the sort keys whose records are
 	// delivered, and FilterPartitionKeys the partition keys whose records
-	// also are; the rest are passed over, as a mapping's filter does.
+	// also are, by the record's new image; the rest, and every removal,
+	// are passed over, as a mapping's filter does.
 	FilterSortKeys      []string
 	FilterPartitionKeys []string
 	// OnFailureQueueURL is the SQS queue a discarded batch's shard and

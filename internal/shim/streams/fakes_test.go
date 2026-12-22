@@ -38,11 +38,21 @@ func keyed(pk, sk string, seq int) types.Record {
 			SequenceNumber:              aws.String(seqNum(seq)),
 			ApproximateCreationDateTime: &created,
 			Keys:                        map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}, "sk": &types.AttributeValueMemberS{Value: sk}},
-			NewImage:                    map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}},
+			NewImage:                    map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: pk}, "sk": &types.AttributeValueMemberS{Value: sk}},
 			StreamViewType:              types.StreamViewTypeNewAndOldImages,
 			SizeBytes:                   aws.Int64(10),
 		},
 	}
+}
+
+// removed returns the stream record of the removal of the item at pk and
+// sk, as a TTL deletion's is: an old image and no new one.
+func removed(pk, sk string, seq int) types.Record {
+	r := keyed(pk, sk, seq)
+	r.EventName = types.OperationTypeRemove
+	r.Dynamodb.OldImage, r.Dynamodb.NewImage = r.Dynamodb.NewImage, nil
+	r.UserIdentity = &types.Identity{Type: aws.String("Service"), PrincipalId: aws.String("dynamodb.amazonaws.com")}
+	return r
 }
 
 func seqNum(seq int) string { return "1" + strconv.Itoa(1000+seq) }

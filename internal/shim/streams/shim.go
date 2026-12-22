@@ -240,9 +240,9 @@ func (s *Shim) passes(r types.Record) bool {
 }
 
 // Passes reports whether a mapping filtering on sortKeys and
-// partitionKeys, the values of sk and of partitionKey a record's keys may
-// hold, delivers r: any record when both are empty, else one whose key
-// holds one of them.
+// partitionKeys, the values of sk and of partitionKey a record's new
+// image may hold, delivers r: any record when both are empty, else one
+// whose new image holds one of them, which a removal's record never does.
 func Passes(sortKeys, partitionKeys []string, partitionKey string, r types.Record) bool {
 	if len(sortKeys) == 0 && len(partitionKeys) == 0 {
 		return true
@@ -250,10 +250,11 @@ func Passes(sortKeys, partitionKeys []string, partitionKey string, r types.Recor
 	if r.Dynamodb == nil {
 		return false
 	}
-	if sk, ok := r.Dynamodb.Keys["sk"].(*types.AttributeValueMemberS); ok && slices.Contains(sortKeys, sk.Value) {
+	image := r.Dynamodb.NewImage
+	if sk, ok := image["sk"].(*types.AttributeValueMemberS); ok && slices.Contains(sortKeys, sk.Value) {
 		return true
 	}
-	pk, ok := r.Dynamodb.Keys[partitionKey].(*types.AttributeValueMemberS)
+	pk, ok := image[partitionKey].(*types.AttributeValueMemberS)
 	return ok && slices.Contains(partitionKeys, pk.Value)
 }
 

@@ -92,6 +92,9 @@ func (s *stream) GetRecords(_ context.Context, in *dynamodbstreams.GetRecordsInp
 			Keys: map[string]types.AttributeValue{
 				"pk": &types.AttributeValueMemberS{Value: "J"}, "sk": &types.AttributeValueMemberS{Value: s.sks[i-s.first]},
 			},
+			NewImage: map[string]types.AttributeValue{
+				"pk": &types.AttributeValueMemberS{Value: "J"}, "sk": &types.AttributeValueMemberS{Value: s.sks[i-s.first]},
+			},
 		}})
 		at = i + 1
 	}
@@ -234,6 +237,7 @@ func (s *bigStream) GetRecords(_ context.Context, in *dynamodbstreams.GetRecords
 		out.Records = append(out.Records, types.Record{EventID: aws.String(s.seq(at)), Dynamodb: &types.StreamRecord{
 			SequenceNumber: aws.String(s.seq(at)),
 			Keys:           map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: "J"}, "sk": &types.AttributeValueMemberS{Value: "JOB"}},
+			NewImage:       map[string]types.AttributeValue{"pk": &types.AttributeValueMemberS{Value: "J"}, "sk": &types.AttributeValueMemberS{Value: "JOB"}},
 		}})
 		at++
 	}

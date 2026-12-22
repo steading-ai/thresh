@@ -239,8 +239,8 @@
       "batch_size": 100,
       "bisect_batch_on_function_error": true,
       "filter_criteria": [
-        "{\"dynamodb\":{\"Keys\":{\"sk\":{\"S\":[\"BUILD\",\"JOB\",\"ENV\",\"AGENT\",\"PIPELINE\",\"QUEUE\",\"UPLOAD\",\"CONFIG\"]}}}}",
-        "{\"dynamodb\":{\"Keys\":{\"pk\":{\"S\":[\"CAPACITY#GLOBAL\",\"ACTIVITY#0\",\"ACTIVITY#1\",\"ACTIVITY#2\",\"ACTIVITY#3\",\"ACTIVITY#4\",\"ACTIVITY#5\",\"ACTIVITY#6\",\"ACTIVITY#7\",\"ACTIVITY#8\",\"ACTIVITY#9\",\"ACTIVITY#10\",\"ACTIVITY#11\",\"ACTIVITY#12\",\"ACTIVITY#13\",\"ACTIVITY#14\",\"ACTIVITY#15\"]}}}}"
+        "{\"dynamodb\":{\"NewImage\":{\"sk\":{\"S\":[\"BUILD\",\"JOB\",\"ENV\",\"AGENT\",\"PIPELINE\",\"QUEUE\",\"UPLOAD\",\"CONFIG\"]}}}}",
+        "{\"dynamodb\":{\"NewImage\":{\"pk\":{\"S\":[\"CAPACITY#GLOBAL\",\"ACTIVITY#0\",\"ACTIVITY#1\",\"ACTIVITY#2\",\"ACTIVITY#3\",\"ACTIVITY#4\",\"ACTIVITY#5\",\"ACTIVITY#6\",\"ACTIVITY#7\",\"ACTIVITY#8\",\"ACTIVITY#9\",\"ACTIVITY#10\",\"ACTIVITY#11\",\"ACTIVITY#12\",\"ACTIVITY#13\",\"ACTIVITY#14\",\"ACTIVITY#15\"]}}}}"
       ],
       "function": "reactor",
       "maximum_batching_window_in_seconds": 0,

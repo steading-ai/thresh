@@ -29,7 +29,8 @@ type EventSourceMapping struct {
 	OnFailure string
 	// FilterSortKeys, when set, are the sort keys whose records reach the
 	// function, and FilterPartitionKeys the partition keys whose records
-	// also do; the mapping drops the rest (FilterCriteria).
+	// also do; the mapping drops the rest, and every removal, whose record
+	// has no new image (FilterCriteria).
 	FilterSortKeys      []string
 	FilterPartitionKeys []string
 }
@@ -37,9 +38,11 @@ type EventSourceMapping struct {
 // FilterCriteria returns the mapping's filter as the patterns of
 // CreateEventSourceMapping's FilterCriteria, any of which a record passes
 // by matching: one for a sort key in FilterSortKeys and one for a
-// partition key in FilterPartitionKeys
-// (https://docs.aws.amazon.com/lambda/latest/dg/with-ddb-filtering.html,
-// "Filtering with table keys"). It is empty when there is no filter.
+// partition key in FilterPartitionKeys. Each matches the key in the
+// record's new image, which a removal's record lacks, so no removal,
+// a TTL deletion included, passes
+// (https://docs.aws.amazon.com/lambda/latest/dg/with-ddb-filtering.html).
+// It is empty when there is no filter.
 func (m EventSourceMapping) FilterCriteria() []string {
 	var out []string
 	for _, f := range []struct {
@@ -49,7 +52,7 @@ func (m EventSourceMapping) FilterCriteria() []string {
 		if len(f.values) == 0 {
 			continue
 		}
-		pattern := map[string]any{"dynamodb": map[string]any{"Keys": map[string]any{f.key: map[string]any{"S": f.values}}}}
+		pattern := map[string]any{"dynamodb": map[string]any{"NewImage": map[string]any{f.key: map[string]any{"S": f.values}}}}
 		b, _ := json.Marshal(pattern)
 		out = append(out, string(b))
 	}

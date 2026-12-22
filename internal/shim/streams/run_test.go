@@ -74,6 +74,23 @@ var _ = Describe("reading a stream", Label(testsupport.Unit, testsupport.Req(34)
 		Expect(order).To(Equal([]string{seqNum(2), seqNum(4)}))
 	})
 
+	It("passes over every removal, such as a TTL deletion of an ended job, whose record has no new image", func(ctx SpecContext) {
+		cfg := streams.FromMapping(defs.ReactorStream)
+		s := &stream{
+			shards: []types.Shard{{ShardId: aws.String("s")}},
+			records: map[string][]types.Record{
+				"s": {removed("JOB#j", "JOB", 1), removed("CAPACITY#GLOBAL", "COUNTER", 2), record("JOB#k", 3)},
+			},
+		}
+		inv := &invoker{respond: ok}
+		run(ctx, cfg, s, inv, 1)
+		var order []string
+		for _, b := range inv.Batches() {
+			order = append(order, b...)
+		}
+		Expect(order).To(Equal([]string{seqNum(3)}))
+	})
+
 	It("keeps each partition key's records in order while keys proceed in parallel", func(ctx SpecContext) {
 		cfg := streams.FromMapping(defs.ReactorStream)
 		cfg.BatchSize = 1

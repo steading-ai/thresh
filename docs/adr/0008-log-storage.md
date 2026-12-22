@@ -223,7 +223,7 @@ At any rate, a chunk of up to 7.75 KiB costs less as a DynamoDB item than as an 
 - **Uploads that cost more.** The order check reads two items a chunk, strongly consistent: one read unit each up to 4 KB, two for an inline item between 4 and 7 KiB. At 200 chunks a second, that is about $130 a month, against $1,110 for storing 2 KiB chunks.
 - **A compaction deadline.** The chunk expiry gives the compactor two days after the longest job, so a compaction stuck longer than that loses its log. Its failures need an alarm, not just retries.
 - **What this doesn't decide.** How long logs are kept is a retention setting for the node that adds retention. The model's 30 days is only its assumption.
-- **What runs only on AWS.** The measurement below is the emulator's, and `docs/local-limitations.md` says why it predicts nothing about AWS latency. The deployment epic runs the `load` label against a real table, and confirms both the stream filter and the S3 conditional write.
+- **What runs only on AWS.** The measurement below is the emulator's, and `docs/local-limitations.md` says why it predicts nothing about AWS latency. On 2026-12-19 the `load` label ran against the sandbox's table in `us-east-1`: 2,325 jobs made 298,861 chunk uploads at p50 107 ms as the agents saw them, and the run's DynamoDB units and Lambda requests cost $1.641 in all, $0.00071 a job, with write units 1.13 times what the local units predict (`docs/load/report-aws.md`, `docs/load/cloudwatch-aws.md`).
 
 ## Alternatives rejected
 

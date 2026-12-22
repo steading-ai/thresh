@@ -34,25 +34,25 @@ Measured on 2026-12-19: the custom domain's front end undoes a request path's es
 
 Each function runs locally as one container under the Runtime Interface Emulator, which "does _not_ emulate Lambda's orchestration" (<https://github.com/aws/aws-lambda-runtime-interface-emulator>). So the local stack shows nothing of the default quota of 1,000 concurrent executions (new accounts start lower), the scaling limit of 1,000 execution environments per function every 10 seconds, throttled invocations, or cold-start latency (<https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html>). The `load` label measures Thresh's own behaviour at scale; the deployment epic measures these limits against a real account.
 
-The deployment epic measures these with the load label against the sandbox (`thresh#114`); the account's concurrency quota is still the new-account 10 that prod and the sandbox share, so that run waits for its increase.
+On 2026-12-19 the load label ran against the sandbox at 200 environments (`thresh#114`, `docs/load/report-aws.md`): no function was throttled or failed, with 925 of the account's 1,000 concurrent executions unreserved, and the edge peaked at 107 concurrent executions and the reactor at 116 (`docs/load/cloudwatch-aws.md`). Cold-start latency wasn't measured apart.
 
 ## DynamoDB throughput, partitions and transactions
 
 ExtendDB's dev image stores tables in SQLite (<https://github.com/ExtendDB/extenddb>) and models none of DynamoDB's per-partition throttling or adaptive capacity (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/burst-adaptive-capacity.html>), so the local stack never raises the throttling errors a hot key causes on AWS. It answers `TransactionConflictException` only while a `TransactWriteItems` holds an item (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>), and DynamoDB Local never does (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/DynamoDBLocal.UsageNotes.html>), so the local stack under-reports conflicts. A pipeline's event log moves one counter item for every build and job change (`docs/adr/0003-events-and-deadlines.md`, "Event history"), so how a busy pipeline's writers contend for it is among what only a real table shows. The deployment epic runs the `load` label against a real table to prove hot-key and conflict behaviour.
 
-The deployment epic measures these with the load label against the sandbox's table (`thresh#114`).
+On 2026-12-19 the load label ran against the sandbox's table at 200 environments (`thresh#114`): the table throttled 146 `TransactWriteItems` and counted 22,509 transaction conflicts, the reactor logged 28 conflicts on the global counter, and no pipeline's event log saw a second writer (`docs/load/cloudwatch-aws.md`). DynamoDB also answered 259 calls with HTTP 500 after the SDK's attempts, which the agents retried. Every scenario's audit found the counters at zero with no drift.
 
 ## DynamoDB Streams shards and retention
 
 ExtendDB gives every stream four fixed shards by partition-key hash (<https://github.com/ExtendDB/extenddb/blob/main/docs/differences-from-dynamodb.md>). A real stream splits shards, closes parents and keeps records for 24 hours (<https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Streams.html>), and a lagging consumer loses what the trim removes. The local Streams shim never sees a split or a trim. Shard lineage is Lambda's job on AWS, not Thresh's (`docs/adr/0003-events-and-deadlines.md`), and the deployment epic runs the reactor through a real split. The shim reads a child shard only after its parent, as Lambda does, which its unit specs check against an in-memory stream rather than a real split. It also keeps its shard positions in memory, so restarting it redelivers the whole stream; Lambda resumes from its checkpoints.
 
-On 2026-12-19 the `aws && dataplane` spec (`test/aws/dataplane_test.go`) found both deployed tables streaming as `internal/infra/defs` describes, and the reactor's mapping enabled with the batch size, parallelization, bisection, retries and filter `defs.ReactorStream` gives. Shard splits and a lagging consumer under load are for the load run of the deployment epic (`thresh#114`).
+On 2026-12-19 the `aws && dataplane` spec (`test/aws/dataplane_test.go`) found both deployed tables streaming as `internal/infra/defs` describes, and the reactor's mapping enabled with the batch size, parallelization, bisection, retries and filter `defs.ReactorStream` gives. Under the load run of 2026-12-19 the reactor's `IteratorAge` reached 53.4 seconds at most, far inside the stream's 24 hours, and no record went to the stream-recovery queue (`docs/load/cloudwatch-aws.md`); whether a shard split in that run wasn't read.
 
 ## DynamoDB latency and throughput
 
 The local measurements in `docs/adr/0008-log-storage.md` time ExtendDB, whose tables are one SQLite file on the developer's machine, so its write latency and the rate it sustains say nothing about DynamoDB's: an on-demand table serves a partition up to 1,000 write units a second and a table 40,000 by default (ADR 0001). The local `load` label checks that keys, conditions and ordering hold under concurrency; the deployment epic measures latency and throughput against a real table.
 
-The deployment epic records DynamoDB's own latency and throughput with the load label against the sandbox's table (`thresh#114`).
+On 2026-12-19 the load label ran against the sandbox's table (`thresh#114`): the table consumed 687,686 write and 9,006,090 read units in 65 minutes, and the agents saw a `job.state` at p50 97 ms and a chunk upload at p50 107 ms including their network path to `us-east-1` (`docs/load/report-aws.md`, `docs/load/cloudwatch-aws.md`). DynamoDB's own per-operation latency wasn't read.
 
 ## DynamoDB TTL timing
 

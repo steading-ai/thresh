@@ -98,8 +98,8 @@ var _ = Describe("The idle probe's invocation count", Label(testsupport.Unit, te
 
 	It("sums each function's Invocations across pages, and counts a function with no data as zero", func(ctx SpecContext) {
 		f := &fakeMetrics{pages: []*cloudwatch.GetMetricDataOutput{
-			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("f0"), Values: []float64{2, 1}}}, NextToken: aws.String("next")},
-			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("f0"), Values: []float64{4}}, {Id: aws.String("f1")}}},
+			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("m0"), Values: []float64{2, 1}}}, NextToken: aws.String("next")},
+			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("m0"), Values: []float64{4}}, {Id: aws.String("m1")}}},
 		}}
 		got, err := idle.Probe{Metrics: f}.Invocations(ctx, []string{"d-edge", "d-api", "d-reactor"}, start, end)
 		Expect(err).NotTo(HaveOccurred())
@@ -115,9 +115,29 @@ var _ = Describe("The idle probe's invocation count", Label(testsupport.Unit, te
 		Expect(*f.asked[0].EndTime).To(Equal(end))
 	})
 
+	It("reads the queues' received messages and the tables' consumed write units the same way", func(ctx SpecContext) {
+		for _, c := range []struct {
+			read                         func(idle.Probe) (map[string]float64, error)
+			namespace, metric, dimension string
+		}{
+			{func(p idle.Probe) (map[string]float64, error) { return p.Received(ctx, []string{"d-q"}, start, end) }, "AWS/SQS", "NumberOfMessagesReceived", "QueueName"},
+			{func(p idle.Probe) (map[string]float64, error) { return p.Writes(ctx, []string{"d-q"}, start, end) }, "AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName"},
+		} {
+			f := &fakeMetrics{pages: []*cloudwatch.GetMetricDataOutput{{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("m0"), Values: []float64{3, 4}}}}}}
+			got, err := c.read(idle.Probe{Metrics: f})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(got).To(Equal(map[string]float64{"d-q": 7}))
+			q := f.asked[0].MetricDataQueries[0].MetricStat
+			Expect(aws.ToString(q.Metric.Namespace)).To(Equal(c.namespace))
+			Expect(aws.ToString(q.Metric.MetricName)).To(Equal(c.metric))
+			Expect(aws.ToString(q.Metric.Dimensions[0].Name)).To(Equal(c.dimension))
+			Expect(aws.ToString(q.Metric.Dimensions[0].Value)).To(Equal("d-q"))
+		}
+	})
+
 	It("refuses a result CloudWatch couldn't compute, rather than reading it as zero", func(ctx SpecContext) {
 		f := &fakeMetrics{pages: []*cloudwatch.GetMetricDataOutput{
-			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("f0"), StatusCode: cwtypes.StatusCodeForbidden}}},
+			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("m0"), StatusCode: cwtypes.StatusCodeForbidden}}},
 		}}
 		_, err := idle.Probe{Metrics: f}.Invocations(ctx, []string{"d-edge"}, start, end)
 		Expect(err).To(MatchError(ContainSubstring("status Forbidden")))
@@ -125,7 +145,7 @@ var _ = Describe("The idle probe's invocation count", Label(testsupport.Unit, te
 
 	It("refuses a result CloudWatch failed to compute", func(ctx SpecContext) {
 		f := &fakeMetrics{pages: []*cloudwatch.GetMetricDataOutput{
-			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("f0"), StatusCode: cwtypes.StatusCodeInternalError, Values: []float64{0}}}},
+			{MetricDataResults: []cwtypes.MetricDataResult{{Id: aws.String("m0"), StatusCode: cwtypes.StatusCodeInternalError, Values: []float64{0}}}},
 		}}
 		_, err := idle.Probe{Metrics: f}.Invocations(ctx, []string{"d-edge"}, start, end)
 		Expect(err).To(MatchError(ContainSubstring("status InternalError")))

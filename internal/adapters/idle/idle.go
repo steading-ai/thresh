@@ -3,7 +3,8 @@
 // deployment's schedule group, which it does
 // only while a build or an environment hasn't ended
 // (docs/adr/0003-events-and-deadlines.md, "Reconciler"), and how often
-// the deployment's functions were invoked.
+// the deployment's functions were invoked, its queues received and its
+// table was written.
 package idle
 
 import (
@@ -70,43 +71,68 @@ func (p Probe) ReconcilerScheduled(ctx context.Context, group string) (bool, err
 // (https://docs.aws.amazon.com/lambda/latest/dg/monitoring-metrics-types.html).
 // A function with no data points counts zero.
 func (p Probe) Invocations(ctx context.Context, functions []string, start, end time.Time) (map[string]float64, error) {
+	return p.sums(ctx, "AWS/Lambda", "Invocations", "FunctionName", functions, start, end)
+}
+
+// Received returns how many messages were received from each named SQS
+// queue from start to end, a Lambda event-source mapping's receives
+// included: the sum of its AWS/SQS NumberOfMessagesReceived metric
+// (https://docs.aws.amazon.com/AWSSimpleQueueService/latest/SQSDeveloperGuide/sqs-available-cloudwatch-metrics.html).
+func (p Probe) Received(ctx context.Context, queues []string, start, end time.Time) (map[string]float64, error) {
+	return p.sums(ctx, "AWS/SQS", "NumberOfMessagesReceived", "QueueName", queues, start, end)
+}
+
+// Writes returns the write capacity units each named DynamoDB table
+// consumed from start to end: the sum of its AWS/DynamoDB
+// ConsumedWriteCapacityUnits metric
+// (https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/metrics-dimensions.html).
+// A table nothing wrote to has no stream records from the writes of the
+// deployment.
+func (p Probe) Writes(ctx context.Context, tables []string, start, end time.Time) (map[string]float64, error) {
+	return p.sums(ctx, "AWS/DynamoDB", "ConsumedWriteCapacityUnits", "TableName", tables, start, end)
+}
+
+// sums returns, for each name, the sum from start to end at one-minute
+// periods of the metric namespace/metric whose dimension is that name; a
+// name with no data points counts zero.
+func (p Probe) sums(ctx context.Context, namespace, metric, dimension string, names []string, start, end time.Time) (map[string]float64, error) {
 	in := &cloudwatch.GetMetricDataInput{StartTime: aws.Time(start), EndTime: aws.Time(end)}
 	ids := map[string]string{}
-	for i, fn := range functions {
-		id := fmt.Sprintf("f%d", i)
-		ids[id] = fn
+	for i, name := range names {
+		id := fmt.Sprintf("m%d", i)
+		ids[id] = name
 		in.MetricDataQueries = append(in.MetricDataQueries, cwtypes.MetricDataQuery{
 			Id: aws.String(id),
 			MetricStat: &cwtypes.MetricStat{
 				Metric: &cwtypes.Metric{
-					Namespace:  aws.String("AWS/Lambda"),
-					MetricName: aws.String("Invocations"),
-					Dimensions: []cwtypes.Dimension{{Name: aws.String("FunctionName"), Value: aws.String(fn)}},
+					Namespace:  aws.String(namespace),
+					MetricName: aws.String(metric),
+					Dimensions: []cwtypes.Dimension{{Name: aws.String(dimension), Value: aws.String(name)}},
 				},
 				Period: aws.Int32(60),
 				Stat:   aws.String("Sum"),
 			},
 		})
 	}
-	out := make(map[string]float64, len(functions))
-	for _, fn := range functions {
-		out[fn] = 0
+	out := make(map[string]float64, len(names))
+	for _, name := range names {
+		out[name] = 0
 	}
 	for {
 		res, err := p.Metrics.GetMetricData(ctx, in)
 		if err != nil {
-			return nil, fmt.Errorf("idle: read invocations: %w", err)
+			return nil, fmt.Errorf("idle: read %s %s: %w", namespace, metric, err)
 		}
 		for _, r := range res.MetricDataResults {
-			fn, ok := ids[aws.ToString(r.Id)]
+			name, ok := ids[aws.ToString(r.Id)]
 			if !ok {
-				return nil, fmt.Errorf("idle: read invocations: an answer for unknown query %q", aws.ToString(r.Id))
+				return nil, fmt.Errorf("idle: read %s %s: an answer for unknown query %q", namespace, metric, aws.ToString(r.Id))
 			}
 			if r.StatusCode == cwtypes.StatusCodeInternalError || r.StatusCode == cwtypes.StatusCodeForbidden {
-				return nil, fmt.Errorf("idle: read invocations of %s: status %s", fn, r.StatusCode)
+				return nil, fmt.Errorf("idle: read %s %s of %s: status %s", namespace, metric, name, r.StatusCode)
 			}
 			for _, v := range r.Values {
-				out[fn] += v
+				out[name] += v
 			}
 		}
 		if res.NextToken == nil {

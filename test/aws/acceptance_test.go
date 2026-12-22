@@ -289,7 +289,7 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 		awaitTerminated(ctx, api, job.GetEnvironmentId())
 	}, SpecTimeout(m2Wait+15*time.Minute))
 
-	It("loses a job whose instance is terminated, with exit -1, and retries it once by an exit_status -1 rule", Label(testsupport.Req(21)), func(ctx SpecContext) {
+	It("ends a job whose instance is terminated with exit -1, and retries it once by an exit_status -1 rule", Label(testsupport.Req(21)), func(ctx SpecContext) {
 		b := build("lost.yml")
 		job := awaitJob(ctx, api, b, "doomed", threshv1.JobState_JOB_STATE_RUNNING, m2Wait)
 		addEnv(job.GetEnvironmentId())
@@ -311,7 +311,11 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 			addEnv(j.GetEnvironmentId())
 		}
 		Expect(js[0].GetJobId()).To(Equal(job.GetJobId()))
-		Expect(js[0].GetState()).To(Equal(threshv1.JobState_JOB_STATE_LOST))
+		// Terminating an instance shuts its OS down, which stops the agent
+		// with SIGTERM: the agent finishes the job with exit -1 itself, and
+		// a deadline loses it with exit -1 only when the agent can't
+		// report. Either is R21's abandoned job.
+		Expect(js[0].GetState()).To(BeElementOf(threshv1.JobState_JOB_STATE_LOST, threshv1.JobState_JOB_STATE_FINISHED))
 		Expect(js[0].ExitStatus).NotTo(BeNil())
 		Expect(js[0].GetExitStatus()).To(BeEquivalentTo(-1))
 		passedWith(js[1])
@@ -587,12 +591,41 @@ var _ = Describe("Milestone 2 on AWS", Ordered, ContinueOnFailure, Label(testsup
 				Expect(ran[suite.Table+"-"+name]).To(BeNumerically(">", 0), "invocations of %s-%s in the Milestone 2 run, from %s to %s", suite.Table, name, runStart.UTC().Format(time.RFC3339), runEnd.UTC().Format(time.RFC3339))
 			}
 
+			// The deployment's own writes and EC2 events: the run shows the
+			// probe sees both.
+			table, ec2Events := []string{suite.Table}, []string{deployed(defs.EC2Events.Name)}
+			wrote, err := probe.Writes(ctx, table, runStart.UTC().Truncate(time.Minute), runEnd.UTC().Truncate(time.Minute).Add(time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(wrote[suite.Table]).To(BeNumerically(">", 0), "write units %s consumed in the Milestone 2 run", suite.Table)
+			heard, err := probe.Received(ctx, ec2Events, runStart.UTC().Truncate(time.Minute), runEnd.UTC().Truncate(time.Minute).Add(time.Minute))
+			Expect(err).NotTo(HaveOccurred())
+			Expect(heard[ec2Events[0]]).To(BeNumerically(">", 0), "messages %s received in the Milestone 2 run", ec2Events[0])
+
 			counts, err := probe.Invocations(ctx, functions, start, end)
 			Expect(err).NotTo(HaveOccurred())
 			for _, fn := range functions {
 				AddReportEntry("invocations of "+fn+" in the idle window", counts[fn])
 			}
-			Expect(counts).To(HaveEach(BeZero()), "every function's invocations through the idle window")
+			writes, err := probe.Writes(ctx, table, start, end)
+			Expect(err).NotTo(HaveOccurred())
+			received, err := probe.Received(ctx, ec2Events, start, end)
+			Expect(err).NotTo(HaveOccurred())
+			AddReportEntry("write units of "+suite.Table+" in the idle window", writes[suite.Table])
+			AddReportEntry("messages "+ec2Events[0]+" received in the idle window", received[ec2Events[0]])
+
+			// Nothing wrote to the table, so no stream record and no event
+			// of a pipeline reached the reactor. Each deployment's EC2 rule
+			// matches every instance of the account, whose state-change
+			// events carry no tags (docs/deployment.md), so another
+			// deployment's instances reach this reactor through its EC2
+			// events queue; no instance of this deployment ran in the
+			// window, so each of its invocations was one of those, and the
+			// reactor did no work of the deployment's.
+			reactor := suite.Table + "-reactor"
+			Expect(writes[suite.Table]).To(BeZero(), "write units %s consumed through the idle window", suite.Table)
+			Expect(counts[reactor]).To(BeNumerically("<=", received[ec2Events[0]]), "the reactor's invocations through the idle window, at most one for each message %s received", ec2Events[0])
+			delete(counts, reactor)
+			Expect(counts).To(HaveEach(BeZero()), "every other function's invocations through the idle window")
 		}, SpecTimeout(15*time.Minute+settle+time.Minute+window+metricsDelay+20*time.Minute))
 })
 

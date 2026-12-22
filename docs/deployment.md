@@ -124,7 +124,9 @@ With no work, a deployment runs no compute: no function is invoked on a schedule
 | CloudWatch Logs storage | $0.03 a GB-month[^cwl-price] | by what is kept |
 | The Lambda event-source mappings' polling of the SQS queues | SQS requests, the first million a month free[^sqs-price] | measured by thresh#115 |
 
-An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and backups, plus any SQS polling past the free tier. Thresh#115 measures it and records the result here.
+An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and backups, plus any SQS polling past the free tier. Through 2026-12-22, with prod and the sandbox's 12 event-source mappings polling in one account, Cost Explorer showed the account's SQS cost for December at $0.
+
+Each deployment's EventBridge rule for EC2 matches every instance of the account, since an instance state-change event carries the instance's ID and no tags. With more than one deployment in an account, each deployment's reactor is invoked for the other deployments' instances and ignores them: an idle deployment's reactor runs about once for each state change of another deployment's instance, and does no work. A deployment alone in its account has none of these invocations.
 
 ### Verifying the deployment
 
@@ -137,7 +139,7 @@ The epic's AWS work is small in volume. Each row estimates its node's spend at t
 | thresh#111 bootstrap scoping | two `t4g.small` instances for under an hour | `2 × 1 × $0.0168 = $0.03`[^ec2-price] |
 | thresh#112 and thresh#113 image and backend | up to 5 image builds of an hour on `c7g.large`, 8 GB of snapshot for a month, 20 hours of `t4g.small` environments | `5 × $0.0725 + 8 × $0.05 + 20 × $0.0168 = $1.10`[^ec2-price][^ebs-snapshot][^imagebuilder-price] |
 | thresh#114 load | the four load scenarios once: 200 environments for about 30 minutes, `200 × 0.5 = 100` environment-hours of control plane | `100 × $12.29 / 1000 = $1.23` ([`docs/capacity.md`](capacity.md), "Running cost") |
-| thresh#115 acceptance | Milestone 2's pipelines on 29 `c7g.large` environments of 5 minutes each, as many environment-hours of control plane, and 12 CloudWatch metrics read: each function's invocations over the run and over the idle window | `29 × 5 / 60 × $0.0725 + 29 × 5 / 60 × $12.29 / 1000 + 12 × $0.01 / 1000 = $0.21`[^ec2-price][^cw-gmd] |
+| thresh#115 acceptance | Milestone 2's pipelines on 29 `c7g.large` environments of 5 minutes each, as many environment-hours of control plane, and 16 CloudWatch metrics read: each function's invocations, the table's writes and the EC2 events queue's receives, over the run and over the idle window | `29 × 5 / 60 × $0.0725 + 29 × 5 / 60 × $12.29 / 1000 + 16 × $0.01 / 1000 = $0.21`[^ec2-price][^cw-gmd] |
 | The month's fixed cost | the key and the hosted zone | `$1.50` |
 
 The sum is `$0.012 + $1.84 + $0.03 + $1.10 + $1.23 + $0.21 + $1.50 = $5.92`. Data transfer, the functions' requests past their free tiers, and reruns add to it, so **a budget of $25 for the epic's month** leaves room for several reruns of every node. No charge for an API Gateway custom domain name appears on the API Gateway pricing page or in its Price List offer, and AWS states none either way.[^rest-price] Thresh#113 decides whether environments get public IPv4 addresses, which AWS bills by the hour. An AWS Budgets budget costs nothing unless it carries actions, and the first two action-enabled budgets are free.[^budgets-price]

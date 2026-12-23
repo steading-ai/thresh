@@ -65,6 +65,11 @@ type EnvSpec struct {
 	Env map[string]string
 	// Deadline is when the environment must be gone whatever happens.
 	Deadline time.Time
+	// Attempt counts the earlier launches of the environment the backend
+	// refused for now: a backend whose own idempotency key would answer a
+	// new attempt with an earlier refusal keys each attempt apart, while
+	// the same attempt delivered again keeps its key.
+	Attempt int
 }
 
 // Template is what a queue's environments run on.

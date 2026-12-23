@@ -53,6 +53,8 @@ type Launch struct {
 	Types []string
 	// DiskGiB sizes the root volume.
 	DiskGiB int
+	// Attempt is the environment's exec.EnvSpec.Attempt.
+	Attempt int
 }
 
 // LaunchError is one of the errors an instant fleet returns for capacity
@@ -168,7 +170,7 @@ func (b *Backend) Provision(ctx context.Context, spec exec.EnvSpec) (exec.Handle
 	id, errs, err := b.c.API.Launch(ctx, Launch{
 		EnvID: spec.ID, JobID: spec.JobID, Queue: spec.Queue, Credential: spec.BootstrapCredential,
 		Endpoint: strings.TrimSuffix(strings.TrimSuffix(spec.Endpoint, "/"), "/v3"), Arch: spec.Template.Resources.Arch, Image: spec.Template.Image,
-		Types: types, DiskGiB: DiskGiB(spec.Template.Resources.DiskMiB),
+		Types: types, DiskGiB: DiskGiB(spec.Template.Resources.DiskMiB), Attempt: spec.Attempt,
 	})
 	if err != nil {
 		return exec.Handle{}, b.apiErr(err)

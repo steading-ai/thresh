@@ -341,7 +341,7 @@ func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.Launch
 	}
 	out, err := c.EC2.CreateFleet(ctx, &awsec2.CreateFleetInput{
 		Type:        types.FleetTypeInstant,
-		ClientToken: aws.String(l.EnvID),
+		ClientToken: aws.String(ClientToken(l.EnvID, l.Attempt)),
 		LaunchTemplateConfigs: []types.FleetLaunchTemplateConfigRequest{{
 			LaunchTemplateSpecification: &types.FleetLaunchTemplateSpecificationRequest{
 				LaunchTemplateName: aws.String(template), Version: aws.String("$Latest"),
@@ -373,6 +373,23 @@ func (c *Client) Launch(ctx context.Context, l ec2.Launch) (string, []ec2.Launch
 		errs = append(errs, ec2.LaunchError{Code: aws.ToString(e.ErrorCode), Message: aws.ToString(e.ErrorMessage)})
 	}
 	return "", errs, nil
+}
+
+// ClientToken is the CreateFleet client token of attempt of environment
+// envID: the environment's ID for its first attempt, and the ID and the
+// attempt after it. EC2 answers a request repeating a completed one's
+// token with the first answer, an instant fleet's capacity errors
+// included
+// (https://docs.aws.amazon.com/ec2/latest/devguide/ec2-api-idempotency.html),
+// so each attempt the backend refused needs its own token, and the same
+// attempt delivered again keeps its token and launches nothing more. A
+// token is at most 64 ASCII characters; an environment ID is a 26-character
+// ULID.
+func ClientToken(envID string, attempt int) string {
+	if attempt == 0 {
+		return envID
+	}
+	return fmt.Sprintf("%s-%d", envID, attempt)
 }
 
 // instance is the ec2.Instance i describes.

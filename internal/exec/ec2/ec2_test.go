@@ -109,6 +109,20 @@ var _ = Describe("the EC2 backend", Label(testsupport.Unit, testsupport.Req(4), 
 		Consistently(func() []exec.EventKind { return rec.Kinds("env-1") }, "100ms").ShouldNot(ContainElement(exec.Terminated))
 	})
 
+	It("passes the attempt to the fleet, and launches no second instance for a later attempt of an environment that already has one", Label(testsupport.Req(19), testsupport.Req(20)), func() {
+		s := spec("env-1", imageBoots)
+		s.Attempt = 2
+		first, err := b.Provision(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(f.launches).To(HaveLen(1))
+		Expect(f.launches[0].Attempt).To(Equal(2))
+		s.Attempt = 3
+		again, err := b.Provision(ctx, s)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(again.Ref).To(Equal(first.Ref))
+		Expect(f.launches).To(HaveLen(1), "found by its environment's tag, whatever the attempt")
+	})
+
 	It("refuses for now, retryably, a binding EC2 throttled", func() {
 		f.bindErr = &ec2.ThrottledError{Err: errors.New("ThrottlingException")}
 		_, err := b.Provision(ctx, spec("env-1", imageBoots))

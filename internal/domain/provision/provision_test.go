@@ -205,7 +205,7 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.job("j1").State).To(Equal(state.JobWaiting))
 		})
 
-		It("fails a call the backend refuses for now, leaving the environment requested and its queue backing off until the refusal's RetryAfter, jittered", Label(testsupport.Req(19), testsupport.Req(20)), func() {
+		It("finishes a call the backend refuses for now, leaving the environment requested, its queue backing off until the refusal's RetryAfter, jittered, and its launch retry armed then", Label(testsupport.Req(19), testsupport.Req(20)), func() {
 			setup(1)
 			s.addRunnable("j1")
 			Expect(reserve("j1")).To(Succeed())
@@ -215,26 +215,142 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			var jittered []time.Duration
 			p.Jitter = func(d time.Duration) time.Duration { jittered = append(jittered, d); return 2 * time.Second }
 			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "rate limited"}
-			var capacityErr *exec.CapacityError
-			Expect(errors.As(p.Launch(ctx, envID), &capacityErr)).To(BeTrue())
-			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
-			Expect(s.used()).To(Equal(1))
+			Expect(p.Launch(ctx, envID)).To(Succeed(), "the record is done: the launch retry, not the stream, tries again")
+			env := s.env(envID)
+			Expect(env.State).To(Equal(state.EnvRequested))
+			Expect(s.used()).To(Equal(1), "it keeps its slot")
 			Expect(jittered).To(Equal([]time.Duration{30 * time.Second}))
 			Expect(s.backoff).To(Equal(map[string]time.Time{"q": now.Add(32 * time.Second)}))
+			Expect(env.Retry).To(Equal(state.Deadline{Epoch: 1, Due: now.Add(32 * time.Second)}), "retried when its queue's backoff ends")
+			Expect(env.Refusals).To(Equal(1))
 
 			now = now.Add(10 * time.Second)
-			Expect(errors.As(p.Launch(ctx, envID), &capacityErr)).To(BeTrue(), "the record is delivered again while the backend still refuses")
+			Expect(p.Launch(ctx, envID)).To(Succeed(), "a record delivered again while the backend still refuses")
 			Expect(s.backoffWrites).To(Equal(1), "the backoff already in force holds")
 			Expect(s.backoff["q"]).To(Equal(now.Add(22 * time.Second)))
+			Expect(s.env(envID).Retry).To(Equal(state.Deadline{Epoch: 2, Due: now.Add(32 * time.Second)}))
 		})
 
-		It("records no backoff for a refusal that names no time to wait", Label(testsupport.Req(19)), func() {
+		It("records no backoff for a refusal that names no time to wait, and retries it a moment later", Label(testsupport.Req(19)), func() {
 			setup(1)
 			s.addRunnable("j1")
 			Expect(reserve("j1")).To(Succeed())
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			p.Now = func() time.Time { return now }
+			p.Jitter = func(time.Duration) time.Duration { return 0 }
 			b.err = &exec.CapacityError{Retryable: true, Reason: "rate limited"}
-			Expect(p.Launch(ctx, s.job("j1").EnvID)).NotTo(Succeed())
+			Expect(p.Launch(ctx, s.job("j1").EnvID)).To(Succeed())
 			Expect(s.backoffWrites).To(BeZero())
+			Expect(s.env(s.job("j1").EnvID).Retry.Due).To(Equal(now.Add(provision.MinRetry)))
+		})
+
+		It("launches again when its launch retry fires, and the backend now accepting it moves it on", Label(testsupport.Req(19), testsupport.Req(21)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "no Spot capacity"}
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			refused := s.env(envID)
+
+			Expect(p.RetryLaunch(ctx, envID, refused.Retry.Epoch)).To(Succeed())
+			fired := s.env(envID)
+			Expect(fired.State).To(Equal(state.EnvRequested))
+			Expect(fired.Retry.Due).To(BeZero())
+			Expect(fired.Retry.Epoch).To(BeNumerically(">", refused.Retry.Epoch), "a second delivery of the timer finds it moved on")
+			Expect(provision.Relaunched(refused, fired)).To(BeTrue(), "the reactor launches it again on this change")
+			Expect(b.count(b.provisions, envID)).To(Equal(1), "firing reaches no backend")
+
+			b.err = nil
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.provisions, envID)).To(Equal(2))
+			Expect(s.env(envID).State).To(Equal(state.EnvProvisioning))
+			Expect(s.job("j1").State).To(Equal(state.JobProvisioning))
+		})
+
+		It("does nothing when a launch retry fires at an epoch that moved on, or for an environment no longer requested", Label(testsupport.Req(20), testsupport.Req(21)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "no Spot capacity"}
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			first := s.env(envID).Retry.Epoch
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			armed := s.env(envID)
+
+			Expect(p.RetryLaunch(ctx, envID, first)).To(Succeed())
+			Expect(s.env(envID)).To(Equal(armed), "the earlier retry's timer is stale")
+			Expect(p.RetryLaunch(ctx, "gone", 1)).To(Succeed())
+
+			Expect(p.RetryLaunch(ctx, envID, armed.Retry.Epoch)).To(Succeed())
+			fired := s.env(envID)
+			Expect(p.RetryLaunch(ctx, envID, armed.Retry.Epoch)).To(Succeed())
+			Expect(s.env(envID)).To(Equal(fired), "a timer delivered twice fires once")
+
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			armed = s.env(envID)
+			s.endJob(state.JobCanceled)
+			Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			drained := s.env(envID)
+			Expect(drained.State).To(Equal(state.EnvDraining))
+			Expect(p.RetryLaunch(ctx, envID, armed.Retry.Epoch)).To(Succeed())
+			Expect(s.env(envID)).To(Equal(drained))
+		})
+
+		It("fails an environment once its next launch retry would fall at or after its acquire window, releasing its slot and returning its job to runnable", Label(testsupport.Req(11), testsupport.Req(19)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			p.Now = func() time.Time { return now }
+			p.Jitter = func(time.Duration) time.Duration { return 2 * time.Second }
+			env := s.envs[envID]
+			env.AcquireBy = now.Add(40 * time.Second)
+			s.envs[envID] = env
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "MaxSpotInstanceCountExceeded"}
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvRequested), "a retry 32 seconds away comes before the window")
+
+			now = now.Add(10 * time.Second)
+			Expect(p.RetryLaunch(ctx, envID, s.env(envID).Retry.Epoch)).To(Succeed())
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvFailed), "a retry at 42 seconds would come after the window")
+			Expect(s.used()).To(BeZero())
+			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
+		})
+
+		It("fails an environment with no acquire window at its MaxRefusals-th refusal", Label(testsupport.Req(11), testsupport.Req(19)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: time.Second, Reason: "rate limited"}
+			for range provision.MaxRefusals - 1 {
+				Expect(p.Launch(ctx, envID)).To(Succeed())
+			}
+			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(s.env(envID).State).To(Equal(state.EnvFailed))
+			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
+		})
+
+		It("leaves an environment another writer moved while the backend refused it", Label(testsupport.Req(20)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "rate limited"}
+			b.during = func() {
+				s.endJob(state.JobCanceled)
+				Expect(p.JobEnded(ctx, "j1")).To(Succeed())
+			}
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			env := s.env(envID)
+			Expect(env.State).To(Equal(state.EnvDraining))
+			Expect(env.Retry.Due).To(BeZero())
+			Expect(env.Refusals).To(BeZero())
 		})
 
 		It("fails an environment the backend refuses outright, releases its slot and returns its job to runnable", Label(testsupport.Req(11)), func() {

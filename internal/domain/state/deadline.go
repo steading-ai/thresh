@@ -22,7 +22,7 @@ const (
 // acquire disarms its environment's acquire window.
 func (k TimerKind) Entity() Entity {
 	switch k {
-	case HeartbeatLossTimer, AcquireWindowTimer, TeardownGraceTimer, EnvLifetimeTimer:
+	case HeartbeatLossTimer, AcquireWindowTimer, TeardownGraceTimer, EnvLifetimeTimer, LaunchRetryTimer:
 		return EntityEnvironment
 	case AcceptedNotStartedTimer, TerminationGraceTimer, JobTimeoutTimer, JobExpiryTimer:
 		return EntityJob
@@ -42,9 +42,9 @@ func (k TimerKind) DueAttribute() string { return "deadline." + string(k) + ".du
 
 // OwnDuration reports whether a deadline of kind k takes its duration
 // from the item it guards rather than from configuration: a job's timeout
-// comes from its step. The writer of the transition that arms one gives
-// its due time.
-func (k TimerKind) OwnDuration() bool { return k == JobTimeoutTimer }
+// comes from its step, and an environment's launch retry from the
+// backend's refusal. The writer that arms one gives its due time.
+func (k TimerKind) OwnDuration() bool { return k == JobTimeoutTimer || k == LaunchRetryTimer }
 
 // FromCreation reports whether a deadline of kind k falls due its
 // configured duration after the item's creation rather than after the
@@ -59,7 +59,7 @@ func (k TimerKind) FromCreation() bool { return k == JobExpiryTimer || k == Buil
 func TimerKinds() []TimerKind {
 	return []TimerKind{
 		HeartbeatLossTimer, AcquireWindowTimer, AcceptedNotStartedTimer, TerminationGraceTimer,
-		TeardownGraceTimer, JobTimeoutTimer, JobExpiryTimer, EnvLifetimeTimer, BuildLifetimeTimer,
+		TeardownGraceTimer, JobTimeoutTimer, JobExpiryTimer, EnvLifetimeTimer, BuildLifetimeTimer, LaunchRetryTimer,
 	}
 }
 

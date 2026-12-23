@@ -248,6 +248,36 @@ func (s *store) Transition(_ context.Context, env provision.Env, to state.EnvSta
 	return nil
 }
 
+// Refused counts env's refusal and arms its launch retry at at, moving
+// its epoch on, as the store's conditional write does.
+func (s *store) Refused(_ context.Context, env provision.Env, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.envs[env.ID]
+	if cur.Version != env.Version {
+		return provision.ErrStale
+	}
+	cur.Version, cur.Refusals = cur.Version.Next(), cur.Refusals+1
+	cur.Retry = state.Deadline{Epoch: cur.Retry.Epoch + 1, Due: at}
+	s.envs[env.ID] = cur
+	return nil
+}
+
+// Relaunch disarms env's launch retry, moving its epoch on, as the
+// store's conditional write does.
+func (s *store) Relaunch(_ context.Context, env provision.Env) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cur := s.envs[env.ID]
+	if cur.Version != env.Version {
+		return provision.ErrStale
+	}
+	cur.Version = cur.Version.Next()
+	cur.Retry = state.Deadline{Epoch: cur.Retry.Epoch + 1}
+	s.envs[env.ID] = cur
+	return nil
+}
+
 func (s *store) End(_ context.Context, env provision.Env, to state.EnvState) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

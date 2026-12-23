@@ -318,6 +318,15 @@ type Environment struct {
 	SpendEstimate int64  `dynamodbav:"spend_estimate,omitempty"`
 	HourlyPrice   int64  `dynamodbav:"hourly_price_micros,omitempty"`
 	ReservedAt    string `dynamodbav:"reserved_at,omitempty"`
+	// LaunchRefusals counts the launches its backend refused for now
+	// (docs/adr/0005-capacity-and-scheduling.md, check 4).
+	LaunchRefusals int `dynamodbav:"launch_refusals,omitempty"`
+	// AcquireWindowDue is its acquire window's due time, and
+	// LaunchRetryEpoch and LaunchRetryDue its launch retry's deadline, as
+	// the deadline writers keep them (docs/data-model.md, "timer epoch").
+	AcquireWindowDue string `dynamodbav:"deadline.acquire_window.due,omitempty"`
+	LaunchRetryEpoch int64  `dynamodbav:"deadline.launch_retry.epoch,omitempty"`
+	LaunchRetryDue   string `dynamodbav:"deadline.launch_retry.due,omitempty"`
 }
 
 // LiveShards is how many partitions the live_envs index spreads

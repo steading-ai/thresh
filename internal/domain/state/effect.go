@@ -27,6 +27,7 @@ const (
 	JobExpiryTimer          TimerKind = "job_expiry"
 	EnvLifetimeTimer        TimerKind = "env_lifetime"
 	BuildLifetimeTimer      TimerKind = "build_lifetime"
+	LaunchRetryTimer        TimerKind = "launch_retry"
 )
 
 type (

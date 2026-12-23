@@ -78,6 +78,14 @@ type Env struct {
 	// same write that bound it, so Registered has withdrawn its
 	// acquisition token.
 	Registered bool
+	// AcquireBy is when its acquire window falls due; zero when none is
+	// armed.
+	AcquireBy time.Time
+	// Refusals counts the launches its backend refused for now.
+	Refusals int
+	// Retry is its launch retry, armed while it is requested and its
+	// backend refused it for now; Retry.Due is zero when none is armed.
+	Retry state.Deadline
 }
 
 // Store keeps jobs and environments.
@@ -134,6 +142,15 @@ type Store interface {
 	// Wait records that queue has runnable jobs the limit turned away,
 	// so the end of an environment schedules it again.
 	Wait(ctx context.Context, queue string) error
+	// Refused records that env's backend refused it for now: in one
+	// write conditioned on env's version, it counts the refusal and arms
+	// env's launch retry, due at. It fails with ErrStale when env moved.
+	Refused(ctx context.Context, env Env, at time.Time) error
+	// Relaunch fires env's launch retry, which env holds armed: in one
+	// write conditioned on env's version, it disarms the retry, which is
+	// the change the reactor launches env again on. It fails with
+	// ErrStale when env moved.
+	Relaunch(ctx context.Context, env Env) error
 	// Backoff records that queue's backend refuses new environments
 	// until then, unless a backoff recorded earlier still holds at now,
 	// so a refusal delivered again writes nothing. A queue that no longer
@@ -164,6 +181,16 @@ type Tokens interface {
 // template that can never boot can't loop forever
 // (docs/adr/0002-execution-model.md).
 const GiveUpAfter = 3
+
+// MaxRefusals bounds how often the backend may refuse to launch an
+// environment that holds no acquire window, whose window would otherwise
+// bound its retries, before it fails for want of capacity.
+const MaxRefusals = 20
+
+// MinRetry is the least time a launch the backend refused for now waits
+// before it is tried again, so a refusal with no RetryAfter isn't retried
+// at once.
+const MinRetry = time.Second
 
 // GiveUpSignalReason is the signal reason of a job given up: the one
 // Buildkite's retry rules match for an error in the infrastructure a job
@@ -303,12 +330,17 @@ func (p *Provisioner) price(ctx context.Context, q *config.Queue) (spending.Rese
 // unplaced for a queue instead of becoming runnable again. A backend
 // that refuses outright, with a CapacityError that isn't retryable, fails
 // the environment, which releases its slot and returns its job to
-// runnable. A refusal for now, a retryable CapacityError, also records
-// its queue's backoff, so scheduling passes reserve nothing more for the
-// queue until the backend takes requests again
-// (docs/adr/0005-capacity-and-scheduling.md, "Fairness", check 4). It and
-// any other error fail the call, so the record is retried: Provision is
-// idempotent by environment ID (R19). An environment drained
+// runnable. A refusal for now, a retryable CapacityError, records its
+// queue's backoff, so scheduling passes reserve nothing more for the
+// queue until the backend takes requests again, and keeps the
+// environment requested, holding its capacity, with its launch retry
+// armed for when the backoff ends; RetryLaunch fires it
+// (docs/adr/0005-capacity-and-scheduling.md, "Fairness", check 4). A
+// refusal whose retry would fall at or after the environment's acquire
+// window, or the MaxRefusals-th of one with no window, fails it as an
+// outright refusal does. Any other error fails the call, so the record
+// is retried: Provision is idempotent by environment ID (R19). An
+// environment drained
 // before the backend was asked is left to Teardown, which ends it. Nor is
 // the backend asked for a job that has ended, or whose build is canceling
 // or has ended, read just before asking: the job's cancellation reaches
@@ -382,15 +414,11 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	spec.Endpoint, spec.BootstrapCredential = p.Endpoint, ref
 	h, err := p.Backend.Provision(ctx, spec)
 	var capacityErr *exec.CapacityError
-	if errors.As(err, &capacityErr) && !capacityErr.Retryable {
-		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
-	}
-	if capacityErr != nil && capacityErr.RetryAfter > 0 {
-		now := p.now()
-		until := now.Add(capacityErr.RetryAfter + p.jitter(capacityErr.RetryAfter))
-		if berr := p.Store.Backoff(ctx, env.QueueID, until, now); berr != nil {
-			return errors.Join(err, berr)
+	if errors.As(err, &capacityErr) {
+		if !capacityErr.Retryable {
+			return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
 		}
+		return p.refused(ctx, env, capacityErr.RetryAfter)
 	}
 	if err != nil {
 		return err
@@ -415,6 +443,56 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 		return p.Backend.Terminate(ctx, env.ID)
 	}
 	return nil
+}
+
+// refused handles the backend refusing requested env for now, asking it
+// to wait retryAfter: it records env's queue's backoff, then arms env's
+// launch retry when the backoff ends, or fails env when the retry would
+// come too late (Launch).
+func (p *Provisioner) refused(ctx context.Context, env Env, retryAfter time.Duration) error {
+	now := p.now()
+	wait := max(retryAfter, MinRetry)
+	at := now.Add(wait + p.jitter(wait))
+	if retryAfter > 0 {
+		if err := p.Store.Backoff(ctx, env.QueueID, at, now); err != nil {
+			return err
+		}
+	}
+	late := !env.AcquireBy.IsZero() && !at.Before(env.AcquireBy)
+	if late || (env.AcquireBy.IsZero() && env.Refusals+1 >= MaxRefusals) {
+		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
+	}
+	return p.ignoreStale(p.Store.Refused(ctx, env, at))
+}
+
+// RetryLaunch fires environment id's launch retry, armed at epoch
+// (Launch): when the environment is still requested with that retry
+// armed, it disarms the retry, and the reactor, seeing the retry fired,
+// launches the environment again. Firing is a write, not a launch, as
+// the timers that call it reach no backend. An environment that has left
+// requested, or whose retry has moved past epoch, is left as it is.
+func (p *Provisioner) RetryLaunch(ctx context.Context, id string, epoch int64) error {
+	return retry(func() error {
+		env, err := p.Store.Env(ctx, id)
+		if errors.Is(err, ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if env.State != state.EnvRequested || env.Retry.Due.IsZero() || env.Retry.Epoch != epoch {
+			return nil
+		}
+		return p.Store.Relaunch(ctx, env)
+	})
+}
+
+// Relaunched reports whether a change from old to cur is the firing of
+// the environment's launch retry (RetryLaunch), on which it is launched
+// again: still requested, with the retry that was armed now disarmed.
+func Relaunched(old, cur Env) bool {
+	return old.State == state.EnvRequested && cur.State == state.EnvRequested &&
+		!old.Retry.Due.IsZero() && cur.Retry.Due.IsZero()
 }
 
 // recordRef records the backend's ref on env, bound before a Launch that

@@ -339,6 +339,14 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 			f.fire = &timers.Dispatcher{Log: log}
 			f.fire.Register(scheduler.BackoffTimer, scheduler.Backoff(items.Scheduling{Table: f.table}, passes))
 			f.fire.Register(scheduler.MonthTimer, scheduler.MonthStart(prov, passes))
+			// A launch retry, as cmd/timers wires it: firing writes, and the
+			// reactor launches.
+			f.fire.Register(timers.Kind(state.LaunchRetryTimer), timers.Handler{
+				Epoch: items.Deadlines{Table: f.table}.Epoch(state.LaunchRetryTimer),
+				Fire: func(ctx context.Context, fd timers.Fired) error {
+					return reserver.RetryLaunch(ctx, fd.Entity, fd.Epoch)
+				},
+			})
 			reg := &reactor.Registry{}
 			handlers.Provision(reg, p)
 			handlers.Scheduling(reg, passes, prov)
@@ -529,26 +537,39 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				"no environment ended: only the raised limit schedules the waiting queue")
 		})
 
-		It("pauses a queue its backend refuses, and reserves its runnable job when the backoff's timer fires, once however often the refusal and the firing are delivered", Label(testsupport.Req(19), testsupport.Req(20)), func(ctx SpecContext) {
+		It("keeps an environment its backend refuses requested, pausing its queue, launches it again each time its launch retry fires, and reserves the queue's runnable job when the backoff's timer fires, once however often each firing is delivered", Label(testsupport.Req(19), testsupport.Req(20)), func(ctx SpecContext) {
 			f := newFixture(ctx, 5, false, func(_ *fixture, p *provision.Provisioner) {
 				p.Jitter = func(time.Duration) time.Duration { return 0 }
 			})
-			f.backend.retryAfter = 2 * time.Second
+			f.backend.retryAfter = 5 * time.Second
 			f.backend.refuse["j01"] = 3
 			start := time.Now()
 			submit(ctx, f, 1)
-			Eventually(func() int {
+			envOf := func() items.Environment { return env(ctx, f, job(ctx, f, "j01").EnvID) }
+			provisioned := func() int {
 				provisions, _ := f.backend.counts()
 				return provisions[job(ctx, f, "j01").EnvID]
-			}).WithTimeout(30*time.Second).Should(Equal(4), "three refusals, each record delivered again, then an acceptance")
-			Expect(f.invoker.backoffWrites()).To(Equal(1), "the refusals delivered again found the backoff in force")
+			}
+			for refusal := 1; refusal <= 3; refusal++ {
+				Eventually(func() int { return envOf().LaunchRefusals }).WithTimeout(30 * time.Second).Should(Equal(refusal))
+				e := envOf()
+				Expect(e.State).To(Equal(state.EnvRequested), "a refused environment keeps its slot")
+				Expect(e.LaunchRetryDue).NotTo(BeEmpty())
+				Expect(provisioned()).To(Equal(refusal), "nothing but its launch retry launches it again")
+				retry := timers.Fired{Kind: timers.Kind(state.LaunchRetryTimer), Entity: e.ID, Epoch: e.LaunchRetryEpoch}
+				Expect(f.fire.Dispatch(ctx, retry)).To(Succeed())
+				Expect(f.fire.Dispatch(ctx, retry)).To(Succeed())
+			}
+			Eventually(func() state.EnvState { return envOf().State }).WithTimeout(30 * time.Second).ShouldNot(Equal(state.EnvRequested))
+			Expect(provisioned()).To(Equal(4), "three refusals, each launched again once however often its retry fired, then an acceptance")
+			Expect(f.invoker.backoffWrites()).To(Equal(1), "the later refusals found the first backoff in force")
 
 			submitIn(ctx, f, "q", 1, 1)
 			Eventually(func() []timers.Fired { fired, _ := f.timers.armed(); return fired }).WithTimeout(30 * time.Second).
 				ShouldNot(BeEmpty())
 			fired, at := f.timers.armed()
 			Expect(fired[0]).To(Equal(timers.Fired{Kind: scheduler.BackoffTimer, Entity: "q", Epoch: at[0].Unix()}))
-			Expect(at[0]).To(BeTemporally("<", start.Add(4*time.Second)), "the first refusal's backoff, not a later one's")
+			Expect(at[0]).To(BeTemporally("<", start.Add(7*time.Second)), "the first refusal's backoff, not a later one's")
 			Consistently(func() state.JobState { return job(ctx, f, "j02").State }).WithTimeout(time.Until(at[0])+500*time.Millisecond).
 				Should(Equal(state.JobRunnable), "nothing but the timer schedules the queue again")
 

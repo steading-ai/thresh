@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/dynamodb/types"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
@@ -65,5 +66,26 @@ var _ = Describe("reading whether an environment's agent registered", Label(test
 		v, err = items.View(e)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(v.(provision.Env).Registered).To(BeTrue())
+	})
+})
+
+var _ = Describe("reading an environment's launch retry", Label(testsupport.Unit, testsupport.Req(19)), func() {
+	It("reads its refusals, its launch retry and when its acquire window falls due from the deadline attributes the writers keep", func(ctx SpecContext) {
+		at := time.Date(2026, 12, 23, 9, 0, 0, 0, time.UTC)
+		it, err := items.Encode(items.Environment{ID: "e1", State: state.EnvRequested, Version: 3, LaunchRefusals: 2})
+		Expect(err).NotTo(HaveOccurred())
+		it[state.LaunchRetryTimer.EpochAttribute()] = &types.AttributeValueMemberN{Value: "4"}
+		it[state.LaunchRetryTimer.DueAttribute()] = &types.AttributeValueMemberS{Value: store.Due(at)}
+		it[state.AcquireWindowTimer.DueAttribute()] = &types.AttributeValueMemberS{Value: store.Due(at.Add(time.Minute))}
+		v, err := items.Provisioning{Table: store.New(holding{items: map[string]store.Item{"ENV": it}}, "t")}.Env(ctx, "e1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(v.Refusals).To(Equal(2))
+		Expect(v.Retry).To(Equal(state.Deadline{Epoch: 4, Due: at}))
+		Expect(v.AcquireBy).To(Equal(at.Add(time.Minute)))
+	})
+
+	It("reports a malformed launch retry due time, naming the environment", func() {
+		_, err := items.ProvisionEnv(items.Environment{ID: "e1", State: state.EnvRequested, LaunchRetryDue: "soon"})
+		Expect(err).To(MatchError(ContainSubstring("environment e1: deadline.launch_retry.due")))
 	})
 })

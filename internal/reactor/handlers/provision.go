@@ -32,7 +32,8 @@ func envs(c reactor.Change) (old provision.Env, hadOld bool, cur provision.Env, 
 // Provision registers the provisioner's use cases. A scheduling pass
 // reserves a runnable job's environment (Scheduling); then:
 //   - a job entering a terminal state drains its environment;
-//   - an environment created requested is launched;
+//   - an environment created requested is launched, and launched again
+//     when its launch retry fires (provision.Relaunched);
 //   - an environment entering draining is terminated;
 //   - an environment that failed after the backend accepted it is
 //     terminated;
@@ -48,8 +49,8 @@ func Provision(reg *reactor.Registry, p *provision.Provisioner) {
 		return p.JobEnded(ctx, c.New.(provision.Job).ID)
 	}))
 	reg.Register(reactor.EntityEnvironment, func(c reactor.Change) bool {
-		_, hadOld, cur, ok := envs(c)
-		return ok && !hadOld && cur.State == state.EnvRequested
+		old, hadOld, cur, ok := envs(c)
+		return ok && (!hadOld && cur.State == state.EnvRequested || hadOld && provision.Relaunched(old, cur))
 	}, reactor.Conditional(stale, func(ctx context.Context, c reactor.Change) error {
 		return p.Launch(ctx, c.New.(provision.Env).ID)
 	}))

@@ -53,8 +53,12 @@ const (
 
 var (
 	envLive  = []EnvState{EnvRequested, EnvProvisioning, EnvBooting, EnvBound}
-	envGone  = []Effect{ReleaseCapacity{}, RevokeAgentToken{}, DisarmTimer{AcquireWindowTimer}, DisarmTimer{HeartbeatLossTimer}, DisarmTimer{TeardownGraceTimer}, DisarmTimer{EnvLifetimeTimer}}
-	envDrain = []Effect{ArmTimer{Kind: TeardownGraceTimer}, DisarmTimer{AcquireWindowTimer}, DisarmTimer{HeartbeatLossTimer}}
+	envGone  = []Effect{ReleaseCapacity{}, RevokeAgentToken{}, DisarmTimer{AcquireWindowTimer}, DisarmTimer{HeartbeatLossTimer}, DisarmTimer{TeardownGraceTimer}, DisarmTimer{EnvLifetimeTimer}, DisarmTimer{LaunchRetryTimer}}
+	envDrain = []Effect{ArmTimer{Kind: TeardownGraceTimer}, DisarmTimer{AcquireWindowTimer}, DisarmTimer{HeartbeatLossTimer}, DisarmTimer{LaunchRetryTimer}}
+	// Leaving requested ends a launch retry the backend's refusal armed;
+	// no machine move arms one (docs/adr/0005-capacity-and-scheduling.md,
+	// check 4).
+	envLaunched = []Effect{DisarmTimer{LaunchRetryTimer}}
 	// Entering failed calls Terminate at once, to reclaim anything
 	// half-created.
 	envFail = effects([]Effect{CallTerminate{}}, envGone)
@@ -71,7 +75,7 @@ var Env = newMachine("environment",
 	EnvRequested, []Effect{ArmTimer{Kind: AcquireWindowTimer}, ArmTimer{Kind: EnvLifetimeTimer}},
 	[]EnvState{EnvTerminated, EnvFailed},
 	[]rule[EnvState, EnvEvent]{
-		{From: []EnvState{EnvRequested}, On: EnvProvisionAccepted, To: EnvProvisioning},
+		{From: []EnvState{EnvRequested}, On: EnvProvisionAccepted, To: EnvProvisioning, Effects: envLaunched},
 		{From: []EnvState{EnvRequested}, On: EnvCapacityExhausted, To: EnvFailed, Effects: envFail},
 		// Running can overtake launched; either means the backend started it.
 		{From: []EnvState{EnvProvisioning}, On: EnvLaunched, To: EnvBooting},
@@ -82,7 +86,8 @@ var Env = newMachine("environment",
 		// accepted: Provision has been called once the environment's
 		// acquisition token is published. The late acceptance then
 		// records the backend's ref and changes nothing else.
-		{From: []EnvState{EnvRequested, EnvProvisioning, EnvBooting}, On: EnvRegistered, To: EnvBound, Effects: []Effect{ArmTimer{Kind: HeartbeatLossTimer}}},
+		{From: []EnvState{EnvRequested}, On: EnvRegistered, To: EnvBound, Effects: effects([]Effect{ArmTimer{Kind: HeartbeatLossTimer}}, envLaunched)},
+		{From: []EnvState{EnvProvisioning, EnvBooting}, On: EnvRegistered, To: EnvBound, Effects: []Effect{ArmTimer{Kind: HeartbeatLossTimer}}},
 		{From: []EnvState{EnvBound}, On: EnvProvisionAccepted, To: ""},
 		{From: []EnvState{EnvProvisioning, EnvBooting, EnvBound}, On: EnvExited, To: EnvDraining, Effects: envDrain},
 		{From: []EnvState{EnvProvisioning, EnvBooting, EnvBound}, On: EnvLost, To: EnvDraining, Effects: envDrain},

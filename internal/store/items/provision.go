@@ -241,10 +241,20 @@ func ProvisionEnv(e Environment) (provision.Env, error) {
 	if err != nil {
 		return provision.Env{}, fmt.Errorf("environment %s: reserved_at: %w", e.ID, err)
 	}
+	acquireBy, err := parseTime(e.AcquireWindowDue)
+	if err != nil {
+		return provision.Env{}, fmt.Errorf("environment %s: %s: %w", e.ID, state.AcquireWindowTimer.DueAttribute(), err)
+	}
+	retry, err := parseTime(e.LaunchRetryDue)
+	if err != nil {
+		return provision.Env{}, fmt.Errorf("environment %s: %s: %w", e.ID, state.LaunchRetryTimer.DueAttribute(), err)
+	}
 	return provision.Env{
 		ID: e.ID, JobID: e.JobID, QueueID: e.QueueID, PipelineID: e.PipelineID, State: e.State, Version: e.Version, Ref: e.Ref, Holds: heldBy(e.Holds),
 		Spend:      spending.Reservation{Month: e.SpendMonth, EstimateMicros: e.SpendEstimate, HourlyMicros: e.HourlyPrice, At: at},
 		Registered: e.AgentID != "",
+		AcquireBy:  acquireBy, Refusals: e.LaunchRefusals,
+		Retry: state.Deadline{Epoch: e.LaunchRetryEpoch, Due: retry},
 	}, nil
 }
 
@@ -504,6 +514,43 @@ func (s Provisioning) Transition(ctx context.Context, env provision.Env, to stat
 	})
 	var stale store.ErrStale
 	if errors.As(err, &stale) {
+		return fmt.Errorf("%w: %w", provision.ErrStale, err)
+	}
+	return err
+}
+
+// Refused implements provision.Store: it counts the refusal and arms the
+// environment's launch retry at at, conditioned on its version and on its
+// being requested.
+func (s Provisioning) Refused(ctx context.Context, env provision.Env, at time.Time) error {
+	_, err := s.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) {
+		m.Update = s.Table.ArmAt(expression.Add(expression.Name("launch_refusals"), expression.Value(1)), state.LaunchRetryTimer, at)
+		m.Condition = expression.Name("state").Equal(expression.Value(state.EnvRequested))
+	})
+	return envWritten(err)
+}
+
+// Relaunch implements provision.Store: it disarms the environment's
+// launch retry, moving its epoch on and removing its due time,
+// conditioned on its version and on its being requested. next_due stays:
+// it is still no later than the earliest due time the item keeps.
+func (s Provisioning) Relaunch(ctx context.Context, env provision.Env) error {
+	k := state.LaunchRetryTimer
+	_, err := s.Table.Transition(ctx, EnvironmentKey(env.ID), env.Version, func(m *store.Mutation) {
+		m.Update = expression.Add(expression.NameNoDotSplit(k.EpochAttribute()), expression.Value(1)).
+			Remove(expression.NameNoDotSplit(k.DueAttribute()))
+		m.Condition = expression.Name("state").Equal(expression.Value(state.EnvRequested))
+	})
+	return envWritten(err)
+}
+
+// envWritten is the outcome of a write to an environment that is no
+// longer as it was read: ErrStale when it moved or no longer is in the
+// state the write is conditioned on.
+func envWritten(err error) error {
+	var stale store.ErrStale
+	var cond *store.ConditionError
+	if errors.As(err, &stale) || errors.As(err, &cond) {
 		return fmt.Errorf("%w: %w", provision.ErrStale, err)
 	}
 	return err

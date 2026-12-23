@@ -114,6 +114,11 @@ var consequences = map[state.TimerKind]consequence{
 			return s.Envs.Expire(ctx, f.Entity, state.EnvLifetime)
 		}
 	},
+	// Firing writes that the retry is due; the reactor, which reaches the
+	// backend, launches the environment again on that write.
+	state.LaunchRetryTimer: func(s services) func(context.Context, timers.Fired) error {
+		return func(ctx context.Context, f timers.Fired) error { return s.Envs.RetryLaunch(ctx, f.Entity, f.Epoch) }
+	},
 	state.BuildLifetimeTimer: func(s services) func(context.Context, timers.Fired) error {
 		return func(ctx context.Context, f timers.Fired) error { return s.Builds.Expire(ctx, f.Entity) }
 	},

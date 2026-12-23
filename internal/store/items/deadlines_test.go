@@ -150,6 +150,25 @@ var _ = Describe("Each transition's write", Label(testsupport.Unit, testsupport.
 		Expect(w.touched["ENV#E3"]).To(ContainElements(of(state.EnvLifetimeTimer, due, epoch)))
 	})
 
+	It("of a launch the backend refused arms the environment's launch retry, which configuration doesn't name, and of its firing disarms it", Label(testsupport.Req(19)), func(ctx SpecContext) {
+		w := &writes{}
+		p := items.Provisioning{Table: table(w)}
+		env := provision.Env{ID: "E1", State: state.EnvRequested, Version: 2}
+		Expect(p.Refused(ctx, env, time.Now().Add(30*time.Second))).To(Succeed())
+		Expect(w.touched["ENV#E1"]).To(Equal(of(state.LaunchRetryTimer, due, epoch)))
+		Expect(p.Relaunch(ctx, provision.Env{ID: "E2", State: state.EnvRequested, Version: 3})).To(Succeed())
+		Expect(w.touched["ENV#E2"]).To(Equal(of(state.LaunchRetryTimer, due, epoch)))
+	})
+
+	It("of an environment leaving requested disarms its launch retry", Label(testsupport.Req(19)), func(ctx SpecContext) {
+		w := &writes{}
+		p := items.Provisioning{Table: table(w)}
+		Expect(p.Transition(ctx, provision.Env{ID: "E1", State: state.EnvRequested, Version: 2}, state.EnvProvisioning, "i-1")).To(Succeed())
+		Expect(w.touched["ENV#E1"]).To(Equal(of(state.LaunchRetryTimer, due, epoch)))
+		Expect(p.Transition(ctx, provision.Env{ID: "E2", State: state.EnvRequested, Version: 2}, state.EnvDraining, "")).To(Succeed())
+		Expect(w.touched["ENV#E2"]).To(ContainElements(of(state.LaunchRetryTimer, due, epoch)))
+	})
+
 	It("of a build's evaluation carries its jobs' and the build's", func(ctx SpecContext) {
 		w := &writes{}
 		Expect(items.Builds{Table: table(w, state.TerminationGraceTimer, state.BuildLifetimeTimer)}.Write(ctx, build.Plan{

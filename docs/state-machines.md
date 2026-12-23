@@ -10,6 +10,7 @@ Thresh keeps three lifecycles apart (R2, `docs/architecture.md` decision 1): a b
 - Every terminal job state has the effects `TerminateEnv` and `RevokeJobToken` (R1, R24). `TerminateEnv` is the environment's `job_ended` event, which drains it.
 - An environment that ends while its job is still `provisioning` doesn't change the job directly. The reactor counts such environments for the job and sends `requeue`, or `give_up` at the third, as ADR 0002 describes. A ping from an agent whose job is still `provisioning` is handled the same way.
 - A terminal state accepts no event but a reopening one. A build that ended `passed` or `failed` is reopened to `running` when one of its jobs is retried by hand, as Buildkite returns such a build to a state that isn't terminal; its lifetime is armed again, due when it was first, counted from the build's creation. A canceled build is never reopened, as Buildkite refuses a retry in one. The same retry reopens each of the build's `skipped` jobs to `pending`, for the build's evaluation to decide again: Buildkite leaves a job a failed dependency stopped `waiting_failed`, not finished, so it runs once a retry of that dependency passes.
+- An environment the backend refuses for now stays `requested`: no move arms its `launch_retry`, which the provisioner arms at the refusal's `RetryAfter` and whose firing launches it again, and every move out of `requested` disarms it ([ADR 0005](adr/0005-capacity-and-scheduling.md), check 4). When the retries run out it takes `capacity_exhausted`, as on a refusal that isn't retryable.
 - `ArmTimer` effects carry only the deadline's kind. The caller computes when it falls from the step and queue configuration. A job's expiry is armed only the first time it becomes runnable.
 - Pipeline semantics, such as dependency readiness, concurrency groups and retry rules, live in `internal/pipeline` and send the events these machines consume. `docs/dependencies.md` gives the readiness and build state rules.
 - Only `canceling`, `canceled`, `timing_out` and `timed_out` reach the agent, through `job.state`. Thresh's `runnable`, `provisioning` and `acquired` stand where Buildkite has `scheduled`, `assigned` and `accepted`.
@@ -244,45 +245,45 @@ Created in `requested`, with effects: `ArmTimer(acquire_window)`, `ArmTimer(env_
 
 | From | Event | To | Effects |
 |---|---|---|---|
-| `requested` | `provision_accepted` | `provisioning` | none |
-| `requested` | `capacity_exhausted` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)` |
+| `requested` | `provision_accepted` | `provisioning` | `DisarmTimer(launch_retry)` |
+| `requested` | `capacity_exhausted` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)`, `DisarmTimer(launch_retry)` |
 | `provisioning` | `launched` | `booting` | none |
 | `provisioning` | `running` | `booting` | none |
-| `provisioning` | `failed` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)` |
-| `booting` | `failed` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)` |
-| `requested` | `registered` | `bound` | `ArmTimer(heartbeat_loss)` |
+| `provisioning` | `failed` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)`, `DisarmTimer(launch_retry)` |
+| `booting` | `failed` | `failed` | `CallTerminate`, `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)`, `DisarmTimer(launch_retry)` |
+| `requested` | `registered` | `bound` | `ArmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
 | `provisioning` | `registered` | `bound` | `ArmTimer(heartbeat_loss)` |
 | `booting` | `registered` | `bound` | `ArmTimer(heartbeat_loss)` |
 | `bound` | `provision_accepted` | `bound` | none |
-| `provisioning` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `booting` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `provisioning` | `lost` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `booting` | `lost` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `lost` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
+| `provisioning` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `booting` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `exited` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `provisioning` | `lost` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `booting` | `lost` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `lost` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
 | `provisioning` | `interrupted` | `provisioning` | `RecordInterruption` |
 | `booting` | `interrupted` | `booting` | `RecordInterruption` |
 | `bound` | `interrupted` | `bound` | `RecordInterruption` |
 | `draining` | `interrupted` | `draining` | `RecordInterruption` |
-| `requested` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `provisioning` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `booting` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `requested` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `provisioning` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `booting` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `requested` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `provisioning` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `booting` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `requested` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `provisioning` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `booting` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `ping` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
-| `bound` | `heartbeat_loss` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)` |
+| `requested` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `provisioning` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `booting` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `job_ended` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `requested` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `provisioning` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `booting` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `stop_requested` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `requested` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `provisioning` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `booting` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `acquire_window` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `requested` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `provisioning` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `booting` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `lifetime` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `ping` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
+| `bound` | `heartbeat_loss` | `draining` | `ArmTimer(teardown_grace)`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(launch_retry)` |
 | `draining` | `teardown_grace` | `draining` | `CallTerminate` |
-| `draining` | `terminate_confirmed` | `terminated` | `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)` |
+| `draining` | `terminate_confirmed` | `terminated` | `ReleaseCapacity`, `RevokeAgentToken`, `DisarmTimer(acquire_window)`, `DisarmTimer(heartbeat_loss)`, `DisarmTimer(teardown_grace)`, `DisarmTimer(env_lifetime)`, `DisarmTimer(launch_retry)` |
 
 <!-- statediagram:end -->

@@ -15,6 +15,14 @@ import (
 )
 
 var _ = Describe("the watch_log MCP tool", Label(testsupport.Unit, testsupport.Req(29)), func() {
+	// complete answers whether the log is complete, and probed records
+	// the cursors it was asked from.
+	var (
+		complete bool
+		probed   []string
+	)
+	BeforeEach(func() { complete, probed = false, nil })
+
 	// called runs watchWaiting with args over a handler that answers
 	// result, reading the job as job, and returns the wrapped result's
 	// structured content and how many times the job was read.
@@ -29,7 +37,12 @@ var _ = Describe("the watch_log MCP tool", Label(testsupport.Unit, testsupport.R
 			Expect(req.GetJobId()).To(Equal("j1"))
 			return &threshv1.GetJobResponse{Job: job}, jobErr
 		}
-		res, err := watchWaiting(next, jobs)(ctx, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: watchTool, Arguments: json.RawMessage(args)}})
+		ended := func(_ context.Context, jobID, after string) bool {
+			Expect(jobID).To(Equal("j1"))
+			probed = append(probed, after)
+			return complete
+		}
+		res, err := watchWaiting(next, jobs, ended)(ctx, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: watchTool, Arguments: json.RawMessage(args)}})
 		Expect(err).NotTo(HaveOccurred())
 		var got map[string]any
 		Expect(json.Unmarshal(res.StructuredContent.(json.RawMessage), &got)).To(Succeed())
@@ -53,11 +66,48 @@ var _ = Describe("the watch_log MCP tool", Label(testsupport.Unit, testsupport.R
 		Expect(got["waiting"]).To(ContainSubstring("job j1 is runnable (waiting for capacity) and hasn't started"))
 	})
 
-	It("says a job that has ended has no more log to send", func(ctx SpecContext) {
-		got, _ := called(ctx, `{"job_id":"j1","after":"c9"}`, `{"messages":[],"cursor":""}`,
-			&threshv1.Job{State: threshv1.JobState_JOB_STATE_FINISHED, StartedAt: timestamppb.Now(), FinishedAt: timestamppb.Now()}, nil)
+	finished := &threshv1.Job{State: threshv1.JobState_JOB_STATE_FINISHED, StartedAt: timestamppb.Now(), FinishedAt: timestamppb.Now()}
+
+	It("says a job that has ended has no more log to send once its log is complete from the cursor", func(ctx SpecContext) {
+		complete = true
+		got, _ := called(ctx, `{"job_id":"j1","after":"c9"}`, `{"messages":[],"cursor":""}`, finished, nil)
 		Expect(got).To(HaveKeyWithValue("waiting", "job j1 is finished; its log has no more to send"))
+		Expect(probed).To(Equal([]string{"c9"}))
 	})
+
+	It("says a job that has ended may still get log bytes while its log isn't complete, as while late chunks settle", func(ctx SpecContext) {
+		got, _ := called(ctx, `{"job_id":"j1","after":"c9"}`, `{"messages":[{"cursor":"c10"}],"cursor":"c10"}`, finished, nil)
+		Expect(got).To(HaveKeyWithValue("waiting", "job j1 is finished, and its log may still get bytes; call watch_log again with after set to cursor"))
+		Expect(got).To(HaveKeyWithValue("cursor", "c10"))
+		Expect(probed).To(Equal([]string{"c10"}), "the log is probed from the result's cursor")
+	})
+
+	It("doesn't probe the log of a job that hasn't ended", func(ctx SpecContext) {
+		called(ctx, `{"job_id":"j1"}`, `{"messages":[],"cursor":""}`, provisioning, nil)
+		Expect(probed).To(BeEmpty())
+	})
+
+	It("takes a log as complete only when WatchLog ends within the probe having sent no bytes", func(ctx SpecContext) {
+		probe := func(st *fakeStream, err error) bool {
+			var after string
+			ok := probeComplete(func(ctx context.Context, req *threshv1.WatchLogRequest) (logStream, error) {
+				after = req.GetAfter()
+				if err != nil {
+					return nil, err
+				}
+				st.ctx = ctx
+				return st, nil
+			})(ctx, "j1", "c9")
+			Expect(after).To(Equal("c9"))
+			return ok
+		}
+		Expect(probe(&fakeStream{}, nil)).To(BeTrue(), "an ended stream")
+		Expect(probe(&fakeStream{msgs: []*threshv1.WatchLogResponse{{Cursor: "c10"}}}, nil)).To(BeTrue(), "a heartbeat, then the end")
+		Expect(probe(&fakeStream{msgs: []*threshv1.WatchLogResponse{{Cursor: "c10", Content: []byte("x")}}}, nil)).To(BeFalse(), "a late byte")
+		Expect(probe(&fakeStream{err: errors.New("unavailable")}, nil)).To(BeFalse(), "a broken stream")
+		Expect(probe(nil, errors.New("unavailable"))).To(BeFalse(), "a refused call")
+		Expect(probe(&fakeStream{block: true, blocking: make(chan struct{})}, nil)).To(BeFalse(), "a stream still open when the probe ends")
+	}, SpecTimeout(2*completeProbe))
 
 	It("adds nothing, and doesn't read the job, when log bytes arrive", func(ctx SpecContext) {
 		const result = `{"messages":[{"cursor":"c1"},{"cursor":"c2","content":"aGkK"}],"cursor":"c2"}`
@@ -80,7 +130,7 @@ var _ = Describe("the watch_log MCP tool", Label(testsupport.Unit, testsupport.R
 			Fail("a failed call doesn't read the job")
 			return nil, nil
 		}
-		res, err := watchWaiting(next, jobs)(ctx, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: watchTool, Arguments: json.RawMessage(`{"job_id":"j1"}`)}})
+		res, err := watchWaiting(next, jobs, func(context.Context, string, string) bool { return false })(ctx, &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Name: watchTool, Arguments: json.RawMessage(`{"job_id":"j1"}`)}})
 		Expect(err).NotTo(HaveOccurred())
 		Expect(res).To(BeIdenticalTo(failed))
 	})

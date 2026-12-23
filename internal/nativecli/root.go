@@ -66,6 +66,7 @@ func versionCommand(version string) *cobra.Command {
 // bytes (waitingWatch), reading the job inside wrap.
 func Server(conn *Connection, version string, wrap func(mcp.ToolHandler) mcp.ToolHandler) (*mcpserver.Server, error) {
 	jobs := threshv1connect.NewJobServiceClient(conn.Client())
+	logs := logClient{LogServiceClient: threshv1connect.NewLogServiceClient(conn.Client())}
 	var tools []mcpserver.Tool
 	for _, t := range Tables() {
 		var opts []surfacemcp.Option
@@ -85,7 +86,7 @@ func Server(conn *Connection, version string, wrap func(mcp.ToolHandler) mcp.Too
 					return nil, err
 				}
 			case watchTool:
-				if ts[i], err = waitingWatch(ts[i], jobs.GetJob); err != nil {
+				if ts[i], err = waitingWatch(ts[i], jobs.GetJob, probeComplete(logs.WatchLog)); err != nil {
 					return nil, err
 				}
 				if wrap != nil {

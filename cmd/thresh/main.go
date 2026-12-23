@@ -10,6 +10,7 @@ import (
 	"github.com/steading-ai/workshop/cli"
 	"github.com/steading-ai/workshop/version"
 
+	"github.com/steading-ai/thresh"
 	"github.com/steading-ai/thresh/internal/nativecli"
 )
 
@@ -18,7 +19,7 @@ func main() {
 }
 
 func run(args []string) int {
-	root, err := nativecli.Root(os.Getenv, version.MainModule(version.Version{}).String())
+	root, err := nativecli.Root(os.Getenv, version.MainModule(thresh.Version()).String())
 	if err != nil {
 		// The tables and overrides don't fit together, which no argument
 		// changes: every command fails with the error.

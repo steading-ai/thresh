@@ -8,7 +8,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"sync"
 
@@ -44,13 +46,15 @@ var Config = config.Table{
 	Keys: []config.Key{
 		{Name: "endpoint", Flag: "address", Usage: "the native API's URL, such as https://thresh.example.com"},
 		{Name: "token", Flag: "token", Secret: true, Usage: "a native API token, sent as Authorization: Bearer"},
+		{Name: "token_file", Flag: "token-file", Usage: "a file holding a native API token, read when token is unset; whitespace around the token is ignored"},
 	},
 }
 
 // Settings is Config loaded.
 type Settings struct {
-	Endpoint string `config:"endpoint"`
-	Token    string `config:"token"`
+	Endpoint  string `config:"endpoint"`
+	Token     string `config:"token"`
+	TokenFile string `config:"token_file"`
 }
 
 // Connection is the API client every command and tool calls through. It
@@ -71,6 +75,9 @@ type Connection struct {
 func (c *Connection) Client() *connect.Client {
 	c.once.Do(func() {
 		s, _, err := config.Load[Settings](Config, c.flags, c.env)
+		if err == nil {
+			err = s.readToken()
+		}
 		// An unset endpoint still needs a transport; the interceptor
 		// refuses every call before it reaches it.
 		base := cmp.Or(s.Endpoint, "http://thresh-endpoint.invalid")
@@ -78,6 +85,20 @@ func (c *Connection) Client() *connect.Client {
 		c.client = connect.NewClient(connecthttp.NewTransport(hc, base), c.authorize(s, err))
 	})
 	return c.client
+}
+
+// readToken sets Token from TokenFile when Token is unset and TokenFile
+// names a file.
+func (s *Settings) readToken() error {
+	if s.Token != "" || s.TokenFile == "" {
+		return nil
+	}
+	b, err := os.ReadFile(s.TokenFile)
+	if err != nil {
+		return fmt.Errorf("reading THRESH_TOKEN_FILE: %w", err)
+	}
+	s.Token = strings.TrimSpace(string(b))
+	return nil
 }
 
 type bearerKey struct{}
@@ -105,8 +126,10 @@ func (c *Connection) authorize(s Settings, loadErr error) connect.ClientIntercep
 				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_ENDPOINT_UNSET, "no native API endpoint: THRESH_ENDPOINT is not set")
 			case token == "" && c.callerToken:
 				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_UNAUTHENTICATED, "no native API token: the MCP request carried no Authorization: Bearer")
+			case token == "" && s.TokenFile != "":
+				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_UNAUTHENTICATED, "no native API token: THRESH_TOKEN is not set and the file THRESH_TOKEN_FILE names is empty")
 			case token == "":
-				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_UNAUTHENTICATED, "no native API token: THRESH_TOKEN is not set")
+				return nil, rpcerror.New(threshv1.ClientErrorReason_CLIENT_ERROR_REASON_UNAUTHENTICATED, "no native API token: neither THRESH_TOKEN nor THRESH_TOKEN_FILE is set")
 			}
 			info, ok := connect.CallInfoForClientContext(ctx)
 			if !ok {

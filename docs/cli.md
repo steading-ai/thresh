@@ -14,6 +14,7 @@ Two commands are written by hand where the generated form can't serve: `log watc
 |---|---|---|---|---|
 | `endpoint` | `THRESH_ENDPOINT` | `--address` |  | the native API's URL, such as https://thresh.example.com |
 | `token` | `THRESH_TOKEN` | `--token` |  | a native API token, sent as Authorization: Bearer |
+| `token_file` | `THRESH_TOKEN_FILE` | `--token-file` |  | a file holding a native API token, read when token is unset; whitespace around the token is ignored |
 
 ## Commands
 

@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -611,5 +613,59 @@ var _ = Describe("the API connection", Label(testsupport.Unit, testsupport.Req(2
 			"/base/thresh.v1.LogService/GetLog",
 			"/stream/thresh.v1.LogService/WatchLog",
 		}))
+	})
+})
+
+var _ = Describe("thresh's token file", Label(testsupport.Unit, testsupport.Req(29), testsupport.Req(31)), func() {
+	var (
+		api  *httptest.Server
+		mu   sync.Mutex
+		seen []string
+	)
+	BeforeEach(func() {
+		seen = nil
+		api = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			seen = append(seen, r.Header.Get("Authorization"))
+			mu.Unlock()
+			http.Error(w, "no", http.StatusServiceUnavailable)
+		}))
+		DeferCleanup(api.Close)
+	})
+	authorizations := func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(seen)
+	}
+	tokenFile := func(content string) string {
+		path := filepath.Join(GinkgoT().TempDir(), "token")
+		Expect(os.WriteFile(path, []byte(content), 0o600)).To(Succeed())
+		return path
+	}
+
+	It("sends the token in the file THRESH_TOKEN_FILE names, without the whitespace around it", func() {
+		run(map[string]string{"THRESH_ENDPOINT": api.URL, "THRESH_TOKEN_FILE": tokenFile("from-file\n")}, "build", "get", "--build-id", "b1")
+		Expect(authorizations()).To(ConsistOf("Bearer from-file"))
+	})
+
+	It("takes the file from --token-file too", func() {
+		run(map[string]string{"THRESH_ENDPOINT": api.URL}, "--token-file", tokenFile("flag-file"), "build", "get", "--build-id", "b1")
+		Expect(authorizations()).To(ConsistOf("Bearer flag-file"))
+	})
+
+	It("prefers THRESH_TOKEN to the file", func() {
+		run(map[string]string{"THRESH_ENDPOINT": api.URL, "THRESH_TOKEN": "from-env", "THRESH_TOKEN_FILE": tokenFile("from-file")}, "build", "get", "--build-id", "b1")
+		Expect(authorizations()).To(ConsistOf("Bearer from-env"))
+	})
+
+	It("refuses a call, before sending it, when the file is empty or can't be read", func() {
+		code, _, stderr := run(map[string]string{"THRESH_ENDPOINT": api.URL, "THRESH_TOKEN_FILE": tokenFile(" \n")}, "build", "get", "--build-id", "b1")
+		Expect(code).To(Equal(1))
+		Expect(failure(stderr)).To(HaveKeyWithValue("reason", "unauthenticated"))
+		code, _, stderr = run(map[string]string{"THRESH_ENDPOINT": api.URL, "THRESH_TOKEN_FILE": filepath.Join(GinkgoT().TempDir(), "missing")}, "build", "get", "--build-id", "b1")
+		Expect(code).To(Equal(1))
+		Expect(failure(stderr)).To(HaveKeyWithValue("reason", "config_invalid"))
+		Expect(stderr).To(ContainSubstring("THRESH_TOKEN_FILE"))
+		Expect(authorizations()).To(BeEmpty())
 	})
 })

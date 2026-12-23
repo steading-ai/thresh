@@ -4,7 +4,7 @@
 
 `thresh mcp serve` serves one MCP tool for each unary method of the native API (`docs/api.md`), generated from its protos like the command line (`docs/cli.md`). A tool's result is the response as one line of compact JSON. A failed call's result names the `reason` and `next_step`, and for a mutation the `request_id` to pass back when retrying, so the change happens once.
 
-- `--stdio` serves one client, calling the API with the configured `THRESH_ENDPOINT` and `THRESH_TOKEN`.
+- `--stdio` serves one client, calling the API with the configured `THRESH_ENDPOINT` and `THRESH_TOKEN`, or the token in the file `THRESH_TOKEN_FILE` names.
 - `--http <address>` serves MCP's stateless Streamable HTTP transport. Every request must carry a native API token as `Authorization: Bearer <token>`, which its tool calls send to the API: the server uses no token of its own.
 - `thresh mcp --describe` prints the tools and instructions as one line of JSON, which `go tool devtool footprint` measures into `interface-footprint.json` against the budget in `devtool.toml`.
 

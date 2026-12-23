@@ -338,7 +338,9 @@ func (p *Provisioner) price(ctx context.Context, q *config.Queue) (spending.Rese
 // (docs/adr/0005-capacity-and-scheduling.md, "Fairness", check 4). A
 // refusal whose retry would fall at or after the environment's acquire
 // window, or the MaxRefusals-th of one with no window, fails it as an
-// outright refusal does. Any other error fails the call, so the record
+// outright refusal does. While its launch retry is armed, Launch leaves
+// the environment to it, so a record delivered again asks the backend
+// nothing. Any other error fails the call, so the record
 // is retried: Provision is idempotent by environment ID (R19). An
 // environment drained
 // before the backend was asked is left to Teardown, which ends it. Nor is
@@ -364,7 +366,8 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if env.State == state.EnvBound && env.Ref == "" {
 		return p.recordRef(ctx, env)
 	}
-	if env.State != state.EnvRequested {
+	if env.State != state.EnvRequested || !env.Retry.Due.IsZero() {
+		// An armed launch retry launches it when it fires.
 		return nil
 	}
 	q, err := p.Store.Queue(ctx, env.QueueID)
@@ -403,15 +406,16 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 	if state.Env.Terminal(env.State) {
 		return p.Gone(ctx, env)
 	}
-	if env.State != state.EnvRequested {
-		// Drained before the backend was asked: Teardown ends it.
+	if env.State != state.EnvRequested || !env.Retry.Due.IsZero() {
+		// Drained before the backend was asked, which Teardown ends, or
+		// refused by a Launch running alongside, whose retry launches it.
 		return nil
 	}
 	if ending, err := p.ending(ctx, env.JobID); err != nil || ending {
 		return err
 	}
 	spec := targeting.EnvSpecFor(q, targeting.Job{ID: env.JobID, EnvID: env.ID, Deadline: p.now().Add(p.Lifetime)})
-	spec.Endpoint, spec.BootstrapCredential = p.Endpoint, ref
+	spec.Endpoint, spec.BootstrapCredential, spec.Attempt = p.Endpoint, ref, env.Refusals
 	h, err := p.Backend.Provision(ctx, spec)
 	var capacityErr *exec.CapacityError
 	if errors.As(err, &capacityErr) {

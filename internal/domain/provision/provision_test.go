@@ -225,10 +225,27 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(env.Refusals).To(Equal(1))
 
 			now = now.Add(10 * time.Second)
-			Expect(p.Launch(ctx, envID)).To(Succeed(), "a record delivered again while the backend still refuses")
+			Expect(p.RetryLaunch(ctx, envID, env.Retry.Epoch)).To(Succeed())
+			Expect(p.Launch(ctx, envID)).To(Succeed(), "the retry, refused again while the queue still backs off")
 			Expect(s.backoffWrites).To(Equal(1), "the backoff already in force holds")
 			Expect(s.backoff["q"]).To(Equal(now.Add(22 * time.Second)))
-			Expect(s.env(envID).Retry).To(Equal(state.Deadline{Epoch: 2, Due: now.Add(32 * time.Second)}))
+			Expect(s.env(envID).Retry).To(Equal(state.Deadline{Epoch: 3, Due: now.Add(32 * time.Second)}))
+			Expect(s.env(envID).Refusals).To(Equal(2))
+		})
+
+		It("leaves an environment whose launch retry is armed to the retry, however often the record that launched it is delivered again", Label(testsupport.Req(19), testsupport.Req(20)), func() {
+			setup(1)
+			s.addRunnable("j1")
+			Expect(reserve("j1")).To(Succeed())
+			envID := s.job("j1").EnvID
+			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "no Spot capacity"}
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			armed := s.env(envID)
+			b.err = nil
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(p.Launch(ctx, envID)).To(Succeed())
+			Expect(b.count(b.provisions, envID)).To(Equal(1), "the backend isn't asked before the retry is due")
+			Expect(s.env(envID)).To(Equal(armed), "neither counted again nor armed again")
 		})
 
 		It("records no backoff for a refusal that names no time to wait, and retries it a moment later", Label(testsupport.Req(19)), func() {
@@ -264,6 +281,7 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			b.err = nil
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			Expect(b.count(b.provisions, envID)).To(Equal(2))
+			Expect(b.specs[envID].Attempt).To(Equal(1), "keyed apart from the refused attempt")
 			Expect(s.env(envID).State).To(Equal(state.EnvProvisioning))
 			Expect(s.job("j1").State).To(Equal(state.JobProvisioning))
 		})
@@ -276,6 +294,7 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "no Spot capacity"}
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			first := s.env(envID).Retry.Epoch
+			Expect(p.RetryLaunch(ctx, envID, first)).To(Succeed())
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			armed := s.env(envID)
 
@@ -329,6 +348,7 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			b.err = &exec.CapacityError{Retryable: true, RetryAfter: time.Second, Reason: "rate limited"}
 			for range provision.MaxRefusals - 1 {
 				Expect(p.Launch(ctx, envID)).To(Succeed())
+				Expect(p.RetryLaunch(ctx, envID, s.env(envID).Retry.Epoch)).To(Succeed())
 			}
 			Expect(s.env(envID).State).To(Equal(state.EnvRequested))
 			Expect(p.Launch(ctx, envID)).To(Succeed())

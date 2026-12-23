@@ -551,7 +551,13 @@ var _ = Describe("the provisioner fed by the table's stream", Ordered,
 				return provisions[job(ctx, f, "j01").EnvID]
 			}
 			for refusal := 1; refusal <= 3; refusal++ {
-				Eventually(func() int { return envOf().LaunchRefusals }).WithTimeout(30 * time.Second).Should(Equal(refusal))
+				// A pass reserves the job's environment only after submit.
+				Eventually(func() int {
+					if job(ctx, f, "j01").EnvID == "" {
+						return 0
+					}
+					return envOf().LaunchRefusals
+				}).WithTimeout(30 * time.Second).Should(Equal(refusal))
 				e := envOf()
 				Expect(e.State).To(Equal(state.EnvRequested), "a refused environment keeps its slot")
 				Expect(e.LaunchRetryDue).NotTo(BeEmpty())

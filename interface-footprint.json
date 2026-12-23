@@ -1,10 +1,10 @@
 {
   "inventory": {
-    "tools": 53,
-    "model_visible_bytes": 45733,
+    "tools": 52,
+    "model_visible_bytes": 45129,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
-    "defs": 71,
+    "defs": 70,
     "duplicated_sentence_bytes": 0
   },
   "tools": [
@@ -255,14 +255,6 @@
       "input_schema_bytes": 647,
       "output_schema_bytes": 1598,
       "model_visible_bytes": 750
-    },
-    {
-      "name": "list_job_errors",
-      "name_bytes": 17,
-      "description_bytes": 93,
-      "input_schema_bytes": 494,
-      "output_schema_bytes": 1058,
-      "model_visible_bytes": 604
     },
     {
       "name": "list_jobs",

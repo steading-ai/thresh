@@ -977,10 +977,10 @@ const file_thresh_v1_observe_service_proto_rawDesc = "" +
 	"\vWatchEvents\x12\x1d.thresh.v1.WatchEventsRequest\x1a\x1e.thresh.v1.WatchEventsResponse\"\x0f\x8a\xe7\x18\x04\x10\x01 2\xc0\xf3\x18\x01\x90\x02\x010\x012\xe6\x01\n" +
 	"\x0fArtifactService\x12[\n" +
 	"\rListArtifacts\x12\x1f.thresh.v1.ListArtifactsRequest\x1a .thresh.v1.ListArtifactsResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12v\n" +
-	"\x16GetArtifactDownloadUrl\x12(.thresh.v1.GetArtifactDownloadUrlRequest\x1a).thresh.v1.GetArtifactDownloadUrlResponse\"\a\xc0\xf3\x18\x01\x90\x02\x012\xcf\x01\n" +
+	"\x16GetArtifactDownloadUrl\x12(.thresh.v1.GetArtifactDownloadUrlRequest\x1a).thresh.v1.GetArtifactDownloadUrlResponse\"\a\xc0\xf3\x18\x01\x90\x02\x012\xd5\x01\n" +
 	"\rReportService\x12a\n" +
-	"\x0fListAnnotations\x12!.thresh.v1.ListAnnotationsRequest\x1a\".thresh.v1.ListAnnotationsResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12[\n" +
-	"\rListJobErrors\x12\x1f.thresh.v1.ListJobErrorsRequest\x1a .thresh.v1.ListJobErrorsResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01B\x9f\x01\n" +
+	"\x0fListAnnotations\x12!.thresh.v1.ListAnnotationsRequest\x1a\".thresh.v1.ListAnnotationsResponse\"\a\xc0\xf3\x18\x01\x90\x02\x01\x12a\n" +
+	"\rListJobErrors\x12\x1f.thresh.v1.ListJobErrorsRequest\x1a .thresh.v1.ListJobErrorsResponse\"\r\x8a\xe7\x18\x02\x10\x02\xc0\xf3\x18\x01\x90\x02\x01B\x9f\x01\n" +
 	"\rcom.thresh.v1B\x13ObserveServiceProtoP\x01Z4github.com/steading-ai/thresh/gen/thresh/v1;threshv1\xa2\x02\x03TXX\xaa\x02\tThresh.V1\xca\x02\tThresh\\V1\xe2\x02\x15Thresh\\V1\\GPBMetadata\xea\x02\n" +
 	"Thresh::V1b\x06proto3"
 

@@ -422,7 +422,7 @@ var (
 type ReportServiceClient interface {
 	// ListAnnotations returns a build's annotations, highest priority first, one page at a time.
 	ListAnnotations(context.Context, *v1.ListAnnotationsRequest) (*v1.ListAnnotationsResponse, error)
-	// ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.
+	// ListJobErrors, not served yet, will return the errors a build's jobs captured, oldest first, one page at a time; until captured errors are kept it answers unimplemented.
 	ListJobErrors(context.Context, *v1.ListJobErrorsRequest) (*v1.ListJobErrorsResponse, error)
 }
 
@@ -436,7 +436,7 @@ func NewReportServiceClient(client *connect.Client) ReportServiceClient {
 type ReportServiceHandler interface {
 	// ListAnnotations returns a build's annotations, highest priority first, one page at a time.
 	ListAnnotations(context.Context, *v1.ListAnnotationsRequest) (*v1.ListAnnotationsResponse, error)
-	// ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.
+	// ListJobErrors, not served yet, will return the errors a build's jobs captured, oldest first, one page at a time; until captured errors are kept it answers unimplemented.
 	ListJobErrors(context.Context, *v1.ListJobErrorsRequest) (*v1.ListJobErrorsResponse, error)
 }
 

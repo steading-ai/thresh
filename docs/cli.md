@@ -298,7 +298,7 @@ thresh job unblock [flags]
 
 ### thresh job-errors list
 
-ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.
+ListJobErrors, not served yet, will return the errors a build's jobs captured, oldest first, one page at a time; until captured errors are kept it answers unimplemented.
 
 ```text
 thresh job-errors list [flags]

@@ -52,7 +52,6 @@ Thresh runs Buildkite-compatible CI builds. Submit a build with submit_build, fo
 | `list_artifacts` | yes | no | no | ListArtifacts returns artifacts, by path, one page at a time. |
 | `get_artifact_download_url` | yes | no | no | GetArtifactDownloadUrl returns a short-lived URL that downloads an artifact. |
 | `list_annotations` | yes | no | no | ListAnnotations returns a build's annotations, highest priority first, one page at a time. |
-| `list_job_errors` | yes | no | no | ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time. |
 | `get_limits` | yes | no | no | GetLimits returns the global limit, and the limits of a queue and a pipeline when named. |
 | `get_usage` | yes | no | no | GetUsage returns how much of the global limit is in use, and of a queue's and a pipeline's when named. |
 | `get_spending_estimate` | yes | no | no | GetSpendingEstimate returns this month's estimated spending and its limit. |

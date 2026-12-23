@@ -423,11 +423,6 @@
       "read_only": true
     },
     {
-      "name": "list_job_errors",
-      "method": "/thresh.v1.ReportService/ListJobErrors",
-      "read_only": true
-    },
-    {
       "name": "list_jobs",
       "method": "/thresh.v1.JobService/ListJobs",
       "read_only": true

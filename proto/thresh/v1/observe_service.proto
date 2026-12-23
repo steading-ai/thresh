@@ -66,10 +66,13 @@ service ReportService {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (required_scope) = SCOPE_READ;
   }
-  // ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.
+  // ListJobErrors, not served yet, will return the errors a build's jobs captured, oldest first, one page at a time; until captured errors are kept it answers unimplemented.
   rpc ListJobErrors(ListJobErrorsRequest) returns (ListJobErrorsResponse) {
     option idempotency_level = NO_SIDE_EFFECTS;
     option (required_scope) = SCOPE_READ;
+    // Not an MCP tool until it is served: an agent would try it first and
+    // learn nothing.
+    option (steading.surface.v1.method).mcp = MCP_EXPOSURE_EXCLUDE;
   }
 }
 

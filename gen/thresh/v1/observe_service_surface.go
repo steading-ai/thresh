@@ -312,8 +312,8 @@ var ReportServiceSurface = surface.Table{
 			NewRequest:  func() proto.Message { return new(ListJobErrorsRequest) },
 			NewResponse: func() proto.Message { return new(ListJobErrorsResponse) },
 			Stream:      surface.Unary,
-			Summary:     "ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.",
-			Description: "ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.",
+			Summary:     "ListJobErrors, not served yet, will return the errors a build's jobs captured, oldest first, one page at a time; until captured errors are kept it answers unimplemented.",
+			Description: "ListJobErrors, not served yet, will return the errors a build's jobs captured, oldest first, one page at a time; until captured errors are kept it answers unimplemented.",
 			Commands:    []string{"job-errors list"},
 			Flags: []surface.Flag{
 				{
@@ -344,13 +344,6 @@ var ReportServiceSurface = surface.Table{
 			Idempotent:    true,
 			PageSize:      &surface.PageSize{Field: "page_size", Max: 100},
 			RequestSchema: "surface_schemas/ReportService/ListJobErrors.request.json",
-			Tool: &surface.Tool{
-				Name:         "list_job_errors",
-				Title:        "ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.",
-				Description:  "ListJobErrors returns the errors a build's jobs captured, oldest first, one page at a time.",
-				InputSchema:  "surface_schemas/ReportService/ListJobErrors.request.json",
-				ResultSchema: "surface_schemas/ReportService/ListJobErrors.result.json",
-			},
 		},
 	},
 	Schemas: surfaceSchemas,

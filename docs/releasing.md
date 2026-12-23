@@ -22,11 +22,6 @@ The workflow builds every archive from the tagged commit and fails before publis
 
 ## Installing
 
-With mise, from the release's archives:
-
-```bash
-mise use -g 'github:steading-ai/thresh[asset_pattern=thresh-*]'
-mise use -g 'github:steading-ai/thresh[asset_pattern=threshctl-*,bin=threshctl]'
-```
+With mise, from the release's archives: `mise use -g github:steading-ai/thresh` installs `thresh`, choosing the archive for the platform from its name. Don't set `asset_pattern`, which turns that choice off.
 
 Or download an archive from the release page, check it against `SHA256SUMS` or with `gh attestation verify`, and put the binary on `PATH`. `docs/mcp.md` shows how to run `thresh` as an MCP server.

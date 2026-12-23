@@ -36,32 +36,39 @@ jobs:
           cache: false
 
       # Each archive holds one binary, the licence and nothing else, and is
-      # named <command>-<tag>-<os>-<arch>.tar.gz. Built from the tagged
-      # commit, each binary reports the tag as its version.
+      # named <command>-<tag>-<os>-<arch>.tar.gz. Everything is written
+      # outside the checkout: Go marks a binary built beside untracked files
+      # as modified, and it would then print its version with .dirty.
       - name: Build
         env:
           CGO_ENABLED: "0"
+          BUILD: ${{ runner.temp }}/build
+          DIST: ${{ runner.temp }}/dist
         run: |
           set -euo pipefail
-          mkdir dist
+          mkdir -p "$BUILD" "$DIST"
           for cmd in thresh threshctl; do
             for os in linux darwin; do
               for arch in amd64 arm64; do
                 name=$cmd-$TAG-$os-$arch
-                mkdir "build/$name" -p
-                GOOS=$os GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "build/$name/$cmd" "./cmd/$cmd"
-                cp LICENSE.md "build/$name/"
-                tar -C "build/$name" -czf "dist/$name.tar.gz" "$cmd" LICENSE.md
+                mkdir "$BUILD/$name"
+                GOOS=$os GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "$BUILD/$name/$cmd" "./cmd/$cmd"
+                if ! go version -m "$BUILD/$name/$cmd" | grep -q 'vcs.modified=false'; then
+                  echo "::error::$name was built from a modified tree"
+                  exit 1
+                fi
+                cp LICENSE.md "$BUILD/$name/"
+                tar -C "$BUILD/$name" -czf "$DIST/$name.tar.gz" "$cmd" LICENSE.md
               done
             done
           done
-          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS)
+          (cd "$DIST" && sha256sum -- *.tar.gz > SHA256SUMS)
 
       # A release build of the tagged commit prints exactly its version, so
       # this fails for a tag that version.go doesn't name.
       - name: Check the version
         run: |
-          got=$("build/thresh-$TAG-linux-amd64/thresh" version)
+          got=$("$RUNNER_TEMP/build/thresh-$TAG-linux-amd64/thresh" version)
           if [ "$got" != "$TAG" ]; then
             echo "::error::thresh version prints $got, not $TAG: set version.go to $TAG first (docs/releasing.md)"
             exit 1
@@ -69,6 +76,6 @@ jobs:
 
       - uses: actions/attest-build-provenance@v4.2.2
         with:
-          subject-path: dist/*.tar.gz
+          subject-path: ${{ runner.temp }}/dist/*.tar.gz
 
-      - run: gh release create "$TAG" --verify-tag --generate-notes --title "$TAG" dist/*
+      - run: gh release create "$TAG" --verify-tag --generate-notes --title "$TAG" "$RUNNER_TEMP"/dist/*

@@ -59,7 +59,8 @@ func versionCommand(version string) *cobra.Command {
 }
 
 // Server returns the MCP server of every table's tools, calling the API
-// through conn. wrap, when set, wraps every tool's handler.
+// through conn. wrap, when set, wraps every tool's handler. get_log returns
+// the log as text (textLog).
 func Server(conn *Connection, version string, wrap func(mcp.ToolHandler) mcp.ToolHandler) (*mcpserver.Server, error) {
 	var tools []mcpserver.Tool
 	for _, t := range Tables() {
@@ -72,6 +73,13 @@ func Server(conn *Connection, version string, wrap func(mcp.ToolHandler) mcp.Too
 		ts, err := surfacemcp.Tools(t, conn.Client(), opts...)
 		if err != nil {
 			return nil, err
+		}
+		for i := range ts {
+			if ts[i].Def.Name == logTool {
+				if ts[i], err = textLog(ts[i]); err != nil {
+					return nil, err
+				}
+			}
 		}
 		tools = append(tools, ts...)
 	}

@@ -46,7 +46,7 @@ Thresh runs Buildkite-compatible CI builds. Submit a build with submit_build, fo
 | `unblock_job` | no | no | no | UnblockJob releases a blocked block step, so the steps after it can run. |
 | `get_job` | yes | no | no | GetJob returns one job attempt. |
 | `list_jobs` | yes | no | no | ListJobs returns jobs, oldest first, one page at a time. |
-| `get_log` | yes | no | no | GetLog returns a byte range of a job's log. |
+| `get_log` | yes | no | no | GetLog returns a byte range of a job's log as UTF-8 text. |
 | `watch_log` | yes | no | no | WatchLog streams a job's log as it is written, from a cursor, and ends when the job's log is complete. |
 | `watch_events` | yes | no | no | WatchEvents streams changes to builds and jobs as they happen, from a cursor. |
 | `list_artifacts` | yes | no | no | ListArtifacts returns artifacts, by path, one page at a time. |

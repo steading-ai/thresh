@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 53,
-    "model_visible_bytes": 45676,
+    "model_visible_bytes": 45733,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 71,
@@ -163,10 +163,10 @@
     {
       "name": "get_log",
       "name_bytes": 9,
-      "description_bytes": 45,
-      "input_schema_bytes": 598,
-      "output_schema_bytes": 1309,
-      "model_visible_bytes": 652
+      "description_bytes": 114,
+      "input_schema_bytes": 586,
+      "output_schema_bytes": 1419,
+      "model_visible_bytes": 709
     },
     {
       "name": "get_pipeline",

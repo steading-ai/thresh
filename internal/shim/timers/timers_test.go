@@ -124,10 +124,17 @@ var _ = Describe("The scheduler shim", Label(testsupport.Unit, testsupport.Req(2
 		in := oneTime("thresh-reconciler", queueArn, `{"kind":"reconcile"}`, time.Now())
 		in.ScheduleExpression = aws.String("rate(2 minutes)")
 		in.ActionAfterCompletion = types.ActionAfterCompletionNone
+		// The shim makes the schedule at or after made, so its k-th firing
+		// is due no earlier than k intervals after made, however long the
+		// call took to return.
+		made := time.Now()
 		_, err := api.CreateSchedule(ctx, in)
 		Expect(err).NotTo(HaveOccurred())
-		Consistently(fake.Sent).WithTimeout(120*time.Millisecond).Should(BeEmpty(), "a rate() schedule first fires an interval after it is made")
 		Eventually(fake.Sent).WithTimeout(2 * time.Second).Should(HaveLen(3))
+		interval := 2 * cfg.Minute
+		for i, s := range fake.Sent()[:3] {
+			Expect(s.at).To(BeTemporally(">=", made.Add(time.Duration(i+1)*interval)), "firing %d comes a whole interval after the one before, the first an interval after the schedule is made", i+1)
+		}
 		_, err = api.GetSchedule(ctx, &scheduler.GetScheduleInput{Name: aws.String("thresh-reconciler")})
 		Expect(err).NotTo(HaveOccurred())
 		_, err = api.DeleteSchedule(ctx, &scheduler.DeleteScheduleInput{Name: aws.String("thresh-reconciler")})

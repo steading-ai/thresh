@@ -128,6 +128,8 @@ An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and bac
 
 Each deployment's EventBridge rule for EC2 matches every instance of the account, since an instance state-change event carries the instance's ID and no tags. With more than one deployment in an account, each deployment's reactor is invoked for the other deployments' instances and ignores them: an idle deployment's reactor runs about once for each state change of another deployment's instance, and does no work. A deployment alone in its account has none of these invocations.
 
+thresh#115's acceptance run measured a sandbox through 30 minutes of idleness, from 2026-12-22T23:50Z, 17 minutes after its work drained, while prod shared the account: the edge, API, scheduler, timers and compactor functions were invoked 0 times, the table consumed 0 write units, and the reactor was invoked 34 times, once for each of the 34 messages its EC2 events queue received while the sandbox ran no instance.
+
 ### Verifying the deployment
 
 The epic's AWS work is small in volume. Each row estimates its node's spend at the prices above and below, with the assumption it rests on. The rows before thresh#115 assume `t4g.small` environments and `c7g.large` image builds; thresh#115's prices its environments as `c7g.large`, the smallest that thresh#113 chose for environments (`ec2.InstanceTypes`), at the on-demand rate. They launch as Spot, so each estimate is at most what those hours cost.

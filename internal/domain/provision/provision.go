@@ -25,6 +25,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"time"
 
@@ -239,6 +240,16 @@ type Provisioner struct {
 	// queue's backoff ends, so the queues a refusal pauses don't all
 	// resume at once; up to a quarter of it more when nil.
 	Jitter func(retryAfter time.Duration) time.Duration
+	// Log records each launch the backend refuses, and what became of the
+	// environment; nothing when nil.
+	Log *slog.Logger
+}
+
+func (p *Provisioner) log() *slog.Logger {
+	if p.Log != nil {
+		return p.Log
+	}
+	return slog.New(slog.DiscardHandler)
 }
 
 func (p *Provisioner) jitter(d time.Duration) time.Duration {
@@ -422,7 +433,7 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 		if !capacityErr.Retryable {
 			return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
 		}
-		return p.refused(ctx, env, capacityErr.RetryAfter)
+		return p.refused(ctx, env, capacityErr)
 	}
 	if err != nil {
 		return err
@@ -453,7 +464,8 @@ func (p *Provisioner) Launch(ctx context.Context, id string) error {
 // to wait retryAfter: it records env's queue's backoff, then arms env's
 // launch retry when the backoff ends, or fails env when the retry would
 // come too late (Launch).
-func (p *Provisioner) refused(ctx context.Context, env Env, retryAfter time.Duration) error {
+func (p *Provisioner) refused(ctx context.Context, env Env, refusal *exec.CapacityError) error {
+	retryAfter := refusal.RetryAfter
 	now := p.now()
 	wait := max(retryAfter, MinRetry)
 	at := now.Add(wait + p.jitter(wait))
@@ -463,9 +475,12 @@ func (p *Provisioner) refused(ctx context.Context, env Env, retryAfter time.Dura
 		}
 	}
 	late := !env.AcquireBy.IsZero() && !at.Before(env.AcquireBy)
+	attrs := []any{"env_id", env.ID, "job_id", env.JobID, "queue_id", env.QueueID, "refusals", env.Refusals + 1, "reason", refusal.Reason}
 	if late || (env.AcquireBy.IsZero() && env.Refusals+1 >= MaxRefusals) {
+		p.log().Warn("launch refused; failing the environment as capacity exhausted, its job runnable again", attrs...)
 		return p.ignoreStale(p.end(ctx, env, state.EnvCapacityExhausted))
 	}
+	p.log().Info("launch refused; retrying", append(attrs, "retry_at", at)...)
 	return p.ignoreStale(p.Store.Refused(ctx, env, at))
 }
 

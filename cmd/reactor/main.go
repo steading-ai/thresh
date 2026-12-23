@@ -234,6 +234,7 @@ func wire(ctx context.Context, args []string, lookup func(string) (string, bool)
 		Endpoint:    s.EdgeEndpoint,
 		Lifetime:    time.Duration(s.EnvLifetime) * time.Second,
 		Prices:      spending.Config{},
+		Log:         logger,
 	}
 	sink := exec.SinkFunc(func(ev exec.Event) {
 		if err := p.Observe(context.Background(), ev); err != nil {

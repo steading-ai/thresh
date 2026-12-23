@@ -1,9 +1,11 @@
 package provision_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	. "github.com/onsi/ginkgo/v2"
@@ -317,8 +319,10 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			Expect(s.env(envID)).To(Equal(drained))
 		})
 
-		It("fails an environment once its next launch retry would fall at or after its acquire window, releasing its slot and returning its job to runnable", Label(testsupport.Req(11), testsupport.Req(19)), func() {
+		It("fails an environment once its next launch retry would fall at or after its acquire window, releasing its slot and returning its job to runnable, logging each refusal", Label(testsupport.Req(11), testsupport.Req(19)), func() {
 			setup(1)
+			var logged bytes.Buffer
+			p.Log = slog.New(slog.NewJSONHandler(&logged, nil))
 			s.addRunnable("j1")
 			Expect(reserve("j1")).To(Succeed())
 			envID := s.job("j1").EnvID
@@ -331,11 +335,15 @@ var _ = Describe("the provisioner", Label(testsupport.Unit), func() {
 			b.err = &exec.CapacityError{Retryable: true, RetryAfter: 30 * time.Second, Reason: "MaxSpotInstanceCountExceeded"}
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			Expect(s.env(envID).State).To(Equal(state.EnvRequested), "a retry 32 seconds away comes before the window")
+			Expect(logged.String()).To(SatisfyAll(
+				ContainSubstring(`"msg":"launch refused; retrying"`), ContainSubstring(`"env_id":"`+envID+`"`),
+				ContainSubstring(`"refusals":1`), ContainSubstring(`"reason":"MaxSpotInstanceCountExceeded"`), ContainSubstring(`"retry_at":"2026-01-01T00:00:32Z"`)))
 
 			now = now.Add(10 * time.Second)
 			Expect(p.RetryLaunch(ctx, envID, s.env(envID).Retry.Epoch)).To(Succeed())
 			Expect(p.Launch(ctx, envID)).To(Succeed())
 			Expect(s.env(envID).State).To(Equal(state.EnvFailed), "a retry at 42 seconds would come after the window")
+			Expect(logged.String()).To(ContainSubstring(`"msg":"launch refused; failing the environment as capacity exhausted, its job runnable again"`))
 			Expect(s.used()).To(BeZero())
 			Expect(s.job("j1").State).To(Equal(state.JobRunnable))
 		})

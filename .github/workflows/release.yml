@@ -1,0 +1,74 @@
+# Publishes a GitHub release for each pushed version tag: the thresh and
+# threshctl binaries for Linux and macOS on amd64 and arm64, a SHA256SUMS,
+# and a build provenance attestation for every archive. See
+# docs/releasing.md.
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+
+jobs:
+  release:
+    runs-on: blacksmith-8vcpu-ubuntu-2604
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      # Go at the version mise.toml pins, and nothing else it lists.
+      - uses: jdx/mise-action@v5.6.2
+        with:
+          install_args: go
+          cache: false
+
+      # Each archive holds one binary, the licence and nothing else, and is
+      # named <command>-<tag>-<os>-<arch>.tar.gz. Built from the tagged
+      # commit, each binary reports the tag as its version.
+      - name: Build
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          mkdir dist
+          for cmd in thresh threshctl; do
+            for os in linux darwin; do
+              for arch in amd64 arm64; do
+                name=$cmd-$TAG-$os-$arch
+                mkdir "build/$name" -p
+                GOOS=$os GOARCH=$arch go build -trimpath -ldflags='-s -w' -o "build/$name/$cmd" "./cmd/$cmd"
+                cp LICENSE.md "build/$name/"
+                tar -C "build/$name" -czf "dist/$name.tar.gz" "$cmd" LICENSE.md
+              done
+            done
+          done
+          (cd dist && sha256sum -- *.tar.gz > SHA256SUMS)
+
+      # A release build of the tagged commit prints exactly its version, so
+      # this fails for a tag that version.go doesn't name.
+      - name: Check the version
+        run: |
+          got=$("build/thresh-$TAG-linux-amd64/thresh" version)
+          if [ "$got" != "$TAG" ]; then
+            echo "::error::thresh version prints $got, not $TAG: set version.go to $TAG first (docs/releasing.md)"
+            exit 1
+          fi
+
+      - uses: actions/attest-build-provenance@v4.2.2
+        with:
+          subject-path: dist/*.tar.gz
+
+      - run: gh release create "$TAG" --verify-tag --generate-notes --title "$TAG" dist/*

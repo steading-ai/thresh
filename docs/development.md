@@ -284,7 +284,7 @@ THRESH_AWS_PROFILE=<admin profile> THRESH_AWS_ENDPOINT=https://<domain> THRESH_A
 
 ## Workshop and the file proxy
 
-Thresh uses Workshop (`github.com/steading-ai/workshop`, a local-only repository at `~/src/github.com/steading-ai/workshop`) only at tagged versions, through a file-system Go module proxy. `mise.toml` sets:
+Thresh uses Workshop (`github.com/steading-ai/workshop`, published on GitHub) only at tagged versions. A version tagged and pushed there is served by `proxy.golang.org` like any public module; a file-system Go module proxy, asked first, serves versions released locally and not yet pushed. `mise.toml` sets:
 
 - `STEADING_GOPROXY_DIR`, the proxy directory, defaulting to `${XDG_CACHE_HOME:-$HOME/.cache}/steading/goproxy`;
 - `GOPROXY=file://$STEADING_GOPROXY_DIR,https://proxy.golang.org,off`;
@@ -304,7 +304,7 @@ Workshop's `go tool devtool release-local` tags a release and publishes it into 
 4. `mise use go:github.com/steading-ai/workshop/foundation/cmd/gk@<version>`, then `gk apply`, and review what it changes (see [The foundation](#the-foundation)).
 5. `mise run fetch` (or just `go mod download`) while online, then `mise run build`.
 
-If the proxy lacks the version, Go asks the next entry in `GOPROXY`, `proxy.golang.org`, which never has it: online, `go get` and `go mod download` end at the final `off` entry with `module lookup disabled by GOPROXY=off`, and offline they fail with `lookup proxy.golang.org: no such host`. A `go.mod` edited by hand to an unreleased version fails `mise run build` with a missing `go.sum` entry for `github.com/steading-ai/workshop`. Either way the fix is in Workshop: release the change with `go tool devtool release-local` there (Workshop's `docs/consuming.md`), then retry. Never add a `replace` or a `go.work`.
+If neither the file proxy nor `proxy.golang.org` has the version, because it was never tagged or its tag was never pushed, `go get` and `go mod download` end at the final `off` entry with `module lookup disabled by GOPROXY=off`, and offline they fail with `lookup proxy.golang.org: no such host`. A `go.mod` edited by hand to an unreleased version fails `mise run build` with a missing `go.sum` entry for `github.com/steading-ai/workshop`. Either way the fix is in Workshop: release the change there (Workshop's `docs/consuming.md`) and push its tag, then retry. Never add a `replace` or a `go.work`.
 
 ### The foundation
 

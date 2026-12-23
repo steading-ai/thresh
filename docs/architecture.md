@@ -53,7 +53,7 @@ Docker Compose runs the same handlers and AWS SDK clients against DynamoDB Local
 
 ### 11. Workshop
 
-Shared capabilities come from `github.com/steading-ai/workshop`, a local-only repository at `~/src/github.com/steading-ai/workshop`. Thresh consumes it at tagged versions through a file-system `GOPROXY` with `GONOSUMDB=github.com/steading-ai/*`, never through `replace` or `go.work`. A gap found in Workshop is fixed in Workshop and released, never copied into Thresh.
+Shared capabilities come from `github.com/steading-ai/workshop`, published on GitHub. Thresh consumes it at tagged versions, from a file-system `GOPROXY` or `proxy.golang.org`, with `GONOSUMDB=github.com/steading-ai/*`, never through `replace` or `go.work`. A gap found in Workshop is fixed in Workshop and released, never copied into Thresh.
 
 ### 12. Packaging and deployment
 

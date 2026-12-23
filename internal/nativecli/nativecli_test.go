@@ -658,6 +658,15 @@ var _ = Describe("thresh's token file", Label(testsupport.Unit, testsupport.Req(
 		Expect(authorizations()).To(ConsistOf("Bearer from-env"))
 	})
 
+	It("doesn't read the file when each caller brings its own token", func(ctx SpecContext) {
+		env := map[string]string{"THRESH_ENDPOINT": api.URL, "THRESH_TOKEN_FILE": filepath.Join(GinkgoT().TempDir(), "missing")}
+		conn := &Connection{env: func(k string) string { return env[k] }, callerToken: true}
+		builds := threshv1connect.NewBuildServiceClient(conn.Client())
+		_, err := builds.GetBuild(WithBearer(ctx, "caller-token"), &threshv1.GetBuildRequest{BuildId: "b1"})
+		Expect(err).To(HaveOccurred(), "the fake API refuses every call")
+		Expect(authorizations()).To(ConsistOf("Bearer caller-token"))
+	})
+
 	It("refuses a call, before sending it, when the file is empty or can't be read", func() {
 		code, _, stderr := run(map[string]string{"THRESH_ENDPOINT": api.URL, "THRESH_TOKEN_FILE": tokenFile(" \n")}, "build", "get", "--build-id", "b1")
 		Expect(code).To(Equal(1))

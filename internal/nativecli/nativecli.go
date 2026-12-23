@@ -75,7 +75,8 @@ type Connection struct {
 func (c *Connection) Client() *connect.Client {
 	c.once.Do(func() {
 		s, _, err := config.Load[Settings](Config, c.flags, c.env)
-		if err == nil {
+		if err == nil && !c.callerToken {
+			// Callers bring their own tokens; the file would go unused.
 			err = s.readToken()
 		}
 		// An unset endpoint still needs a transport; the interceptor

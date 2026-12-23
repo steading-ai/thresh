@@ -166,13 +166,16 @@ var _ = Describe("the deployer policy", Label(testsupport.Unit, "docs", testsupp
 		}
 	})
 
-	// docs/deployment.md "Tearing down" empties the buckets and lists what
-	// survived by tag with the deployer's profile.
+	// docs/deployment.md "Tearing down" empties the buckets, deletes the
+	// environments' launch templates and lists what survived by tag with
+	// the deployer's profile.
 	It("allows the teardown docs/deployment.md runs", func() {
 		for _, need := range []struct{ action, resource string }{
 			{"s3:ListBucket", "arn:aws:s3:::thresh-sandbox"},
 			{"s3:DeleteObject", "arn:aws:s3:::thresh-sandbox-cache/logs/x"},
 			{"tag:GetResources", "*"},
+			{"ec2:DescribeLaunchTemplates", "*"},
+			{"ec2:DeleteLaunchTemplate", "*"},
 		} {
 			Expect(slices.ContainsFunc(policy, func(s statement) bool {
 				return s.Effect == "Allow" &&

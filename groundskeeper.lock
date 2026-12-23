@@ -1,5 +1,5 @@
 foundation = 'steading'
-version = 'v0.11.4'
+version = 'v0.13.0'
 
 [[files]]
 path = '.editorconfig'
@@ -48,7 +48,7 @@ path = 'AGENTS.md'
 class = 'managed section'
 component = 'agents'
 section = 'agents'
-sha256 = 'ed14122c7ce88dbdea68564ae28883498eb3b830f47717611d3084e3e0745b24'
+sha256 = 'fd03a7e151043c306eee265b495da8884bfca4691922244fb3eab6f2dd0b1a74'
 
 [[files]]
 path = 'buf.gen.yaml'

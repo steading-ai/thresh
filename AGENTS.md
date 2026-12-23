@@ -11,7 +11,7 @@ Each unit of work is a skift node, and its number names the branch. Follow these
 2. Commit small, coherent changes with conventional-commit messages.
 3. Run `hk check --all` and the test labels the node names until they pass.
 4. Rebase onto `main` and fast-forward `main` to the branch.
-5. Never push. Never add a remote.
+5. Push `main` to `origin`.
 
 Acceptance criteria are commands. A node is done when each of its criteria runs and passes, not when the code looks finished.
 

@@ -16,7 +16,7 @@ var landing = []string{
 	"2. Commit small, coherent changes with conventional-commit messages.",
 	"3. Run `hk check --all` and the test labels the node names until they pass.",
 	"4. Rebase onto `main` and fast-forward `main` to the branch.",
-	"5. Never push. Never add a remote.",
+	"5. Push `main` to `origin`.",
 }
 
 var _ = Describe("AGENTS.md", Label(testsupport.Unit), func() {

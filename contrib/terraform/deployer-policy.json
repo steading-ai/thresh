@@ -373,6 +373,27 @@
       "Resource": "*"
     },
     {
+      "Sid": "LeftoverLaunchTemplates",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DescribeLaunchTemplates"
+      ],
+      "Resource": "*"
+    },
+    {
+      "Sid": "DeleteLaunchTemplates",
+      "Effect": "Allow",
+      "Action": [
+        "ec2:DeleteLaunchTemplate"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringLike": {
+          "aws:ResourceTag/thresh:deployment": "thresh*"
+        }
+      }
+    },
+    {
       "Sid": "EnvironmentNetwork",
       "Effect": "Allow",
       "Action": [

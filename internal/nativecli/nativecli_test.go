@@ -21,6 +21,8 @@ import (
 	. "github.com/onsi/gomega"
 	"github.com/steading-ai/workshop/cli"
 	"github.com/steading-ai/workshop/rpcerror"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	threshv1 "github.com/steading-ai/thresh/gen/thresh/v1"
 	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
@@ -128,13 +130,32 @@ type failingWriter struct{}
 
 func (failingWriter) Write([]byte) (int, error) { return 0, errors.New("broken pipe") }
 
-// fakeLogs serves scripted GetLog answers and WatchLog streams.
+// fakeLogs serves scripted GetLog answers, WatchLog streams and GetJob
+// answers.
 type fakeLogs struct {
 	mu      sync.Mutex
 	gets    []*threshv1.GetLogResponse
 	streams []*fakeStream
-	got     []int64
-	watched []string
+	// jobs answer GetJob in turn, the last one again once the rest are
+	// used; with none, the job is running.
+	jobs     []*threshv1.Job
+	got      []int64
+	watched  []string
+	jobReads int
+}
+
+func (f *fakeLogs) GetJob(_ context.Context, req *threshv1.GetJobRequest) (*threshv1.GetJobResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.jobReads++
+	if len(f.jobs) == 0 {
+		return &threshv1.GetJobResponse{Job: &threshv1.Job{JobId: req.GetJobId(), State: threshv1.JobState_JOB_STATE_RUNNING, StartedAt: timestamppb.Now()}}, nil
+	}
+	j := f.jobs[0]
+	if len(f.jobs) > 1 {
+		f.jobs = f.jobs[1:]
+	}
+	return &threshv1.GetJobResponse{Job: j}, nil
 }
 
 func (f *fakeLogs) GetLog(_ context.Context, req *threshv1.GetLogRequest) (*threshv1.GetLogResponse, error) {
@@ -271,6 +292,44 @@ var _ = Describe("log watch", Label(testsupport.Unit, testsupport.Req(29)), func
 		Expect(out).To(Equal(`{"content":"YWI="}`+"\n"+`{"offset":5,"content":"WFk="}`+"\n"), "offset 0 is omitted, as protobuf JSON omits zero values")
 	})
 
+	It("reports on stderr the state of a job that hasn't started, once per state, until bytes arrive", func(ctx SpecContext) {
+		heartbeat := &threshv1.WatchLogResponse{Cursor: "c0"}
+		logs := &fakeLogs{
+			gets: []*threshv1.GetLogResponse{
+				{NextOffset: 0, Cursor: "c0"},
+				{NextOffset: 6, Complete: true},
+			},
+			streams: []*fakeStream{{msgs: []*threshv1.WatchLogResponse{
+				heartbeat, heartbeat, heartbeat,
+				{Cursor: "c1", Offset: 0, Content: []byte("hello\n")},
+				{Cursor: "c1"},
+			}}},
+			jobs: []*threshv1.Job{
+				{State: threshv1.JobState_JOB_STATE_RUNNABLE, WaitReason: "waiting for capacity"},
+				{State: threshv1.JobState_JOB_STATE_PROVISIONING},
+			},
+		}
+		code, out, errOut := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(0), errOut)
+		Expect(out).To(Equal("hello\n"))
+		Expect(errOut).To(Equal(
+			"thresh: job job-1 is runnable (waiting for capacity); waiting for it to start\n" +
+				"thresh: job job-1 is provisioning; waiting for it to start\n"))
+		Expect(logs.jobReads).To(Equal(4), "the job is read before the stream and at each heartbeat until bytes arrive")
+	})
+
+	It("stops reading the job once it has started", func(ctx SpecContext) {
+		logs := &fakeLogs{gets: []*threshv1.GetLogResponse{
+			{NextOffset: 0, Cursor: "c0"},
+			{NextOffset: 0, Cursor: "c0"},
+			{NextOffset: 0, Complete: true},
+		}}
+		code, _, errOut := watch(ctx, logs, "-o", "text")
+		Expect(code).To(Equal(0), errOut)
+		Expect(errOut).To(BeEmpty())
+		Expect(logs.jobReads).To(Equal(1))
+	})
+
 	It("waits longer before each cycle in a row that writes nothing", func(ctx SpecContext) {
 		logs := &fakeLogs{gets: []*threshv1.GetLogResponse{
 			{NextOffset: 0, Cursor: "c0"},
@@ -397,7 +456,19 @@ var _ = Describe("thresh mcp serve --http", Label(testsupport.Unit, testsupport.
 			mu.Lock()
 			seen = append(seen, r.Header.Get("Authorization"))
 			mu.Unlock()
-			http.Error(w, "no", http.StatusServiceUnavailable)
+			switch {
+			case strings.HasSuffix(r.URL.Path, "/thresh.v1.LogService/WatchLog"):
+				// A stream that ends at once, with nothing sent: only the
+				// end-of-stream envelope, which is JSON in every codec.
+				w.Header().Set("Content-Type", "application/connect+proto")
+				_, _ = w.Write([]byte{2, 0, 0, 0, 2, '{', '}'})
+			case strings.HasSuffix(r.URL.Path, "/thresh.v1.JobService/GetJob"):
+				b, _ := proto.Marshal(&threshv1.GetJobResponse{Job: &threshv1.Job{JobId: "j1", State: threshv1.JobState_JOB_STATE_PROVISIONING}})
+				w.Header().Set("Content-Type", "application/proto")
+				_, _ = w.Write(b)
+			default:
+				http.Error(w, "no", http.StatusServiceUnavailable)
+			}
 		}))
 		DeferCleanup(api.Close)
 		env := map[string]string{"THRESH_ENDPOINT": api.URL, "THRESH_TOKEN": "configured"}
@@ -447,6 +518,21 @@ var _ = Describe("thresh mcp serve --http", Label(testsupport.Unit, testsupport.
 		mu.Lock()
 		defer mu.Unlock()
 		Expect(seen).To(ConsistOf("Bearer caller-token"))
+	})
+
+	It("reads the job for watch_log's waiting with the caller's token too", func(ctx SpecContext) {
+		hc := &http.Client{Transport: bearerTransport{"caller-token"}}
+		c := mcp.NewClient(&mcp.Implementation{Name: "spec", Version: "v0"}, nil)
+		s, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: hc, MaxRetries: -1}, nil)
+		Expect(err).NotTo(HaveOccurred())
+		defer func() { _ = s.Close() }()
+		res, err := s.CallTool(ctx, &mcp.CallToolParams{Name: "watch_log", Arguments: map[string]any{"job_id": "j1"}})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(res.IsError).To(BeFalse(), "%s", res.Content[0].(*mcp.TextContent).Text)
+		Expect(res.StructuredContent).To(HaveKeyWithValue("waiting", ContainSubstring("job j1 is provisioning and hasn't started")))
+		mu.Lock()
+		defer mu.Unlock()
+		Expect(seen).To(Equal([]string{"Bearer caller-token", "Bearer caller-token"}), "WatchLog, then GetJob")
 	})
 })
 

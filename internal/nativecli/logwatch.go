@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"strings"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -22,7 +23,9 @@ import (
 // the log until the job has ended and every byte is written, and in text
 // mode writes the log's bytes rather than JSON lines.
 func logWatch(conn *Connection) *cobra.Command {
-	return logWatchWith(func() logReader { return logClient{threshv1connect.NewLogServiceClient(conn.Client())} }, pause)
+	return logWatchWith(func() logReader {
+		return logClient{threshv1connect.NewLogServiceClient(conn.Client()), threshv1connect.NewJobServiceClient(conn.Client())}
+	}, pause)
 }
 
 // logWatchWith is logWatch reading through the logReader reader returns,
@@ -34,6 +37,7 @@ func logWatchWith(reader func() logReader, wait func(ctx context.Context, idle i
 		Short: "Follow a job's log until the job ends",
 		Long: "Follow a job's log from a byte offset, or its start, until the job has ended and every byte is written. " +
 			"In text mode, the default on a terminal, it writes the log's bytes; in JSON mode, each piece as a WatchLogResponse on one line. " +
+			"Until the log has its first byte, the job's state is reported on stderr while it hasn't started, and again when the state changes. " +
 			"A range of the log that no uploaded chunk covers is reported on stderr and skipped. " +
 			"A call or stream that breaks off, such as on a dropped connection, is reported on stderr and resumed from the byte reached; it fails after 5 in a row with nothing written between them, and at once on a refusal. " +
 			"An interrupt stops it with status 0.",
@@ -65,10 +69,12 @@ func logWatchWith(reader func() logReader, wait func(ctx context.Context, idle i
 // interrupts are the signals that stop log watch with status 0.
 var interrupts = []os.Signal{os.Interrupt}
 
-// logReader is the part of LogService that a follower reads.
+// logReader is the part of LogService that a follower reads, and
+// JobService's GetJob, which says why a log has no bytes yet.
 type logReader interface {
 	GetLog(context.Context, *threshv1.GetLogRequest) (*threshv1.GetLogResponse, error)
 	WatchLog(context.Context, *threshv1.WatchLogRequest) (logStream, error)
+	GetJob(context.Context, *threshv1.GetJobRequest) (*threshv1.GetJobResponse, error)
 }
 
 // logStream is one WatchLog stream.
@@ -77,9 +83,14 @@ type logStream interface {
 	Close() error
 }
 
-// logClient is the generated client as a logReader.
+// logClient is the generated clients as a logReader.
 type logClient struct {
 	threshv1connect.LogServiceClient
+	jobs threshv1connect.JobServiceClient
+}
+
+func (c logClient) GetJob(ctx context.Context, req *threshv1.GetJobRequest) (*threshv1.GetJobResponse, error) {
+	return c.jobs.GetJob(ctx, req)
 }
 
 func (c logClient) WatchLog(ctx context.Context, req *threshv1.WatchLogRequest) (logStream, error) {
@@ -117,6 +128,11 @@ type follower struct {
 	// wait pauses before a cycle that follows idle cycles in a row that
 	// wrote nothing.
 	wait func(ctx context.Context, idle int) error
+	// started is set once the job has started or the log has a byte, after
+	// which the follower no longer reads the job.
+	started bool
+	// reported is the state last reported of a job that hasn't started.
+	reported string
 }
 
 // maxBreaks is how many calls or streams in a row may break off with
@@ -176,6 +192,9 @@ func (f *follower) cycle(ctx context.Context, offset *int64) error {
 	*offset = res.GetNextOffset()
 	if res.GetComplete() {
 		return errComplete
+	}
+	if err := f.report(ctx, *offset); err != nil {
+		return err
 	}
 	*offset, err = f.watch(ctx, res.GetCursor(), *offset)
 	return err
@@ -239,6 +258,11 @@ func (f *follower) watch(ctx context.Context, after string, offset int64) (int64
 			return offset, err
 		}
 		if len(m.GetContent()) == 0 {
+			// A heartbeat, sent while the log has no new bytes.
+			if err := f.report(ctx, offset); err != nil {
+				_ = st.Close()
+				return offset, err
+			}
 			continue
 		}
 		if err := f.write(m); err != nil {
@@ -247,6 +271,45 @@ func (f *follower) watch(ctx context.Context, after string, offset int64) (int64
 		}
 		offset = m.GetOffset() + int64(len(m.GetContent()))
 	}
+}
+
+// report writes on stderr the state of a job whose log has no bytes and
+// that hasn't started, when it differs from the state last reported. Once
+// the log has a byte or the job has started, it reads the job no more. A
+// failure to read the job leaves the report to the next call.
+func (f *follower) report(ctx context.Context, offset int64) error {
+	if f.started || offset > 0 {
+		f.started = true
+		return nil
+	}
+	res, err := f.logs.GetJob(ctx, &threshv1.GetJobRequest{JobId: f.job})
+	if err != nil {
+		return nil
+	}
+	j := res.GetJob()
+	if j.GetStartedAt() != nil || j.GetFinishedAt() != nil {
+		f.started = true
+		return nil
+	}
+	state := jobState(j)
+	if state == f.reported {
+		return nil
+	}
+	f.reported = state
+	if _, err := fmt.Fprintf(f.stderr, "thresh: job %s is %s; waiting for it to start\n", f.job, state); err != nil {
+		return writeError{err}
+	}
+	return nil
+}
+
+// jobState names j's state as an operator reads it, such as
+// "provisioning", with the reason it waits when it gives one.
+func jobState(j *threshv1.Job) string {
+	s := strings.ToLower(strings.TrimPrefix(j.GetState().String(), "JOB_STATE_"))
+	if r := j.GetWaitReason(); r != "" {
+		s += " (" + r + ")"
+	}
+	return s
 }
 
 // write writes one piece: its bytes in text mode, or the message as a JSON

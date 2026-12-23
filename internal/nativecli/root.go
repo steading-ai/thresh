@@ -18,6 +18,8 @@ import (
 	"github.com/steading-ai/workshop/mcpserver"
 	"github.com/steading-ai/workshop/surface/surfacecli"
 	"github.com/steading-ai/workshop/surface/surfacemcp"
+
+	"github.com/steading-ai/thresh/gen/thresh/v1/threshv1connect"
 )
 
 // Instructions is what the MCP server tells a client about its tools.
@@ -60,13 +62,15 @@ func versionCommand(version string) *cobra.Command {
 
 // Server returns the MCP server of every table's tools, calling the API
 // through conn. wrap, when set, wraps every tool's handler. get_log returns
-// the log as text (textLog).
+// the log as text (textLog), and watch_log says why it returned no log
+// bytes (waitingWatch), reading the job inside wrap.
 func Server(conn *Connection, version string, wrap func(mcp.ToolHandler) mcp.ToolHandler) (*mcpserver.Server, error) {
+	jobs := threshv1connect.NewJobServiceClient(conn.Client())
 	var tools []mcpserver.Tool
 	for _, t := range Tables() {
 		var opts []surfacemcp.Option
 		for _, m := range t.Methods {
-			if m.Tool != nil && wrap != nil {
+			if m.Tool != nil && wrap != nil && m.Tool.Name != watchTool {
 				opts = append(opts, surfacemcp.Wrap(m.Tool.Name, wrap))
 			}
 		}
@@ -75,9 +79,17 @@ func Server(conn *Connection, version string, wrap func(mcp.ToolHandler) mcp.Too
 			return nil, err
 		}
 		for i := range ts {
-			if ts[i].Def.Name == logTool {
+			switch ts[i].Def.Name {
+			case logTool:
 				if ts[i], err = textLog(ts[i]); err != nil {
 					return nil, err
+				}
+			case watchTool:
+				if ts[i], err = waitingWatch(ts[i], jobs.GetJob); err != nil {
+					return nil, err
+				}
+				if wrap != nil {
+					ts[i].Handler = wrap(ts[i].Handler)
 				}
 			}
 		}

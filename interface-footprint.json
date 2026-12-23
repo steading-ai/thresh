@@ -1,7 +1,7 @@
 {
   "inventory": {
     "tools": 52,
-    "model_visible_bytes": 45129,
+    "model_visible_bytes": 45232,
     "instruction_bytes": 336,
     "max_schema_depth": 4,
     "defs": 70,
@@ -419,10 +419,10 @@
     {
       "name": "watch_log",
       "name_bytes": 11,
-      "description_bytes": 104,
+      "description_bytes": 207,
       "input_schema_bytes": 490,
-      "output_schema_bytes": 1013,
-      "model_visible_bytes": 605
+      "output_schema_bytes": 1200,
+      "model_visible_bytes": 708
     }
   ]
 }

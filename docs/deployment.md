@@ -128,7 +128,7 @@ An idle deployment costs `$1.00 + $0.50 = $1.50` a month and its storage and bac
 
 Each deployment's EventBridge rule for EC2 matches every instance of the account, since an instance state-change event carries the instance's ID and no tags. With more than one deployment in an account, each deployment's reactor is invoked for the other deployments' instances and ignores them: an idle deployment's reactor runs about once for each state change of another deployment's instance, and does no work. A deployment alone in its account has none of these invocations.
 
-thresh#115's acceptance run measured a sandbox through 30 minutes of idleness, from 2026-12-22T23:50Z, 17 minutes after its work drained, while prod shared the account: the edge, API, scheduler, timers and compactor functions were invoked 0 times, the table consumed 0 write units, and the reactor was invoked 34 times, once for each of the 34 messages its EC2 events queue received while the sandbox ran no instance.
+thresh#115's acceptance run measured a sandbox through 30 minutes of idleness, from 2026-12-22T23:50Z, 17 minutes after its work drained, while prod shared the account: the edge, API, scheduler, timers and compactor functions were invoked 0 times, the table consumed 0 write units, and the reactor was invoked 34 times, as many times as its EC2 events queue received messages over the window and the minute before it, with no instance of the sandbox running in the window.
 
 ### Verifying the deployment
 

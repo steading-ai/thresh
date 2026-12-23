@@ -142,6 +142,14 @@ func hasGaps(raw json.RawMessage) bool {
 	return json.Unmarshal(raw, &gaps) == nil && len(gaps) > 0
 }
 
+// sameKind writes n as raw was written: a JSON string or a number.
+func sameKind(raw json.RawMessage, n int64) json.RawMessage {
+	if strings.HasPrefix(string(raw), `"`) {
+		return json.RawMessage(fmt.Sprintf(`"%d"`, n))
+	}
+	return json.RawMessage(fmt.Sprint(n))
+}
+
 // offsetOf reads an int64 the codec wrote as a JSON string or number.
 func offsetOf(raw json.RawMessage) (int64, error) {
 	var n json.Number
@@ -169,17 +177,19 @@ func asText(res *mcp.CallToolResult) (*mcp.CallToolResult, error) {
 		if err != nil {
 			return nil, fmt.Errorf("%s: content: %w", logTool, err)
 		}
-		if cut := partialRune(b); cut > 0 && string(obj["complete"]) != "true" && !hasGaps(obj["gaps"]) {
+		if cut := partialRune(b); cut > 0 && cut < len(b) && string(obj["complete"]) != "true" && !hasGaps(obj["gaps"]) {
 			// The range ends inside a character: leave its first bytes to
 			// the next read, so a page break never reads as invalid. A
 			// complete log's last bytes have no next read, so they stay,
-			// and with gaps next_offset isn't content's end plus offset.
+			// and with gaps next_offset isn't content's end plus offset. A
+			// page of nothing but the cut character stays too, so a read
+			// always moves on.
 			next, err := offsetOf(obj["next_offset"])
 			if err != nil {
 				return nil, fmt.Errorf("%s: next_offset: %w", logTool, err)
 			}
 			b = b[:len(b)-cut]
-			obj["next_offset"] = json.RawMessage(fmt.Sprintf("%q", fmt.Sprint(next-int64(cut))))
+			obj["next_offset"] = sameKind(obj["next_offset"], next-int64(cut))
 			// cursor names the old next_offset's position, which is now
 			// past the content.
 			delete(obj, "cursor")

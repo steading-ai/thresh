@@ -62,6 +62,17 @@ var _ = Describe("the get_log MCP tool", Label(testsupport.Unit, testsupport.Req
 		Expect(got).To(Equal(map[string]any{"content": "ab", "next_offset": "12"}))
 	})
 
+	It("keeps next_offset a number when the API wrote one", func(ctx SpecContext) {
+		_, got := called(ctx, `{"job_id":"j1"}`, map[string]any{"content": b64("ab\xc3"), "next_offset": 13})
+		Expect(got).To(HaveKeyWithValue("next_offset", BeNumerically("==", 12)))
+	})
+
+	It("returns a page of nothing but a cut character as it is, so reading moves on", func(ctx SpecContext) {
+		_, got := called(ctx, `{"job_id":"j1","max_bytes":1}`, map[string]any{"content": b64("\xc3"), "next_offset": "11"})
+		Expect(got).To(HaveKeyWithValue("next_offset", "11"))
+		Expect(got).To(HaveKeyWithValue("replaced", true))
+	})
+
 	It("keeps a complete log's last bytes even when they cut a character short", func(ctx SpecContext) {
 		_, got := called(ctx, `{"job_id":"j1"}`, map[string]any{"content": b64("ab\xc3"), "next_offset": "13", "complete": true})
 		Expect(got).To(HaveKeyWithValue("content", "ab�"))

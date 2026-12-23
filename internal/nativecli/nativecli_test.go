@@ -142,12 +142,17 @@ type fakeLogs struct {
 	got      []int64
 	watched  []string
 	jobReads int
+	// jobErr, when set, fails every GetJob.
+	jobErr error
 }
 
 func (f *fakeLogs) GetJob(_ context.Context, req *threshv1.GetJobRequest) (*threshv1.GetJobResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.jobReads++
+	if f.jobErr != nil {
+		return nil, f.jobErr
+	}
 	if len(f.jobs) == 0 {
 		return &threshv1.GetJobResponse{Job: &threshv1.Job{JobId: req.GetJobId(), State: threshv1.JobState_JOB_STATE_RUNNING, StartedAt: timestamppb.Now()}}, nil
 	}
@@ -316,6 +321,27 @@ var _ = Describe("log watch", Label(testsupport.Unit, testsupport.Req(29)), func
 			"thresh: job job-1 is runnable (waiting for capacity); waiting for it to start\n" +
 				"thresh: job job-1 is provisioning; waiting for it to start\n"))
 		Expect(logs.jobReads).To(Equal(4), "the job is read before the stream and at each heartbeat until bytes arrive")
+	})
+
+	It("stops reading the job once GetJob is refused as PermissionDenied or NotFound, and not on other failures", func(ctx SpecContext) {
+		for code, reads := range map[connect.Code]int{
+			connect.CodePermissionDenied: 1,
+			connect.CodeNotFound:         1,
+			connect.CodeUnavailable:      2,
+		} {
+			logs := &fakeLogs{
+				gets: []*threshv1.GetLogResponse{
+					{NextOffset: 0, Cursor: "c0"},
+					{NextOffset: 0, Cursor: "c0"},
+					{NextOffset: 0, Complete: true},
+				},
+				jobErr: connect.NewError(code, "no"),
+			}
+			exit, _, errOut := watch(ctx, logs, "-o", "text")
+			Expect(exit).To(Equal(0), errOut)
+			Expect(errOut).To(BeEmpty())
+			Expect(logs.jobReads).To(Equal(reads), "%v", code)
+		}
 	})
 
 	It("stops reading the job once it has started", func(ctx SpecContext) {

@@ -128,9 +128,10 @@ type follower struct {
 	// wait pauses before a cycle that follows idle cycles in a row that
 	// wrote nothing.
 	wait func(ctx context.Context, idle int) error
-	// started is set once the job has started or the log has a byte, after
-	// which the follower no longer reads the job.
-	started bool
+	// unreported is set once the job has started, the log has a byte, or
+	// the token may not read the job, after which the follower no longer
+	// reads the job.
+	unreported bool
 	// reported is the state last reported of a job that hasn't started.
 	reported string
 }
@@ -275,20 +276,25 @@ func (f *follower) watch(ctx context.Context, after string, offset int64) (int64
 
 // report writes on stderr the state of a job whose log has no bytes and
 // that hasn't started, when it differs from the state last reported. Once
-// the log has a byte or the job has started, it reads the job no more. A
+// the log has a byte or the job has started, it reads the job no more,
+// nor once GetJob is refused as PermissionDenied or NotFound. Any other
 // failure to read the job leaves the report to the next call.
 func (f *follower) report(ctx context.Context, offset int64) error {
-	if f.started || offset > 0 {
-		f.started = true
+	if f.unreported || offset > 0 {
+		f.unreported = true
 		return nil
 	}
 	res, err := f.logs.GetJob(ctx, &threshv1.GetJobRequest{JobId: f.job})
 	if err != nil {
+		switch connect.CodeOf(err) {
+		case connect.CodePermissionDenied, connect.CodeNotFound:
+			f.unreported = true
+		}
 		return nil
 	}
 	j := res.GetJob()
 	if j.GetStartedAt() != nil || j.GetFinishedAt() != nil {
-		f.started = true
+		f.unreported = true
 		return nil
 	}
 	state := jobState(j)

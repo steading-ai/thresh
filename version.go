@@ -10,7 +10,7 @@ import "github.com/steading-ai/workshop/version"
 const (
 	major = 0
 	minor = 1
-	patch = 4
+	patch = 5
 )
 
 // Version is the module version, such as v0.1.0, without build metadata.

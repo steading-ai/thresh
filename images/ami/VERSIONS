@@ -10,11 +10,11 @@
 # (https://documentation.ubuntu.com/aws/aws-how-to/instances/find-ubuntu-images/).
 # Checked 2026-12-23: Canonical's EC2 image locator
 # (https://cloud-images.ubuntu.com/locator/ec2/) lists serial 20261218's
-# images in us-east-1 for arm64 and amd64, which the public SSM parameter
+# images in us-east-1 for arm64 and amd64. A pin update reads the locator
+# or the public SSM parameter
 # /aws/service/canonical/ubuntu/server/26.04/stable/current/arm64/hvm/ebs-gp3/ami-id
-# and its amd64 twin name. A pin update reads those parameters or the
-# locator: cloud-images.ubuntu.com lists serials before Canonical
-# publishes them to EC2.
+# and its amd64 twin, which list what Canonical has published to EC2;
+# cloud-images.ubuntu.com lists serials before they reach EC2.
 #
 # ARCHES are the architectures the image is meant for, as EC2 names them;
 # one component serves each, installing the downloads for the architecture

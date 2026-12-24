@@ -1,9 +1,9 @@
 # The EC2 Image Builder component that makes an Ubuntu 26.04 LTS image a
 # Thresh environment image (docs/adr/0009-packaging-and-deployment.md "The
 # EC2 environment image"): git, rootless podman and common build tools
-# from Ubuntu, the pinned AWS CLI and buildkite-agent, each checked against its SHA-256 sum, the job
-# user it runs as, the agent's environment hook, and the boot script with
-# its systemd unit. The environments module renders it with templatefile,
+# from Ubuntu, the pinned AWS CLI and buildkite-agent, each checked
+# against its SHA-256 sum, the job user it runs as, the agent's
+# environment hook, and the boot script with its systemd unit. The environments module renders it with templatefile,
 # filling boot_script, service_unit and environment_hook from boot.sh,
 # thresh-agent.service and images/hooks/environment;
 # the agent's pins are images/ami/VERSIONS', which a unit spec keeps equal.
@@ -46,9 +46,9 @@ phases:
             - echo 'kernel.apparmor_restrict_unprivileged_userns = 0' >/etc/sysctl.d/20-apparmor.conf
             - sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
             # Every process of a job and every container it runs is uid
-            # 10001 on the host, so they share one user's inotify budget,
-            # whose default of 128 instances file watchers and many
-            # containers exhaust.
+            # 10001 on the host, so they share one user's inotify limits,
+            # which file watchers and many containers exhaust at the
+            # default of 128 instances.
             - printf 'fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n' >/etc/sysctl.d/30-inotify.conf
             - sysctl -p /etc/sysctl.d/30-inotify.conf
       - name: InstallAWSCLI

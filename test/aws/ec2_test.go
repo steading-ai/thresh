@@ -244,14 +244,14 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		got, err := api.jobs.GetJob(api.as(ctx), &threshv1.GetJobRequest{JobId: job.GetJobId()})
 		Expect(err).NotTo(HaveOccurred())
 		job = got.GetJob()
-		Expect(job.ExitStatus).NotTo(BeNil())
-		Expect(job.GetExitStatus()).To(Equal(int32(0)))
 		Eventually(ctx, func(g Gomega) {
 			l, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job.GetJobId()})
 			g.Expect(err).NotTo(HaveOccurred())
 			log = agentFraming.ReplaceAllString(string(l.GetContent()), "")
 			g.Expect(l.GetComplete()).To(BeTrue(), "the job's log is complete")
 		}).WithTimeout(2 * time.Minute).WithPolling(2 * time.Second).Should(Succeed())
+		Expect(job.ExitStatus).NotTo(BeNil())
+		Expect(job.GetExitStatus()).To(Equal(int32(0)), "the job's exit status; its log:\n%s", log)
 		Expect(log).To(MatchRegexp(`(?m)^`+regexp.QuoteMeta(ec2Marker)+`$`), "the command's output")
 		Expect(log).To(MatchRegexp(`(?m)^`+unames[arch]+`$`), "uname -m on a %s environment", arch)
 
@@ -281,10 +281,10 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 			}
 		}
 		for _, where := range []string{"shell", "build", "run"} {
-			Expect(limits).To(HaveKeyWithValue(where, []int{1048576, 1048576}), "soft and hard open files in the job's %s", where)
+			Expect(limits).To(HaveKeyWithValue(where, []int{1048576, 1048576}), "soft and hard open files in the job's %s; the log:\n%s", where, log)
 		}
-		Expect(limits).To(HaveKeyWithValue("inotify", []int{8192, 1048576}), "inotify instances and watches per user")
-		Expect(limits).To(HaveKeyWithValue("disk", HaveLen(1)))
+		Expect(limits).To(HaveKeyWithValue("inotify", []int{8192, 1048576}), "inotify instances and watches per user; the log:\n%s", log)
+		Expect(limits).To(HaveKeyWithValue("disk", HaveLen(1)), "the log:\n%s", log)
 		// A file system on a volume is smaller than the volume.
 		Expect(limits["disk"][0]).To(BeNumerically(">=", ec2DiskMiB*9/10), "MiB of the root file system")
 	})

@@ -2,11 +2,14 @@ package aws_test
 
 import (
 	"context"
+	_ "embed"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -41,8 +44,24 @@ const (
 	ec2ArchVar = "THRESH_AWS_EC2_ARCH"
 )
 
-// ec2Pipeline is the build the EC2 spec submits.
-const ec2Pipeline = "steps:\n  - label: " + ec2Step + "\n    command: \"" + ec2Command + "\"\n"
+// limitsScript prints the limits the job meets, after the command.
+//
+//go:embed testdata/limits.sh
+var limitsScript string
+
+// ec2DiskMiB is the disk the spec's queue gives each environment.
+const ec2DiskMiB = 8192
+
+// limitsLine is one line of the probe's: what it measured, then numbers.
+var limitsLine = regexp.MustCompile(`(?m)^limits: (\w+)((?: \d+)+)$`)
+
+// ec2Pipeline is the build the EC2 spec submits: the command, then the
+// limits probe. The probe is base64, so its quotes and newlines need no
+// escaping in the YAML.
+func ec2Pipeline() string {
+	run := ec2Command + " && echo " + base64.StdEncoding.EncodeToString([]byte(limitsScript)) + " | base64 -d > limits.sh && bash limits.sh"
+	return "steps:\n  - label: " + ec2Step + "\n    command: \"" + run + "\"\n"
+}
 
 // agentFraming is what the agent adds to its log's lines: a timestamp
 // before each (docs/specs/008-job-logs.md) and a carriage return.
@@ -73,6 +92,8 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 
 		tokenID, clusterID, queueID, pipeline, build string
 		job                                          *threshv1.Job
+		// log is the job's log, without the agent's framing.
+		log string
 		// envs are the environments the build's jobs were seen with.
 		envs []string
 	)
@@ -167,7 +188,7 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		clusterID = cluster.GetCluster().GetClusterId()
 		queue, err := api.ops.CreateQueue(api.as(ctx), &threshv1.CreateQueueRequest{Queue: &threshv1.Queue{
 			ClusterId: clusterID, Key: ec2Queue, ClusterDefault: true,
-			Template: &threshv1.EnvironmentTemplate{Image: "latest", Arch: arch, VcpuMillis: 1000, MemoryMib: 2048, DiskMib: 8192},
+			Template: &threshv1.EnvironmentTemplate{Image: "latest", Arch: arch, VcpuMillis: 1000, MemoryMib: 2048, DiskMib: ec2DiskMiB},
 		}})
 		Expect(err).NotTo(HaveOccurred())
 		queueID = queue.GetQueue().GetQueueId()
@@ -177,7 +198,7 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		Expect(err).NotTo(HaveOccurred())
 		pipeline = created.GetPipeline().GetSlug()
 
-		submitted, err := api.builds.SubmitBuild(api.as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: pipeline, Message: "the aws suite's ec2 spec", PipelineYaml: ec2Pipeline})
+		submitted, err := api.builds.SubmitBuild(api.as(ctx), &threshv1.SubmitBuildRequest{PipelineSlug: pipeline, Message: "the aws suite's ec2 spec", PipelineYaml: ec2Pipeline()})
 		Expect(err).NotTo(HaveOccurred())
 		build = submitted.GetBuild().GetBuildId()
 		submittedAt := time.Now()
@@ -225,7 +246,6 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		job = got.GetJob()
 		Expect(job.ExitStatus).NotTo(BeNil())
 		Expect(job.GetExitStatus()).To(Equal(int32(0)))
-		var log string
 		Eventually(ctx, func(g Gomega) {
 			l, err := api.logs.GetLog(api.as(ctx), &threshv1.GetLogRequest{JobId: job.GetJobId()})
 			g.Expect(err).NotTo(HaveOccurred())
@@ -249,6 +269,25 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		GinkgoWriter.Printf("ec2 %s, by this host's polls every 2s: after submission, launched %s, registered %s, finished %s, terminated %s\n",
 			arch, since(seen["launched"], submittedAt), since(seen["registered"], submittedAt), since(seen["finished"], submittedAt), since(seen["terminated"], submittedAt))
 	}, SpecTimeout(25*time.Minute))
+
+	It("gives the job 1048576 open files in its shell, a podman build step and a container, the image's inotify limits, and the queue's disk", func() {
+		Expect(log).NotTo(BeEmpty(), "the job's log, from the spec before")
+		limits := map[string][]int{}
+		for _, m := range limitsLine.FindAllStringSubmatch(log, -1) {
+			for _, f := range strings.Fields(m[2]) {
+				n, err := strconv.Atoi(f)
+				Expect(err).NotTo(HaveOccurred())
+				limits[m[1]] = append(limits[m[1]], n)
+			}
+		}
+		for _, where := range []string{"shell", "build", "run"} {
+			Expect(limits).To(HaveKeyWithValue(where, []int{1048576, 1048576}), "soft and hard open files in the job's %s", where)
+		}
+		Expect(limits).To(HaveKeyWithValue("inotify", []int{8192, 1048576}), "inotify instances and watches per user")
+		Expect(limits).To(HaveKeyWithValue("disk", HaveLen(1)))
+		// A file system on a volume is smaller than the volume.
+		Expect(limits["disk"][0]).To(BeNumerically(">=", ec2DiskMiB*9/10), "MiB of the root file system")
+	})
 })
 
 // between is how long after a b was, or "unknown" when either is unset.

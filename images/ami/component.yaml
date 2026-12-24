@@ -93,6 +93,10 @@ phases:
             - echo 'buildkite ALL=(ALL) NOPASSWD:ALL' >/etc/sudoers.d/buildkite
             - chmod 0440 /etc/sudoers.d/buildkite
             - visudo -cf /etc/sudoers.d/buildkite
+            # runuser's PAM session, which boot.sh starts the agent in,
+            # would reset the soft open-file limit to 1024; this keeps the
+            # unit's.
+            - printf 'buildkite soft nofile 1048576\nbuildkite hard nofile 1048576\n' >/etc/security/limits.d/90-buildkite.conf
       - name: InstallBootScript
         action: CreateFile
         inputs:
@@ -168,5 +172,6 @@ phases:
             - set -euo pipefail
             - test "$(systemctl show thresh-agent.service -p LimitNOFILE --value)" = 1048576
             - test "$(systemctl show thresh-agent.service -p LimitNOFILESoft --value)" = 1048576
+            - test "$(runuser -u buildkite -- env -i bash -c 'ulimit -Sn; ulimit -Hn' | tr '\n' ' ')" = '1048576 1048576 '
             - test "$(sysctl -n fs.inotify.max_user_instances)" = 8192
             - test "$(sysctl -n fs.inotify.max_user_watches)" = 1048576

@@ -240,7 +240,11 @@ var _ = Describe("the environment image's job limits", Label(testsupport.Unit, t
 		Expect(commands()["JobLimits"]).To(ContainElements(
 			`test "$(systemctl show thresh-agent.service -p LimitNOFILE --value)" = 1048576`,
 			`test "$(systemctl show thresh-agent.service -p LimitNOFILESoft --value)" = 1048576`,
+			`test "$(runuser -u buildkite -- env -i bash -c 'ulimit -Sn; ulimit -Hn' | tr '\n' ' ')" = '1048576 1048576 '`,
 		))
+		Expect(commands()["CreateUser"]).To(ContainElement(
+			`printf 'buildkite soft nofile 1048576\nbuildkite hard nofile 1048576\n' >/etc/security/limits.d/90-buildkite.conf`,
+		), "runuser's pam_limits would otherwise set the soft limit to PID 1's")
 	})
 
 	It("gives the job's user inotify room for watchers and many containers, at every boot", func() {

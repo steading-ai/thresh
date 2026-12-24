@@ -285,8 +285,10 @@ var _ = Describe("A job on an EC2 environment", Ordered, Label(testsupport.AWS, 
 		}
 		Expect(limits).To(HaveKeyWithValue("inotify", []int{8192, 1048576}), "inotify instances and watches per user; the log:\n%s", log)
 		Expect(limits).To(HaveKeyWithValue("disk", HaveLen(1)), "the log:\n%s", log)
-		// A file system on a volume is smaller than the volume.
-		Expect(limits["disk"][0]).To(BeNumerically(">=", ec2DiskMiB*9/10), "MiB of the root file system")
+		// Ubuntu's image keeps /boot and the EFI system partition on the
+		// volume too, about 1.1 GiB, and the file system is smaller than
+		// its partition.
+		Expect(limits["disk"][0]).To(BeNumerically(">=", ec2DiskMiB*3/4), "MiB of the root file system")
 	})
 })
 

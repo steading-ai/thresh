@@ -40,8 +40,8 @@ func versions(path string) map[string]string {
 var _ = Describe("the environment image's pins", Label(testsupport.Unit, testsupport.Req(3)), func() {
 	It("records the Ubuntu release and serial it builds on, the architectures, and the date checked", func() {
 		v := versions("VERSIONS")
-		Expect(v["UBUNTU_RELEASE"]).To(Equal("24.04"))
-		Expect(v["UBUNTU_CODENAME"]).To(Equal("noble"))
+		Expect(v["UBUNTU_RELEASE"]).To(Equal("26.04"))
+		Expect(v["UBUNTU_CODENAME"]).To(Equal("resolute"))
 		Expect(v["UBUNTU_SERIAL"]).To(MatchRegexp(`^\d{8}(\.\d+)?$`))
 		Expect(strings.Fields(v["ARCHES"])).To(ConsistOf("arm64", "x86_64"))
 		Expect(v["CHECKED"]).To(MatchRegexp(`^\d{4}-\d{2}-\d{2}$`))
@@ -162,10 +162,10 @@ var _ = Describe("the environment image's rootless podman", Label(testsupport.Un
 	It("installs podman and gives buildkite subordinate IDs clear of every system ID", func() {
 		steps := commands()
 		Expect(steps["InstallPackages"]).To(ContainElements(
-			"apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip",
+			"apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git podman passt catatonit aardvark-dns uidmap dbus-user-session unzip jq skopeo erofs-utils libatomic1",
 			"echo 'kernel.apparmor_restrict_unprivileged_userns = 0' >/etc/sysctl.d/20-apparmor.conf",
 			"sysctl -w kernel.apparmor_restrict_unprivileged_userns=0",
-		), "podman, and the user namespaces Ubuntu's AppArmor would otherwise deny it, now and at every boot")
+		), "podman with the recommends rootless podman needs, and the user namespaces Ubuntu's AppArmor would otherwise deny it, now and at every boot")
 		Expect(steps["CreateUser"]).To(ContainElements(
 			"useradd --system --create-home --home-dir /home/buildkite --uid 10001 buildkite",
 			"usermod --add-subuids 100000-165535 --add-subgids 100000-165535 buildkite",
@@ -205,6 +205,16 @@ var _ = Describe("the environment image's rootless podman", Label(testsupport.Un
 		Expect(validate[len(validate)-1]).To(Equal("as_buildkite podman system reset --force"))
 	})
 
+	It("validates podman 5, whose podman build gives a RUN step the caller's hard open-file limit", func() {
+		validate := commands()["RootlessPodman"]
+		Expect(validate).To(ContainElements(
+			`as_buildkite podman --version | grep -E '^podman version 5\.'`,
+			`printf 'FROM localhost/thresh-validate\nRUN echo nofile=$(ulimit -n)\n' >"$ctx/Containerfile"`,
+			`hard=$(as_buildkite bash -c 'ulimit -Hn')`,
+			`as_buildkite podman build --no-cache --network none "$ctx" 2>&1 | grep -Fx "nofile=$hard"`,
+		))
+	})
+
 	It("holds no {{, which Image Builder would read as a parameter of its own", func() {
 		// https://docs.aws.amazon.com/imagebuilder/latest/userguide/toe-user-defined-variables.html
 		b, err := os.ReadFile("component.yaml")
@@ -219,6 +229,29 @@ var _ = Describe("the environment image's rootless podman", Label(testsupport.Un
 			"visudo -cf /etc/sudoers.d/buildkite",
 		))
 		Expect(commands()["RootlessPodman"]).To(ContainElement("as_buildkite sudo -n true"))
+	})
+})
+
+var _ = Describe("the environment image's job limits", Label(testsupport.Unit, testsupport.Req(3)), func() {
+	It("runs the agent, and so every step of its job, with 1048576 open files, soft and hard", func() {
+		unit, err := os.ReadFile("thresh-agent.service")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(string(unit)).To(MatchRegexp(`(?m)^LimitNOFILE=1048576$`))
+		Expect(commands()["JobLimits"]).To(ContainElements(
+			`test "$(systemctl show thresh-agent.service -p LimitNOFILE --value)" = 1048576`,
+			`test "$(systemctl show thresh-agent.service -p LimitNOFILESoft --value)" = 1048576`,
+		))
+	})
+
+	It("gives the job's user inotify room for watchers and many containers, at every boot", func() {
+		Expect(commands()["InstallPackages"]).To(ContainElements(
+			`printf 'fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n' >/etc/sysctl.d/30-inotify.conf`,
+			"sysctl -p /etc/sysctl.d/30-inotify.conf",
+		))
+		Expect(commands()["JobLimits"]).To(ContainElements(
+			`test "$(sysctl -n fs.inotify.max_user_instances)" = 8192`,
+			`test "$(sysctl -n fs.inotify.max_user_watches)" = 1048576`,
+		))
 	})
 })
 

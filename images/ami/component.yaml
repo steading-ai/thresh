@@ -1,7 +1,7 @@
-# The EC2 Image Builder component that makes an Ubuntu 24.04 LTS image a
+# The EC2 Image Builder component that makes an Ubuntu 26.04 LTS image a
 # Thresh environment image (docs/adr/0009-packaging-and-deployment.md "The
-# EC2 environment image"): git and rootless podman from Ubuntu, the pinned
-# AWS CLI and buildkite-agent, each checked against its SHA-256 sum, the job
+# EC2 environment image"): git, rootless podman and common build tools
+# from Ubuntu, the pinned AWS CLI and buildkite-agent, each checked against its SHA-256 sum, the job
 # user it runs as, the agent's environment hook, and the boot script with
 # its systemd unit. The environments module renders it with templatefile,
 # filling boot_script, service_unit and environment_hook from boot.sh,
@@ -12,7 +12,7 @@
 # The document's syntax:
 # https://docs.aws.amazon.com/imagebuilder/latest/userguide/toe-use-documents.html
 name: thresh-environment
-description: Rootless podman, the pinned AWS CLI and buildkite-agent, and Thresh's boot script.
+description: Rootless podman and common build tools, the pinned AWS CLI and buildkite-agent, and Thresh's boot script.
 schemaVersion: 1.0
 
 phases:
@@ -30,7 +30,13 @@ phases:
             - systemctl disable --now apt-daily.timer apt-daily-upgrade.timer
             - systemctl stop apt-daily.service apt-daily-upgrade.service unattended-upgrades.service || true
             - apt-get -o DPkg::Lock::Timeout=300 update
-            - apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git podman slirp4netns uidmap dbus-user-session unzip
+            # podman's recommends that rootless podman needs are named,
+            # since recommends aren't installed: passt for its default
+            # network, catatonit for --init and pods, aardvark-dns for
+            # names on a network a job creates. jq, skopeo, erofs-utils
+            # and libatomic1 are tools jobs use often, as a hosted
+            # runner's image carries them.
+            - apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git podman passt catatonit aardvark-dns uidmap dbus-user-session unzip jq skopeo erofs-utils libatomic1
             - apt-get -o DPkg::Lock::Timeout=300 purge -y unattended-upgrades
             # Ubuntu's AppArmor denies an unconfined process's new user
             # namespace every capability, which rootless podman needs; the
@@ -39,6 +45,12 @@ phases:
             # boundary, as on a hosted runner.
             - echo 'kernel.apparmor_restrict_unprivileged_userns = 0' >/etc/sysctl.d/20-apparmor.conf
             - sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+            # Every process of a job and every container it runs is uid
+            # 10001 on the host, so they share one user's inotify budget,
+            # whose default of 128 instances file watchers and many
+            # containers exhaust.
+            - printf 'fs.inotify.max_user_instances = 8192\nfs.inotify.max_user_watches = 1048576\n' >/etc/sysctl.d/30-inotify.conf
+            - sysctl -p /etc/sysctl.d/30-inotify.conf
       - name: InstallAWSCLI
         action: ExecuteBash
         inputs:
@@ -134,9 +146,27 @@ phases:
             - |
               grep -q '"graphDriverName": "overlay"' /tmp/podman-info.json
             - rm /tmp/podman-info.json
+            - as_buildkite podman --version | grep -E '^podman version 5\.'
             - root=$(mktemp -d)
-            - for f in /usr/bin/true $(ldd /usr/bin/true | grep -o '/[^ ]*'); do cp --parents "$f" "$root"; done
+            - for b in /usr/bin/true /usr/bin/dash; do for f in "$b" $(ldd "$b" | grep -o '/[^ ]*'); do cp --parents "$f" "$root"; done; done
+            - mkdir "$root/bin" && ln -s /usr/bin/dash "$root/bin/sh"
             - tar -C "$root" -c . | as_buildkite podman import - localhost/thresh-validate
             - rm -r "$root"
             - as_buildkite podman run --rm localhost/thresh-validate /usr/bin/true
+            # A RUN step of podman build gets the caller's hard open-file
+            # limit, as podman run does.
+            - ctx=$(mktemp -d) && chmod 0755 "$ctx"
+            - printf 'FROM localhost/thresh-validate\nRUN echo nofile=$(ulimit -n)\n' >"$ctx/Containerfile"
+            - hard=$(as_buildkite bash -c 'ulimit -Hn')
+            - as_buildkite podman build --no-cache --network none "$ctx" 2>&1 | grep -Fx "nofile=$hard"
+            - rm -r "$ctx"
             - as_buildkite podman system reset --force
+      - name: JobLimits
+        action: ExecuteBash
+        inputs:
+          commands:
+            - set -euo pipefail
+            - test "$(systemctl show thresh-agent.service -p LimitNOFILE --value)" = 1048576
+            - test "$(systemctl show thresh-agent.service -p LimitNOFILESoft --value)" = 1048576
+            - test "$(sysctl -n fs.inotify.max_user_instances)" = 8192
+            - test "$(sysctl -n fs.inotify.max_user_watches)" = 1048576

@@ -82,7 +82,7 @@ run "the_pinned_image" {
   }
 
   assert {
-    condition     = alltrue([for arch, ami in data.aws_ami.base : anytrue([for f in ami.filter : f.name == "name" && contains(f.values, "ubuntu/images/hvm-ssd-gp3/ubuntu-noble-24.04-${arch == "x86_64" ? "amd64" : arch}-server-${split("-", output.image.ubuntu)[1]}")]) && ami.owners == tolist(["099720109477"])])
+    condition     = alltrue([for arch, ami in data.aws_ami.base : anytrue([for f in ami.filter : f.name == "name" && contains(f.values, "ubuntu/images/hvm-ssd-gp3/ubuntu-resolute-26.04-${arch == "x86_64" ? "amd64" : arch}-server-${split("-", output.image.ubuntu)[1]}")]) && ami.owners == tolist(["099720109477"])])
     error_message = "A base image isn't looked up by the pinned Ubuntu release's name for its architecture, owned by Canonical."
   }
 

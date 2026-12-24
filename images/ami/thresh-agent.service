@@ -11,6 +11,9 @@ FailureAction=poweroff
 
 [Service]
 Type=exec
+# The job's steps inherit it: soft and hard, so a step that opens many
+# files finds the same limit as one in a podman container.
+LimitNOFILE=1048576
 ExecStart=/opt/thresh/boot.sh
 StandardOutput=journal+console
 StandardError=journal+console

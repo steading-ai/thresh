@@ -4,15 +4,17 @@
 # so the image's component can be checked against them; a unit spec keeps
 # them equal.
 #
-# The base is Ubuntu 24.04 LTS, Canonical's image of the serial below,
+# The base is Ubuntu 26.04 LTS, Canonical's image of the serial below,
 # owned by Canonical (099720109477), named
 # ubuntu/images/hvm-ssd-gp3/ubuntu-<codename>-<release>-<arm64|amd64>-server-<serial>
 # (https://documentation.ubuntu.com/aws/aws-how-to/instances/find-ubuntu-images/).
-# Checked 2026-12-18: the public SSM parameter
-# /aws/service/canonical/ubuntu/server/24.04/stable/current/arm64/hvm/ebs-gp3/ami-id,
-# and its amd64 twin, name serial 20261211's images in us-east-1. A pin
-# update reads those parameters: cloud-images.ubuntu.com lists serials
-# before Canonical publishes them to EC2.
+# Checked 2026-12-23: Canonical's EC2 image locator
+# (https://cloud-images.ubuntu.com/locator/ec2/) lists serial 20261218's
+# images in us-east-1 for arm64 and amd64, which the public SSM parameter
+# /aws/service/canonical/ubuntu/server/26.04/stable/current/arm64/hvm/ebs-gp3/ami-id
+# and its amd64 twin name. A pin update reads those parameters or the
+# locator: cloud-images.ubuntu.com lists serials before Canonical
+# publishes them to EC2.
 #
 # ARCHES are the architectures the image is meant for, as EC2 names them;
 # one component serves each, installing the downloads for the architecture
@@ -24,9 +26,9 @@
 # 0ACC 4672 475C, as
 # https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html
 # gives it, before the sums were recorded.
-UBUNTU_RELEASE=24.04
-UBUNTU_CODENAME=noble
-UBUNTU_SERIAL=20261211
+UBUNTU_RELEASE=26.04
+UBUNTU_CODENAME=resolute
+UBUNTU_SERIAL=20261218
 ARCHES="arm64 x86_64"
 AWSCLI_VERSION=2.44.3
 AWSCLI_SHA256_AMD64=e01caa764c28810d6384793e39c25a93fa98a6bb7c4acde01d835776b297aa55
@@ -34,4 +36,4 @@ AWSCLI_SHA256_ARM64=a29a0ffb6e22ca5cc9c9e7cdd8ae101fb8414f1ad616fd14ea9f5c9dfe02
 AGENT_VERSION=4.15.0
 AGENT_SHA256_AMD64=ded4c8b12a73e9a16d8ad3374f592c440b98599a0ceccc5a54924f5d9c6215ab
 AGENT_SHA256_ARM64=9c972ab90e1153312af755fe47fee1f4200effff972234846251e0d353cacb03
-CHECKED=2026-12-18
+CHECKED=2026-12-23
